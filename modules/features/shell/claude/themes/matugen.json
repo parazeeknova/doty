@@ -2,11 +2,11 @@
   "name": "Matugen Wallpaper",
   "base": "dark",
   "overrides": {
-    "claude": "#ebc16c",
+    "claude": "#dcc66e",
     "error": "#ffb4ab",
-    "warning": "#b2cfa8",
-    "info": "#d9c4a0",
-    "success": "#ebc16c",
-    "accent": "#ebc16c"
+    "warning": "#aad0b2",
+    "info": "#d2c6a1",
+    "success": "#dcc66e",
+    "accent": "#dcc66e"
   }
 }

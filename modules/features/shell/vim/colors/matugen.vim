@@ -22,16 +22,16 @@ if (has('termguicolors') && &termguicolors) || has('gui_running')
 
   " Define terminal colors based on the background
   if s:is_dark
-    let g:terminal_ansi_colors = ['17130b', 'ffb4ab', 'ebc16c', 'b2cfa8',
-                                \ 'd9c4a0', 'b2cfa8', 'ebc16c', 'd1c5b4',
-                                \ '241f17', 'ffb4ab', 'ebc16c', 'b2cfa8',
-                                \ 'd9c4a0', 'b2cfa8', 'ebc16c', 'ebe1d4']
+    let g:terminal_ansi_colors = ['16130b', 'ffb4ab', 'dcc66e', 'aad0b2',
+                                \ 'd2c6a1', 'aad0b2', 'dcc66e', 'cdc6b4',
+                                \ '221f17', 'ffb4ab', 'dcc66e', 'aad0b2',
+                                \ 'd2c6a1', 'aad0b2', 'dcc66e', 'e9e2d4']
   else
     " Lighter colors for light theme
-    let g:terminal_ansi_colors = ['ebe1d4', 'ffb4ab', 'ebc16c', 'b2cfa8',
-                                \ 'd9c4a0', 'b2cfa8', 'ebc16c', '4d4639',
-                                \ 'd1c5b4', 'ffb4ab', 'ebc16c', 'b2cfa8',
-                                \ 'd9c4a0', 'b2cfa8', 'ebc16c', '17130b']
+    let g:terminal_ansi_colors = ['e9e2d4', 'ffb4ab', 'dcc66e', 'aad0b2',
+                                \ 'd2c6a1', 'aad0b2', 'dcc66e', '4b4739',
+                                \ 'cdc6b4', 'ffb4ab', 'dcc66e', 'aad0b2',
+                                \ 'd2c6a1', 'aad0b2', 'dcc66e', '16130b']
   endif
 
   " Nvim uses g:terminal_color_{0-15} instead
@@ -81,9 +81,9 @@ endfunction
 " Function to be called for selection background
 function! InverseSelectionBg()
   if &background == 'dark'
-    return 'ebc16c'
+    return 'dcc66e'
   else
-    return 'd9c4a0'
+    return 'd2c6a1'
   endif
 endfunction
 
@@ -118,107 +118,107 @@ call s:update_dynamic_highlights()
 " Conditional highlighting based on background
 if &background == 'dark'
   " Base UI elements with transparent backgrounds
-  hi Normal guibg=NONE guifg=#ebe1d4 gui=NONE cterm=NONE
-  hi Pmenu guibg=#4d4639 guifg=#ebe1d4 gui=NONE cterm=NONE
-  hi StatusLine guifg=#ebe1d4 guibg=#4d4639 gui=NONE cterm=NONE
-  hi StatusLineNC guifg=#d1c5b4 guibg=#241f17 gui=NONE cterm=NONE
-  hi VertSplit guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
-  hi LineNr guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
+  hi Normal guibg=NONE guifg=#e9e2d4 gui=NONE cterm=NONE
+  hi Pmenu guibg=#4b4739 guifg=#e9e2d4 gui=NONE cterm=NONE
+  hi StatusLine guifg=#e9e2d4 guibg=#4b4739 gui=NONE cterm=NONE
+  hi StatusLineNC guifg=#cdc6b4 guibg=#221f17 gui=NONE cterm=NONE
+  hi VertSplit guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
+  hi LineNr guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
   hi SignColumn guifg=NONE guibg=NONE gui=NONE cterm=NONE
-  hi FoldColumn guifg=#d1c5b4 guibg=NONE gui=NONE cterm=NONE
+  hi FoldColumn guifg=#cdc6b4 guibg=NONE gui=NONE cterm=NONE
 
   " NeoTree with transparent background including unfocused state
-  hi NeoTreeNormal guibg=NONE guifg=#ebe1d4 gui=NONE cterm=NONE
-  hi NeoTreeEndOfBuffer guibg=NONE guifg=#ebe1d4 gui=NONE cterm=NONE
-  hi NeoTreeFloatNormal guibg=NONE guifg=#ebe1d4 gui=NONE cterm=NONE
-  hi NeoTreeFloatBorder guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeWinSeparator guifg=#241f17 guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeNormal guibg=NONE guifg=#e9e2d4 gui=NONE cterm=NONE
+  hi NeoTreeEndOfBuffer guibg=NONE guifg=#e9e2d4 gui=NONE cterm=NONE
+  hi NeoTreeFloatNormal guibg=NONE guifg=#e9e2d4 gui=NONE cterm=NONE
+  hi NeoTreeFloatBorder guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeWinSeparator guifg=#221f17 guibg=NONE gui=NONE cterm=NONE
 
   " NeoTree with transparent background
-  hi NeoTreeNormal guibg=NONE guifg=#ebe1d4 gui=NONE cterm=NONE
-  hi NeoTreeEndOfBuffer guibg=NONE guifg=#ebe1d4 gui=NONE cterm=NONE
-  hi NeoTreeRootName guifg=#ebc16c guibg=NONE gui=bold cterm=bold
+  hi NeoTreeNormal guibg=NONE guifg=#e9e2d4 gui=NONE cterm=NONE
+  hi NeoTreeEndOfBuffer guibg=NONE guifg=#e9e2d4 gui=NONE cterm=NONE
+  hi NeoTreeRootName guifg=#dcc66e guibg=NONE gui=bold cterm=bold
 
   " TabLine highlighting with complementary accents
-  hi TabLine guifg=#d1c5b4 guibg=#4d4639 gui=NONE cterm=NONE
+  hi TabLine guifg=#cdc6b4 guibg=#4b4739 gui=NONE cterm=NONE
   hi TabLineFill guifg=NONE guibg=NONE gui=NONE cterm=NONE
-  hi TabLineSel guifg=#17130b guibg=#ebc16c gui=bold cterm=bold
-  hi TabLineSeparator guifg=#ebc16c guibg=#4d4639 gui=NONE cterm=NONE
+  hi TabLineSel guifg=#16130b guibg=#dcc66e gui=bold cterm=bold
+  hi TabLineSeparator guifg=#dcc66e guibg=#4b4739 gui=NONE cterm=NONE
 
   " Interactive elements with dynamic contrast
-  hi Search guifg=#241f17 guibg=#ebc16c gui=NONE cterm=NONE
-  hi Visual guifg=#241f17 guibg=#ebc16c gui=NONE cterm=NONE
-  hi MatchParen guifg=#241f17 guibg=#ebc16c gui=bold cterm=bold
+  hi Search guifg=#221f17 guibg=#dcc66e gui=NONE cterm=NONE
+  hi Visual guifg=#221f17 guibg=#dcc66e gui=NONE cterm=NONE
+  hi MatchParen guifg=#221f17 guibg=#dcc66e gui=bold cterm=bold
 
   " Menu item hover highlight
-  hi CmpItemAbbrMatch guifg=#ebc16c guibg=NONE gui=bold cterm=bold
-  hi CmpItemAbbrMatchFuzzy guifg=#ebc16c guibg=NONE gui=bold cterm=bold
-  hi CmpItemMenu guifg=#d1c5b4 guibg=NONE gui=italic cterm=italic
-  hi CmpItemAbbr guifg=#ebe1d4 guibg=NONE gui=NONE cterm=NONE
-  hi CmpItemAbbrDeprecated guifg=#d1c5b4 guibg=NONE gui=strikethrough cterm=strikethrough
+  hi CmpItemAbbrMatch guifg=#dcc66e guibg=NONE gui=bold cterm=bold
+  hi CmpItemAbbrMatchFuzzy guifg=#dcc66e guibg=NONE gui=bold cterm=bold
+  hi CmpItemMenu guifg=#cdc6b4 guibg=NONE gui=italic cterm=italic
+  hi CmpItemAbbr guifg=#e9e2d4 guibg=NONE gui=NONE cterm=NONE
+  hi CmpItemAbbrDeprecated guifg=#cdc6b4 guibg=NONE gui=strikethrough cterm=strikethrough
 
   " Specific menu highlight groups
-  hi WhichKey guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
-  hi WhichKeySeparator guifg=#d1c5b4 guibg=NONE gui=NONE cterm=NONE
-  hi WhichKeyGroup guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
-  hi WhichKeyDesc guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
-  hi WhichKeyFloat guibg=#241f17 guifg=NONE gui=NONE cterm=NONE
+  hi WhichKey guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
+  hi WhichKeySeparator guifg=#cdc6b4 guibg=NONE gui=NONE cterm=NONE
+  hi WhichKeyGroup guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
+  hi WhichKeyDesc guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
+  hi WhichKeyFloat guibg=#221f17 guifg=NONE gui=NONE cterm=NONE
 
   " Selection and hover highlights with inverted colors
-  hi CursorColumn guifg=NONE guibg=#4d4639 gui=NONE cterm=NONE
-  hi Cursor guibg=#ebe1d4 guifg=#17130b gui=NONE cterm=NONE
-  hi lCursor guibg=#ebe1d4 guifg=#17130b gui=NONE cterm=NONE
-  hi CursorIM guibg=#ebe1d4 guifg=#17130b gui=NONE cterm=NONE
-  hi TermCursor guibg=#ebe1d4 guifg=#17130b gui=NONE cterm=NONE
-  hi TermCursorNC guibg=#d1c5b4 guifg=#17130b gui=NONE cterm=NONE
+  hi CursorColumn guifg=NONE guibg=#4b4739 gui=NONE cterm=NONE
+  hi Cursor guibg=#e9e2d4 guifg=#16130b gui=NONE cterm=NONE
+  hi lCursor guibg=#e9e2d4 guifg=#16130b gui=NONE cterm=NONE
+  hi CursorIM guibg=#e9e2d4 guifg=#16130b gui=NONE cterm=NONE
+  hi TermCursor guibg=#e9e2d4 guifg=#16130b gui=NONE cterm=NONE
+  hi TermCursorNC guibg=#cdc6b4 guifg=#16130b gui=NONE cterm=NONE
   hi CursorLine guibg=NONE ctermbg=NONE gui=underline cterm=underline
-  hi CursorLineNr guifg=#ebc16c guibg=NONE gui=bold cterm=bold
+  hi CursorLineNr guifg=#dcc66e guibg=NONE gui=bold cterm=bold
 
-  hi QuickFixLine guifg=#241f17 guibg=#ebc16c gui=NONE cterm=NONE
-  hi IncSearch guifg=#241f17 guibg=#ebc16c gui=NONE cterm=NONE
-  hi NormalNC guibg=#241f17 guifg=#d1c5b4 gui=NONE cterm=NONE
-  hi Directory guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
-  hi WildMenu guifg=#241f17 guibg=#ebc16c gui=bold cterm=bold
+  hi QuickFixLine guifg=#221f17 guibg=#dcc66e gui=NONE cterm=NONE
+  hi IncSearch guifg=#221f17 guibg=#dcc66e gui=NONE cterm=NONE
+  hi NormalNC guibg=#221f17 guifg=#cdc6b4 gui=NONE cterm=NONE
+  hi Directory guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
+  hi WildMenu guifg=#221f17 guibg=#dcc66e gui=bold cterm=bold
 
   " Add highlight groups for focused items with inverted colors
-  hi CursorLineFold guifg=#ebc16c guibg=#241f17 gui=NONE cterm=NONE
-  hi FoldColumn guifg=#d1c5b4 guibg=NONE gui=NONE cterm=NONE
-  hi Folded guifg=#ebe1d4 guibg=#4d4639 gui=italic cterm=italic
+  hi CursorLineFold guifg=#dcc66e guibg=#221f17 gui=NONE cterm=NONE
+  hi FoldColumn guifg=#cdc6b4 guibg=NONE gui=NONE cterm=NONE
+  hi Folded guifg=#e9e2d4 guibg=#4b4739 gui=italic cterm=italic
 
   " File explorer specific highlights
-  hi NeoTreeNormal guibg=NONE guifg=#ebe1d4 gui=NONE cterm=NONE
-  hi NeoTreeEndOfBuffer guibg=NONE guifg=#ebe1d4 gui=NONE cterm=NONE
-  hi NeoTreeRootName guifg=#ebc16c guibg=NONE gui=bold cterm=bold
-  hi NeoTreeFileName guifg=#ebe1d4 guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeFileIcon guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeDirectoryName guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeDirectoryIcon guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeGitModified guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeGitAdded guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeNormal guibg=NONE guifg=#e9e2d4 gui=NONE cterm=NONE
+  hi NeoTreeEndOfBuffer guibg=NONE guifg=#e9e2d4 gui=NONE cterm=NONE
+  hi NeoTreeRootName guifg=#dcc66e guibg=NONE gui=bold cterm=bold
+  hi NeoTreeFileName guifg=#e9e2d4 guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeFileIcon guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeDirectoryName guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeDirectoryIcon guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeGitModified guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeGitAdded guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
   hi NeoTreeGitDeleted guifg=#ffb4ab guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeGitUntracked guifg=#b2cfa8 guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeIndentMarker guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeSymbolicLinkTarget guifg=#ebc16c guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeGitUntracked guifg=#aad0b2 guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeIndentMarker guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeSymbolicLinkTarget guifg=#dcc66e guibg=NONE gui=NONE cterm=NONE
 
   " File explorer cursor highlights with strong contrast
-  " hi NeoTreeCursorLine guibg=#ebc16c guifg=#17130b gui=bold cterm=bold
+  " hi NeoTreeCursorLine guibg=#dcc66e guifg=#16130b gui=bold cterm=bold
   " hi! link NeoTreeCursor NeoTreeCursorLine
   " hi! link NeoTreeCursorLineSign NeoTreeCursorLine
 
   " Use matugen colors for explorer snack in dark mode
-  hi WinBar guifg=#ebe1d4 guibg=#4d4639 gui=bold cterm=bold
-  hi WinBarNC guifg=#d1c5b4 guibg=#241f17 gui=NONE cterm=NONE
-  hi ExplorerSnack guibg=#ebc16c guifg=#17130b gui=bold cterm=bold
-  hi BufferTabpageFill guibg=#17130b guifg=#d1c5b4 gui=NONE cterm=NONE
-  hi BufferCurrent guifg=#ebe1d4 guibg=#ebc16c gui=bold cterm=bold
-  hi BufferCurrentMod guifg=#ebe1d4 guibg=#ebc16c gui=bold cterm=bold
-  hi BufferCurrentSign guifg=#ebc16c guibg=#241f17 gui=NONE cterm=NONE
-  hi BufferVisible guifg=#ebe1d4 guibg=#4d4639 gui=NONE cterm=NONE
-  hi BufferVisibleMod guifg=#d1c5b4 guibg=#4d4639 gui=NONE cterm=NONE
-  hi BufferVisibleSign guifg=#ebc16c guibg=#241f17 gui=NONE cterm=NONE
-  hi BufferInactive guifg=#d1c5b4 guibg=#241f17 gui=NONE cterm=NONE
-  hi BufferInactiveMod guifg=#ebc16c guibg=#241f17 gui=NONE cterm=NONE
-  hi BufferInactiveSign guifg=#ebc16c guibg=#241f17 gui=NONE cterm=NONE
+  hi WinBar guifg=#e9e2d4 guibg=#4b4739 gui=bold cterm=bold
+  hi WinBarNC guifg=#cdc6b4 guibg=#221f17 gui=NONE cterm=NONE
+  hi ExplorerSnack guibg=#dcc66e guifg=#16130b gui=bold cterm=bold
+  hi BufferTabpageFill guibg=#16130b guifg=#cdc6b4 gui=NONE cterm=NONE
+  hi BufferCurrent guifg=#e9e2d4 guibg=#dcc66e gui=bold cterm=bold
+  hi BufferCurrentMod guifg=#e9e2d4 guibg=#dcc66e gui=bold cterm=bold
+  hi BufferCurrentSign guifg=#dcc66e guibg=#221f17 gui=NONE cterm=NONE
+  hi BufferVisible guifg=#e9e2d4 guibg=#4b4739 gui=NONE cterm=NONE
+  hi BufferVisibleMod guifg=#cdc6b4 guibg=#4b4739 gui=NONE cterm=NONE
+  hi BufferVisibleSign guifg=#dcc66e guibg=#221f17 gui=NONE cterm=NONE
+  hi BufferInactive guifg=#cdc6b4 guibg=#221f17 gui=NONE cterm=NONE
+  hi BufferInactiveMod guifg=#dcc66e guibg=#221f17 gui=NONE cterm=NONE
+  hi BufferInactiveSign guifg=#dcc66e guibg=#221f17 gui=NONE cterm=NONE
 
   " Fix link colors to make them more visible
   hi link Hyperlink NONE
@@ -236,107 +236,107 @@ if &background == 'dark'
   hi markdownIdDeclaration guifg=#FF00FF guibg=NONE gui=bold cterm=bold
 else
   " Light theme with transparent backgrounds
-  hi Normal guibg=NONE guifg=#17130b gui=NONE cterm=NONE
-  hi Pmenu guibg=#d1c5b4 guifg=#17130b gui=NONE cterm=NONE
-  hi StatusLine guifg=#ebe1d4 guibg=#b2cfa8 gui=NONE cterm=NONE
-  hi StatusLineNC guifg=#17130b guibg=#d1c5b4 gui=NONE cterm=NONE
-  hi VertSplit guifg=#b2cfa8 guibg=NONE gui=NONE cterm=NONE
-  hi LineNr guifg=#b2cfa8 guibg=NONE gui=NONE cterm=NONE
+  hi Normal guibg=NONE guifg=#16130b gui=NONE cterm=NONE
+  hi Pmenu guibg=#cdc6b4 guifg=#16130b gui=NONE cterm=NONE
+  hi StatusLine guifg=#e9e2d4 guibg=#aad0b2 gui=NONE cterm=NONE
+  hi StatusLineNC guifg=#16130b guibg=#cdc6b4 gui=NONE cterm=NONE
+  hi VertSplit guifg=#aad0b2 guibg=NONE gui=NONE cterm=NONE
+  hi LineNr guifg=#aad0b2 guibg=NONE gui=NONE cterm=NONE
   hi SignColumn guifg=NONE guibg=NONE gui=NONE cterm=NONE
-  hi FoldColumn guifg=#241f17 guibg=NONE gui=NONE cterm=NONE
+  hi FoldColumn guifg=#221f17 guibg=NONE gui=NONE cterm=NONE
 
   " NeoTree with transparent background including unfocused state
-  hi NeoTreeNormal guibg=NONE guifg=#17130b gui=NONE cterm=NONE
-  hi NeoTreeEndOfBuffer guibg=NONE guifg=#17130b gui=NONE cterm=NONE
-  hi NeoTreeFloatNormal guibg=NONE guifg=#17130b gui=NONE cterm=NONE
-  hi NeoTreeFloatBorder guifg=#d9c4a0 guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeWinSeparator guifg=#d1c5b4 guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeNormal guibg=NONE guifg=#16130b gui=NONE cterm=NONE
+  hi NeoTreeEndOfBuffer guibg=NONE guifg=#16130b gui=NONE cterm=NONE
+  hi NeoTreeFloatNormal guibg=NONE guifg=#16130b gui=NONE cterm=NONE
+  hi NeoTreeFloatBorder guifg=#d2c6a1 guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeWinSeparator guifg=#cdc6b4 guibg=NONE gui=NONE cterm=NONE
 
   " NeoTree with transparent background
-  hi NeoTreeNormal guibg=NONE guifg=#17130b gui=NONE cterm=NONE
-  hi NeoTreeEndOfBuffer guibg=NONE guifg=#17130b gui=NONE cterm=NONE
-  hi NeoTreeRootName guifg=#d9c4a0 guibg=NONE gui=bold cterm=bold
+  hi NeoTreeNormal guibg=NONE guifg=#16130b gui=NONE cterm=NONE
+  hi NeoTreeEndOfBuffer guibg=NONE guifg=#16130b gui=NONE cterm=NONE
+  hi NeoTreeRootName guifg=#d2c6a1 guibg=NONE gui=bold cterm=bold
 
   " TabLine highlighting with complementary accents
-  hi TabLine guifg=#17130b guibg=#d1c5b4 gui=NONE cterm=NONE
+  hi TabLine guifg=#16130b guibg=#cdc6b4 gui=NONE cterm=NONE
   hi TabLineFill guifg=NONE guibg=NONE gui=NONE cterm=NONE
-  hi TabLineSel guifg=#ebe1d4 guibg=#d9c4a0 gui=bold cterm=bold
-  hi TabLineSeparator guifg=#b2cfa8 guibg=#d1c5b4 gui=NONE cterm=NONE
+  hi TabLineSel guifg=#e9e2d4 guibg=#d2c6a1 gui=bold cterm=bold
+  hi TabLineSeparator guifg=#aad0b2 guibg=#cdc6b4 gui=NONE cterm=NONE
 
   " Interactive elements with complementary contrast
-  hi Search guifg=#ebe1d4 guibg=#d9c4a0 gui=NONE cterm=NONE
-  hi Visual guifg=#ebe1d4 guibg=#b2cfa8 gui=NONE cterm=NONE
-  hi MatchParen guifg=#ebe1d4 guibg=#d9c4a0 gui=bold cterm=bold
+  hi Search guifg=#e9e2d4 guibg=#d2c6a1 gui=NONE cterm=NONE
+  hi Visual guifg=#e9e2d4 guibg=#aad0b2 gui=NONE cterm=NONE
+  hi MatchParen guifg=#e9e2d4 guibg=#d2c6a1 gui=bold cterm=bold
 
   " Menu item hover highlight
-  hi CmpItemAbbrMatch guifg=#d9c4a0 guibg=NONE gui=bold cterm=bold
-  hi CmpItemAbbrMatchFuzzy guifg=#d9c4a0 guibg=NONE gui=bold cterm=bold
-  hi CmpItemMenu guifg=#241f17 guibg=NONE gui=italic cterm=italic
-  hi CmpItemAbbr guifg=#17130b guibg=NONE gui=NONE cterm=NONE
-  hi CmpItemAbbrDeprecated guifg=#4d4639 guibg=NONE gui=strikethrough cterm=strikethrough
+  hi CmpItemAbbrMatch guifg=#d2c6a1 guibg=NONE gui=bold cterm=bold
+  hi CmpItemAbbrMatchFuzzy guifg=#d2c6a1 guibg=NONE gui=bold cterm=bold
+  hi CmpItemMenu guifg=#221f17 guibg=NONE gui=italic cterm=italic
+  hi CmpItemAbbr guifg=#16130b guibg=NONE gui=NONE cterm=NONE
+  hi CmpItemAbbrDeprecated guifg=#4b4739 guibg=NONE gui=strikethrough cterm=strikethrough
 
   " Specific menu highlight groups
-  hi WhichKey guifg=#d9c4a0 guibg=NONE gui=NONE cterm=NONE
-  hi WhichKeySeparator guifg=#4d4639 guibg=NONE gui=NONE cterm=NONE
-  hi WhichKeyGroup guifg=#d9c4a0 guibg=NONE gui=NONE cterm=NONE
-  hi WhichKeyDesc guifg=#d9c4a0 guibg=NONE gui=NONE cterm=NONE
-  hi WhichKeyFloat guibg=#d1c5b4 guifg=NONE gui=NONE cterm=NONE
+  hi WhichKey guifg=#d2c6a1 guibg=NONE gui=NONE cterm=NONE
+  hi WhichKeySeparator guifg=#4b4739 guibg=NONE gui=NONE cterm=NONE
+  hi WhichKeyGroup guifg=#d2c6a1 guibg=NONE gui=NONE cterm=NONE
+  hi WhichKeyDesc guifg=#d2c6a1 guibg=NONE gui=NONE cterm=NONE
+  hi WhichKeyFloat guibg=#cdc6b4 guifg=NONE gui=NONE cterm=NONE
 
   " Selection and hover highlights with inverted colors
-  hi CursorColumn guifg=NONE guibg=#d1c5b4 gui=NONE cterm=NONE
-  hi Cursor guibg=#17130b guifg=#ebe1d4 gui=NONE cterm=NONE
-  hi lCursor guibg=#ebe1d4 guifg=#17130b gui=NONE cterm=NONE
-  hi CursorIM guibg=#ebe1d4 guifg=#17130b gui=NONE cterm=NONE
-  hi TermCursor guibg=#17130b guifg=#ebe1d4 gui=NONE cterm=NONE
-  hi TermCursorNC guibg=#d1c5b4 guifg=#17130b gui=NONE cterm=NONE
+  hi CursorColumn guifg=NONE guibg=#cdc6b4 gui=NONE cterm=NONE
+  hi Cursor guibg=#16130b guifg=#e9e2d4 gui=NONE cterm=NONE
+  hi lCursor guibg=#e9e2d4 guifg=#16130b gui=NONE cterm=NONE
+  hi CursorIM guibg=#e9e2d4 guifg=#16130b gui=NONE cterm=NONE
+  hi TermCursor guibg=#16130b guifg=#e9e2d4 gui=NONE cterm=NONE
+  hi TermCursorNC guibg=#cdc6b4 guifg=#16130b gui=NONE cterm=NONE
   hi CursorLine guibg=NONE ctermbg=NONE gui=underline cterm=underline
-  hi CursorLineNr guifg=#d9c4a0 guibg=NONE gui=bold cterm=bold
+  hi CursorLineNr guifg=#d2c6a1 guibg=NONE gui=bold cterm=bold
 
-  hi QuickFixLine guifg=#ebe1d4 guibg=#d9c4a0 gui=NONE cterm=NONE
-  hi IncSearch guifg=#ebe1d4 guibg=#d9c4a0 gui=NONE cterm=NONE
-  hi NormalNC guibg=#ebe1d4 guifg=#241f17 gui=NONE cterm=NONE
-  hi Directory guifg=#d9c4a0 guibg=NONE gui=NONE cterm=NONE
-  hi WildMenu guifg=#ebe1d4 guibg=#d9c4a0 gui=bold cterm=bold
+  hi QuickFixLine guifg=#e9e2d4 guibg=#d2c6a1 gui=NONE cterm=NONE
+  hi IncSearch guifg=#e9e2d4 guibg=#d2c6a1 gui=NONE cterm=NONE
+  hi NormalNC guibg=#e9e2d4 guifg=#221f17 gui=NONE cterm=NONE
+  hi Directory guifg=#d2c6a1 guibg=NONE gui=NONE cterm=NONE
+  hi WildMenu guifg=#e9e2d4 guibg=#d2c6a1 gui=bold cterm=bold
 
   " Add highlight groups for focused items with inverted colors
-  hi CursorLineFold guifg=#d9c4a0 guibg=#ebe1d4 gui=NONE cterm=NONE
-  hi FoldColumn guifg=#241f17 guibg=NONE gui=NONE cterm=NONE
-  hi Folded guifg=#17130b guibg=#d1c5b4 gui=italic cterm=italic
+  hi CursorLineFold guifg=#d2c6a1 guibg=#e9e2d4 gui=NONE cterm=NONE
+  hi FoldColumn guifg=#221f17 guibg=NONE gui=NONE cterm=NONE
+  hi Folded guifg=#16130b guibg=#cdc6b4 gui=italic cterm=italic
 
   " File explorer specific highlights
-  hi NeoTreeNormal guibg=NONE guifg=#17130b gui=NONE cterm=NONE
-  hi NeoTreeEndOfBuffer guibg=NONE guifg=#17130b gui=NONE cterm=NONE
-  hi NeoTreeRootName guifg=#d9c4a0 guibg=NONE gui=bold cterm=bold
-  hi NeoTreeFileName guifg=#17130b guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeFileIcon guifg=#d9c4a0 guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeDirectoryName guifg=#d9c4a0 guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeDirectoryIcon guifg=#d9c4a0 guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeGitModified guifg=#d9c4a0 guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeGitAdded guifg=#b2cfa8 guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeNormal guibg=NONE guifg=#16130b gui=NONE cterm=NONE
+  hi NeoTreeEndOfBuffer guibg=NONE guifg=#16130b gui=NONE cterm=NONE
+  hi NeoTreeRootName guifg=#d2c6a1 guibg=NONE gui=bold cterm=bold
+  hi NeoTreeFileName guifg=#16130b guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeFileIcon guifg=#d2c6a1 guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeDirectoryName guifg=#d2c6a1 guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeDirectoryIcon guifg=#d2c6a1 guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeGitModified guifg=#d2c6a1 guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeGitAdded guifg=#aad0b2 guibg=NONE gui=NONE cterm=NONE
   hi NeoTreeGitDeleted guifg=#ffb4ab guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeGitUntracked guifg=#b2cfa8 guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeIndentMarker guifg=#d9c4a0 guibg=NONE gui=NONE cterm=NONE
-  hi NeoTreeSymbolicLinkTarget guifg=#d9c4a0 guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeGitUntracked guifg=#aad0b2 guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeIndentMarker guifg=#d2c6a1 guibg=NONE gui=NONE cterm=NONE
+  hi NeoTreeSymbolicLinkTarget guifg=#d2c6a1 guibg=NONE gui=NONE cterm=NONE
 
   " File explorer cursor highlights with strong contrast
-  " hi NeoTreeCursorLine guibg=#d9c4a0 guifg=#ebe1d4 gui=bold cterm=bold
+  " hi NeoTreeCursorLine guibg=#d2c6a1 guifg=#e9e2d4 gui=bold cterm=bold
   " hi! link NeoTreeCursor NeoTreeCursorLine
   " hi! link NeoTreeCursorLineSign NeoTreeCursorLine
 
   " Use matugen colors for explorer snack in light mode
-  hi WinBar guifg=#17130b guibg=#d1c5b4 gui=bold cterm=bold
-  hi WinBarNC guifg=#241f17 guibg=#d1c5b4 gui=NONE cterm=NONE
-  hi ExplorerSnack guibg=#d9c4a0 guifg=#ebe1d4 gui=bold cterm=bold
-  hi BufferTabpageFill guibg=#ebe1d4 guifg=#4d4639 gui=NONE cterm=NONE
-  hi BufferCurrent guifg=#ebe1d4 guibg=#d9c4a0 gui=bold cterm=bold
-  hi BufferCurrentMod guifg=#ebe1d4 guibg=#d9c4a0 gui=bold cterm=bold
-  hi BufferCurrentSign guifg=#d9c4a0 guibg=#d1c5b4 gui=NONE cterm=NONE
-  hi BufferVisible guifg=#17130b guibg=#d1c5b4 gui=NONE cterm=NONE
-  hi BufferVisibleMod guifg=#241f17 guibg=#d1c5b4 gui=NONE cterm=NONE
-  hi BufferVisibleSign guifg=#d9c4a0 guibg=#d1c5b4 gui=NONE cterm=NONE
-  hi BufferInactive guifg=#4d4639 guibg=#d1c5b4 gui=NONE cterm=NONE
-  hi BufferInactiveMod guifg=#d9c4a0 guibg=#d1c5b4 gui=NONE cterm=NONE
-  hi BufferInactiveSign guifg=#d9c4a0 guibg=#d1c5b4 gui=NONE cterm=NONE
+  hi WinBar guifg=#16130b guibg=#cdc6b4 gui=bold cterm=bold
+  hi WinBarNC guifg=#221f17 guibg=#cdc6b4 gui=NONE cterm=NONE
+  hi ExplorerSnack guibg=#d2c6a1 guifg=#e9e2d4 gui=bold cterm=bold
+  hi BufferTabpageFill guibg=#e9e2d4 guifg=#4b4739 gui=NONE cterm=NONE
+  hi BufferCurrent guifg=#e9e2d4 guibg=#d2c6a1 gui=bold cterm=bold
+  hi BufferCurrentMod guifg=#e9e2d4 guibg=#d2c6a1 gui=bold cterm=bold
+  hi BufferCurrentSign guifg=#d2c6a1 guibg=#cdc6b4 gui=NONE cterm=NONE
+  hi BufferVisible guifg=#16130b guibg=#cdc6b4 gui=NONE cterm=NONE
+  hi BufferVisibleMod guifg=#221f17 guibg=#cdc6b4 gui=NONE cterm=NONE
+  hi BufferVisibleSign guifg=#d2c6a1 guibg=#cdc6b4 gui=NONE cterm=NONE
+  hi BufferInactive guifg=#4b4739 guibg=#cdc6b4 gui=NONE cterm=NONE
+  hi BufferInactiveMod guifg=#d2c6a1 guibg=#cdc6b4 gui=NONE cterm=NONE
+  hi BufferInactiveSign guifg=#d2c6a1 guibg=#cdc6b4 gui=NONE cterm=NONE
 
   " Fix link colors to make them more visible
   hi link Hyperlink NONE
@@ -356,27 +356,27 @@ endif
 
 " UI elements that are the same in both themes with transparent backgrounds
 hi NormalFloat guibg=NONE guifg=NONE gui=NONE cterm=NONE
-hi FloatBorder guifg=#b2cfa8 guibg=NONE gui=NONE cterm=NONE
+hi FloatBorder guifg=#aad0b2 guibg=NONE gui=NONE cterm=NONE
 hi SignColumn guifg=NONE guibg=NONE gui=NONE cterm=NONE
-hi DiffAdd guifg=#ebe1d4 guibg=#ebc16c gui=NONE cterm=NONE
-hi DiffChange guifg=#ebe1d4 guibg=#b2cfa8 gui=NONE cterm=NONE
-hi DiffDelete guifg=#ebe1d4 guibg=#ffb4ab gui=NONE cterm=NONE
+hi DiffAdd guifg=#e9e2d4 guibg=#dcc66e gui=NONE cterm=NONE
+hi DiffChange guifg=#e9e2d4 guibg=#aad0b2 gui=NONE cterm=NONE
+hi DiffDelete guifg=#e9e2d4 guibg=#ffb4ab gui=NONE cterm=NONE
 hi TabLineFill guifg=NONE guibg=NONE gui=NONE cterm=NONE
 
 " Fix selection highlighting with proper color derivatives
-hi TelescopeSelection guibg=#b2cfa8 guifg=#17130b gui=bold cterm=bold
-hi TelescopeSelectionCaret guifg=#ebe1d4 guibg=#b2cfa8 gui=bold cterm=bold
-hi TelescopeMultiSelection guibg=#b2cfa8 guifg=#17130b gui=bold cterm=bold
+hi TelescopeSelection guibg=#aad0b2 guifg=#16130b gui=bold cterm=bold
+hi TelescopeSelectionCaret guifg=#e9e2d4 guibg=#aad0b2 gui=bold cterm=bold
+hi TelescopeMultiSelection guibg=#aad0b2 guifg=#16130b gui=bold cterm=bold
 hi TelescopeMatching guifg=#ffb4ab guibg=NONE gui=bold cterm=bold
 
 " Minimal fix for explorer selection highlighting
-hi NeoTreeCursorLine guibg=#b2cfa8 guifg=#17130b gui=bold
+hi NeoTreeCursorLine guibg=#aad0b2 guifg=#16130b gui=bold
 
 " Fix for LazyVim menu selection highlighting
-hi Visual guibg=#ffb4ab guifg=#17130b gui=bold
+hi Visual guibg=#ffb4ab guifg=#16130b gui=bold
 hi CursorLine guibg=NONE ctermbg=NONE gui=underline cterm=underline
-hi PmenuSel guibg=#ffb4ab guifg=#17130b gui=bold
-hi WildMenu guibg=#ffb4ab guifg=#17130b gui=bold
+hi PmenuSel guibg=#ffb4ab guifg=#16130b gui=bold
+hi WildMenu guibg=#ffb4ab guifg=#16130b gui=bold
 
 " Create improved autocommands to ensure highlighting persists with NeoTree focus fixes
 augroup MatugenSelectionFix
@@ -430,22 +430,22 @@ augroup END
 augroup FixNeoTreeBackground
   autocmd!
   " Force NONE background for NeoTree at various points to override tokyonight fallback
-  autocmd ColorScheme,VimEnter,WinEnter,BufEnter * hi NeoTreeNormal guibg=NONE guifg=#ebe1d4 ctermbg=NONE
-  autocmd ColorScheme,VimEnter,WinEnter,BufEnter * hi NeoTreeNormalNC guibg=NONE guifg=#d1c5b4 ctermbg=NONE
-  autocmd ColorScheme,VimEnter,WinEnter,BufEnter * hi NeoTreeEndOfBuffer guibg=NONE guifg=#ebe1d4 ctermbg=NONE
+  autocmd ColorScheme,VimEnter,WinEnter,BufEnter * hi NeoTreeNormal guibg=NONE guifg=#e9e2d4 ctermbg=NONE
+  autocmd ColorScheme,VimEnter,WinEnter,BufEnter * hi NeoTreeNormalNC guibg=NONE guifg=#cdc6b4 ctermbg=NONE
+  autocmd ColorScheme,VimEnter,WinEnter,BufEnter * hi NeoTreeEndOfBuffer guibg=NONE guifg=#e9e2d4 ctermbg=NONE
 
   " Also fix NvimTree for NvChad
-  autocmd ColorScheme,VimEnter,WinEnter,BufEnter * hi NvimTreeNormal guibg=NONE guifg=#ebe1d4 ctermbg=NONE
-  autocmd ColorScheme,VimEnter,WinEnter,BufEnter * hi NvimTreeNormalNC guibg=NONE guifg=#d1c5b4 ctermbg=NONE
-  autocmd ColorScheme,VimEnter,WinEnter,BufEnter * hi NvimTreeEndOfBuffer guibg=NONE guifg=#ebe1d4 ctermbg=NONE
+  autocmd ColorScheme,VimEnter,WinEnter,BufEnter * hi NvimTreeNormal guibg=NONE guifg=#e9e2d4 ctermbg=NONE
+  autocmd ColorScheme,VimEnter,WinEnter,BufEnter * hi NvimTreeNormalNC guibg=NONE guifg=#cdc6b4 ctermbg=NONE
+  autocmd ColorScheme,VimEnter,WinEnter,BufEnter * hi NvimTreeEndOfBuffer guibg=NONE guifg=#e9e2d4 ctermbg=NONE
 
   " Apply highlight based on current theme
   autocmd ColorScheme,VimEnter * if &background == 'dark' |
-    \ hi NeoTreeCursorLine guibg=#b2cfa8 guifg=#17130b gui=bold cterm=bold |
-    \ hi NvimTreeCursorLine guibg=#b2cfa8 guifg=#17130b gui=bold cterm=bold |
+    \ hi NeoTreeCursorLine guibg=#aad0b2 guifg=#16130b gui=bold cterm=bold |
+    \ hi NvimTreeCursorLine guibg=#aad0b2 guifg=#16130b gui=bold cterm=bold |
     \ else |
-    \ hi NeoTreeCursorLine guibg=#d9c4a0 guifg=#ebe1d4 gui=bold cterm=bold |
-    \ hi NvimTreeCursorLine guibg=#d9c4a0 guifg=#ebe1d4 gui=bold cterm=bold |
+    \ hi NeoTreeCursorLine guibg=#d2c6a1 guifg=#e9e2d4 gui=bold cterm=bold |
+    \ hi NvimTreeCursorLine guibg=#d2c6a1 guifg=#e9e2d4 gui=bold cterm=bold |
     \ endif
 
   " Force execution after other plugins have loaded

@@ -1,8 +1,8 @@
 return {
-	active_border = "rgba(ebc16cee)",
-	inactive_border = "rgba(4d4639aa)",
-	border_color = "rgb(ebc16c)",
-	shadow_color = "0x18ebc16c",
-	accent_hex = "ebc16c",
-	bg_light_hex = "4d4639",
+	active_border = "rgba(dcc66eee)",
+	inactive_border = "rgba(4b4739aa)",
+	border_color = "rgb(dcc66e)",
+	shadow_color = "0x18dcc66e",
+	accent_hex = "dcc66e",
+	bg_light_hex = "4b4739",
 }

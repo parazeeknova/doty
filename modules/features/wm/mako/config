@@ -1,7 +1,7 @@
 font=FiraCode Nerd Font 9
-background-color=#17130b
-text-color=#ebc16c
-border-color=#ebc16c
+background-color=#16130b
+text-color=#dcc66e
+border-color=#dcc66e
 border-size=1
 border-radius=0
 padding=6
@@ -14,12 +14,12 @@ layer=overlay
 max-visible=10
 
 [urgency=low]
-border-color=#ebc16c
-text-color=#ebc16c
+border-color=#dcc66e
+text-color=#dcc66e
 
 [urgency=normal]
-border-color=#ebc16c
-text-color=#ebc16c
+border-color=#dcc66e
+text-color=#dcc66e
 
 [urgency=critical]
 border-color=#ffb4ab
