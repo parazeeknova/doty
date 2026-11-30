@@ -7,10 +7,12 @@
       lib,
       ...
     }:
+    let
+      privateOverlay = inputs ? lennette-private;
+      lennette = inputs.lennette.packages.${pkgs.stdenv.hostPlatform.system}.lennette;
+    in
     {
-
-      imports = [ inputs.lennette-private.nixosModules.default ];
-      programs.lennettePrivateOverlay.enable = true;
+      imports = lib.optional privateOverlay inputs.lennette-private.nixosModules.default;
 
       # -- Hyprland --
       programs.hyprland = {
@@ -37,17 +39,13 @@
 
       environment.systemPackages = [
         inputs.hyprland-preview-share-picker.packages.${pkgs.stdenv.hostPlatform.system}.default
-      ];
+      ] ++ lib.optional (!privateOverlay) lennette;
 
       # -- Electron Apps (Wayland) --
       environment.sessionVariables.NIXOS_OZONE_WL = "1";
 
-      home-manager.users.parazeeknova = { config, ... }: {
-        imports = [ inputs.lennette-private.homeManagerModules.default ];
-        programs.lennettePrivateOverlay = {
-          enable = true;
-          executable = lib.getExe inputs.lennette.packages.${pkgs.stdenv.hostPlatform.system}.lennette;
-        };
+      home-manager.users.parazeeknova = { config, osConfig, ... }: {
+        imports = lib.optional privateOverlay inputs.lennette-private.homeManagerModules.default;
 
         wayland.windowManager.hyprland = {
           enable = true;
@@ -98,15 +96,35 @@
           "hypr/sunset.state".source =
             config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/wm/hyprland/hypr/sunset.state";
           "hypr/xdph.conf".source = ./hypr/xdph.conf;
+          "uwsm/env-hyprland".text = ''
+            if [ -c /dev/dri/doty-nvidia ]; then
+              export AQ_DRM_DEVICES=/dev/dri/doty-nvidia
+              if [ -c /dev/dri/doty-intel ]; then
+                export AQ_DRM_DEVICES="$AQ_DRM_DEVICES:/dev/dri/doty-intel"
+              fi
+            fi
+          '';
           "uwsm/env".text = ''
             . "${config.home.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh"
-            eval "$(/home/parazeeknova/doty/modules/scripts/load_secrets 2>/dev/null || true)"
+            export GBM_BACKEND=nvidia-drm
+            export __GLX_VENDOR_LIBRARY_NAME=nvidia
+            export LIBVA_DRIVER_NAME=nvidia
+            ${lib.optionalString osConfig.apostrophe.secrets.enable ''
+              eval "$(/home/parazeeknova/doty/modules/scripts/load_secrets 2>/dev/null || true)"
+            ''}
           '';
         };
 
         # -- Quickshell Config --
         xdg.configFile."quickshell".source =
           config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/wm/quickshell";
+      } // lib.optionalAttrs privateOverlay {
+        programs.lennettePrivateOverlay = {
+          enable = true;
+          executable = lib.getExe lennette;
+        };
       };
+    } // lib.optionalAttrs privateOverlay {
+      programs.lennettePrivateOverlay.enable = true;
     };
 }

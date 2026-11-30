@@ -8,7 +8,12 @@
       ...
     }:
     let
-      pluginPkgs = inputs.lennette-private.legacyPackages.${pkgs.stdenv.hostPlatform.system};
+      privateOverlay = inputs ? lennette-private;
+      pluginPkgs =
+        if privateOverlay then
+          inputs.lennette-private.legacyPackages.${pkgs.stdenv.hostPlatform.system}
+        else
+          pkgs;
       scrolloverview = pluginPkgs.gcc16Stdenv.mkDerivation {
         pname = "hyprland-scroll-overview";
         version = "0.1";
@@ -17,6 +22,10 @@
           ./patches/scrolloverview-lua-bind.patch
           ./patches/scrolloverview-hyprbars-abi.patch
         ];
+        postPatch = lib.optionalString (!privateOverlay) ''
+          substituteInPlace scrollOverview.cpp \
+            --replace-fail 'workspace.created.listen' 'workspace.createdLate.listen'
+        '';
 
         dontUseCmakeConfigure = true;
 
@@ -148,7 +157,11 @@
         version = "0.11.0-master";
         src = inputs.hymission;
 
-        patches = [ ./patches/hymission-effective-alpha.patch ];
+        patches = lib.optional privateOverlay ./patches/hymission-effective-alpha.patch;
+        postPatch = lib.optionalString (!privateOverlay) ''
+          substituteInPlace src/stage_controller.cpp src/tiles_controller.cpp \
+            --replace-fail 'workspace.created.listen' 'workspace.createdLate.listen'
+        '';
         cmakeFlags = [ "-DBUILD_TESTING=OFF" ];
 
         nativeBuildInputs = [
@@ -247,6 +260,7 @@
     {
       home-manager.users.parazeeknova = {
         wayland.windowManager.hyprland.plugins = hyprPlugins;
+      } // lib.optionalAttrs privateOverlay {
         programs.lennettePrivateOverlay.allowedPluginPaths = map (
           plugin: "${plugin}/lib/lib${plugin.pname}.so"
         ) hyprPlugins;

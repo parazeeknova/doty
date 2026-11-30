@@ -36,7 +36,7 @@ hl.on("hyprland.start", function()
 			.. dotfiles
 			.. '/modules/scripts/set_wallpaper "$(cat ~/.cache/last_wallpaper 2>/dev/null || echo "'
 			.. dotfiles
-			.. '/modules/backgrounds/gray_lien.jpg")"\''
+			.. '/modules/backgrounds/japan_scene.png")"\''
 	)
 	hl.exec_cmd("uwsm app -- hyprsunset")
 	hl.exec_cmd("uwsm app -- hypridle")
@@ -50,6 +50,6 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("uwsm app -- ~/.local/bin/mtp_notify")
 	hl.exec_cmd("systemctl --user start hyprpolkitagent")
 	hl.exec_cmd(
-		"systemctl --user start ssh-agent.service && sh -c 'sleep 3 && env SSH_ASKPASS=ssh-askpass ssh-add ~/.ssh/id_ed25519 < /dev/null'"
+		"sh -c 'if [ -r ~/.ssh/id_ed25519 ] && systemctl --user is-active --quiet ssh-agent.service; then env SSH_ASKPASS=ssh-askpass ssh-add ~/.ssh/id_ed25519 < /dev/null; fi'"
 	)
 end)

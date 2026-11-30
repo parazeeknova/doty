@@ -1,6 +1,6 @@
 * {
   all: unset;
-  font-family: "FiraCode Nerd", monospace;
+  font-family: "FiraCode Nerd Font", monospace;
   color: {{fg}};
   font-weight: bold;
   font-size: 9pt;

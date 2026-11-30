@@ -103,7 +103,10 @@
       };
 
       # -- Auto Login (TTY) --
-      services.getty.autologinUser = "parazeeknova";
+      services.getty = {
+        autologinUser = "parazeeknova";
+        autologinOnce = true;
+      };
 
       # -- Security --
       security.sudo.extraConfig = ''
@@ -217,11 +220,21 @@
 
       # -- Graphics (ASUS firmware MUX set to Ultimate) --
       services.xserver.videoDrivers = [ "nvidia" ];
-      hardware.graphics.enable = true;
+      hardware.graphics = {
+        enable = true;
+        enable32Bit = true;
+        extraPackages = [ pkgs.intel-media-driver ];
+      };
+      services.udev.extraRules = ''
+        SUBSYSTEM=="drm", ENV{DEVTYPE}=="drm_minor", KERNEL=="card[0-9]*", KERNELS=="0000:01:00.0", SYMLINK+="dri/doty-nvidia"
+        SUBSYSTEM=="drm", ENV{DEVTYPE}=="drm_minor", KERNEL=="card[0-9]*", KERNELS=="0000:00:02.0", SYMLINK+="dri/doty-intel"
+      '';
       hardware.nvidia = {
         modesetting.enable = true;
+        prime.offload.enable = false;
         open = true;
         nvidiaSettings = true;
+        videoAcceleration = true;
         powerManagement = {
           # NixOS configures VRAM preservation and the driver suspend hooks.
           enable = true;
@@ -230,9 +243,8 @@
         };
         # Match the driver selection tested by the CachyOS Nix packaging.
         package = config.boot.kernelPackages.nvidiaPackages.latest;
-        # The Windows AC Manual preset requests 25 W of Dynamic Boost.
-        # Linux nvidia-powerd negotiates its own limit with the firmware.
-        dynamicBoost.enable = true;
+        # The laptop firmware rejects nvidia-powerd's Dynamic Boost requests.
+        dynamicBoost.enable = false;
         # Keep the dGPU initialized when the graphical session has no clients.
         nvidiaPersistenced = true;
       };
