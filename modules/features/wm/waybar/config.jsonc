@@ -28,6 +28,7 @@
     "exec": "hyprctl layoutmode",
     "return-type": "json",
     "format": "{}",
+    "align": 0.5,
     "interval": 30,
     "signal": 6,
     "on-click": "hyprctl layoutmode toggle",
@@ -35,6 +36,7 @@
   },
   "custom/tray_toggle": {
     "format": "{}",
+    "align": 0.5,
     "return-type": "json",
     "exec": "/home/parazeeknova/.config/waybar/scripts/tray_count",
     "signal": 5,

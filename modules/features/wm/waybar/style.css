@@ -58,9 +58,11 @@ window#waybar {
   color: @grey1;
 }
 
-#custom-tray_toggle {
+#custom-tray_toggle,
+#custom-layout {
   font-size: 0.8rem;
   color: @fg1;
+  min-width: 22px;
   padding: 4px 0;
 }
 
@@ -78,12 +80,6 @@ window#waybar {
 #clock-date {
   font-size: 0.7rem;
   color: @blue;
-  padding: 4px 0;
-}
-
-#custom-layout {
-  font-size: 0.8rem;
-  color: @fg1;
   padding: 4px 0;
 }
 
