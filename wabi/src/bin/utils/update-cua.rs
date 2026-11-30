@@ -130,7 +130,7 @@ fn get_latest_cua_versions() -> (Option<String>, Option<String>) {
         args.push(&auth_header);
     }
 
-    args.push("https://api.github.com/repos/trycua/cua/releases?per_page=5");
+    args.push("https://api.github.com/repos/trycua/cua/releases?per_page=50");
 
     let stdout = match curl_with_retry(&args) {
         Some(s) => s,
@@ -156,13 +156,13 @@ fn get_latest_cua_versions() -> (Option<String>, Option<String>) {
         if let Some(tag) = rel.get("tag_name").and_then(|t| t.as_str()) {
             if latest_cli.is_none()
                 && let Some(ver) = tag.strip_prefix("cua-sdk-v")
-                && !ver.contains("-rc")
+                && !ver.contains('-')
             {
                 latest_cli = Some(ver.to_string());
             }
             if latest_driver.is_none()
                 && let Some(ver) = tag.strip_prefix("cua-driver-rs-v")
-                && !ver.contains("-rc")
+                && !ver.contains('-')
             {
                 latest_driver = Some(ver.to_string());
             }

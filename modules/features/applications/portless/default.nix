@@ -10,11 +10,11 @@
     let
       portless = pkgs.stdenv.mkDerivation rec {
         pname = "portless";
-        version = "0.15.13";
+        version = "0.18.1";
 
         src = pkgs.fetchurl {
           url = "https://registry.npmjs.org/portless/-/portless-${version}.tgz";
-          sha256 = "0cgmnzg1qs3dl16c5gpimd6r69ii60mkxdkghp4ygaa26dxiiv5m";
+          sha256 = "1aacw08zfdgi1bkczhikkrjg5w7g8inc4ip97ccyhix8f21dcqpk";
         };
 
         nativeBuildInputs = [ pkgs.makeWrapper ];

@@ -128,8 +128,8 @@ fn get_t3code_hash(version: &str) -> Result<String, String> {
     }
 
     let new_url = format!(
-        "https://github.com/pingdotgg/t3code/releases/download/v{}/T3-Code-{}-x86_64.AppImage",
-        version, version
+        "https://github.com/pingdotgg/t3code/releases/download/v{}/T3-Code-Nightly-x86_64.AppImage",
+        version
     );
     nix_prefetch_url_with_retry(&new_url, 3)
 }

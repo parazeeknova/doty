@@ -25,11 +25,11 @@
       };
       terminal-browser = pkgs.stdenv.mkDerivation rec {
         pname = "terminal-browser";
-        version = "0.15.3";
+        version = "0.16.4";
 
         src = pkgs.fetchurl {
           url = "https://github.com/zenbu-labs/terminal-browser/releases/download/v${version}/terminal-browser-linux-x64.tar.gz";
-          sha256 = "0hcma05gn2wqagn3s8zslvk5m23n1a1pyzzhdkv2knsfamdrjki4";
+          sha256 = "15iv854ymzzknq5yiiwmmfgngpmfqjzv64l71kgggjc9wcc6cbla";
         };
 
         nativeBuildInputs = with pkgs; [
@@ -89,11 +89,11 @@
       };
       terminal-code = pkgs.stdenv.mkDerivation rec {
         pname = "terminal-code";
-        version = "0.4.3";
+        version = "0.4.7";
 
         src = pkgs.fetchurl {
           url = "https://github.com/zenbu-labs/terminal-code/releases/download/v${version}/tode-linux-x64.tar.gz";
-          sha256 = "0l806jf3xhsw4wbaqnf42i9r264nlydz45j5p113ng5q3hr142rf";
+          sha256 = "0rfqvnjaff0jx9ai52435aykijib3fvgzich6hrrbdfd3pai47c2";
         };
 
         nativeBuildInputs = with pkgs; [
@@ -157,19 +157,19 @@
       };
       bun = pkgs.bun.overrideAttrs (oldAttrs: rec {
         pname = "bun";
-        version = "1.4.4";
+        version = "1.4.5";
         src = pkgs.fetchurl {
           url = "https://github.com/oven-sh/bun/releases/download/bun-v${version}/bun-linux-x64.zip";
-          sha256 = "0p1rrgy55nry189wdnrlfl3xib8pag2iavcs1yg1b00b5gxwp35z";
+          sha256 = "1sv66qnb056jih5002kfs3byzwklxi641wpraaaa95c9a8xrnmcl";
         };
       });
       t3code = pkgs.appimageTools.wrapType2 rec {
         pname = "t3code";
-        version = "0.1.7-nightly.20261102.4080";
+        version = "0.1.14-nightly.20261130.5492";
 
         src = pkgs.fetchurl {
-          url = "https://github.com/pingdotgg/t3code/releases/download/v${version}/T3-Code-${version}-x86_64.AppImage";
-          hash = "sha512-UInYJGnkfVX1Mk/un7EEjZOIwCdoStGh4DUaMvyJpG4Hdu3Cu8rA5YUqB8CuGDTg7Bmc/F35n2+8umuTShtp9A==";
+          url = "https://github.com/pingdotgg/t3code/releases/download/v${version}/T3-Code-Nightly-x86_64.AppImage";
+          hash = "sha512-B2aEYCssM+F5DJJRjlyKHcvUyyl7WOs7zQqzs4jxf9XLpsjyM2BNeNYK61yejGlJB481qZE67DZzq8zjffTVaA==";
         };
 
         extraPkgs =
