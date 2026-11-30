@@ -6,6 +6,12 @@
       options.apostrophe.windows.readOnly =
         lib.mkEnableOption "mounting the Windows volume read-only";
 
+      config.boot.loader.limine.extraEntries = ''
+        /Windows Boot Manager
+        protocol: efi_boot_entry
+        entry: Windows Boot Manager
+      '';
+
       # Windows C: on the Samsung NVMe. Keep this independent of the
       # filesystem UUIDs generated for the NixOS installation.
       config.fileSystems."${config.users.users.parazeeknova.home}/windholes" = {
