@@ -57,12 +57,13 @@
       };
       boot.loader.limine.extraConfig = builtins.readFile ../../../modules/features/wm/theming/limine-theme.conf;
       boot.loader.efi.canTouchEfiVariables = true;
-      # Use CachyOS's pinned package set for the tuned kernel and its modules.
+      # BORE keeps interactive work responsive during parallel builds. The
+      # v3 target matches Alder Lake's AVX2 instruction set.
       boot.kernelPackages =
-        inputs.nix-cachyos-kernel.legacyPackages.${pkgs.stdenv.hostPlatform.system}.linuxPackages-cachyos-latest-lto-x86_64-v3;
+        inputs.nix-cachyos-kernel.legacyPackages.${pkgs.stdenv.hostPlatform.system}.linuxPackages-cachyos-bore-lto-x86_64-v3;
 
-      # Make sched-ext schedulers available on demand. The kernel's scheduler
-      # remains active until a scheduler is selected through the loader.
+      # Use BORE at boot. sched_ext remains available for workload-specific
+      # trials without changing the kernel or its default scheduler.
       services.scx-loader.enable = true;
       services.scx-loader.config.default_mode = "Auto";
       # Update the lock file explicitly so the kernel and NVIDIA driver can
