@@ -17,6 +17,7 @@
           stylua
           gnumake
           git
+          tack
           sops
           age
         ];

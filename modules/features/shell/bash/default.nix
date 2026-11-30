@@ -14,6 +14,7 @@
         shellAliases = {
           # -- NixOS --
           doty = "cd ~/doty && make rebuild";
+          doty-tack = "cd ~/doty && tack";
           dotes = "cd ~/doty && sudo nixos-rebuild test --flake .#apostrophe";
           nfu = "nix flake update";
           nfc = "nix flake check";

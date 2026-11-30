@@ -25,6 +25,7 @@
         fishPlugins.sponge
         fishPlugins.autopair
         stow
+        tack
 
         # -- File Utils --
         ripgrep

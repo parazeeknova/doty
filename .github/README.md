@@ -58,11 +58,20 @@ To install, execute the following commands:
 ```shell
 git clone --depth 1 https://github.com/parazeeknova/doty
 cd ~/doty
-sudo nixos-rebuild switch --flake .#apostrophe
+export NIX_CONFIG='extra-experimental-features = nix-command flakes'
+nixos-rebuild build --flake .#apostrophe
+nixos-rebuild boot --flake .#apostrophe --elevate sudo
 ```
 
 >[!TIP]
 > After one time installation, there is a handy alias `doty` to update the system and user configuration with a single command. Just run `doty` in the terminal.
+
+[Tack](https://docs.manic.systems/tack/) manages Doty's dependency pins in
+`.tack/pins.toml` and `.tack/pins.lock.json`. The `doty` updater runs
+`tack update` before checking the flake and rebuilding. Use `doty-tack look`
+to preview updates, or `doty-tack update <name>` to refresh one pin. The six
+optional Hyprland plugin sources use explicit revisions for compatibility
+with the patched compositor.
 
 <br />
 
@@ -184,4 +193,4 @@ All application adopt the color scheme based on the current wallpaper. Here are 
 
 <br />
 
-This project is licensed under the MIT & Do whatever the fu* you want license. 
+This project is licensed under the MIT & Do whatever the fu* you want license.

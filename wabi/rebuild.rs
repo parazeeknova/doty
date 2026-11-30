@@ -250,66 +250,54 @@ fn run_updater_with_retry(name: &'static str, bin: &'static str, max_retries: us
     }
 }
 
-fn update_flake_inputs(token: Option<&str>) -> AppUpdateResult {
+fn update_tack_pins(token: Option<&str>) -> AppUpdateResult {
     let start = Instant::now();
-    let mut update_args = vec![
-        "flake",
-        "update",
-        "hyprland-scroll-overview",
-        "hyprglass",
-        "hypr-dynamic-cursors",
-        "hypr-edgehover",
-        "hymission",
-        "zen-browser",
-        "helium",
-        "vscode-insiders",
-        "antigravity-nix",
-        "codex-desktop-linux",
-        "sops-nix",
-    ];
-    let token_arg;
-    if let Some(t) = token {
-        token_arg = format!("github.com={}", t);
-        update_args.push("--option");
-        update_args.push("access-tokens");
-        update_args.push(&token_arg);
+    const LOCK: &str = ".tack/pins.lock.json";
+    let mut command = Command::new("tack");
+    command.arg("update");
+    if let Some(token) = token {
+        let nix_config = std::env::var("NIX_CONFIG").unwrap_or_default();
+        command.env(
+            "NIX_CONFIG",
+            format!("{nix_config}\naccess-tokens = github.com={token}"),
+        );
     }
 
-    let output = Command::new("nix").args(&update_args).output();
+    let output = command.output();
     match output {
         Ok(out) if out.status.success() => {
             let status_res = Command::new("git")
-                .args(["status", "--porcelain", "flake.lock"])
+                .args(["status", "--porcelain", "--", LOCK])
                 .output();
             match status_res {
                 Ok(s_out) => {
                     let s_str = String::from_utf8_lossy(&s_out.stdout);
                     if !s_str.trim().is_empty() {
                         let _lock = FileLock::acquire("updater");
-                        let add_res = Command::new("git").args(["add", "flake.lock"]).status();
+                        let add_res = Command::new("git").args(["add", "--", LOCK]).status();
                         let commit_res = Command::new("git")
-                            .args(["commit", "--no-gpg-sign", "-m", "chore: update flake.lock"])
+                            .args(["commit", "--no-gpg-sign", "--only", "-m", "chore: update Tack pins", "--", LOCK])
                             .status();
                         if add_res.map(|s| s.success()).unwrap_or(false)
                             && commit_res.map(|s| s.success()).unwrap_or(false)
                         {
                             AppUpdateResult {
-                                name: "Flake inputs",
-                                status: AppStatus::Updated("Committed: chore: update flake.lock".to_string()),
+                                name: "Tack pins",
+                                status: AppStatus::Updated("Committed: chore: update Tack pins".to_string()),
                                 duration: start.elapsed(),
                                 retries: 0,
                             }
                         } else {
                             AppUpdateResult {
-                                name: "Flake inputs",
-                                status: AppStatus::Failed("Failed to commit flake.lock changes".to_string()),
+                                name: "Tack pins",
+                                status: AppStatus::Failed("Failed to commit the Tack lockfile".to_string()),
                                 duration: start.elapsed(),
                                 retries: 0,
                             }
                         }
                     } else {
                         AppUpdateResult {
-                            name: "Flake inputs",
+                            name: "Tack pins",
                             status: AppStatus::UpToDate("up to date".to_string()),
                             duration: start.elapsed(),
                             retries: 0,
@@ -317,7 +305,7 @@ fn update_flake_inputs(token: Option<&str>) -> AppUpdateResult {
                     }
                 }
                 Err(e) => AppUpdateResult {
-                    name: "Flake inputs",
+                    name: "Tack pins",
                     status: AppStatus::Failed(format!("git status failed: {}", e)),
                     duration: start.elapsed(),
                     retries: 0,
@@ -329,15 +317,15 @@ fn update_flake_inputs(token: Option<&str>) -> AppUpdateResult {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let err_msg = extract_error_msg(&stderr, &stdout);
             AppUpdateResult {
-                name: "Flake inputs",
-                status: AppStatus::Failed(format!("nix flake update failed: {}", err_msg)),
+                name: "Tack pins",
+                status: AppStatus::Failed(format!("tack update failed: {}", err_msg)),
                 duration: start.elapsed(),
                 retries: 0,
             }
         }
         Err(e) => AppUpdateResult {
-            name: "Flake inputs",
-            status: AppStatus::Failed(format!("Failed to execute nix flake update: {}", e)),
+            name: "Tack pins",
+            status: AppStatus::Failed(format!("Failed to execute tack update: {}", e)),
             duration: start.elapsed(),
             retries: 0,
         },
@@ -420,7 +408,6 @@ fn update_rea() -> AppUpdateResult {
 
 fn updaters_need_build() -> bool {
     let update_bins = [
-        "update_hypr_plugins",
         "update_portless",
         "update_herdr",
         "update_terminal_browser",
@@ -515,8 +502,8 @@ fn main() {
         }
     }
 
-    // Step 1: Check and update standalone applications & Nix flake inputs in parallel
-    print_step("Checking and updating applications, REA, and Nix flake inputs in parallel...");
+    // Step 1: Check and update standalone applications & Tack pins in parallel
+    print_step("Checking and updating applications, REA, and Tack pins in parallel...");
 
     let cache_path = std::env::temp_dir().join("doty-step1-cache.txt");
     let mut used_cache = false;
@@ -536,7 +523,7 @@ fn main() {
                             }
                             let mins = elapsed.as_secs() / 60;
                             print_success(&format!(
-                                "Package and flake inputs check completed in 0.0s (all up to date, checked {}m ago; pass -u to refresh).",
+                                "Package and Tack pin check completed in 0.0s (all up to date, checked {}m ago; pass -u to refresh).",
                                 mins
                             ));
                             used_cache = true;
@@ -552,12 +539,12 @@ fn main() {
         let mut in_flight: HashSet<&'static str> = HashSet::new();
         let mut cached_lines: Vec<String> = Vec::new();
 
-        // Spawn flake update thread immediately so it runs concurrently with building & running updaters
+        // Spawn Tack update thread immediately so it runs concurrently with building & running updaters
         let token_clone = token.clone();
         let flake_tx = tx.clone();
-        in_flight.insert("Flake inputs");
+        in_flight.insert("Tack pins");
         thread::spawn(move || {
-            let res = update_flake_inputs(token_clone.as_deref());
+            let res = update_tack_pins(token_clone.as_deref());
             let _ = flake_tx.send(res);
         });
 
@@ -574,7 +561,6 @@ fn main() {
             print_success("Updater tools ready (up to date).");
         } else {
             let update_bins = [
-                "update_hypr_plugins",
                 "update_portless",
                 "update_herdr",
                 "update_terminal_browser",
@@ -610,7 +596,6 @@ fn main() {
         }
 
         let app_updates = [
-            ("Hyprland plugins", "./wabi/target/release/update_hypr_plugins"),
             ("Portless", "./wabi/target/release/update_portless"),
             ("Herdr", "./wabi/target/release/update_herdr"),
             ("Terminal Browser", "./wabi/target/release/update_terminal_browser"),
@@ -621,7 +606,7 @@ fn main() {
             ("T3 Code", "./wabi/target/release/update_t3code"),
         ];
 
-        println!("-> Checking 9 applications in parallel...");
+        println!("-> Checking {} applications in parallel...", app_updates.len());
 
         for (name, bin) in app_updates {
             in_flight.insert(name);
@@ -661,7 +646,7 @@ fn main() {
 
                     let dur_str = format!("{:.1}s", res.duration.as_secs_f64());
 
-                    if res.name == "Flake inputs" {
+                    if res.name == "Tack pins" {
                         if let AppStatus::Failed(ref msg) = res.status {
                             flake_failed_msg = Some(msg.clone());
                         }
@@ -727,7 +712,7 @@ fn main() {
         let time_str = format!("{:.1}s", elapsed.as_secs_f64());
         if warn_count == 0 {
             print_success(&format!(
-                "Package and flake inputs check completed in {} ({} up to date, {} updated).",
+                "Package and Tack pin check completed in {} ({} up to date, {} updated).",
                 time_str, up_to_date_count, updated_count
             ));
             if flake_failed_msg.is_none() && updated_count == 0 {
@@ -735,14 +720,14 @@ fn main() {
             }
         } else {
             print_warning(&format!(
-                "Package and flake inputs check completed in {} ({} up to date, {} updated, {} warnings/skips).",
+                "Package and Tack pin check completed in {} ({} up to date, {} updated, {} warnings/skips).",
                 time_str, up_to_date_count, updated_count, warn_count
             ));
             let _ = std::fs::remove_file(&cache_path);
         }
 
         if let Some(err) = flake_failed_msg {
-            print_error(&format!("Nix flake update failed: {}", err));
+            print_error(&format!("Tack update failed: {}", err));
             std::process::exit(1);
         }
     }
@@ -829,6 +814,7 @@ fn main() {
             "find",
             &[
                 ".", "-name", "*.nix", "-not", "-path", "./.git/*", "-not", "-path", "./wabi/*",
+                "-not", "-path", "./.tack/default.nix",
             ],
         );
         if let Ok(files) = nix_files_output {
@@ -982,7 +968,11 @@ fn main() {
 
     // Step 7: System Rebuild
     print_step("Rebuilding NixOS configuration...");
-    match run_cmd("sudo", &["nixos-rebuild", "switch", "--flake", ".#apostrophe"]) {
+    let mut rebuild_args = vec!["switch", "--flake", ".#apostrophe", "--elevate", "sudo"];
+    if args.iter().any(|arg| arg == "--impure") {
+        rebuild_args.push("--impure");
+    }
+    match run_cmd("nixos-rebuild", &rebuild_args) {
         Ok(status) if status.success() => {
             print_success("\n=== Rebuild Pipeline Completed Successfully ===")
         }

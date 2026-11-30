@@ -1,8 +1,8 @@
 .PHONY: sync rebuild
 
 sync:
-	$(MAKE) -C wabi install
+	nix develop --command $(MAKE) -C wabi install
 
 rebuild:
-	rustc wabi/rebuild.rs -o wabi/rebuild && ./wabi/rebuild $(ARGS)
+	nix develop $(filter --impure,$(ARGS)) --command bash -c 'rustc wabi/rebuild.rs -o wabi/rebuild && exec ./wabi/rebuild "$$@"' doty $(ARGS)
 
