@@ -48,8 +48,12 @@
       # -- Boot --
       boot.loader.systemd-boot.enable = false;
       boot.loader.limine.enable = true;
-      boot.loader.limine.efiInstallAsRemovable = true;
-      boot.loader.limine.secureBoot.enable = true;
+      boot.loader.limine.efiInstallAsRemovable = false;
+      boot.loader.limine.secureBoot = {
+        enable = true;
+        autoGenerateKeys = true;
+        autoEnrollKeys.enable = false;
+      };
       boot.loader.limine.extraConfig = builtins.readFile ../../../modules/features/wm/theming/limine-theme.conf;
       boot.loader.efi.canTouchEfiVariables = true;
       # Use CachyOS's pinned package set for the tuned kernel and its modules.
@@ -59,6 +63,7 @@
       # Make sched-ext schedulers available on demand. The kernel's scheduler
       # remains active until a scheduler is selected through the loader.
       services.scx-loader.enable = true;
+      services.scx-loader.config.default_mode = "Auto";
       # Update the lock file explicitly so the kernel and NVIDIA driver can
       # be checked together before booting into the next generation.
       system.autoUpgrade.enable = false;
@@ -241,6 +246,7 @@
       # -- User --
       users.users."parazeeknova" = {
         isNormalUser = true;
+        uid = 1000;
         description = "przknv.cc";
         linger = true;
         extraGroups = [
