@@ -31,10 +31,6 @@
       environment.systemPackages = [ portless ];
 
       # Portless HTTPS reverse proxy for *.localhost dev domains.
-      #
-      # Runs portless as a root systemd service so the HTTPS proxy binds to port 443 at boot
-      # and survives reboots. The portless CA is trusted system-wide via security.pki.certificateFiles,
-      # so --skip-trust avoids re-adding it to the system trust store.
       systemd.services.portless = {
         description = "Portless HTTPS proxy";
         wantedBy = [ "multi-user.target" ];
@@ -49,15 +45,16 @@
           coreutils
         ];
         environment = {
-          # Run the proxy against the user's state dir so routes registered by
-          # `portless <name> next dev` (run as parazeeknova) are shared. Without
-          # this the root service uses /root/.portless, splitting routes from the
-          # apps that register them.
-          HOME = "/home/parazeeknova";
-          PORTLESS_STATE_DIR = "/home/parazeeknova/.portless";
+          # Share the route store with Portless commands run by this user.
+          PORTLESS_STATE_DIR = "${config.users.users.parazeeknova.home}/.portless";
         };
         serviceConfig = {
           Type = "simple";
+          User = config.users.users.parazeeknova.name;
+          AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+          CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+          NoNewPrivileges = true;
+          # Doty installs the Portless CA through security.pki.certificateFiles.
           ExecStart = "${portless}/bin/portless proxy start --foreground --port 443 --https --skip-trust";
           Restart = "on-failure";
           RestartSec = 2;
