@@ -227,11 +227,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1792467281,
-        "narHash": "sha256-l1aACVdR3Wm6V0MGoTKqUg2tPKVNKGAVoz22jJ4QDw4=",
+        "lastModified": 1795827905,
+        "narHash": "sha256-Udjs2j0EkvK+qGXKHRIQwXWRgzNBIl4oXSUktuOzbmQ=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "5bf02bcfede52ca95f693069ac28ace376942c05",
+        "rev": "5f5abf5eb8de62d954232f3797b5bf4505656b91",
         "type": "github"
       },
       "original": {
@@ -384,7 +384,7 @@
         "hyprutils": "hyprutils",
         "hyprwayland-scanner": "hyprwayland-scanner",
         "hyprwire": "hyprwire",
-        "nixpkgs": "nixpkgs",
+        "nixpkgs": "nixpkgs_2",
         "pre-commit-hooks": "pre-commit-hooks",
         "systems": "systems_4",
         "xdph": "xdph"
@@ -742,6 +742,20 @@
         "type": "github"
       }
     },
+    "lennette": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "narHash": "sha256-srwm2PeITRm5TeqrF/b2c0+xMCzc2hbdYxnFnPFuo6Q=",
+        "type": "tarball",
+        "url": "https://releases.itssingularity.com/nix/releases/v0.18.28-build.55.024fcc1/lennette-flake.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://releases.itssingularity.com/nix/releases/v0.18.28-build.55.024fcc1/lennette-flake.tar.gz"
+      }
+    },
     "lennette-private": {
       "inputs": {
         "hyprland": "hyprland",
@@ -752,29 +766,35 @@
         ]
       },
       "locked": {
-        "lastModified": 1793251025,
-        "narHash": "sha256-26kDPCOjTjr2kiBiuq0ESj+RhttNB/NJ/iymh+p8mGw=",
-        "path": "/home/parazeeknova/Projects/lennette/packaging/hyprland",
-        "type": "path"
+        "dir": "packaging/hyprland",
+        "lastModified": 1793248858,
+        "narHash": "sha256-DvHcIDpbndH71q7qwHM4HzFPDLvqZAmAn6zvrZSIz9o=",
+        "ref": "refs/heads/main",
+        "rev": "7c04fca356d1e1159baa84590aee863752e3fa63",
+        "revCount": 113,
+        "type": "git",
+        "url": "ssh://git@github.com/parazeeknova/lennette.git"
       },
       "original": {
-        "path": "/home/parazeeknova/Projects/lennette/packaging/hyprland",
-        "type": "path"
+        "dir": "packaging/hyprland",
+        "rev": "7c04fca356d1e1159baa84590aee863752e3fa63",
+        "type": "git",
+        "url": "ssh://git@github.com/parazeeknova/lennette.git"
       }
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1792210252,
-        "narHash": "sha256-Mh0PUaIv4nFY+8wAGonaEh8iBzwsmdNlwjVHmFg1Biw=",
+        "lastModified": 1792488032,
+        "narHash": "sha256-RkAXQ3+a5rHMiP97Er7AawR1kvEXX9tK1mhiWedOPTc=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "09063bd1f2b36fd9fd793c36dfade7bd40a93dfc",
+        "rev": "e513db7b0a65def6f6e17bb55195dfe510871944",
         "type": "github"
       },
       "original": {
         "owner": "NixOS",
-        "ref": "nixos-unstable",
         "repo": "nixpkgs",
+        "rev": "e513db7b0a65def6f6e17bb55195dfe510871944",
         "type": "github"
       }
     },
@@ -811,21 +831,37 @@
     },
     "nixpkgs_2": {
       "locked": {
-        "lastModified": 1793540411,
-        "narHash": "sha256-fiPJ88izTVucjeo2EQ3jk4aWmLg03I1D4vxnX2QjEgE=",
-        "owner": "nixos",
+        "lastModified": 1792210252,
+        "narHash": "sha256-Mh0PUaIv4nFY+8wAGonaEh8iBzwsmdNlwjVHmFg1Biw=",
+        "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "0bb2eedc20e4739f29e8045034f2828ad7054f8f",
+        "rev": "09063bd1f2b36fd9fd793c36dfade7bd40a93dfc",
         "type": "github"
       },
       "original": {
-        "owner": "nixos",
+        "owner": "NixOS",
         "ref": "nixos-unstable",
         "repo": "nixpkgs",
         "type": "github"
       }
     },
     "nixpkgs_3": {
+      "locked": {
+        "lastModified": 1795925868,
+        "narHash": "sha256-goWatB2okBx/aT52TMG8Q/0k4Jjer+90eTsmaKylD9s=",
+        "owner": "nixos",
+        "repo": "nixpkgs",
+        "rev": "113c61690ba6e41a3ad5d24e97c0e34f87667543",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nixos",
+        "ref": "nixos-26.11",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_4": {
       "locked": {
         "lastModified": 1792116957,
         "narHash": "sha256-EjZqHKObBfIOeHZnMRVV87HB3pPq/WBkmRJWyFxmZu8=",
@@ -951,8 +987,9 @@
         "hyprland-preview-share-picker": "hyprland-preview-share-picker",
         "hyprland-scroll-overview": "hyprland-scroll-overview",
         "import-tree": "import-tree",
+        "lennette": "lennette",
         "lennette-private": "lennette-private",
-        "nixpkgs": "nixpkgs_2",
+        "nixpkgs": "nixpkgs_3",
         "sops-nix": "sops-nix",
         "vscode-insiders": "vscode-insiders",
         "zen-browser": "zen-browser"
@@ -960,14 +997,14 @@
     },
     "sops-nix": {
       "inputs": {
-        "nixpkgs": "nixpkgs_3"
+        "nixpkgs": "nixpkgs_4"
       },
       "locked": {
-        "lastModified": 1793052255,
-        "narHash": "sha256-Y/JIHTnMlOabDfyaSBubWGLDIVGihLEUuoMhFvQKaDo=",
+        "lastModified": 1795471345,
+        "narHash": "sha256-2p8/wnENYHU2Z79Ir/rpq+V1sMI9mSD6xGAlvlbVBUY=",
         "owner": "mic92",
         "repo": "sops-nix",
-        "rev": "60182817ee048ac94b4c68ea76d5ef2e8aac730d",
+        "rev": "d5abe5e53200ad48254e8e6bd95e6cef94e66577",
         "type": "github"
       },
       "original": {

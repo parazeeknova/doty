@@ -1,9 +1,10 @@
 {
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-26.11";
 
-    # Local compatibility patch, used until this revision is published upstream.
-    lennette-private.url = "path:/home/parazeeknova/Projects/lennette/packaging/hyprland";
+    # Keep the patched compositor and its plugins on the same Hyprland revision.
+    lennette-private.url = "git+ssh://git@github.com/parazeeknova/lennette.git?dir=packaging/hyprland&rev=7c04fca356d1e1159baa84590aee863752e3fa63";
+    lennette.url = "tarball+https://releases.itssingularity.com/nix/releases/v0.18.28-build.55.024fcc1/lennette-flake.tar.gz";
 
     hyprland-preview-share-picker = {
       url = "git+https://github.com/WhySoBad/hyprland-preview-share-picker?submodules=1";

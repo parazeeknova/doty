@@ -44,7 +44,10 @@
 
       home-manager.users.parazeeknova = { config, ... }: {
         imports = [ inputs.lennette-private.homeManagerModules.default ];
-        programs.lennettePrivateOverlay.enable = true;
+        programs.lennettePrivateOverlay = {
+          enable = true;
+          executable = lib.getExe inputs.lennette.packages.${pkgs.stdenv.hostPlatform.system}.lennette;
+        };
 
         wayland.windowManager.hyprland = {
           enable = true;

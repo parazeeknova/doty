@@ -10,6 +10,8 @@
     {
       imports = [
         self.nixosModules.apostropheHardware
+        self.nixosModules.apostropheStorage
+        self.nixosModules.apostropheWindows
         self.nixosModules.apostropheVirtualization
         inputs.home-manager.nixosModules.home-manager
         inputs.sops-nix.nixosModules.sops
@@ -48,25 +50,11 @@
       boot.loader.limine.secureBoot.enable = true;
       boot.loader.limine.extraConfig = builtins.readFile ../../../modules/features/wm/theming/limine-theme.conf;
       boot.loader.efi.canTouchEfiVariables = true;
-      boot.kernelPackages = pkgs.linuxPackages_latest;
-      boot.blacklistedKernelModules = [ "spd5118" ];
-      boot.initrd.luks.devices."luks-fe7a0acb-6379-4025-aab3-05a299853e60".device =
-        "/dev/disk/by-uuid/fe7a0acb-6379-4025-aab3-05a299853e60";
-
-      # NOTE: second NVMe (nvme1n1) was repurposed for Windows; no secondary
-      # LUKS volume to unlock anymore.
-
-      # -- Automatic updating --
-      system.autoUpgrade = {
-        enable = true;
-        dates = "weekly";
-        flake = "/home/parazeeknova/doty#apostrophe";
-        flags = [
-          "--update-input"
-          "nixpkgs"
-          "--commit-lock-file"
-        ];
-      };
+      # Keep the laptop on a maintained kernel series for NVIDIA and suspend.
+      boot.kernelPackages = pkgs.linuxPackages_6_18;
+      # Update the lock file explicitly so the kernel and NVIDIA driver can
+      # be checked together before booting into the next generation.
+      system.autoUpgrade.enable = false;
 
       # -- Automatic cleanup --
       nix.gc.automatic = true;
@@ -81,6 +69,7 @@
       networking.hostName = "apostrophe";
       networking.networkmanager = {
         enable = true;
+        # Keep the AX201 awake while connected, including on battery.
         wifi.powersave = false;
         wifi.scanRandMacAddress = false;
       };
@@ -213,7 +202,7 @@
 
       environment.pathsToLink = [ "/share/thumbnailers" ];
 
-      # -- Graphics (dGPU-only / dMUX Ultimate mode, iGPU bypassed) --
+      # -- Graphics (ASUS firmware MUX set to Ultimate) --
       services.xserver.videoDrivers = [ "nvidia" ];
       hardware.graphics.enable = true;
       hardware.nvidia = {
@@ -221,44 +210,22 @@
         open = true;
         nvidiaSettings = true;
         powerManagement = {
+          # NixOS configures VRAM preservation and the driver suspend hooks.
           enable = true;
           # Finegrained runtime PM requires PRIME offload; must stay off in dGPU-only mode.
           finegrained = false;
         };
         package = config.boot.kernelPackages.nvidiaPackages.stable;
-        # Dynamic Boost 2.0 via nvidia-powerd. Needs nvidia-powerd service (pulled in automatically).
+        # The Windows AC Manual preset requests 25 W of Dynamic Boost.
+        # Linux nvidia-powerd negotiates its own limit with the firmware.
         dynamicBoost.enable = true;
-        # Keep GPU initialised across VT switches / suspend-resume on MUXed laptops.
+        # Keep the dGPU initialized when the graphical session has no clients.
         nvidiaPersistenced = true;
       };
 
-      # Preserve VRAM across suspend so resume doesn't lose the display (dGPU-only).
-      boot.kernelParams = [ "nvidia.NVreg_PreserveVideoMemoryAllocations=1" ];
-
-      # -- 32GB RAM tuning --
-      # You have a real 34G disk swap partition, so the modern pick is zswap
-      # (compressed RAM cache in front of disk swap) instead of zram: zswap
-      # degrades gracefully by evicting cold pages to disk and has no hard
-      # capacity limit. Disk swap doubles as hibernate target (34G >= 32G RAM).
-      boot.zswap = {
-        enable = true;
-        compressor = "zstd";
-        maxPoolPercent = 25;
-        shrinkerEnabled = true;
-      };
-      # Userspace OOM killer as backstop under heavy memory pressure.
-      systemd.oomd.enable = true;
-      boot.tmp.useTmpfs = true;
-      boot.tmp.tmpfsSize = "50%";
-      boot.kernel.sysctl = {
-        "vm.swappiness" = 10;
-        "vm.vfs_cache_pressure" = 50;
-        "vm.dirty_background_ratio" = 5;
-        "vm.dirty_ratio" = 10;
-      };
-      # i7-12700H (20 threads) + 32GB: cap parallel Nix jobs so big builds can't OOM.
-      nix.settings.max-jobs = 12;
-      nix.settings.cores = 0;
+      # Limit simultaneous build jobs and each job's advertised thread count.
+      nix.settings.max-jobs = 4;
+      nix.settings.cores = 4;
 
       # -- Input --
       services.libinput.enable = true;
