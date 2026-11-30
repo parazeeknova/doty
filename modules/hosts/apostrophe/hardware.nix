@@ -50,6 +50,27 @@
       boot.kernel.sysctl."vm.swappiness" = lib.mkIf config.zramSwap.enable 100;
 
       systemd.oomd.enable = true;
+
+      # Keep a short record leading up to a machine freeze and allow SysRq
+      # diagnostic dumps from the keyboard in addition to filesystem sync.
+      boot.kernel.sysctl."kernel.sysrq" = 24;
+      services.journald.settings.Journal.SyncIntervalSec = "15s";
+      systemd.services.doty-freeze-sample = {
+        description = "Sample Linux load and resource pressure";
+        serviceConfig = {
+          Type = "oneshot";
+          DynamicUser = true;
+        };
+        script = builtins.readFile ./freeze-sample.sh;
+      };
+      systemd.timers.doty-freeze-sample = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "15s";
+          OnUnitActiveSec = "15s";
+          AccuracySec = "1s";
+        };
+      };
       # Large scratch files from builds should use disk space.
       boot.tmp = {
         useTmpfs = false;
