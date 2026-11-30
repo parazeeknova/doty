@@ -32,10 +32,12 @@
       ];
       nix.settings.substituters = [
         "https://cache.nixos-cuda.org"
+        "https://cache.lantian.pub/lantian"
         "https://cache.nixos.org"
       ];
       nix.settings.trusted-public-keys = [
         "cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M="
+        "lantian:WVGO7vsRMSEN+h7Lp7kv6SAmrkEXgUGbbXm7jMDjBuQ="
         "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
       ];
       nix.settings.trusted-users = [
@@ -50,8 +52,13 @@
       boot.loader.limine.secureBoot.enable = true;
       boot.loader.limine.extraConfig = builtins.readFile ../../../modules/features/wm/theming/limine-theme.conf;
       boot.loader.efi.canTouchEfiVariables = true;
-      # Keep the laptop on a maintained kernel series for NVIDIA and suspend.
-      boot.kernelPackages = pkgs.linuxPackages_6_18;
+      # Use CachyOS's pinned package set for the tuned kernel and its modules.
+      boot.kernelPackages =
+        inputs.nix-cachyos-kernel.legacyPackages.${pkgs.stdenv.hostPlatform.system}.linuxPackages-cachyos-latest-lto-x86_64-v3;
+
+      # Make sched-ext schedulers available on demand. The kernel's scheduler
+      # remains active until a scheduler is selected through the loader.
+      services.scx-loader.enable = true;
       # Update the lock file explicitly so the kernel and NVIDIA driver can
       # be checked together before booting into the next generation.
       system.autoUpgrade.enable = false;
@@ -215,7 +222,8 @@
           # Finegrained runtime PM requires PRIME offload; must stay off in dGPU-only mode.
           finegrained = false;
         };
-        package = config.boot.kernelPackages.nvidiaPackages.stable;
+        # Match the driver selection tested by the CachyOS Nix packaging.
+        package = config.boot.kernelPackages.nvidiaPackages.latest;
         # The Windows AC Manual preset requests 25 W of Dynamic Boost.
         # Linux nvidia-powerd negotiates its own limit with the firmware.
         dynamicBoost.enable = true;

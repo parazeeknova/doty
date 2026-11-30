@@ -1,6 +1,7 @@
 {
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-26.11";
+    nix-cachyos-kernel.url = "github:xddxdd/nix-cachyos-kernel/master";
 
     # Keep the patched compositor and its plugins on the same Hyprland revision.
     lennette-private.url = "git+ssh://git@github.com/parazeeknova/lennette.git?dir=packaging/hyprland&rev=7c04fca356d1e1159baa84590aee863752e3fa63";
