@@ -1,18 +1,9 @@
 {
   "lastChangelogVersion": "0.99.2",
   "theme": "matugen",
-  "defaultProvider": "merge-gateway",
-  "defaultModel": "deepseek/deepseek-v4.1-flash",
   "defaultThinkingLevel": "high",
-  "modelThinkingLevels": {
-    "merge-gateway/deepseek/deepseek-v4.1-flash": "high",
-    "merge-gateway/zai/glm-5.3-flash": "high"
-  },
   "enableInstallTelemetry": false,
   "quietStartup": true,
-  "enabledModels": [
-    "merge-gateway/**:high"
-  ],
   "defaultTools": [
     "read",
     "bash",

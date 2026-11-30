@@ -16,10 +16,8 @@
         "freebuff"
         "kanban"
         "opencode-ai"
-        "opencode-supermemory"
         "pyright"
         "rea-agents"
-        "supermemory"
       ];
 
       # Helper script to update all declared global packages to their latest versions

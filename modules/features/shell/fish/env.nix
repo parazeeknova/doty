@@ -49,9 +49,6 @@
           set -Ux WABI_PRESETS_DIR "$HOME/doty/wabi/presets"
 
           # -- Strix Configuration --
-          set -gx STRIX_LLM "openai/deepseek/deepseek-v4-flash"
-          set -gx LLM_API_BASE "https://api-gateway.merge.dev/v1/openai"
-          set -gx OPENAI_BASE_URL "https://api-gateway.merge.dev/v1/openai"
 
           # -- SOPS Decrypted Environment Variables --
           if test -f /run/secrets/openrouter-api-key
@@ -65,24 +62,6 @@
           end
           if test -f /run/secrets/tinyfish-api-key
               set -gx TINYFISH_API_KEY (cat /run/secrets/tinyfish-api-key)
-          end
-
-          # -- Supermemory --
-          set -gx SUPERMEMORY_BASE_URL "http://localhost:6767"
-          set -gx SUPERMEMORY_API_URL "http://localhost:6767"
-          if test -f /run/secrets/supermemory-codex-api-key
-              set -gx SUPERMEMORY_CODEX_API_KEY (cat /run/secrets/supermemory-codex-api-key)
-          else if test -f /run/secrets/supermemory-api-key
-              set -gx SUPERMEMORY_CODEX_API_KEY (cat /run/secrets/supermemory-api-key)
-          else if test -f $HOME/.supermemory/api-key
-              set -gx SUPERMEMORY_CODEX_API_KEY (cat $HOME/.supermemory/api-key)
-          end
-          if test -f /run/secrets/supermemory-api-key
-              set -gx SUPERMEMORY_API_KEY (cat /run/secrets/supermemory-api-key)
-              set -gx SUPERMEMORY_CC_API_KEY (cat /run/secrets/supermemory-api-key)
-          else if test -f $HOME/.supermemory/api-key
-              set -gx SUPERMEMORY_API_KEY (cat $HOME/.supermemory/api-key)
-              set -gx SUPERMEMORY_CC_API_KEY (cat $HOME/.supermemory/api-key)
           end
 
           # -- CUA / Hermes Computer Use --

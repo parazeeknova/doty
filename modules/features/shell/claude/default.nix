@@ -14,18 +14,17 @@ in
     }:
     {
       home-manager.users.parazeeknova =
-        { config, pkgs, ... }:
+        { config, osConfig, pkgs, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
         in
         {
-          sops = {
+          sops = lib.mkIf osConfig.apostrophe.secrets.enable {
             secrets.anthropic-api-key = { };
             secrets.openrouter-api-key = { };
             secrets.context7-api-key = { };
             secrets.github-token = { };
             secrets.tinyfish-api-key = { };
-            secrets.supermemory-api-key = { };
 
             templates."claude-settings" = {
               content = ''
@@ -35,8 +34,7 @@ in
                     "defaultMode": "bypassPermissions"
                   },
                   "enabledPlugins": {
-                    "typescript-lsp@claude-plugins-official": true,
-                    "claude-supermemory@supermemoryai": true
+                    "typescript-lsp@claude-plugins-official": true
                   },
                   "env": {
                     "ENABLE_LSP_TOOL": "1",
@@ -44,9 +42,7 @@ in
                     "ANTHROPIC_API_KEY": "${config.sops.placeholder.anthropic-api-key}",
                     "OPENROUTER_API_KEY": "${config.sops.placeholder.openrouter-api-key}",
                     "CONTEXT7_API_KEY": "${config.sops.placeholder.context7-api-key}",
-                    "GITHUB_PERSONAL_ACCESS_TOKEN": "${config.sops.placeholder.github-token}",
-                    "SUPERMEMORY_BASE_URL": "http://localhost:6767",
-                    "SUPERMEMORY_CC_API_KEY": "${config.sops.placeholder.supermemory-api-key}"
+                    "GITHUB_PERSONAL_ACCESS_TOKEN": "${config.sops.placeholder.github-token}"
                   }
                 }
               '';
@@ -142,7 +138,7 @@ in
               };
             };
 
-            activation.syncClaudeMcp = inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+            activation.syncClaudeMcp = lib.mkIf osConfig.apostrophe.secrets.enable (inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] ''
               if [ -f "${config.sops.templates."claude-mcp".path}" ]; then
                 ${pkgs.python3}/bin/python3 - << 'EOF'
               import json, os
@@ -167,7 +163,7 @@ in
                   print(f"Failed to sync claude MCP servers: {e}")
               EOF
               fi
-            '';
+            '');
           };
         };
     };

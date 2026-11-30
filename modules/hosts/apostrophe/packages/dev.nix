@@ -189,22 +189,7 @@
             if [ -r /run/secrets/context7-api-key ]; then export CONTEXT7_API_KEY="$(cat /run/secrets/context7-api-key)"; fi
             if [ -r /run/secrets/github-token ]; then export GITHUB_PERSONAL_ACCESS_TOKEN="$(cat /run/secrets/github-token)"; fi
             if [ -r /run/secrets/tinyfish-api-key ]; then export TINYFISH_API_KEY="$(cat /run/secrets/tinyfish-api-key)"; fi
-            if [ -r /run/secrets/merge-gateway-api-key ]; then export MERGE_GATEWAY_API_KEY="$(cat /run/secrets/merge-gateway-api-key)"; fi
             if [ -r /run/secrets/anthropic-api-key ]; then export ANTHROPIC_API_KEY="$(cat /run/secrets/anthropic-api-key)"; fi
-            if [ -r /run/secrets/supermemory-codex-api-key ]; then
-              export SUPERMEMORY_CODEX_API_KEY="$(cat /run/secrets/supermemory-codex-api-key)"
-            elif [ -r /run/secrets/supermemory-api-key ]; then
-              export SUPERMEMORY_CODEX_API_KEY="$(cat /run/secrets/supermemory-api-key)"
-            fi
-            if [ -r /run/secrets/supermemory-api-key ]; then
-              export SUPERMEMORY_API_KEY="$(cat /run/secrets/supermemory-api-key)"
-              export SUPERMEMORY_CC_API_KEY="$(cat /run/secrets/supermemory-api-key)"
-            fi
-            export SUPERMEMORY_BASE_URL="http://localhost:6767"
-            export SUPERMEMORY_API_URL="http://localhost:6767"
-            export STRIX_LLM="openai/deepseek/deepseek-v4-flash"
-            export LLM_API_BASE="https://api-gateway.merge.dev/v1/openai"
-            export OPENAI_BASE_URL="https://api-gateway.merge.dev/v1/openai"
             exec "$(dirname "$0")/.t3code-unwrapped" "$@"
             WRAPPER
             chmod +x $out/bin/t3code

@@ -13,12 +13,12 @@
         useGlobalPkgs = true;
         useUserPackages = true;
         backupFileExtension = "bak";
-        users.parazeeknova = { config, pkgs, ... }: {
+        users.parazeeknova = { osConfig, pkgs, ... }: {
           imports = [
             inputs.sops-nix.homeManagerModules.sops
           ];
 
-          sops = {
+          sops = lib.mkIf osConfig.apostrophe.secrets.enable {
             defaultSopsFile = ../../secrets/secrets.yaml;
             age.keyFile = "/home/parazeeknova/.config/sops/age/keys.txt";
           };
@@ -26,7 +26,7 @@
           home = {
             username = "parazeeknova";
             homeDirectory = "/home/parazeeknova";
-            stateVersion = "24.11";
+            stateVersion = "26.11";
           };
 
           programs.home-manager.enable = true;
@@ -35,6 +35,7 @@
           systemd.user.services.ssh-agent = {
             Unit = {
               Description = "SSH key agent";
+              ConditionPathExists = "%h/.ssh/github_signing_key";
             };
             Service = {
               Type = "simple";
@@ -69,23 +70,6 @@
             };
             Install = {
               WantedBy = [ "timers.target" ];
-            };
-          };
-
-          systemd.user.services.mail-notifier = {
-            Unit = {
-              Description = "Instant Push Mail Notification Watcher";
-              After = [ "network-online.target" ];
-              Wants = [ "network-online.target" ];
-            };
-            Service = {
-              Type = "simple";
-              ExecStart = "%h/.local/bin/mail_notifier";
-              Restart = "always";
-              RestartSec = "10";
-            };
-            Install = {
-              WantedBy = [ "default.target" ];
             };
           };
         };

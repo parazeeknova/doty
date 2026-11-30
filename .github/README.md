@@ -84,9 +84,7 @@ doty # Assuming you have the alias set up, otherwise run `sudo nixos-rebuild swi
 
 Doty manages personal system credentials and API tokens securely using [sops-nix](https://github.com/mic92/sops-nix) and [age](https://github.com/FiloSottile/age) encryption. Secrets are encrypted locally and committed safely to GitHub, so only your authorized machine can decrypt them.
 
-This configuration encrypts:
-* **Mail Accounts**: Credentials for the push notification daemon (`mail_notifier`).
-* **GitHub API Token**: Personal access token to pull repository metadata in the Quickshell app launcher.
+With `apostrophe.secrets.enable` enabled, Doty expects `github-token`, `context7-api-key`, `modal-api-key`, `openrouter-api-key`, `anthropic-api-key`, and `tinyfish-api-key`.
 
 ### Guide: How to configure secrets for your own setup
 
@@ -95,13 +93,14 @@ If you are cloning this repository for your own machine, you will need to set up
 #### 1. Generate a new Age keypair
 First, generate a local private key on your machine. This key **must remain local** (never committed to Git):
 ```shell
+umask 077
 mkdir -p ~/.config/sops/age
 nix shell nixpkgs#age -c age-keygen -o ~/.config/sops/age/keys.txt
 ```
 Take note of the printed public key (starts with `age1...`).
 
 #### 2. Update `.sops.yaml`
-Modify the public key defined in [`.sops.yaml`](file:///.sops.yaml) at the root of the repository with the public key you generated:
+Set the public key in [`.sops.yaml`](../.sops.yaml) to the public key you generated.
 ```yaml
 keys:
   - &primary <your_public_key_here>
@@ -113,28 +112,31 @@ creation_rules:
 ```
 
 #### 3. Create your unencrypted YAML file
-Create a temporary file `secrets/temp_unencrypted.yaml` containing your email credentials and GitHub token:
+Keep the editable file at `~/.config/sops/doty-secrets.yaml` with permissions `600`. Use this structure and replace the placeholders with your actual credentials.
 ```yaml
-mail-accounts: |
-  [
-    {
-      "email": "your_email@gmail.com",
-      "password": "your_app_password"
-    }
-  ]
-github-token: |
-  ghp_your_github_token_here
+github-token: "replace-me-github"
+context7-api-key: "replace-me-context7"
+modal-api-key: "replace-me-modal"
+openrouter-api-key: "replace-me-openrouter"
+anthropic-api-key: "replace-me-anthropic"
+tinyfish-api-key: "replace-me-tinyfish"
 ```
 
 #### 4. Encrypt it using SOPS
-Encrypt your secrets into the tracked file path `secrets/secrets.yaml` (which is committed to Git) and delete the temporary file:
+From the repository root, run this after updating the editable file. The encrypted file is replaced only after encryption succeeds.
 ```shell
-nix shell nixpkgs#sops -c sops --encrypt secrets/temp_unencrypted.yaml > secrets/secrets.yaml
-rm secrets/temp_unencrypted.yaml
+(
+  encrypted=$(mktemp secrets/.secrets.yaml.XXXXXX) || exit 1
+  trap 'rm -f -- "$encrypted"' EXIT
+  nix shell nixpkgs#sops -c sops --config .sops.yaml encrypt \
+    --filename-override secrets/secrets.yaml \
+    < "$HOME/.config/sops/doty-secrets.yaml" > "$encrypted" &&
+    mv -- "$encrypted" secrets/secrets.yaml
+)
 ```
 
-#### 5. Rebuild your system
-Apply the new configuration:
+#### 5. Enable secrets and rebuild
+Set `apostrophe.secrets.enable = true;` in the host configuration after adding the required keys, then rebuild:
 ```shell
 sudo nixos-rebuild switch --flake .#apostrophe
 ```

@@ -43,68 +43,6 @@ try {
   TextClass = tui.Text;
 } catch {}
 
-// Transparent stream interceptor for Merge Gateway to map "thinking": delta to "reasoning_content":
-// so Pi's built-in reasoning engine can display the thinking stream in real-time.
-if (!(globalThis as any).__mg_fetch_intercepted__) {
-  (globalThis as any).__mg_fetch_intercepted__ = true;
-  const originalFetch = globalThis.fetch;
-
-  globalThis.fetch = async function (input: any, init?: any) {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input?.url;
-    const res = await originalFetch(input, init);
-
-    if (url && url.includes("api-gateway.merge.dev") && res.body) {
-      const contentType = res.headers.get("content-type") || "";
-      if (contentType.includes("text/event-stream")) {
-        const textDecoder = new TextDecoder();
-        const textEncoder = new TextEncoder();
-        let buffer = "";
-
-        const transform = new TransformStream({
-          transform(chunk, controller) {
-            buffer += textDecoder.decode(chunk, { stream: true });
-            const lines = buffer.split("\n");
-            buffer = lines.pop() || "";
-            for (const line of lines) {
-              if (line.startsWith("data:") && line.includes("\"thinking\":")) {
-                controller.enqueue(textEncoder.encode(line.replace(/"thinking":/g, "\"reasoning_content\":") + "\n"));
-              } else {
-                controller.enqueue(textEncoder.encode(line + "\n"));
-              }
-            }
-          },
-          flush(controller) {
-            if (buffer.length > 0) {
-              if (buffer.startsWith("data:") && buffer.includes("\"thinking\":")) {
-                controller.enqueue(textEncoder.encode(buffer.replace(/"thinking":/g, "\"reasoning_content\":")));
-              } else {
-                controller.enqueue(textEncoder.encode(buffer));
-              }
-            }
-          },
-        });
-
-        const transformedBody = res.body.pipeThrough(transform);
-        return new Response(transformedBody, {
-          status: res.status,
-          statusText: res.statusText,
-          headers: res.headers,
-        });
-      } else if (contentType.includes("application/json")) {
-        const text = await res.text();
-        const replaced = text.replace(/"thinking":/g, "\"reasoning_content\":");
-        return new Response(replaced, {
-          status: res.status,
-          statusText: res.statusText,
-          headers: res.headers,
-        });
-      }
-    }
-
-    return res;
-  };
-}
-
 function formatTokens(count: number): string {
   if (!count || count < 0) return "0";
   if (count < 1000) return count.toString();
@@ -235,8 +173,8 @@ function renderStatusBarLine(ctx: any, pi: any, theme: any, width: number, extSt
 
   // Model & thinking level
   const modelObj = ctx.model;
-  const provider = modelObj?.provider || "merge-gateway";
-  const modelId = modelObj?.id || "deepseek/deepseek-v4.1-flash";
+  const provider = modelObj?.provider || "unconfigured";
+  const modelId = modelObj?.id || "no model";
 
   let thinkingLevel: string | undefined;
   try {
@@ -1307,7 +1245,7 @@ export default function (pi: any) {
     }
 
     // Status Bar ABOVE the input bar:
-    // ~/Repository/asm/social (dev) 0.0%/1.0M (auto)           (merge-gateway) deepseek/deepseek-v4.1-flash • high
+    // ~/Repository/asm/social (dev) 0.0%/1.0M (auto)           (provider) model • high
     let extStatusCache = new Map<string, string>();
     ctx.ui.setWidget("status-bar", (_tui: any, theme: any) => {
       return {

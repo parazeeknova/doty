@@ -12,13 +12,8 @@ fn get_secrets() -> HashMap<&'static str, String> {
         ("CONTEXT7_API_KEY", "/run/secrets/context7-api-key"),
         ("GITHUB_PERSONAL_ACCESS_TOKEN", "/run/secrets/github-token"),
         ("TINYFISH_API_KEY", "/run/secrets/tinyfish-api-key"),
-        (
-            "MERGE_GATEWAY_API_KEY",
-            "/run/secrets/merge-gateway-api-key",
-        ),
         ("ANTHROPIC_API_KEY", "/run/secrets/anthropic-api-key"),
         ("MODAL_API_KEY", "/run/secrets/modal-api-key"),
-        ("GEMINI_API_KEY", "/run/secrets/gemini-api-key"),
     ];
 
     for (var_name, path) in secret_mappings {
@@ -30,41 +25,14 @@ fn get_secrets() -> HashMap<&'static str, String> {
         }
     }
 
-    let home = env::var("HOME").unwrap_or_else(|_| "/home/parazeeknova".to_string());
-    let supermemory_key = fs::read_to_string("/run/secrets/supermemory-api-key")
-        .or_else(|_| fs::read_to_string(format!("{}/.supermemory/api-key", home)))
-        .map(|s| s.trim().to_string())
-        .ok();
-
-    let supermemory_codex_key = fs::read_to_string("/run/secrets/supermemory-codex-api-key")
-        .map(|s| s.trim().to_string())
-        .ok()
-        .or_else(|| supermemory_key.clone());
-
-    if let Some(ref key) = supermemory_key {
-        map.insert("SUPERMEMORY_API_KEY", key.clone());
-        map.insert("SUPERMEMORY_CC_API_KEY", key.clone());
-    }
-    if let Some(key) = supermemory_codex_key {
-        map.insert("SUPERMEMORY_CODEX_API_KEY", key);
-    }
-
-    map.insert("SUPERMEMORY_BASE_URL", "http://localhost:6767".to_string());
-    map.insert("SUPERMEMORY_API_URL", "http://localhost:6767".to_string());
-    map.insert("STRIX_LLM", "openai/deepseek/deepseek-v4-flash".to_string());
-    map.insert(
-        "LLM_API_BASE",
-        "https://api-gateway.merge.dev/v1/openai".to_string(),
-    );
-    map.insert(
-        "OPENAI_BASE_URL",
-        "https://api-gateway.merge.dev/v1/openai".to_string(),
-    );
-
     map
 }
 
 fn import_to_systemd(secrets: &HashMap<&str, String>) {
+    if secrets.is_empty() {
+        return;
+    }
+
     let mut cmd = Command::new("systemctl");
     cmd.arg("--user").arg("import-environment");
     for (k, v) in secrets {

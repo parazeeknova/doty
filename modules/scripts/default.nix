@@ -20,10 +20,6 @@ in
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
 
-          mg-key-picker-bin = pkgs.writeShellScriptBin "mg-key-picker" ''
-            exec ${scriptsDir}/mg-key-picker "$@"
-          '';
-
           sd-gen-bin = pkgs.writeShellScriptBin "sd_gen" ''
             exec ${scriptsDir}/sd_gen "$@"
           '';
@@ -34,13 +30,11 @@ in
         in
         {
           home.packages = [
-            mg-key-picker-bin
             sd-gen-bin
             sd-gen-dash-bin
           ];
 
           home.file = {
-            "scripts/mg-key-picker".source = mkOutOfStoreSymlink "${scriptsDir}/mg-key-picker";
             "scripts/sd_gen".source = mkOutOfStoreSymlink "${scriptsDir}/sd_gen";
             "scripts/kbd_aura".source = mkOutOfStoreSymlink "${scriptsDir}/kbd_aura";
             "scripts/presets_lister".source = mkOutOfStoreSymlink "${scriptsDir}/presets_lister";

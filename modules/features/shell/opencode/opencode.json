@@ -86,11 +86,5 @@
         "oauth": false
       }
     }
-  },
-  "plugin": [
-    "opencode-supermemory"
-  ],
-  "permission": {
-    "supermemory_recall": "allow"
   }
 }

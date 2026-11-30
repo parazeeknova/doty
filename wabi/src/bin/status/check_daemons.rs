@@ -95,12 +95,6 @@ fn main() {
             ipc_socket: Some("wabi_screentime.sock"),
         },
         Daemon {
-            name: "Mail Notifier",
-            process_name: "mail_notifier",
-            start_command: "uwsm app -- ~/.local/bin/mail_notifier",
-            ipc_socket: None,
-        },
-        Daemon {
             name: "Wallpaper Watcher",
             process_name: "wallpaper_thumb_watcher",
             start_command: "uwsm app -- ~/.config/quickshell/wallpaper_switcher/wallpaper_thumb_watcher",

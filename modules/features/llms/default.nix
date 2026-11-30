@@ -11,12 +11,6 @@
       hermes-desktop = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.desktop;
       hermes-cli = inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default;
 
-      # Supermemory's SDK is kept in an isolated writable venv because Hermes
-      # is installed from a read-only Nix store and its PM lock is absent.
-      # Add the SDK site-packages after Hermes' existing Python extensions.
-      supermemoryPythonPath = "/home/parazeeknova/.hermes/tools/supermemory-venv/lib/python3.14/site-packages";
-      hermesPythonPath = supermemoryPythonPath;
-
       # Hermes Desktop is built with Electron's Window Controls Overlay on
       # plain Linux, which paints native min/max/close buttons in the
       # top-right. On Hyprland those are redundant (the WM provides its own
@@ -63,25 +57,23 @@
         codex-desktop
       ];
 
-      sops.templates."hermes-profile-env" = {
+      sops.templates."hermes-profile-env" = lib.mkIf config.apostrophe.secrets.enable {
         owner = config.users.users.parazeeknova.name;
         group = "users";
         mode = "0400";
         path = "/run/secrets/hermes-profile.env";
         content = ''
-          SUPERMEMORY_API_KEY=${config.sops.placeholder.supermemory-api-key}
           TINYFISH_API_KEY=${config.sops.placeholder.tinyfish-api-key}
         '';
       };
 
       home-manager.users.parazeeknova =
-        { config, ... }:
+        { config, osConfig, ... }:
         {
           # agent-browser downloads its own Chrome (which breaks on NixOS -
           # missing libglib etc). Point it at the system Chrome instead.
           home.sessionVariables = {
             AGENT_BROWSER_EXECUTABLE_PATH = "google-chrome-stable";
-            PYTHONPATH = hermesPythonPath;
           };
 
           home.file.".pi/agent/models.json".source =
@@ -111,13 +103,6 @@
             force = true;
           };
 
-          home.file.".hermes/supermemory.json" = {
-            text = builtins.toJSON {
-              base_url = "http://localhost:6767";
-            };
-            force = true;
-          };
-
           # -- Hermes dev profile --
           home.file.".hermes/profiles/dev/config.yaml" = {
             source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/profiles/dev/config.yaml";
@@ -131,14 +116,7 @@
             source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/profiles/dev/profile.yaml";
             force = true;
           };
-          home.file.".hermes/profiles/dev/supermemory.json" = {
-            text = builtins.toJSON {
-              base_url = "http://localhost:6767";
-              container_tag = "hermes-dev";
-            };
-            force = true;
-          };
-          home.file.".hermes/profiles/dev/.env" = {
+          home.file.".hermes/profiles/dev/.env" = lib.mkIf osConfig.apostrophe.secrets.enable {
             source = config.lib.file.mkOutOfStoreSymlink "/run/secrets/hermes-profile.env";
             force = true;
           };
@@ -156,14 +134,7 @@
             source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/profiles/job/profile.yaml";
             force = true;
           };
-          home.file.".hermes/profiles/job/supermemory.json" = {
-            text = builtins.toJSON {
-              base_url = "http://localhost:6767";
-              container_tag = "hermes-job";
-            };
-            force = true;
-          };
-          home.file.".hermes/profiles/job/.env" = {
+          home.file.".hermes/profiles/job/.env" = lib.mkIf osConfig.apostrophe.secrets.enable {
             source = config.lib.file.mkOutOfStoreSymlink "/run/secrets/hermes-profile.env";
             force = true;
           };
@@ -181,14 +152,7 @@
             source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/profiles/uni/profile.yaml";
             force = true;
           };
-          home.file.".hermes/profiles/uni/supermemory.json" = {
-            text = builtins.toJSON {
-              base_url = "http://localhost:6767";
-              container_tag = "hermes-uni";
-            };
-            force = true;
-          };
-          home.file.".hermes/profiles/uni/.env" = {
+          home.file.".hermes/profiles/uni/.env" = lib.mkIf osConfig.apostrophe.secrets.enable {
             source = config.lib.file.mkOutOfStoreSymlink "/run/secrets/hermes-profile.env";
             force = true;
           };
@@ -215,9 +179,9 @@
           };
 
           xdg.dataFile."icons/hermes.png".source =
-            "${hermes-desktop-patched}/share/hermes-desktop/dist/hermes.png";
+            "${hermes-desktop-patched}/share/icons/hicolor/1024x1024/apps/hermes.png";
 
-          systemd.user.services.hermes-gateway = {
+          systemd.user.services.hermes-gateway = lib.mkIf osConfig.apostrophe.secrets.enable {
             Unit = {
               Description = "Hermes Agent Gateway - Messaging Platform Integration";
               After = [ "network-online.target" ];
@@ -235,8 +199,7 @@
               # with status 203/EXEC.
               ExecStart = "/run/current-system/sw/bin/hermes gateway run";
               Environment = "HERMES_HOME=%h/.hermes";
-              EnvironmentFile = "${pkgs.writeText "hermes-gateway-pythonpath" ''
-                PYTHONPATH=${hermesPythonPath}
+              EnvironmentFile = "${pkgs.writeText "hermes-gateway-env" ''
                 CUA_DRIVER_RS_ENABLE_WAYLAND=1
                 HERMES_CUA_DRIVER_CMD=/run/current-system/sw/bin/cua-driver
               ''}";

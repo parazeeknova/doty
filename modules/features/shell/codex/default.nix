@@ -13,15 +13,13 @@
     in
     {
       home-manager.users.parazeeknova =
-        { config, pkgs, ... }:
+        { config, osConfig, ... }:
         {
-          sops = {
+          sops = lib.mkIf osConfig.apostrophe.secrets.enable {
             secrets.openrouter-api-key = { };
-            secrets.merge-gateway-api-key = { };
             secrets.context7-api-key = { };
             secrets.github-token = { };
             secrets.tinyfish-api-key = { };
-            secrets.supermemory-codex-api-key = { };
 
             templates."codex-config" = {
               content = ''
@@ -229,30 +227,10 @@
 
                 [shell_environment_policy.set]
                 ENABLE_LSP_TOOL = "1"
-                MERGE_GATEWAY_API_KEY = "${config.sops.placeholder.merge-gateway-api-key}"
-                ANTHROPIC_BASE_URL = "https://api-gateway.merge.dev/v1/anthropic"
-                ANTHROPIC_AUTH_TOKEN = "${config.sops.placeholder.merge-gateway-api-key}"
-                ANTHROPIC_API_KEY = ""
-                ANTHROPIC_MODEL = "zai/glm-5.3-flash"
-                ANTHROPIC_CUSTOM_MODEL = "zai/glm-5.3-flash"
-                ANTHROPIC_CUSTOM_MODEL_OPTION = "zai/glm-5.3-flash"
-                ANTHROPIC_CUSTOM_MODEL_OPTION_NAME = "zai/glm-5.3-flash"
-                CLAUDE_CODE_CUSTOM_MODEL = "zai/glm-5.3-flash"
-                ANTHROPIC_DEFAULT_OPUS_MODEL = "zai/glm-5.3-flash"
-                ANTHROPIC_DEFAULT_SONNET_MODEL = "zai/glm-5.3-flash"
-                ANTHROPIC_DEFAULT_HAIKU_MODEL = "zai/glm-5.3-flash"
-                ANTHROPIC_DEFAULT_FABLE_MODEL = "zai/glm-5.3-flash"
-                CLAUDE_CODE_SUBAGENT_MODEL = "zai/glm-5.3-flash"
-                CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = "1"
-                CLAUDE_CODE_EFFORT_LEVEL = "max"
-                CLAUDE_CODE_MAX_CONTEXT_TOKENS = "1000000"
-                CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT = "1"
                 OPENROUTER_API_KEY = "${config.sops.placeholder.openrouter-api-key}"
                 CONTEXT7_API_KEY = "${config.sops.placeholder.context7-api-key}"
                 GITHUB_PERSONAL_ACCESS_TOKEN = "${config.sops.placeholder.github-token}"
                 TINYFISH_API_KEY = "${config.sops.placeholder.tinyfish-api-key}"
-                SUPERMEMORY_BASE_URL = "http://localhost:6767"
-                SUPERMEMORY_CODEX_API_KEY = "${config.sops.placeholder.supermemory-codex-api-key}"
               '';
               path = "${config.home.homeDirectory}/.codex/config.toml";
             };

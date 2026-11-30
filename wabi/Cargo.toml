@@ -8,9 +8,6 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 toml = "1.1.2"
 rusqlite = { version = "0.40.1", features = ["bundled"] }
-imap = "2.4.1"
-native-tls = "0.2.18"
-notify-rust = "4.18.0"
 
 [dev-dependencies]
 tempfile = "3"
@@ -133,10 +130,6 @@ name = "screentime_daemon"
 path = "src/bin/status/screentime_daemon.rs"
 
 [[bin]]
-name = "mail_notifier"
-path = "src/bin/status/mail_notifier.rs"
-
-[[bin]]
 name = "get_screentime_status"
 path = "src/bin/status/get_screentime_status.rs"
 
@@ -196,10 +189,6 @@ path = "src/bin/utils/update-terminal-code.rs"
 [[bin]]
 name = "update_bun"
 path = "src/bin/utils/update-bun.rs"
-
-[[bin]]
-name = "update_supermemory"
-path = "src/bin/utils/update-supermemory.rs"
 
 [[bin]]
 name = "update_cua"

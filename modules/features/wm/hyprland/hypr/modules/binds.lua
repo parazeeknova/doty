@@ -459,12 +459,6 @@ hl.bind(
 		"pgrep -f '[q]uickshell --config tray_popup' >/dev/null && quickshell -c tray_popup ipc call tray_popup close || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config tray_popup"
 	)
 )
-hl.bind(
-	mainMod .. " + ALT + M",
-	hl.dsp.exec_cmd(
-		"pgrep -f '[q]uickshell --config mg_popup' >/dev/null && quickshell -c mg_popup ipc call mg_popup close || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config mg_popup"
-	)
-)
 -- Bare SUPER (press and release with no other key) toggles the magic
 -- scratchpad, the action SUPER+A used to have. The workspace picker moved to
 -- SUPER+SPACE and the app launcher to SUPER+Q. `release` fires on key-up and
