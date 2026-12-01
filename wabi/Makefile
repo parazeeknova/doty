@@ -22,6 +22,7 @@ install: build
 	-pkill -f '[/]battery_daemon' 2>/dev/null || true
 	-pkill -f wallpaper_thumb_watcher 2>/dev/null || true
 	-pkill -f screentime_daemon 2>/dev/null || true
+	-pkill -f screensaver_inhibit 2>/dev/null || true
 	-pkill -f mtp_notify 2>/dev/null || true
 	@sleep 0.5
 	mkdir -p ../modules/features/wm/quickshell/bar ../modules/features/wm/quickshell/battery_popup ../modules/features/wm/quickshell/volume_popup ../modules/features/wm/quickshell/osd/bin ../modules/features/wm/quickshell/network_popup ../modules/features/wm/quickshell/clipboard_popup ../modules/features/wm/quickshell/bluetooth_popup ../modules/features/wm/quickshell/brightness_popup ../modules/features/wm/quickshell/notif_popup ../modules/features/wm/quickshell/sysmon_popup ../modules/features/wm/quickshell/podman_popup ../modules/features/wm/quickshell/media_popup ../modules/features/wm/quickshell/vm_popup ../modules/features/wm/quickshell/ports_popup ../modules/features/wm/quickshell/sunset_popup ../modules/features/wm/quickshell/apps_popup ../modules/features/wm/quickshell/recents_popup ../modules/features/wm/quickshell/wallpaper_switcher ../modules/features/wm/quickshell/github_graph ../modules/features/wm/quickshell/power_popup ../modules/features/wm/shortcut_popup ../modules/features/wm/volume_popup ../modules/features/wm/theming/scripts ../modules/scripts
@@ -59,6 +60,7 @@ install: build
 	cp --remove-destination target/release/decode_cliphist ../modules/features/wm/quickshell/clipboard_popup/decode_cliphist
 	mkdir -p $(HOME)/.local/bin
 	cp --remove-destination target/release/screentime_daemon $(HOME)/.local/bin/screentime_daemon
+	cp --remove-destination target/release/screensaver_inhibit $(HOME)/.local/bin/screensaver_inhibit
 	cp --remove-destination target/release/get_screentime_status $(HOME)/.local/bin/get_screentime_status
 	cp --remove-destination target/release/check_daemons $(HOME)/.local/bin/check_daemons
 	cp --remove-destination target/release/mtp_notify $(HOME)/.local/bin/mtp_notify
@@ -79,5 +81,10 @@ install: build
 	fi
 	@uwsm app -- ~/.config/quickshell/wallpaper_switcher/wallpaper_thumb_watcher >/dev/null 2>&1 &
 	@uwsm app -- ~/.local/bin/screentime_daemon >/dev/null 2>&1 &
+	@if systemctl --user cat doty-screensaver-inhibit.service >/dev/null 2>&1; then \
+		systemctl --user restart doty-screensaver-inhibit.service; \
+	else \
+		uwsm app -- ~/.local/bin/screensaver_inhibit >/dev/null 2>&1 & \
+	fi
 	@uwsm app -- ~/.local/bin/mtp_notify >/dev/null 2>&1 &
 	@echo "==> Install complete."

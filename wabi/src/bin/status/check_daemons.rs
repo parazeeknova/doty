@@ -95,6 +95,12 @@ fn main() {
             ipc_socket: Some("wabi_screentime.sock"),
         },
         Daemon {
+            name: "ScreenSaver Inhibit",
+            process_name: "screensaver_inhibit",
+            start_command: "uwsm app -- ~/.local/bin/screensaver_inhibit",
+            ipc_socket: None,
+        },
+        Daemon {
             name: "Wallpaper Watcher",
             process_name: "wallpaper_thumb_watcher",
             start_command: "uwsm app -- ~/.config/quickshell/wallpaper_switcher/wallpaper_thumb_watcher",

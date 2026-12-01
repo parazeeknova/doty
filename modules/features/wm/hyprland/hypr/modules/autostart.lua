@@ -53,6 +53,9 @@ hl.on("hyprland.start", function()
 		"systemctl --user cat doty-battery-automation.service >/dev/null 2>&1 || uwsm app -- ~/.config/quickshell/battery_popup/battery_daemon"
 	)
 	hl.exec_cmd("uwsm app -- ~/.local/bin/screentime_daemon")
+	hl.exec_cmd(
+		"systemctl --user cat doty-screensaver-inhibit.service >/dev/null 2>&1 || pidof screensaver_inhibit >/dev/null || uwsm app -- ~/.local/bin/screensaver_inhibit"
+	)
 	hl.exec_cmd("uwsm app -- ~/.local/bin/mtp_notify")
 	hl.exec_cmd("systemctl --user start hyprpolkitagent")
 	hl.exec_cmd(

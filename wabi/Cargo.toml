@@ -123,6 +123,10 @@ name = "screentime_daemon"
 path = "src/bin/status/screentime_daemon.rs"
 
 [[bin]]
+name = "screensaver_inhibit"
+path = "src/bin/status/screensaver_inhibit.rs"
+
+[[bin]]
 name = "get_screentime_status"
 path = "src/bin/status/get_screentime_status.rs"
 

@@ -82,6 +82,20 @@
             Install.WantedBy = [ "graphical-session.target" ];
           };
 
+          systemd.user.services.doty-screensaver-inhibit = {
+            Unit = {
+              Description = "Bridge org.freedesktop.ScreenSaver inhibits to systemd idle locks";
+              PartOf = [ "graphical-session.target" ];
+            };
+            Service = {
+              Type = "exec";
+              ExecStart = "%h/.local/bin/screensaver_inhibit";
+              Restart = "on-failure";
+              RestartSec = "3s";
+            };
+            Install.WantedBy = [ "graphical-session.target" ];
+          };
+
           systemd.user.services.doty-battery-automation = {
             Unit = {
               Description = "Manage ASUS charging and battery power presets";
