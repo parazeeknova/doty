@@ -271,6 +271,15 @@ toolbarbutton.bookmark-item,
   fill: var(--matugen-accent) !important;
 }
 
+/* Keep open footer menus anchored when the pointer leaves the sidebar. */
+:root:not([customizing]) #navigator-toolbox:not(:hover) #zen-sidebar-foot-buttons:not(
+  [zen-library-stack-open],
+  [zen-library-stack-closing],
+  :has(> [open="true"], > [panelopen="true"])
+) {
+  display: none !important;
+}
+
 #zen-sidebar-foot-buttons > toolbarbutton {
   color: var(--matugen-accent) !important;
   fill: var(--matugen-accent) !important;
@@ -756,6 +765,26 @@ panel ::-moz-selection {
 .urlbar-background,
 .urlbarView {
   border-radius: 0 !important;
+}
+
+/* Compact floating URL bar in the main browser window. */
+:root:not([zen-little-window]) #urlbar[open][zen-floating-urlbar="true"] {
+  --floating-urlbar-top: clamp(24px, 8vh, 64px);
+  --urlbar-container-height: 42px !important;
+  --urlbarview-results-padding: 6px !important;
+  --zen-urlbar-results-max-height: min(384px, calc(100vh - var(--floating-urlbar-top) - var(--urlbar-container-height) - 32px));
+  top: var(--floating-urlbar-top) !important;
+
+  & > .urlbar-input-container {
+    padding: 6px 10px !important;
+  }
+
+  & .urlbarView-row {
+    --urlbarview-row-min-height: 28px !important;
+    --urlbarview-row-padding-block: 3px !important;
+    border-block-width: 1px !important;
+    border-radius: 0 !important;
+  }
 }
 
 /* All toolbar buttons: accent color/fill + square hover bg. */
