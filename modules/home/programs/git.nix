@@ -55,7 +55,16 @@ in
                 "SSH_ASKPASS=${pkgs.seahorse}/libexec/seahorse/ssh-askpass"
                 "SSH_ASKPASS_REQUIRE=force"
               ];
-              ExecStart = "${pkgs.openssh}/bin/ssh-add %h/.ssh/github_signing_key %h/.ssh/github_auth_key";
+              ExecStart = "${pkgs.writeShellScript "unlock-github-ssh-keys" ''
+                result=0
+                for key in "$HOME/.ssh/github_signing_key" "$HOME/.ssh/github_auth_key"; do
+                  if ${pkgs.openssh}/bin/ssh-add -T "$key.pub" >/dev/null 2>&1; then
+                    continue
+                  fi
+                  ${pkgs.openssh}/bin/ssh-add "$key" || result=1
+                done
+                exit "$result"
+              ''}";
             };
             Install.WantedBy = [ "graphical-session.target" ];
           };
