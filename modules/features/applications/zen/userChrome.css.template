@@ -191,6 +191,28 @@ zen-folder[expanded] .tab-group-label-container {
   background-color: color-mix(in srgb, var(--matugen-accent) 20%, var(--matugen-bg-dark) 80%) !important;
 }
 
+/* Pull Requests live folder. Animate both the label and the tab list. */
+#navigator-toolbox #tabbrowser-tabs[orient="vertical"] zen-folder[id="1796106604749-21"]:not([hidden]) {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 0px) minmax(0, 0fr);
+  overflow: clip;
+  visibility: hidden !important;
+
+  & > .tab-group-container {
+    align-self: start;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition: var(--zen-tabbox-element-indent-transition), grid-template-rows 160ms ease, visibility 160ms !important;
+  }
+
+  #navigator-toolbox:hover & {
+    grid-template-rows: minmax(0, calc(var(--tab-min-height) + 2 * var(--tab-margin-block))) minmax(0, 1fr);
+    visibility: visible !important;
+  }
+}
+
 /* Workspace tab hover/active background: kill Zen's
  * pseudo-element bg (the rounded overlay) and replace with
  * a single square accent tint. */
@@ -344,6 +366,23 @@ toolbarbutton.bookmark-item,
   box-shadow: none !important;
   color: var(--matugen-accent) !important;
   fill: var(--matugen-accent) !important;
+}
+
+/* Animate the row height so the tabs below slide with it. */
+#navigator-toolbox #tabbrowser-tabs[orient="vertical"] #tabbrowser-arrowscrollbox-periphery:has(> #tabs-newtab-button:not([in-urlbar])) {
+  min-block-size: 0;
+  max-block-size: 0;
+  overflow: clip;
+  visibility: hidden !important;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition: max-block-size 160ms ease, visibility 160ms;
+  }
+
+  #navigator-toolbox:hover & {
+    max-block-size: calc(var(--tab-min-height) + 2 * var(--tab-margin-block));
+    visibility: visible !important;
+  }
 }
 
 #tabbrowser-tabs[orient="vertical"] #tabs-newtab-button:not([in-urlbar]) {
