@@ -1,0 +1,151 @@
+[[items]]
+id = "capture"
+label = "Capture"
+
+[[items.items]]
+label = "Screenshot region"
+action = ["capture", "region"]
+
+[[items.items]]
+label = "Screenshot window"
+action = ["capture", "window"]
+
+[[items.items]]
+label = "Screenshot monitor"
+action = ["capture", "screen"]
+
+[[items.items]]
+label = "Annotate screenshot"
+action = ["capture", "region", "--edit"]
+
+[[items.items]]
+label = "Extract text from screen"
+action = ["capture", "ocr"]
+
+[[items.items]]
+label = "Scan QR code"
+action = ["capture", "qr"]
+
+[[items.items]]
+label = "Pick screen color"
+action = ["capture", "color"]
+
+[[items.items]]
+id = "record"
+label = "Screen recording"
+
+[[items.items.items]]
+label = "Record a region"
+action = ["record", "start", "region"]
+
+[[items.items.items]]
+label = "Record the focused monitor"
+action = ["record", "start", "screen"]
+
+[[items.items.items]]
+label = "Record with desktop audio"
+action = ["record", "start", "region", "--desktop"]
+
+[[items.items.items]]
+label = "Record with microphone"
+action = ["record", "start", "region", "--mic"]
+
+[[items.items.items]]
+label = "Record with desktop audio and microphone"
+action = ["record", "start", "region", "--desktop", "--mic"]
+
+[[items.items.items]]
+label = "Record with webcam, desktop audio and microphone"
+action = ["record", "start", "region", "--desktop", "--mic", "--webcam"]
+
+[[items.items.items]]
+label = "Stop recording"
+action = ["record", "stop"]
+
+[[items]]
+id = "clipboard"
+label = "Clipboard"
+
+[[items.items]]
+label = "Clipboard history"
+action = ["clipboard", "history"]
+
+[[items.items]]
+label = "Open a clipboard entry"
+action = ["clipboard", "open"]
+
+[[items.items]]
+label = "Paste text from clipboard history"
+action = ["clipboard", "paste-text"]
+
+[[items.items]]
+label = "Paste a file"
+action = ["clipboard", "paste-file"]
+
+[[items.items]]
+label = "Emoji picker"
+action = ["menu", "popup", "emoji_popup"]
+
+[[items]]
+id = "media"
+label = "Media"
+
+[[items.items]]
+label = "Capture history and settings"
+action = ["menu", "popup", "media_popup"]
+
+[[items.items]]
+label = "Browse images and videos"
+action = ["menu", "open-images"]
+
+[[items.items]]
+label = "Convert image or video"
+action = ["transcode"]
+
+[[items.items]]
+label = "Convert image to ASCII"
+action = ["transcode", "ascii"]
+
+[[items]]
+id = "shortcuts"
+label = "Keyboard shortcuts"
+
+[[items.items]]
+label = "Doty shortcuts"
+action = ["menu", "popup", "shortcut_popup"]
+
+[[items.items]]
+label = "Herdr keybindings"
+action = ["menu", "keys", "herdr"]
+
+[[items.items]]
+label = "tmux keybindings"
+action = ["menu", "keys", "tmux"]
+
+[[items]]
+id = "settings"
+label = "Quick settings"
+
+[[items.items]]
+label = "Audio"
+action = ["menu", "popup", "volume_popup"]
+
+[[items.items]]
+label = "Network"
+action = ["menu", "popup", "network_popup"]
+
+[[items.items]]
+label = "Bluetooth"
+action = ["menu", "popup", "bluetooth_popup"]
+
+[[items.items]]
+label = "Brightness"
+action = ["menu", "popup", "brightness_popup"]
+
+[[items.items]]
+label = "Power"
+action = ["menu", "popup", "power_popup"]
+
+[[items]]
+label = "Applications"
+action = ["menu", "popup", "apps_popup"]

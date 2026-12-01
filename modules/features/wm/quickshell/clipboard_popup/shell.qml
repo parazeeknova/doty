@@ -17,6 +17,21 @@ Scope {
     property int selectedIndex: 0
     property int activeWindow: 0 // 0 = main popup, 1 = external preview popup
     property string currentPreviewText: ""
+    property string previewDirectory: ""
+
+    function imagePreview(id) {
+        if (!previewDirectory || !/^\d+$/.test(id))
+            return "";
+        return "file://" + previewDirectory + "/" + id + ".png";
+    }
+
+    function openEntry() {
+        var entry = filteredEntries[selectedIndex];
+        if (!entry)
+            return;
+        openProc.entryText = entry;
+        openProc.running = true;
+    }
     // Theme tokens (Gruvbox Material Dark)
     readonly property color colorBgDark: "#e61d2021"
     // Sleek dark background
@@ -37,6 +52,8 @@ Scope {
     signal requestClose
 
     function refreshClipboard() {
+        root.previewDirectory = "";
+        cliphistListProc.running = true;
         decodeScript.running = true;
     }
 
@@ -44,7 +61,7 @@ Scope {
         if (!entry)
             return "text";
 
-        if (entry.indexOf("binary data") !== -1)
+        if (entry.indexOf("[[ binary data") !== -1)
             return "image";
 
         return "text";
@@ -178,19 +195,18 @@ Scope {
     Process {
         id: decodeScript
 
-        command: [root.homeDir + "/.config/quickshell/clipboard_popup/decode_cliphist"]
-        running: false
-        onExited: {
-            // Once decoding is done, query the cliphist list
-            cliphistListProc.running = true;
+        command: ["wabi-desktop", "clipboard", "previews"]
+        stdout: StdioCollector {
+            onStreamFinished: root.previewDirectory = this.text.trim()
         }
+        running: false
     }
 
     // Query list of clipboard entries
     Process {
         id: cliphistListProc
 
-        command: ["cliphist", "list"]
+        command: ["wabi-desktop", "clipboard", "list"]
         running: false
 
         stdout: StdioCollector {
@@ -214,10 +230,21 @@ Scope {
 
         property string entryText: ""
 
-        command: [root.homeDir + "/.config/quickshell/clipboard_popup/copy_cliphist", entryText]
+        command: ["wabi-desktop", "clipboard", "copy", entryText]
         running: false
-        onExited: {
-            root.requestClose();
+        onExited: function (code) {
+            if (code === 0)
+                root.requestClose();
+        }
+    }
+
+    Process {
+        id: openProc
+        property string entryText: ""
+        command: ["wabi-desktop", "clipboard", "open", entryText]
+        onExited: function (code) {
+            if (code === 0)
+                root.requestClose();
         }
     }
 
@@ -227,7 +254,7 @@ Scope {
 
         property string entryText: ""
 
-        command: ["sh", "-c", "printf '%s\\n' \"$1\" | cliphist delete", "sh", entryText]
+        command: ["wabi-desktop", "clipboard", "delete", entryText]
         running: false
         onExited: {
             root.refreshClipboard();
@@ -238,7 +265,7 @@ Scope {
     Process {
         id: wipeProc
 
-        command: ["cliphist", "wipe"]
+        command: ["wabi-desktop", "clipboard", "wipe"]
         running: false
         onExited: {
             root.refreshClipboard();
@@ -251,7 +278,7 @@ Scope {
 
         property string entryText: ""
 
-        command: ["sh", "-c", "printf '%s\\n' \"$1\" | cliphist decode", "sh", entryText]
+        command: ["wabi-desktop", "clipboard", "decode", entryText]
         running: false
 
         stdout: StdioCollector {
@@ -561,7 +588,10 @@ Scope {
                             win.handleEscape();
                             event.accepted = true;
                         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            win.handleReturn();
+                            if (event.modifiers & Qt.ShiftModifier)
+                                root.openEntry();
+                            else
+                                win.handleReturn();
                             event.accepted = true;
                         }
                     }
@@ -601,7 +631,10 @@ Scope {
                                         win.handleEscape();
                                         event.accepted = true;
                                     } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                                        win.handleReturn();
+                                        if (event.modifiers & Qt.ShiftModifier)
+                                            root.openEntry();
+                                        else
+                                            win.handleReturn();
                                         event.accepted = true;
                                     } else if (event.key === Qt.Key_Delete) {
                                         if (root.filteredEntries.length > 0) {
@@ -686,7 +719,7 @@ Scope {
                                             anchors.fill: parent
                                             fillMode: Image.PreserveAspectFit
                                             horizontalAlignment: Image.AlignLeft
-                                            source: "file:///tmp/clip_" + entryId + ".png"
+                                            source: root.imagePreview(entryId)
                                             cache: false
                                         }
 
@@ -862,7 +895,7 @@ Scope {
                                     if (!entry)
                                         return "";
 
-                                    return "file:///tmp/clip_" + root.getEntryId(entry) + ".png";
+                                    return root.imagePreview(root.getEntryId(entry));
                                 }
                                 cache: false
                             }

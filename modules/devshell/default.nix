@@ -26,6 +26,60 @@
         meta.mainProgram = "doty-sleep";
       };
 
+      packages.wabi-desktop = pkgs.rustPlatform.buildRustPackage {
+        pname = "wabi-desktop";
+        version = "0.1.0";
+        src = ../../wabi;
+        cargoLock.lockFile = ../../wabi/Cargo.lock;
+        cargoBuildFlags = [ "--bin" "wabi-desktop" ];
+        cargoTestFlags = [ "--bin" "wabi-desktop" ];
+        nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper pkgs.copyDesktopItems ];
+        buildInputs = [ pkgs.sqlite ];
+        desktopItems = [
+          (pkgs.makeDesktopItem {
+            name = "wabi-transcode";
+            desktopName = "Convert media with Wabi";
+            exec = "wabi-desktop transcode %f";
+            icon = "video-x-generic";
+            mimeTypes = [
+              "image/jpeg" "image/png" "image/webp" "image/gif" "image/heic" "image/avif"
+              "video/mp4" "video/quicktime" "video/webm" "video/x-matroska"
+            ];
+          })
+        ];
+        postFixup = ''
+          wrapProgram "$out/bin/wabi-desktop" --prefix PATH : "$out/bin:${pkgs.lib.makeBinPath (with pkgs; [
+            chafa
+            cliphist
+            coreutils
+            ffmpeg
+            ffmpegthumbnailer
+            file
+            fuzzel
+            gpu-screen-recorder
+            grim
+            hyprpicker
+            imagemagick
+            libnotify
+            mpv
+            pulseaudio
+            quickshell
+            slurp
+            swappy
+            tesseract
+            tmux
+            v4l-utils
+            wf-recorder
+            wl-clipboard
+            xdg-terminal-exec
+            xdg-utils
+            zbar
+            zenity
+          ])}"
+        '';
+        meta.mainProgram = "wabi-desktop";
+      };
+
       devShells.default = pkgs.mkShell {
         name = "doty-dev";
 

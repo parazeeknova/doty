@@ -10,7 +10,6 @@ Scope {
     id: root
 
     property string homeDir: Quickshell.env("HOME")
-    property string helperPath: homeDir + "/.config/quickshell/media_popup/get_media_status"
     property bool isRecording: false
     property int monitorFps: 60
     property var colors: []
@@ -75,52 +74,34 @@ Scope {
         return idx >= 0 ? path.substring(idx + 1) : path;
     }
 
-    function qualityBitrate() {
-        switch (flagsAdapter.recordQuality) {
-        case "low":
-            return "2M";
-        case "med":
-            return "8M";
-        case "high":
-            return "20M";
-        case "lossless":
-            return "";
-        }
-        return "8M";
+    function mediaCommand(args) {
+        return ["wabi-desktop", "media-status"].concat(args || []);
     }
 
-    function effectiveFps() {
-        if (flagsAdapter.recordFps === "native")
-            return root.monitorFps;
+    property var afterClose: []
 
-        return flagsAdapter.recordFps;
+    function desktop(...args) {
+        if ((args[0] === "capture" && args.length === 2) ||
+            (args[0] === "capture" && args[1] !== "ocr") ||
+            (args[0] === "record" && args[1] === "start")) {
+            afterClose = ["wabi-desktop"].concat(args);
+        } else {
+            Quickshell.execDetached(["wabi-desktop"].concat(args));
+        }
     }
 
-    function recorderExtraArgs() {
-        var parts = [];
-        if (flagsAdapter.recordCodec) {
-            var codecMap = {
-                "h264": "libx264",
-                "hevc": "libx265",
-                "vp9": "libvpx-vp9",
-                "av1": "libsvtav1"
-            };
-            var mappedCodec = codecMap[flagsAdapter.recordCodec] || flagsAdapter.recordCodec;
-            parts.push("-c " + mappedCodec);
-        }
-
-        var fps = effectiveFps();
-        if (fps)
-            parts.push("-r " + fps);
-
-        var b = qualityBitrate();
-        if (b)
-            parts.push("-b " + b);
-
-        if (flagsAdapter.recordPreset)
-            parts.push("-p " + flagsAdapter.recordPreset);
-
-        return parts.join(" ");
+    function startRecording(mode) {
+        var args = ["record", "start", mode, "--codec=" + flagsAdapter.recordCodec,
+            "--quality=" + flagsAdapter.recordQuality, "--preset=" + flagsAdapter.recordPreset];
+        if (flagsAdapter.recordFps !== "native")
+            args.push("--fps=" + flagsAdapter.recordFps);
+        if (flagsAdapter.recordAudio)
+            args.push("--desktop");
+        if (flagsAdapter.recordMic)
+            args.push("--mic");
+        if (flagsAdapter.recordWebcam)
+            args.push("--webcam");
+        root.desktop(...args);
     }
 
     function filteredAssets() {
@@ -191,45 +172,29 @@ Scope {
         if (root.focusSection === root.sectionScreenshots) {
             if (root.focusIndex === 0) {
                 root.requestClose();
-                var slurp = "slurp -b \\#1d2021b0 -c \\#d5c4a1ff -s \\#00000000";
-                Quickshell.execDetached(["sh", "-c", "mkdir -p \"" + root.screenshotDir + "\" && FILE=\"" + root.screenshotDir + "/Screenshot_$(date '+%Y-%m-%d_%H.%M.%S').png\" && grim -g \"$(" + slurp + ")\" \"$FILE\" && swappy -f \"$FILE\" -o \"$FILE\" && wl-copy < \"$FILE\" && \"" + root.helperPath + "\" add-asset screenshot \"$FILE\""]);
+                root.desktop("capture", "region", "--edit");
             } else if (root.focusIndex === 1) {
                 root.requestClose();
-                var slurp = "slurp -b \\#1d2021b0 -c \\#d5c4a1ff -s \\#00000000";
-                Quickshell.execDetached(["sh", "-c", "grim -g \"$(" + slurp + ")\" - | wl-copy"]);
+                root.desktop("capture", "region", "--copy-only");
             } else if (root.focusIndex === 2) {
                 root.requestClose();
-                Quickshell.execDetached(["sh", "-c", "grim -o \"$(hyprctl activeworkspace -j | jq -r '.monitor')\" - | wl-copy"]);
+                root.desktop("capture", "screen", "--copy-only");
             } else if (root.focusIndex === 3) {
                 root.requestClose();
-                Quickshell.execDetached(["sh", "-c", "mkdir -p \"" + root.screenshotDir + "\" && FILE=\"" + root.screenshotDir + "/Screenshot_$(date '+%Y-%m-%d_%H.%M.%S').png\" && grim -o \"$(hyprctl activeworkspace -j | jq -r '.monitor')\" \"$FILE\" && wl-copy < \"$FILE\" && \"" + root.helperPath + "\" add-asset screenshot \"$FILE\""]);
+                root.desktop("capture", "screen");
             }
         } else if (root.focusSection === root.sectionRecording) {
             if (root.focusIndex === 0) {
                 if (root.isRecording) {
-                    Quickshell.execDetached(["sh", "-c", "pkill -SIGINT wf-recorder && " + root.homeDir + "/.config/quickshell/osd/bin/osdctl show \"Recording Saved\" \"good\" 1200"]);
+                    root.desktop("record", "stop");
                     root.updateStatus();
                 } else {
                     root.requestClose();
-                    var audioArgs = "";
-                    if (flagsAdapter.recordAudio && flagsAdapter.recordMic)
-                        audioArgs = "-a\"$(pactl get-default-sink).monitor\" -a\"$(pactl get-default-source)\"";
-                    else if (flagsAdapter.recordAudio)
-                        audioArgs = "-a\"$(pactl get-default-sink).monitor\"";
-                    else if (flagsAdapter.recordMic)
-                        audioArgs = "-a\"$(pactl get-default-source)\"";
-                    Quickshell.execDetached(["sh", "-c", "GEOM=$(slurp) && if [ ! -z \"$GEOM\" ]; then " + root.homeDir + "/.config/quickshell/osd/bin/osdctl show \"Recording Started\" \"bad\" 1200 && mkdir -p \"" + root.recordingDir + "\" && FILE=\"" + root.recordingDir + "/Recording_$(date '+%Y-%m-%d_%H.%M.%S').mp4\" && (wf-recorder " + audioArgs + " " + root.recorderExtraArgs() + " -g \"$GEOM\" -f \"$FILE\" ; \"" + root.helperPath + "\" add-asset recording \"$FILE\") ; fi"]);
+                    root.startRecording("region");
                 }
             } else if (root.focusIndex === 1 && !root.isRecording) {
                 root.requestClose();
-                var audioArgs = "";
-                if (flagsAdapter.recordAudio && flagsAdapter.recordMic)
-                    audioArgs = "-a\"$(pactl get-default-sink).monitor\" -a\"$(pactl get-default-source)\"";
-                else if (flagsAdapter.recordAudio)
-                    audioArgs = "-a\"$(pactl get-default-sink).monitor\"";
-                else if (flagsAdapter.recordMic)
-                    audioArgs = "-a\"$(pactl get-default-source)\"";
-                Quickshell.execDetached(["sh", "-c", root.homeDir + "/.config/quickshell/osd/bin/osdctl show \"Recording Started\" \"bad\" 1200 && mkdir -p \"" + root.recordingDir + "\" && FILE=\"" + root.recordingDir + "/Recording_$(date '+%Y-%m-%d_%H.%M.%S').mp4\" && (wf-recorder " + audioArgs + " " + root.recorderExtraArgs() + " -f \"$FILE\" ; \"" + root.helperPath + "\" add-asset recording \"$FILE\")"]);
+                root.startRecording("screen");
             } else if (root.focusIndex === 2 && !root.isRecording) {
                 flagsAdapter.recordAudio = !flagsAdapter.recordAudio;
             } else if (root.focusIndex === 3 && !root.isRecording) {
@@ -250,17 +215,18 @@ Scope {
                 var arr = root.recordPresetOptions;
                 var i = arr.indexOf(flagsAdapter.recordPreset);
                 flagsAdapter.recordPreset = arr[(i + 1) % arr.length];
+            } else if (root.focusIndex === 8 && !root.isRecording) {
+                flagsAdapter.recordWebcam = !flagsAdapter.recordWebcam;
             }
         } else if (root.focusSection === root.sectionColorPicker) {
             if (root.focusIndex === 0) {
                 root.requestClose();
-                Quickshell.execDetached([root.helperPath, "pick-color"]);
+                root.desktop("capture", "color");
             }
         } else if (root.focusSection === root.sectionOcr) {
             if (root.focusIndex === 0) {
                 root.requestClose();
-                var slurp = "slurp -b \\#1d2021b0 -c \\#d5c4a1ff -s \\#00000000";
-                Quickshell.execDetached(["sh", "-c", "grim -g \"$(" + slurp + ")\" /tmp/ocr_image.png && TEXT=$(tesseract /tmp/ocr_image.png stdout 2>/dev/null) && rm /tmp/ocr_image.png && if [ ! -z \"$TEXT\" ]; then echo -n \"$TEXT\" | wl-copy && " + root.homeDir + "/.config/quickshell/osd/bin/osdctl show \"Text Extracted\" \"good\" 1200 && \"" + root.helperPath + "\" add ocr \"$TEXT\"; else notify-send -t 1500 -a \"OCR\" \"No text found\"; fi"]);
+                root.desktop("capture", "ocr");
             } else if (root.focusIndex === 1) {
                 ocrImagePickerProc.running = true;
             }
@@ -274,7 +240,7 @@ Scope {
                 root.activeHistoryTab = "OCR";
                 root.closeEditor();
             } else if (root.focusIndex === 2) {
-                Quickshell.execDetached([root.helperPath, "clear-all"]);
+                Quickshell.execDetached(root.mediaCommand(["clear-all"]));
                 root.closeEditor();
                 root.updateStatus();
             }
@@ -296,7 +262,7 @@ Scope {
             return 3;
 
         if (root.focusSection === root.sectionRecording)
-            return root.isRecording ? 0 : 7;
+            return root.isRecording ? 0 : 8;
 
         if (root.focusSection === root.sectionColorPicker)
             return 0;
@@ -338,7 +304,7 @@ Scope {
         if (newTags.indexOf(name) === -1)
             newTags.push(name);
 
-        Quickshell.execDetached([root.helperPath, "set-tags", asset.id.toString(), newTags.join(",")]);
+        Quickshell.execDetached(root.mediaCommand(["set-tags", asset.id.toString(), newTags.join(",")]));
         root.tagDraft = "";
         root.refreshTagSuggestions();
         root.updateStatus();
@@ -350,12 +316,12 @@ Scope {
             if (asset.tags[i] !== tagName)
                 newTags.push(asset.tags[i]);
         }
-        Quickshell.execDetached([root.helperPath, "set-tags", asset.id.toString(), newTags.join(",")]);
+        Quickshell.execDetached(root.mediaCommand(["set-tags", asset.id.toString(), newTags.join(",")]));
         root.updateStatus();
     }
 
     function purgeAsset(asset) {
-        Quickshell.execDetached([root.helperPath, "remove-asset", asset.id.toString()]);
+        Quickshell.execDetached(root.mediaCommand(["remove-asset", asset.id.toString()]));
         if (root.expandedAssetId === asset.id)
             root.closeEditor();
 
@@ -408,6 +374,7 @@ Scope {
 
             property bool recordAudio: false
             property bool recordMic: false
+            property bool recordWebcam: false
             property string recordCodec: "h264"
             property var recordFps: "native"
             property string recordQuality: "med"
@@ -419,7 +386,7 @@ Scope {
     Process {
         id: statusProc
 
-        command: [root.helperPath]
+        command: root.mediaCommand()
         running: false
 
         stdout: StdioCollector {
@@ -466,7 +433,7 @@ Scope {
     Process {
         id: recordingStatusProc
 
-        command: [root.helperPath, "recording-status"]
+        command: ["wabi-desktop", "record", "status"]
         running: false
 
         stdout: StdioCollector {
@@ -508,7 +475,7 @@ Scope {
             onStreamFinished: {
                 var path = this.text.trim();
                 if (path !== "") {
-                    Quickshell.execDetached([root.helperPath, "set-screenshot-dir", path]);
+                    Quickshell.execDetached(root.mediaCommand(["set-screenshot-dir", path]));
                     updateStatus();
                 }
             }
@@ -525,7 +492,7 @@ Scope {
             onStreamFinished: {
                 var path = this.text.trim();
                 if (path !== "") {
-                    Quickshell.execDetached([root.helperPath, "set-recording-dir", path]);
+                    Quickshell.execDetached(root.mediaCommand(["set-recording-dir", path]));
                     updateStatus();
                 }
             }
@@ -542,7 +509,7 @@ Scope {
             onStreamFinished: {
                 var file = this.text.trim();
                 if (file !== "")
-                    Quickshell.execDetached(["sh", "-c", "TEXT=$(tesseract \"" + file + "\" stdout 2>/dev/null) && if [ ! -z \"$TEXT\" ]; then echo -n \"$TEXT\" | wl-copy && " + root.homeDir + "/.config/quickshell/osd/bin/osdctl show \"Text Extracted\" \"good\" 1200 && \"" + root.helperPath + "\" add ocr \"$TEXT\"; else notify-send -t 1500 -a \"OCR\" \"No text found\"; fi"]);
+                    root.desktop("capture", "ocr", file);
             }
         }
     }
@@ -662,7 +629,14 @@ Scope {
                 ParallelAnimation {
                     id: exitAnim
 
-                    onStopped: Qt.quit()
+                    onStopped: {
+                        win.visible = false;
+                        if (root.afterClose.length) {
+                            Quickshell.execDetached(root.afterClose);
+                            root.afterClose = [];
+                        }
+                        Qt.quit();
+                    }
 
                     NumberAnimation {
                         target: win
@@ -960,8 +934,7 @@ Scope {
                                         onExited: parent.border.color = "#504945"
                                         onClicked: {
                                             win.closePopup();
-                                            var slurp = "slurp -b \\#1d2021b0 -c \\#d5c4a1ff -s \\#00000000";
-                                            Quickshell.execDetached(["sh", "-c", "mkdir -p \"" + root.screenshotDir + "\" && FILE=\"" + root.screenshotDir + "/Screenshot_$(date '+%Y-%m-%d_%H.%M.%S').png\" && grim -g \"$(" + slurp + ")\" \"$FILE\" && swappy -f \"$FILE\" -o \"$FILE\" && wl-copy < \"$FILE\" && \"" + root.helperPath + "\" add-asset screenshot \"$FILE\""]);
+                                            root.desktop("capture", "region", "--edit");
                                         }
                                     }
                                 }
@@ -1002,8 +975,7 @@ Scope {
                                         onExited: parent.border.color = "#504945"
                                         onClicked: {
                                             win.closePopup();
-                                            var slurp = "slurp -b \\#1d2021b0 -c \\#d5c4a1ff -s \\#00000000";
-                                            Quickshell.execDetached(["sh", "-c", "grim -g \"$(" + slurp + ")\" - | wl-copy"]);
+                                            root.desktop("capture", "region", "--copy-only");
                                         }
                                     }
                                 }
@@ -1044,7 +1016,7 @@ Scope {
                                         onExited: parent.border.color = "#504945"
                                         onClicked: {
                                             win.closePopup();
-                                            Quickshell.execDetached(["sh", "-c", "grim -o \"$(hyprctl activeworkspace -j | jq -r '.monitor')\" - | wl-copy"]);
+                                            root.desktop("capture", "screen", "--copy-only");
                                         }
                                     }
                                 }
@@ -1085,7 +1057,7 @@ Scope {
                                         onExited: parent.border.color = "#504945"
                                         onClicked: {
                                             win.closePopup();
-                                            Quickshell.execDetached(["sh", "-c", "mkdir -p \"" + root.screenshotDir + "\" && FILE=\"" + root.screenshotDir + "/Screenshot_$(date '+%Y-%m-%d_%H.%M.%S').png\" && grim -o \"$(hyprctl activeworkspace -j | jq -r '.monitor')\" \"$FILE\" && wl-copy < \"$FILE\" && \"" + root.helperPath + "\" add-asset screenshot \"$FILE\""]);
+                                            root.desktop("capture", "screen");
                                         }
                                     }
                                 }
@@ -1138,18 +1110,11 @@ Scope {
                                         }
                                         onClicked: {
                                             if (root.isRecording) {
-                                                Quickshell.execDetached(["sh", "-c", "pkill -SIGINT wf-recorder && " + root.homeDir + "/.config/quickshell/osd/bin/osdctl show \"Recording Saved\" \"good\" 1200"]);
+                                                root.desktop("record", "stop");
                                                 root.updateStatus();
                                             } else {
                                                 win.closePopup();
-                                                var audioArgs = "";
-                                                if (flagsAdapter.recordAudio && flagsAdapter.recordMic)
-                                                    audioArgs = "-a\"$(pactl get-default-sink).monitor\" -a\"$(pactl get-default-source)\"";
-                                                else if (flagsAdapter.recordAudio)
-                                                    audioArgs = "-a\"$(pactl get-default-sink).monitor\"";
-                                                else if (flagsAdapter.recordMic)
-                                                    audioArgs = "-a\"$(pactl get-default-source)\"";
-                                                Quickshell.execDetached(["sh", "-c", "GEOM=$(slurp) && if [ ! -z \"$GEOM\" ]; then " + root.homeDir + "/.config/quickshell/osd/bin/osdctl show \"Recording Started\" \"bad\" 1200 && mkdir -p \"" + root.recordingDir + "\" && FILE=\"" + root.recordingDir + "/Recording_$(date '+%Y-%m-%d_%H.%M.%S').mp4\" && (wf-recorder " + audioArgs + " " + root.recorderExtraArgs() + " -g \"$GEOM\" -f \"$FILE\" ; \"" + root.helperPath + "\" add-asset recording \"$FILE\") ; fi"]);
+                                                root.startRecording("region");
                                             }
                                         }
                                     }
@@ -1179,27 +1144,20 @@ Scope {
                                         onExited: parent.border.color = "#504945"
                                         onClicked: {
                                             win.closePopup();
-                                            var audioArgs = "";
-                                            if (flagsAdapter.recordAudio && flagsAdapter.recordMic)
-                                                audioArgs = "-a\"$(pactl get-default-sink).monitor\" -a\"$(pactl get-default-source)\"";
-                                            else if (flagsAdapter.recordAudio)
-                                                audioArgs = "-a\"$(pactl get-default-sink).monitor\"";
-                                            else if (flagsAdapter.recordMic)
-                                                audioArgs = "-a\"$(pactl get-default-source)\"";
-                                            Quickshell.execDetached(["sh", "-c", root.homeDir + "/.config/quickshell/osd/bin/osdctl show \"Recording Started\" \"bad\" 1200 && mkdir -p \"" + root.recordingDir + "\" && FILE=\"" + root.recordingDir + "/Recording_$(date '+%Y-%m-%d_%H.%M.%S').mp4\" && (wf-recorder " + audioArgs + " " + root.recorderExtraArgs() + " -f \"$FILE\" ; \"" + root.helperPath + "\" add-asset recording \"$FILE\")"]);
+                                            root.startRecording("screen");
                                         }
                                     }
                                 }
                             }
 
-                            // Audio & Mic configuration row
+                            // Recording sources
                             Row {
                                 width: parent.width
                                 spacing: 4
                                 visible: !root.isRecording
 
                                 Rectangle {
-                                    width: (parent.width - 4) / 2
+                                    width: (parent.width - 8) / 3
                                     height: 18
                                     color: flagsAdapter.recordAudio ? "#504945" : theme.bg_light
                                     border.width: 1
@@ -1223,7 +1181,7 @@ Scope {
                                 }
 
                                 Rectangle {
-                                    width: (parent.width - 4) / 2
+                                    width: (parent.width - 8) / 3
                                     height: 18
                                     color: flagsAdapter.recordMic ? "#504945" : theme.bg_light
                                     border.width: 1
@@ -1243,6 +1201,29 @@ Scope {
                                         onEntered: parent.border.color = flagsAdapter.recordMic ? "#fe8019" : theme.accent
                                         onExited: parent.border.color = flagsAdapter.recordMic ? "#fe8019" : "#504945"
                                         onClicked: flagsAdapter.recordMic = !flagsAdapter.recordMic
+                                    }
+                                }
+                                Rectangle {
+                                    width: (parent.width - 8) / 3
+                                    height: 18
+                                    color: flagsAdapter.recordWebcam ? "#504945" : theme.bg_light
+                                    border.width: 1
+                                    border.color: flagsAdapter.recordWebcam ? "#fe8019" : focusBorderColor(root.sectionRecording, 8)
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "Webcam"
+                                        color: flagsAdapter.recordWebcam ? "#fe8019" : "#a89984"
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 8
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onEntered: parent.border.color = flagsAdapter.recordWebcam ? "#fe8019" : theme.accent
+                                        onExited: parent.border.color = flagsAdapter.recordWebcam ? "#fe8019" : "#504945"
+                                        onClicked: flagsAdapter.recordWebcam = !flagsAdapter.recordWebcam
                                     }
                                 }
                             }
@@ -1458,7 +1439,7 @@ Scope {
                                             onEntered: clearText.color = theme.error
                                             onExited: clearText.color = "#928374"
                                             onClicked: {
-                                                Quickshell.execDetached([root.helperPath, "clear-colors"]);
+                                                Quickshell.execDetached(root.mediaCommand(["clear-colors"]));
                                                 root.updateStatus();
                                             }
                                         }
@@ -1494,7 +1475,7 @@ Scope {
                                             onExited: parent.border.color = "#504945"
                                             onClicked: {
                                                 root.requestClose();
-                                                Quickshell.execDetached([root.helperPath, "pick-color"]);
+                                                root.desktop("capture", "color");
                                             }
                                         }
                                     }
@@ -1550,7 +1531,7 @@ Scope {
                                                     Quickshell.execDetached(["wl-copy", colorDelegate.hex]);
                                                 }
                                                 onPressAndHold: {
-                                                    Quickshell.execDetached([root.helperPath, "remove-color", String(colorDelegate.colorId)]);
+                                                    Quickshell.execDetached(root.mediaCommand(["remove-color", String(colorDelegate.colorId)]));
                                                     root.updateStatus();
                                                 }
                                             }
@@ -1609,8 +1590,7 @@ Scope {
                                         onExited: parent.border.color = "#504945"
                                         onClicked: {
                                             win.closePopup();
-                                            var slurp = "slurp -b \\#1d2021b0 -c \\#d5c4a1ff -s \\#00000000";
-                                            Quickshell.execDetached(["sh", "-c", "grim -g \"$(" + slurp + ")\" /tmp/ocr_image.png && TEXT=$(tesseract /tmp/ocr_image.png stdout 2>/dev/null) && rm /tmp/ocr_image.png && if [ ! -z \"$TEXT\" ]; then echo -n \"$TEXT\" | wl-copy && " + root.homeDir + "/.config/quickshell/osd/bin/osdctl show \"Text Extracted\" \"good\" 1200 && \"" + root.helperPath + "\" add ocr \"$TEXT\"; else notify-send -t 1500 -a \"OCR\" \"No text found\"; fi"]);
+                                            root.desktop("capture", "ocr");
                                         }
                                     }
                                 }
@@ -1738,7 +1718,7 @@ Scope {
                                             font.pixelSize: 7
                                             selectByMouse: true
                                             onAccepted: {
-                                                Quickshell.execDetached([root.helperPath, "set-screenshot-dir", text]);
+                                                Quickshell.execDetached(root.mediaCommand(["set-screenshot-dir", text]));
                                                 scrBox.editing = false;
                                                 root.updateStatus();
                                             }
@@ -1848,7 +1828,7 @@ Scope {
                                             font.pixelSize: 7
                                             selectByMouse: true
                                             onAccepted: {
-                                                Quickshell.execDetached([root.helperPath, "set-recording-dir", text]);
+                                                Quickshell.execDetached(root.mediaCommand(["set-recording-dir", text]));
                                                 recBox.editing = false;
                                                 root.updateStatus();
                                             }
@@ -1982,7 +1962,7 @@ Scope {
                                     MouseArea {
                                         anchors.fill: parent
                                         onClicked: {
-                                            Quickshell.execDetached([root.helperPath, "clear-all"]);
+                                            Quickshell.execDetached(root.mediaCommand(["clear-all"]));
                                             root.closeEditor();
                                             root.updateStatus();
                                         }

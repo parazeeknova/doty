@@ -46,8 +46,8 @@ hl.on("hyprland.start", function()
 		"systemctl --user cat doty-hypridle.service >/dev/null 2>&1 || pidof hypridle >/dev/null || uwsm app -- hypridle"
 	)
 	hl.exec_cmd("uwsm app -- pypr")
-	hl.exec_cmd("uwsm app -- wl-paste --type text --watch cliphist store")
-	hl.exec_cmd("uwsm app -- wl-paste --type image --watch cliphist store")
+	hl.exec_cmd("uwsm app -- wl-paste --type text --watch wabi-desktop clipboard watch")
+	hl.exec_cmd("uwsm app -- wl-paste --type image --watch wabi-desktop clipboard watch")
 	hl.exec_cmd("uwsm app -- ~/.config/quickshell/wallpaper_switcher/wallpaper_thumb_watcher")
 	hl.exec_cmd(
 		"systemctl --user cat doty-battery-automation.service >/dev/null 2>&1 || uwsm app -- ~/.config/quickshell/battery_popup/battery_daemon"

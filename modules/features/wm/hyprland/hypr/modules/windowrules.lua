@@ -1,3 +1,18 @@
+hl.layer_rule({
+	name = "capture-picker",
+	match = { namespace = "^selection$" },
+	no_anim = true,
+})
+
+hl.window_rule({
+	name = "recording-webcam",
+	match = { class = "^wabi-webcam$" },
+	float = true,
+	pin = true,
+	no_initial_focus = true,
+	no_anim = true,
+})
+
 --------------------------------
 ---- WINDOWS AND WORKSPACES ----
 --------------------------------

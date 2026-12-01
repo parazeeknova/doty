@@ -38,7 +38,6 @@ install: build
 	cp --remove-destination target/release/get_sysmon_status ../modules/features/wm/quickshell/sysmon_popup/get_sysmon_status
 
 	cp --remove-destination target/release/get_podman_status ../modules/features/wm/quickshell/podman_popup/get_podman_status
-	cp --remove-destination target/release/get_media_status ../modules/features/wm/quickshell/media_popup/get_media_status
 	cp --remove-destination target/release/get_vm_status ../modules/features/wm/quickshell/vm_popup/get_vm_status
 	cp --remove-destination target/release/get_ports_status ../modules/features/wm/quickshell/ports_popup/get_ports_status
 	cp --remove-destination target/release/get_sunset_status ../modules/features/wm/quickshell/sunset_popup/get_sunset_status
@@ -57,7 +56,6 @@ install: build
 	cp --remove-destination target/release/toggle_wallpaper_pause ../modules/scripts/toggle_wallpaper_pause
 	cp --remove-destination target/release/parse_binds ../modules/features/wm/quickshell/shortcut_popup/parse_binds
 	cp --remove-destination target/release/caffeine ../modules/features/wm/quickshell/brightness_popup/caffeine
-	cp --remove-destination target/release/decode_cliphist ../modules/features/wm/quickshell/clipboard_popup/decode_cliphist
 	mkdir -p $(HOME)/.local/bin
 	cp --remove-destination target/release/screentime_daemon $(HOME)/.local/bin/screentime_daemon
 	cp --remove-destination target/release/screensaver_inhibit $(HOME)/.local/bin/screensaver_inhibit

@@ -1,6 +1,7 @@
 ---------------------
 ---- Keybindings ----
 ---------------------
+local desktop = require("modules.desktop")
 local mainMod = "SUPER"
 local terminal = "uwsm app -- kitty"
 local fileManager = "uwsm app -- flea --gui"
@@ -59,7 +60,7 @@ hl.bind(
 local closeWindowBind = hl.bind(mainMod .. " + SHIFT + Q", hl.dsp.window.close())
 -- closeWindowBind:set_enabled(false)
 hl.bind(
-	mainMod .. " + C",
+	mainMod .. (desktop.universal and " + CTRL + C" or " + C"),
 	hl.dsp.window.float({
 		action = "toggle",
 	})
@@ -294,7 +295,7 @@ hl.bind(
 -- `toggle`), so use the close-if-running / launch-if-not pattern rather than a
 -- toggle, which would re-open an already-open popup.
 hl.bind(
-	mainMod .. " + A",
+	mainMod .. (desktop.universal and " + CTRL + A" or " + A"),
 	hl.dsp.exec_cmd(
 		"pgrep -f '[q]uickshell --config recents_popup' >/dev/null && quickshell -c recents_popup ipc call recents_popup close || env QS_KEYBOARD=1 env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config recents_popup"
 	)
@@ -326,7 +327,7 @@ hl.bind("ALT + TAB", function()
 	hl.exec_cmd("sh -c 'sleep 0.35; hyprctl layoutmode syncoverview >/dev/null 2>&1'")
 end)
 hl.bind(
-	mainMod .. " + X",
+	mainMod .. (desktop.universal and " + CTRL + X" or " + X"),
 	hl.dsp.exec_cmd(
 		"pgrep -f '[q]uickshell --config power_popup' >/dev/null && quickshell -c power_popup ipc call power_popup close || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config power_popup"
 	)
@@ -359,12 +360,12 @@ hl.bind(mainMod .. " + U", hl.dsp.exec_cmd("pypr toggle term"))
 hl.bind(mainMod .. " + H", hl.dsp.exec_cmd("pypr toggle herdr"))
 
 -- Quickshell popups
-hl.bind(
-	mainMod .. " + V",
-	hl.dsp.exec_cmd(
-		"pgrep -f '[q]uickshell --config clipboard_popup' >/dev/null && quickshell -c clipboard_popup ipc call clipboard_popup close || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config clipboard_popup"
-	)
-)
+if desktop.universal then
+	hl.bind(mainMod .. " + CTRL + V", hl.dsp.exec_cmd("wabi-desktop clipboard history"), { description = "Clipboard history" })
+else
+	hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("wabi-desktop clipboard history"), { description = "Clipboard history" })
+end
+hl.bind(mainMod .. " + CTRL + SPACE", hl.dsp.exec_cmd("wabi-desktop menu"), { description = "Command palette" })
 hl.bind(
 	mainMod .. " + comma",
 	hl.dsp.exec_cmd(
@@ -477,55 +478,14 @@ hl.bind("SUPER_L", hl.dsp.workspace.toggle_special("magic"), {
 ---   Screenshots ---
 ---------------------
 
-local media_helper = "$HOME/.config/quickshell/media_popup/get_media_status"
-local ss_dir = "$HOME/Pictures/Screenshots"
-local ss_path = ss_dir .. "/Screenshot_$(date '+%Y-%m-%d_%H.%M.%S').png"
-local grimhyprctl = "grim -o \"$(hyprctl activeworkspace -j | jq -r '.monitor')\""
-local slurp_cmd = "slurp -b \\#1d2021b0 -c \\#d5c4a1ff -s \\#00000000"
-
-local save_register_ss = "mkdir -p "
-	.. ss_dir
-	.. " && FILE="
-	.. ss_path
-	.. " && "
-	.. grimhyprctl
-	.. ' "$FILE" && wl-copy < "$FILE" && '
-	.. media_helper
-	.. ' add-asset screenshot "$FILE" && notify-send -t 2000 -i "$FILE" -a "Screenshot" "Screenshot Saved" "Copied to clipboard"'
-local save_register_ss_region = "mkdir -p "
-	.. ss_dir
-	.. " && FILE="
-	.. ss_path
-	.. ' && grim -g "$('
-	.. slurp_cmd
-	.. ')" "$FILE" && wl-copy < "$FILE" && '
-	.. media_helper
-	.. ' add-asset screenshot "$FILE" && notify-send -t 2000 -i "$FILE" -a "Screenshot" "Region Saved" "Copied to clipboard"'
-local save_register_ss_region_swappy = "mkdir -p "
-	.. ss_dir
-	.. " && FILE="
-	.. ss_path
-	.. ' && grim -g "$('
-	.. slurp_cmd
-	.. ')" "$FILE" && swappy -f "$FILE" -o "$FILE" && '
-	.. media_helper
-	.. ' add-asset screenshot "$FILE" && notify-send -t 2000 -i "$FILE" -a "Screenshot" "Screenshot Saved" "Copied to clipboard"'
-
-hl.bind("Print", hl.dsp.exec_cmd("sh -c '" .. save_register_ss .. "'"), {
-	locked = true,
-})
-hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd("sh -c '" .. save_register_ss_region_swappy .. "'"))
-hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd("sh -c '" .. save_register_ss_region .. "'"))
-hl.bind(
-	mainMod .. " + SHIFT + X",
-	hl.dsp.exec_cmd(
-		'sh -c \'if ! command -v tesseract &> /dev/null; then notify-send -t 4000 -a "OCR" "Tesseract not installed" "Please make sure tesseract is installed in your packages configuration."; exit 1; fi; grim -g "$('
-			.. slurp_cmd
-			.. ')" /tmp/ocr_image.png && TEXT=$(tesseract /tmp/ocr_image.png stdout 2>/dev/null) && rm /tmp/ocr_image.png && if [ ! -z "$TEXT" ]; then echo -n "$TEXT" | wl-copy && '
-			.. media_helper
-			.. ' add ocr "$TEXT" && notify-send -t 1500 -h string:x-canonical-private-synchronous:ocr-notify -a "OCR" "Extracted text copied to clipboard"; else notify-send -t 1500 -a "OCR" "No text found"; fi\''
-	)
-)
+hl.bind("Print", hl.dsp.exec_cmd("wabi-desktop capture screen"), { locked = true, description = "Screenshot monitor" })
+hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd("wabi-desktop capture region --edit"), { description = "Annotate a screenshot region" })
+hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd("wabi-desktop capture region"), { description = "Screenshot region" })
+hl.bind(mainMod .. " + SHIFT + X", hl.dsp.exec_cmd("wabi-desktop capture ocr"), { description = "Extract text from screen" })
+hl.bind(mainMod .. " + CTRL + Print", hl.dsp.exec_cmd("wabi-desktop capture qr"), { description = "Scan QR code" })
+hl.bind("ALT + Print", hl.dsp.exec_cmd("wabi-desktop record toggle"), { description = "Screen recording menu or stop" })
+hl.bind(mainMod .. " + ALT + bracketleft", hl.dsp.exec_cmd("wabi-desktop record smaller"), { description = "Shrink recording webcam" })
+hl.bind(mainMod .. " + ALT + bracketright", hl.dsp.exec_cmd("wabi-desktop record larger"), { description = "Enlarge recording webcam" })
 
 ---------------------
 ---    System     ---
@@ -538,7 +498,7 @@ hl.bind(mainMod .. " + R", hl.dsp.exec_cmd("~/.config/quickshell/bar/toggle_widg
 hl.bind(mainMod .. " + SHIFT + L", hl.dsp.exec_cmd("hyprlock -c ~/.config/hypr/hyprlock.conf"))
 
 -- Color picker (also registers the color in the media popup history)
-hl.bind(mainMod .. " + SHIFT + C", hl.dsp.exec_cmd("$HOME/.config/quickshell/media_popup/get_media_status pick-color"))
+hl.bind(mainMod .. " + SHIFT + C", hl.dsp.exec_cmd("wabi-desktop capture color"))
 
 -- Power menu / Logout
 hl.bind(

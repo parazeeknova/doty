@@ -1,0 +1,14 @@
+wabi-desktop [menu]                              Open the command palette
+wabi-desktop capture region|window|screen [--edit|--copy-only]
+wabi-desktop capture ocr [IMAGE] | qr | color
+wabi-desktop record start region|window|screen [--desktop] [--mic] [--webcam[=/dev/videoN]]
+                   [--fps=N] [--codec=h264|hevc|vp9|av1] [--quality=low|med|high|lossless]
+                   [--preset=ultrafast|superfast|veryfast|fast|medium|slow]
+wabi-desktop record toggle | stop | status | smaller | larger
+wabi-desktop clipboard history | copy ENTRY | open [ENTRY] | delete ENTRY | wipe
+wabi-desktop clipboard paste-text [--copy-only] [TEXT] | paste-file [--copy-only] [--as-link] [FILE]
+wabi-desktop menu [GROUP] | select [PROMPT] | input [PROMPT] | file [DIRECTORY]
+wabi-desktop menu images [DIRECTORY] | keys tmux|herdr
+wabi-desktop transcode [FILE [jpg|png|mp4|gif [RESOLUTION]]]
+wabi-desktop transcode ascii [IMAGE [OUTPUT|-]] [--width N] [--height N]
+                   [--mode ascii|braille|block] [--invert]

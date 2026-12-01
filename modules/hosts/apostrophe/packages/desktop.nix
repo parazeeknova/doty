@@ -19,6 +19,8 @@
         nerd-fonts.victor-mono
       ];
 
+      programs.gpu-screen-recorder.enable = true;
+
       environment.systemPackages = with pkgs; [
         # -- Web --
         google-chrome
@@ -36,6 +38,7 @@
         obs-studio
 
         # -- Wayland / Hyprland --
+        self.packages.${pkgs.stdenv.hostPlatform.system}.wabi-desktop
         uwsm
         pyprland
         awww

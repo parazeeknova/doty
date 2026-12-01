@@ -9,8 +9,6 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 toml = "1.1.2"
 rusqlite = { version = "0.40.1", features = ["bundled"] }
-
-[dev-dependencies]
 tempfile = "3"
 
 [lib]
@@ -36,10 +34,6 @@ path = "src/bin/status/brightness.rs"
 [[bin]]
 name = "get_github_graph"
 path = "src/bin/status/github.rs"
-
-[[bin]]
-name = "get_media_status"
-path = "src/bin/status/media.rs"
 
 [[bin]]
 name = "get_network_status"
@@ -158,10 +152,6 @@ path = "src/bin/utils/kbd_aura.rs"
 name = "mtp_notify"
 path = "src/bin/utils/mtp_notify.rs"
 
-[[bin]]
-name = "decode_cliphist"
-path = "src/bin/utils/decode_cliphist.rs"
-
 
 [[bin]]
 name = "update_hypr_plugins"
@@ -210,3 +200,7 @@ path = "src/bin/utils/load_secrets.rs"
 [[bin]]
 name = "doty-sleep"
 path = "src/bin/utils/sleep.rs"
+
+[[bin]]
+name = "wabi-desktop"
+path = "src/bin/desktop/main.rs"

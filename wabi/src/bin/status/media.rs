@@ -53,8 +53,7 @@ fn detect_monitor_fps() -> u32 {
 }
 
 fn get_settings_path() -> PathBuf {
-    let home = env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".config/quickshell/media_popup/settings.json")
+    media_db::config_dir().join("settings.json")
 }
 
 fn load_settings() -> Settings {
@@ -77,25 +76,6 @@ fn save_settings(settings: &Settings) {
     }
 }
 
-fn is_wf_recorder_running() -> bool {
-    if let Ok(entries) = fs::read_dir("/proc") {
-        for entry in entries.flatten() {
-            let file_name = entry.file_name();
-            let Some(name_str) = file_name.to_str() else {
-                continue;
-            };
-            if !name_str.chars().all(|c| c.is_ascii_digit()) {
-                continue;
-            }
-            let comm_path = entry.path().join("comm");
-            if fs::read_to_string(comm_path).is_ok_and(|comm| comm.trim() == "wf-recorder") {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 fn print_error(msg: &str) {
     eprintln!("error: {msg}");
     if let Ok(json) = serde_json::to_string(&serde_json::json!({ "error": msg })) {
@@ -103,8 +83,11 @@ fn print_error(msg: &str) {
     }
 }
 
-fn run() -> i32 {
-    let args: Vec<String> = env::args().collect();
+pub fn run(args: &[String]) -> i32 {
+    // Preserve the helper's existing positional argument handling.
+    let args: Vec<_> = std::iter::once(String::new())
+        .chain(args.iter().cloned())
+        .collect();
 
     if args.len() > 1 {
         match args[1].as_str() {
@@ -302,9 +285,6 @@ fn run() -> i32 {
                 trigger_ping();
                 return 0;
             }
-            "pick-color" => {
-                return pick_color();
-            }
             "clear-colors" => {
                 let conn = match media_db::open() {
                     Ok(c) => c,
@@ -321,7 +301,8 @@ fn run() -> i32 {
                 return 0;
             }
             "recording-status" => {
-                let status = serde_json::json!({ "is_recording": is_wf_recorder_running() });
+                let status =
+                    serde_json::json!({ "is_recording": super::record::active().unwrap_or(false) });
                 if let Ok(json) = serde_json::to_string(&status) {
                     println!("{json}");
                 }
@@ -347,7 +328,7 @@ fn run() -> i32 {
     // Run filesystem check synchronously before querying assets to avoid stale data
     let _ = media_db::check_deleted(&conn);
     let settings = load_settings();
-    let is_recording = is_wf_recorder_running();
+    let is_recording = super::record::active().unwrap_or(false);
 
     let assets = media_db::list_assets(&conn, None, 50).unwrap_or_default();
     let history = media_db::list_ocr(&conn, 50).unwrap_or_default();
@@ -372,8 +353,7 @@ fn run() -> i32 {
 }
 
 fn ping_path() -> PathBuf {
-    let home = env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".config/quickshell/media_popup/ping.txt")
+    media_db::config_dir().join("ping.txt")
 }
 
 fn trigger_ping() {
@@ -386,56 +366,4 @@ fn trigger_ping() {
             format!("{}.{}\n", ts.as_secs(), ts.subsec_nanos()),
         );
     }
-}
-
-fn pick_color() -> i32 {
-    let out = Command::new("hyprpicker").args(["-a", "-n"]).output();
-
-    let out = match out {
-        Ok(o) => o,
-        Err(e) => {
-            print_error(&format!("hyprpicker spawn: {e}"));
-            return 1;
-        }
-    };
-
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        print_error(&format!(
-            "hyprpicker rc={} stderr={}",
-            out.status.code().unwrap_or(-1),
-            stderr.trim()
-        ));
-        return 1;
-    }
-
-    let hex = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if !hex.starts_with('#') {
-        print_error(&format!("no hex from hyprpicker: '{}'", hex));
-        return 1;
-    }
-
-    let conn = match media_db::open() {
-        Ok(c) => c,
-        Err(e) => {
-            print_error(&format!("db open: {e}"));
-            return 1;
-        }
-    };
-
-    match media_db::add_color(&conn, &hex) {
-        Ok(id) => {
-            trigger_ping();
-            println!("{id}");
-            0
-        }
-        Err(e) => {
-            print_error(&e);
-            1
-        }
-    }
-}
-
-fn main() {
-    std::process::exit(run());
 }
