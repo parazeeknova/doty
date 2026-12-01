@@ -47,7 +47,7 @@ fn main() {
                     "add" => notify(
                         " Phone Connected",
                         &format!(
-                            "{} is ready for file transfer.\nOpen Flea to browse files.",
+                            "{} is ready for file transfer.\nOpen the file manager to browse files.",
                             name
                         ),
                     ),

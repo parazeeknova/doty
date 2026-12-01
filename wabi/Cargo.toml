@@ -164,10 +164,6 @@ name = "update_hypr_plugins"
 path = "src/bin/utils/update-hypr-plugins.rs"
 
 [[bin]]
-name = "update_flea"
-path = "src/bin/utils/update-flea.rs"
-
-[[bin]]
 name = "update_portless"
 path = "src/bin/utils/update-portless.rs"
 
