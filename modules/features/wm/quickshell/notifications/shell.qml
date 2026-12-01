@@ -6,10 +6,10 @@ import Quickshell.Io
 import Quickshell.Services.Notifications
 import Quickshell.Wayland
 
-import "Store.js" as Store
 import "Security.js" as Security
 import "Layout.js" as Layout
 import "Markup.js" as Markup
+import "Detect.js" as Detect
 import "Delivery.js" as Delivery
 
 Scope {
@@ -20,7 +20,13 @@ Scope {
     readonly property string livePath: stateDir + "/live.json"
     readonly property string historyPath: stateDir + "/history.json"
     readonly property string quietPath: stateDir + "/quiet.json"
+    readonly property string storeBin: homeDir + "/.config/quickshell/notifications/notif_store"
     readonly property string soundPath: homeDir + "/.config/quickshell/notifications/noti.mp3"
+    readonly property int maxLive: 100
+    readonly property int maxActive: 100
+    readonly property int maxHistory: 100
+    readonly property int restoreGraceMs: 20000
+    readonly property int duplicateWindowSec: 2
     property double lastSoundAt: 0
 
     function playNotificationSound(hints) {
@@ -91,6 +97,7 @@ Scope {
         id: toasts
     }
 
+    property var recentList: []
     property var historyList: []
 
     // UI interaction state
@@ -186,75 +193,93 @@ Scope {
         onTriggered: service.hyprRevision++
     }
 
-    // Persistence
-    property bool dirReady: false
+    // Persistence & Rust store bridge (wabi notif_store handles locking, OTP redaction, 4h/24h retention)
     property bool pendingSaveLive: false
     property bool pendingSaveHistory: false
     property bool pendingSaveQuiet: false
     property bool stateLoaded: false
+    property string storeOpMode: "load"
+    property string storeStdinLine: ""
+    property bool queuedStoreWrite: false
+    property bool queuedStorePrune: false
 
     Process {
-        id: mkdirProc
-        command: ["mkdir", "-p", service.stateDir]
-        running: true
-        onExited: (code, status) => {
-            service.dirReady = (code === 0);
-            quietFile.reload();
-            historyFile.reload();
-            liveFile.reload();
+        id: storeProc
+        stdinEnabled: true
+        stderr: StdioCollector {}
+        stdout: StdioCollector {
+            onStreamFinished: {
+                var txt = this.text.trim();
+                if (!txt)
+                    return;
+                try {
+                    var snap = JSON.parse(txt);
+                    service.applyStoreSnapshot(snap, service.storeOpMode === "load");
+                } catch (e) {}
+            }
+        }
+        onStarted: {
+            if (service.storeOpMode === "write" && service.storeStdinLine !== "")
+                write(service.storeStdinLine + "\n");
+            service.storeStdinLine = "";
+        }
+        onExited: {
+            if (service.queuedStoreWrite) {
+                service.queuedStoreWrite = false;
+                service.flushSaves();
+            } else if (service.queuedStorePrune) {
+                service.queuedStorePrune = false;
+                service.runStorePrune();
+            }
         }
     }
 
-    FileView {
-        id: quietFile
-        path: "file://" + service.quietPath
-        onLoaded: {
-            try {
-                var txt = quietFile.text().trim();
-                if (txt) {
-                    var parsed = JSON.parse(txt);
-                    service.doNotDisturb = parsed.dnd === true;
-                }
-            } catch (e) {}
-        }
+    Component.onCompleted: runStoreLoad()
+
+    function runStoreLoad() {
+        service.storeOpMode = "load";
+        service.storeStdinLine = "";
+        storeProc.command = [service.storeBin, "load"];
+        storeProc.running = true;
     }
 
-    FileView {
-        id: historyFile
-        path: "file://" + service.historyPath
-        onLoaded: {
-            try {
-                var txt = historyFile.text().trim();
-                if (txt) {
-                    var arr = JSON.parse(txt);
-                    if (Array.isArray(arr)) {
-                        var nowSec = Date.now() / 1000;
-                        service.historyList = arr.filter(function (entry) {
-                            return entry && entry.summary !== undefined && (!entry.closed_ts || (nowSec - Number(entry.closed_ts)) < Store.HISTORY_TTL);
-                        }).slice(0, Store.MAX_HISTORY);
-                    }
-                }
-            } catch (e) {}
+    function runStorePrune() {
+        if (storeProc.running) {
+            service.queuedStorePrune = true;
+            return;
         }
+        service.storeOpMode = "prune";
+        service.storeStdinLine = "";
+        storeProc.command = [service.storeBin, "prune"];
+        storeProc.running = true;
     }
 
-    FileView {
-        id: liveFile
-        path: "file://" + service.livePath
-        onLoaded: {
-            if (service.stateLoaded)
-                return;
-            service.stateLoaded = true;
-            try {
-                var txt = liveFile.text().trim();
-                if (txt) {
-                    var arr = JSON.parse(txt);
-                    if (Array.isArray(arr))
-                        restoreRows(arr, false);
-                }
-            } catch (e) {}
-        }
-        onLoadFailed: err => {
+    function applyStoreSnapshot(snap, initialLoad) {
+        if (!snap)
+            return;
+        if (snap.quiet && initialLoad)
+            service.doNotDisturb = snap.quiet.dnd === true;
+        if (Array.isArray(snap.history))
+            service.historyList = snap.history.slice(0, service.maxHistory);
+        if (Array.isArray(snap.live)) {
+            var liveRows = [];
+            var loadedRecent = [];
+            for (var i = 0; i < snap.live.length; i++) {
+                var entry = snap.live[i];
+                if (!entry || !entry.key)
+                    continue;
+                if (entry.toastExpired === true)
+                    loadedRecent.push(entry);
+                else
+                    liveRows.push(entry);
+            }
+            service.recentList = loadedRecent.slice(0, service.maxActive);
+            if (initialLoad && !service.stateLoaded) {
+                service.stateLoaded = true;
+                if (liveRows.length > 0)
+                    restoreRows(liveRows, false);
+            }
+        } else if (initialLoad) {
             service.stateLoaded = true;
         }
     }
@@ -264,6 +289,14 @@ Scope {
         interval: 120
         repeat: false
         onTriggered: service.flushSaves()
+    }
+
+    Timer {
+        id: retentionTimer
+        interval: 60000
+        repeat: true
+        running: true
+        onTriggered: service.runStorePrune()
     }
 
     function saveSoon(kind) {
@@ -276,38 +309,53 @@ Scope {
         saveDebounce.restart();
     }
 
-    function writeJsonFile(filePath, jsonText) {
-        Quickshell.execDetached([
-            "sh", "-c",
-            "mkdir -p \"$1\" && tmp=\"$2.tmp.$$\" && printf '%s' \"$3\" > \"$tmp\" && mv -f \"$tmp\" \"$2\"",
-            "sh", service.stateDir, filePath, jsonText
-        ]);
+    function buildLivePayload() {
+        var out = [];
+        var seen = ({});
+        for (var i = 0; i < toasts.count; i++) {
+            var row = toasts.get(i);
+            if (row.transient)
+                continue;
+            var item = persistableRow(row);
+            if (item && !seen[item.key]) {
+                seen[item.key] = true;
+                out.push(item);
+            }
+        }
+        for (var j = 0; j < recentList.length; j++) {
+            var rec = recentList[j];
+            if (!rec || !rec.key || seen[rec.key])
+                continue;
+            seen[rec.key] = true;
+            out.push(Object.assign({}, rec, { toastExpired: true }));
+        }
+        return out;
     }
 
     function flushSaves() {
-        if (!dirReady)
+        if (!pendingSaveLive && !pendingSaveHistory && !pendingSaveQuiet)
             return;
+        if (storeProc.running) {
+            queuedStoreWrite = true;
+            return;
+        }
+        var payload = {};
         if (pendingSaveLive) {
             pendingSaveLive = false;
-            var out = [];
-            for (var i = 0; i < toasts.count; i++) {
-                var row = toasts.get(i);
-                if (row.transient)
-                    continue;
-                var item = Store.persistable(row);
-                if (item)
-                    out.push(item);
-            }
-            writeJsonFile(service.livePath, JSON.stringify(out));
+            payload.live = buildLivePayload();
         }
         if (pendingSaveHistory) {
             pendingSaveHistory = false;
-            writeJsonFile(service.historyPath, JSON.stringify(service.historyList.slice(0, Store.MAX_HISTORY)));
+            payload.history = service.historyList.slice(0, service.maxHistory);
         }
         if (pendingSaveQuiet) {
             pendingSaveQuiet = false;
-            writeJsonFile(service.quietPath, JSON.stringify({ dnd: service.doNotDisturb }));
+            payload.quiet = { dnd: service.doNotDisturb };
         }
+        service.storeOpMode = "write";
+        service.storeStdinLine = JSON.stringify(payload);
+        storeProc.command = [service.storeBin, "write"];
+        storeProc.running = true;
     }
 
     function setDoNotDisturb(value) {
@@ -350,23 +398,284 @@ Scope {
         return "";
     }
 
-    function addToHistory(row, reason) {
-        if (!row || row.transient)
+    readonly property var rowShape: ({
+        key: "",
+        originalId: 0,
+        senderPid: 0,
+        execArgv: "",
+        execActions: "",
+        actionsJson: "",
+        glyph: "",
+        transient: false,
+        sticky: false,
+        hasInlineReply: false,
+        inlineReplyPlaceholder: "Reply...",
+        progress: -1,
+        app: "",
+        appIcon: "",
+        summary: "",
+        body: "",
+        bodyRich: "",
+        bodyLine: "",
+        rawBody: "",
+        source: "",
+        groupKey: "",
+        image: "",
+        code: "",
+        codes: "",
+        link: "",
+        urgency: 1,
+        expireTimeout: 0,
+        duration: 0,
+        ts: 0,
+        restored_ts: 0,
+        restored: false
+    })
+
+    readonly property var rowRoles: [
+        "originalId", "senderPid", "execArgv", "execActions", "actionsJson", "glyph",
+        "transient", "sticky", "hasInlineReply", "inlineReplyPlaceholder", "progress",
+        "app", "appIcon", "summary", "body", "rawBody", "bodyRich", "bodyLine",
+        "source", "groupKey", "image", "urgency", "expireTimeout", "duration", "ts",
+        "restored_ts", "code", "codes", "link"
+    ]
+
+    function normaliseRow(row) {
+        var qsImg = /^image:\/\/qsimage\/[0-9]+\/[0-9]+$/;
+        var out = {};
+        for (var k in rowShape) {
+            var value = row ? row[k] : undefined;
+            if (typeof rowShape[k] === "string")
+                out[k] = Security.bounded(value, Security.MAX_BODY);
+            else if (typeof rowShape[k] === "number")
+                out[k] = typeof value === "number" && isFinite(value) ? value : rowShape[k];
+            else
+                out[k] = value === true;
+        }
+        out.app = out.app.slice(0, Security.MAX_APP_NAME);
+        out.summary = out.summary.slice(0, Security.MAX_SUMMARY);
+        out.source = out.source.slice(0, Security.MAX_SOURCE);
+        out.appIcon = /^[a-zA-Z0-9_.-]{1,256}$/.test(out.appIcon) ? out.appIcon : "";
+        out.link = Security.safeHttpUrl(out.link);
+        out.glyph = Security.safeGlyph(out.glyph);
+        var argv = Security.parseExecArgv(out.execArgv);
+        out.execArgv = argv ? JSON.stringify(argv) : "";
+        var actions = Security.parseExecActions(out.execActions);
+        out.execActions = actions ? JSON.stringify(actions) : "";
+        out.progress = out.progress < 0 ? -1 : (out.progress > 100 ? 100 : out.progress);
+        out.codes = out.codes ? out.codes.split(" ").slice(0, Security.MAX_CODES).join(" ") : "";
+        out.image = qsImg.test(out.image) ? out.image : Security.localImagePath(out.image);
+        out.bodyRich = Markup.render(out.body);
+        out.bodyLine = Markup.oneLine(out.body);
+        out.groupKey = Markup.regroup(out);
+        return out;
+    }
+
+    function snapshotNotification(n, key) {
+        var qsImg = /^image:\/\/qsimage\/[0-9]+\/[0-9]+$/;
+        var expire = Number(n.expireTimeout || 0);
+        if (!isFinite(expire) || expire < 0)
+            expire = 0;
+
+        var img = Security.bounded(n.image, 256);
+        var named = "";
+        if (img.indexOf("image://icon/") === 0 && !/^image:\/\/icon\/(?:\/|file:)/i.test(img)) {
+            named = img.substring("image://icon/".length);
+            img = "";
+        } else if (!qsImg.test(img)) {
+            img = Security.localImagePath(n.image);
+        }
+
+        var hints = n.hints || {};
+        var raw = {
+            app: Security.bounded(n.appName, Security.MAX_APP_NAME),
+            summary: Security.bounded(n.summary, Security.MAX_SUMMARY),
+            body: Security.bounded(n.body, Security.MAX_BODY)
+        };
+        var id = Markup.identify(raw);
+        var found = Detect.scan(id.summary, id.body);
+
+        var argv = Security.parseExecArgv(hints["doty-exec-argv"] !== undefined ? hints["doty-exec-argv"] : hints["omarchy-exec-argv"]);
+        var execActions = Security.parseExecActions(hints["doty-actions"] !== undefined ? hints["doty-actions"] : hints["omarchy-actions"]);
+        var glyph = hints["doty-glyph"] !== undefined ? hints["doty-glyph"] : hints["omarchy-glyph"];
+        var sticky = hints["doty-sticky"] === true || hints["doty-sticky"] === 1 || hints["omarchy-sticky"] === true || hints["omarchy-sticky"] === 1;
+        var rawProg = hints["value"] !== undefined ? hints["value"] : hints["progress"];
+        var prog = (rawProg === undefined || rawProg === null || rawProg === "" || !isFinite(Number(rawProg)))
+            ? -1 : Math.max(0, Math.min(100, Math.round(Number(rawProg))));
+
+        var senderActions = [];
+        var list = n.actions || [];
+        for (var i = 0; i < list.length && senderActions.length < Security.MAX_ACTIONS; i++) {
+            var a = list[i];
+            if (!a)
+                continue;
+            var aid = String(a.identifier || a.id || "").slice(0, Security.MAX_ACTION_ID);
+            var atext = String(a.text || "").slice(0, Security.MAX_ACTION_LABEL);
+            if (!aid || aid === "default" || aid === "settings" || !atext.trim())
+                continue;
+            senderActions.push({ id: aid, text: atext });
+        }
+
+        return normaliseRow({
+            key: key,
+            originalId: Number(n.id || 0) || 0,
+            senderPid: Number(hints["sender-pid"] || 0) || 0,
+            execArgv: argv ? JSON.stringify(argv) : "",
+            execActions: execActions ? JSON.stringify(execActions) : "",
+            actionsJson: senderActions.length ? JSON.stringify(senderActions) : "",
+            glyph: glyph,
+            transient: hints["transient"] === true || hints["transient"] === 1,
+            sticky: sticky,
+            hasInlineReply: n.hasInlineReply === true,
+            inlineReplyPlaceholder: Security.bounded(n.inlineReplyPlaceholder || "Reply...", 128),
+            progress: prog,
+            app: raw.app,
+            appIcon: Security.bounded(n.appIcon || named || n.desktopEntry, 256),
+            summary: id.summary,
+            body: id.body,
+            rawBody: raw.body,
+            source: id.source,
+            code: found.code,
+            codes: found.codes,
+            link: found.link,
+            image: img,
+            urgency: typeof n.urgency === "number" ? n.urgency : NotificationUrgency.Normal,
+            expireTimeout: expire,
+            ts: Date.now() / 1000
+        });
+    }
+
+    function applyRow(index, row) {
+        var current = toasts.get(index);
+        for (var i = 0; i < rowRoles.length; i++) {
+            var role = rowRoles[i];
+            if (current[role] !== row[role])
+                toasts.setProperty(index, role, row[role]);
+        }
+    }
+
+    function isDuplicateRow(row, shown) {
+        if (!row || !shown || Math.abs(row.ts - shown.ts) > service.duplicateWindowSec)
+            return false;
+        var cols = ["app", "source", "summary", "body", "execArgv", "execActions"];
+        for (var i = 0; i < cols.length; i++) {
+            if (row[cols[i]] !== shown[cols[i]])
+                return false;
+        }
+        return true;
+    }
+
+    function persistableRow(row) {
+        if (!row || !row.key)
+            return null;
+        return {
+            key: row.key,
+            originalId: row.originalId || 0,
+            senderPid: row.senderPid || 0,
+            execArgv: row.execArgv || "",
+            execActions: row.execActions || "",
+            actionsJson: row.actionsJson || "",
+            glyph: row.glyph || "",
+            sticky: row.sticky === true,
+            progress: typeof row.progress === "number" ? row.progress : -1,
+            app: row.app || "",
+            appIcon: row.appIcon || "",
+            summary: row.summary || "",
+            body: row.body || "",
+            rawBody: row.rawBody || "",
+            source: row.source || "",
+            code: row.code || "",
+            image: row.image || "",
+            urgency: row.urgency !== undefined ? row.urgency : 1,
+            ts: row.ts || (Date.now() / 1000),
+            restored_ts: Number(row.restored_ts || 0) || 0
+        };
+    }
+
+    function appendHistoryEntry(entry, reason, closedTs) {
+        if (!entry || !entry.key)
             return;
-        var entry = Store.persistable(row);
-        if (!entry)
-            return;
-        entry.closed_ts = Date.now() / 1000;
-        entry.closed_reason = reason || "dismissed";
+        var out = Object.assign({}, entry);
+        delete out.toastExpired;
+        out.closed_ts = closedTs || (Date.now() / 1000);
+        out.closed_reason = reason || "dismissed";
 
         var filtered = [];
         for (var i = 0; i < historyList.length; i++) {
-            if (historyList[i].key !== entry.key)
+            if (historyList[i].key !== out.key)
                 filtered.push(historyList[i]);
         }
-        filtered.unshift(entry);
-        historyList = filtered.slice(0, Store.MAX_HISTORY);
+        filtered.unshift(out);
+        historyList = filtered.slice(0, service.maxHistory);
         saveSoon("history");
+    }
+
+    function addToHistory(row, reason) {
+        if (!row || row.transient)
+            return;
+        var entry = persistableRow(row);
+        if (!entry)
+            return;
+        appendHistoryEntry(entry, reason, Date.now() / 1000);
+    }
+
+    function addToRecent(row) {
+        if (!row || row.transient)
+            return;
+        var entry = persistableRow(row);
+        if (!entry)
+            return;
+        entry.toastExpired = true;
+
+        var filtered = [];
+        for (var i = 0; i < recentList.length; i++) {
+            var cur = recentList[i];
+            if (!cur || cur.key === entry.key)
+                continue;
+            if (entry.originalId > 0 && Number(cur.originalId) === Number(entry.originalId))
+                continue;
+            filtered.push(cur);
+        }
+        filtered.unshift(entry);
+        recentList = filtered.slice(0, service.maxActive);
+        saveSoon("live");
+    }
+
+    function findRecentIndex(idStr) {
+        var needle = String(idStr || "");
+        if (!needle)
+            return -1;
+        for (var i = 0; i < recentList.length; i++) {
+            if (String(recentList[i].key) === needle)
+                return i;
+        }
+        var numId = Number(needle);
+        if (numId > 0) {
+            for (var j = 0; j < recentList.length; j++) {
+                if (Number(recentList[j].originalId) === numId)
+                    return j;
+            }
+        }
+        return -1;
+    }
+
+    function removeFromRecentAt(idx) {
+        if (idx < 0 || idx >= recentList.length)
+            return null;
+        var copy = recentList.slice();
+        var removed = copy.splice(idx, 1)[0];
+        recentList = copy;
+        saveSoon("live");
+        return removed;
+    }
+
+    function removeRecentByOriginalId(idVal) {
+        var target = Number(idVal);
+        if (!target)
+            return;
+        var idx = findRecentIndex(String(target));
+        if (idx >= 0)
+            removeFromRecentAt(idx);
     }
 
     function closeToast(key, reason, dismissRemote) {
@@ -375,7 +684,7 @@ Scope {
             return false;
         var row = toasts.get(idx);
         var copy = {};
-        for (var k in Store.SHAPE)
+        for (var k in rowShape)
             copy[k] = row[k];
 
         toasts.remove(idx);
@@ -389,7 +698,9 @@ Scope {
             }
         }
 
-        if (reason !== "replaced")
+        if (reason === "expired")
+            addToRecent(copy);
+        else if (reason !== "replaced")
             addToHistory(copy, reason || "dismissed");
 
         if (keyboardKey === key) {
@@ -417,20 +728,36 @@ Scope {
         onTriggered: service.finishClearAll()
     }
 
+    function drainRecentToHistory(reason) {
+        if (recentList.length === 0)
+            return;
+        var nowSec = Date.now() / 1000;
+        var list = recentList.slice();
+        recentList = [];
+        for (var i = list.length - 1; i >= 0; i--)
+            appendHistoryEntry(list[i], reason || "dismissed", nowSec);
+        saveSoon("live");
+    }
+
     function finishClearAll() {
         clearAllTimer.stop();
         service.clearingAll = false;
+        var reason = service.clearAllReason || "dismissed";
         var keys = [];
         for (var i = 0; i < toasts.count; i++)
             keys.push(String(toasts.get(i).key));
         for (var j = 0; j < keys.length; j++)
-            closeToast(keys[j], service.clearAllReason || "dismissed", true);
+            closeToast(keys[j], reason, true);
+        drainRecentToHistory(reason);
     }
 
     function clearAll(reason, immediate) {
-        if (toasts.count === 0)
+        var finalReason = reason || "dismissed";
+        if (toasts.count === 0) {
+            drainRecentToHistory(finalReason);
             return;
-        service.clearAllReason = reason || "dismissed";
+        }
+        service.clearAllReason = finalReason;
         if (immediate) {
             finishClearAll();
             return;
@@ -443,7 +770,7 @@ Scope {
     }
 
     function enforceMaxLive() {
-        while (toasts.count >= Store.MAX_LIVE) {
+        while (toasts.count >= service.maxLive) {
             var oldest = toasts.get(toasts.count - 1);
             closeToast(String(oldest.key), "overflow", true);
         }
@@ -452,7 +779,7 @@ Scope {
     function findDuplicateKey(row) {
         for (var i = 0; i < toasts.count; i++) {
             var cur = toasts.get(i);
-            if (Store.isDuplicate(row, cur))
+            if (isDuplicateRow(row, cur))
                 return String(cur.key);
         }
         return "";
@@ -469,9 +796,15 @@ Scope {
         if (!Array.isArray(entries))
             return;
         for (var i = entries.length - 1; i >= 0; i--) {
-            var row = Store.restored(entries[i]);
-            if (!row)
+            var entry = entries[i];
+            if (!entry || !entry.key)
                 continue;
+            var row = normaliseRow(entry);
+            var found = Detect.scan(row.summary, row.body);
+            row.link = found.link;
+            row = normaliseRow(row);
+            row.duration = row.urgency === 2 || row.sticky ? 0 : service.restoreGraceMs;
+            row.restored = true;
             if (!row.originalId)
                 row.originalId = service.nextFallbackId++;
             if (indexForKey(row.key) >= 0) {
@@ -488,7 +821,7 @@ Scope {
         var items = historyList.slice(0, 6);
         if (items.length === 0) {
             var key = nextKey();
-            var row = Store.normalise({
+            var row = normaliseRow({
                 key: key,
                 originalId: service.nextFallbackId++,
                 app: "doty-notify",
@@ -510,7 +843,8 @@ Scope {
         if (historyList.length === 0)
             return false;
         var copy = historyList.slice();
-        var latest = copy.shift();
+        var latest = Object.assign({}, copy.shift());
+        latest.restored_ts = Date.now() / 1000;
         historyList = copy;
         saveSoon("history");
         restoreRows([latest], true);
@@ -530,9 +864,9 @@ Scope {
                 var idx = service.indexForKey(key);
                 if (!n || idx < 0)
                     continue;
-                var row = Store.snapshot(n, key, NotificationUrgency);
+                var row = snapshotNotification(n, key);
                 row.duration = service.durationFor(row);
-                Store.applyTo(toasts, idx, row);
+                applyRow(idx, row);
             }
             service.saveSoon("live");
         }
@@ -581,6 +915,7 @@ Scope {
 
         // Also match replaces_id if a distinct QObject carries the same id
         if (Number(n.id) > 0) {
+            removeRecentByOriginalId(n.id);
             var sameIdIdx = indexForOriginalId(n.id);
             if (sameIdIdx >= 0) {
                 var oldKey = String(toasts.get(sameIdIdx).key);
@@ -590,16 +925,16 @@ Scope {
                     refs[oldKey] = n;
                     watchNotification(n, oldKey);
                 }
-                var updated = Store.snapshot(n, oldKey, NotificationUrgency);
+                var updated = snapshotNotification(n, oldKey);
                 updated.duration = durationFor(updated);
-                Store.applyTo(toasts, sameIdIdx, updated);
+                applyRow(sameIdIdx, updated);
                 saveSoon("live");
                 return;
             }
         }
 
         var key = nextKey();
-        var row = Store.snapshot(n, key, NotificationUrgency);
+        var row = snapshotNotification(n, key);
         if (!row.originalId)
             row.originalId = service.nextFallbackId++;
         row.duration = durationFor(row);
@@ -612,7 +947,7 @@ Scope {
             refs[dupKey] = n;
             watchNotification(n, dupKey);
             row.key = dupKey;
-            Store.applyTo(toasts, dupIdx, row);
+            applyRow(dupIdx, row);
             if (oldDupRef && oldDupRef !== n) {
                 try { oldDupRef.close(); } catch (e) {}
             }
@@ -623,7 +958,7 @@ Scope {
         var quiet = Delivery.quietReason(row, doNotDisturb, fullscreenOn(targetDisplayName));
         if (quiet !== "") {
             if (!Delivery.isEphemeral(row))
-                addToHistory(row, quiet);
+                addToRecent(row);
             try { n.dismiss(); } catch (e) {}
             return;
         }
@@ -834,9 +1169,15 @@ Scope {
             var idx = service.indexForKey(idStr);
             if (idx < 0)
                 idx = service.indexForOriginalId(idStr);
-            if (idx < 0)
+            if (idx >= 0)
+                return service.closeToast(String(toasts.get(idx).key), "dismissed", true) ? "ok" : "none";
+            var recIdx = service.findRecentIndex(idStr);
+            if (recIdx < 0)
                 return "none";
-            return service.closeToast(String(toasts.get(idx).key), "dismissed", true) ? "ok" : "none";
+            var removed = service.removeFromRecentAt(recIdx);
+            if (removed)
+                service.appendHistoryEntry(removed, "dismissed", Date.now() / 1000);
+            return removed ? "ok" : "none";
         }
 
         function dismiss(summary: string): string {
@@ -883,9 +1224,21 @@ Scope {
             var idx = service.indexForKey(idStr);
             if (idx < 0)
                 idx = service.indexForOriginalId(idStr);
-            if (idx < 0)
+            if (idx >= 0)
+                return service.activateToast(String(toasts.get(idx).key)) ? "ok" : "none";
+            var recIdx = service.findRecentIndex(idStr);
+            if (recIdx < 0)
                 return "none";
-            return service.activateToast(String(toasts.get(idx).key)) ? "ok" : "none";
+            var rec = service.removeFromRecentAt(recIdx);
+            if (!rec)
+                return "none";
+            var argv = Security.parseExecArgv(rec.execArgv);
+            if (argv)
+                Quickshell.execDetached(argv);
+            else if (!service.focusAppOrWindow(rec) && rec.link)
+                Security.openExternalUrl(rec.link);
+            service.appendHistoryEntry(rec, "activated", Date.now() / 1000);
+            return "ok";
         }
 
         function invokeAction(n: int): string {
@@ -915,17 +1268,37 @@ Scope {
             var idx = service.indexForKey(idStr);
             if (idx < 0)
                 idx = service.indexForOriginalId(idStr);
-            if (idx < 0)
+            if (idx >= 0) {
+                var row = toasts.get(idx);
+                var key = String(row.key);
+                if (kindOrId.indexOf("exec:") === 0)
+                    return service.invokeExec(key, Number(kindOrId.slice(5))) ? "ok" : "none";
+                if (kindOrId.indexOf("code:") === 0) {
+                    Quickshell.execDetached(["wl-copy", kindOrId.slice(5)]);
+                    return "ok";
+                }
+                return service.invokeAction(key, kindOrId) ? "ok" : "none";
+            }
+            var recIdx = service.findRecentIndex(idStr);
+            if (recIdx < 0)
                 return "none";
-            var row = toasts.get(idx);
-            var key = String(row.key);
-            if (kindOrId.indexOf("exec:") === 0)
-                return service.invokeExec(key, Number(kindOrId.slice(5))) ? "ok" : "none";
+            var rec = recentList[recIdx];
             if (kindOrId.indexOf("code:") === 0) {
                 Quickshell.execDetached(["wl-copy", kindOrId.slice(5)]);
                 return "ok";
             }
-            return service.invokeAction(key, kindOrId) ? "ok" : "none";
+            if (kindOrId.indexOf("exec:") === 0) {
+                var list = Security.parseExecActions(rec.execActions) || [];
+                var execIdx = Number(kindOrId.slice(5));
+                if (execIdx >= 0 && execIdx < list.length) {
+                    Quickshell.execDetached(list[execIdx].argv);
+                    var removed = service.removeFromRecentAt(recIdx);
+                    if (removed)
+                        service.appendHistoryEntry(removed, "action", Date.now() / 1000);
+                    return "ok";
+                }
+            }
+            return "none";
         }
 
         function keyboard(): string {
@@ -944,17 +1317,11 @@ Scope {
         }
 
         function count(): string {
-            return String(toasts.count);
+            return String(toasts.count + service.recentList.length);
         }
 
         function listActive(): string {
-            var out = [];
-            for (var i = 0; i < toasts.count; i++) {
-                var item = Store.persistable(toasts.get(i));
-                if (item)
-                    out.push(item);
-            }
-            return JSON.stringify(out);
+            return JSON.stringify(service.buildLivePayload());
         }
 
         function listHistory(): string {

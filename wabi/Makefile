@@ -35,6 +35,7 @@ install: build
 	cp --remove-destination target/release/get_bluetooth_status ../modules/features/wm/quickshell/bluetooth_popup/get_bluetooth_status
 	cp --remove-destination target/release/get_brightness_status ../modules/features/wm/quickshell/brightness_popup/get_brightness_status
 	cp --remove-destination target/release/get_notif_status ../modules/features/wm/quickshell/notif_popup/get_notif_status
+	cp --remove-destination target/release/notif_store ../modules/features/wm/quickshell/notifications/notif_store
 	cp --remove-destination target/release/get_sysmon_status ../modules/features/wm/quickshell/sysmon_popup/get_sysmon_status
 
 	cp --remove-destination target/release/get_podman_status ../modules/features/wm/quickshell/podman_popup/get_podman_status

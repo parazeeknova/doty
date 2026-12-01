@@ -4,7 +4,6 @@ import Quickshell
 
 import "Security.js" as Security
 import "Delivery.js" as Delivery
-import "Store.js" as Store
 
 Item {
     id: card
@@ -71,7 +70,7 @@ Item {
 
     readonly property bool critical: Number(row.urgency) === 2
     readonly property bool sticky: row.sticky === true
-    readonly property bool redacted: Store.redacted(row)
+    readonly property bool redacted: !!String((row && row.code) || "")
     readonly property bool hasBody: String(row.body || "").length > 0
     readonly property bool hasProgress: Number(row.progress) >= 0 && Number(row.progress) <= 100
     readonly property bool hasReply: row.hasInlineReply === true

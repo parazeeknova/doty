@@ -1,6 +1,7 @@
 use serde::Serialize;
 use serde_json::Value;
 use std::path::PathBuf;
+use wabi::notif_store::{NotifRecord, format_age, load_and_prune, now_secs};
 use wabi::{print_json, run_cmd};
 
 #[derive(Serialize, Clone)]
@@ -15,10 +16,16 @@ struct NotifItem {
     id: i64,
     key: String,
     app_name: String,
+    source: String,
     summary: String,
     body: String,
     urgency: String,
     app_icon: String,
+    glyph: String,
+    age_text: String,
+    ts: f64,
+    closed_ts: f64,
+    sticky: bool,
     actions: Vec<NotifAction>,
 }
 
@@ -37,9 +44,9 @@ fn state_dir() -> PathBuf {
     PathBuf::from(home).join(".local/state/doty/notifications")
 }
 
-fn parse_actions(obj: &serde_json::Map<String, Value>) -> Vec<NotifAction> {
+fn record_to_item(rec: &NotifRecord, now: f64) -> NotifItem {
     let mut actions = Vec::new();
-    if let Some(raw_exec) = obj.get("execActions").and_then(|v| v.as_str())
+    if let Some(raw_exec) = rec.extra.get("execActions").and_then(|v| v.as_str())
         && let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(raw_exec)
     {
         for (idx, item) in arr.iter().enumerate() {
@@ -52,7 +59,7 @@ fn parse_actions(obj: &serde_json::Map<String, Value>) -> Vec<NotifAction> {
             }
         }
     }
-    if let Some(raw_acts) = obj.get("actionsJson").and_then(|v| v.as_str())
+    if let Some(raw_acts) = rec.extra.get("actionsJson").and_then(|v| v.as_str())
         && let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(raw_acts)
     {
         for item in arr {
@@ -68,89 +75,89 @@ fn parse_actions(obj: &serde_json::Map<String, Value>) -> Vec<NotifAction> {
             }
         }
     }
-    actions
+
+    let urgency = if let Some(s) = rec.urgency.as_str() {
+        s.to_lowercase()
+    } else {
+        match rec.urgency.as_i64().unwrap_or(1) {
+            0 => "low".to_string(),
+            2 => "critical".to_string(),
+            _ => "normal".to_string(),
+        }
+    };
+
+    let app_name = if rec.app.is_empty() {
+        "System".to_string()
+    } else {
+        rec.app.clone()
+    };
+    let app_icon = if !rec.app_icon.is_empty() {
+        rec.app_icon.clone()
+    } else {
+        rec.image.clone()
+    };
+    let display_ts = if rec.restored_ts > rec.ts {
+        rec.restored_ts
+    } else if rec.ts > 0.0 {
+        rec.ts
+    } else {
+        rec.closed_ts
+    };
+
+    NotifItem {
+        id: rec.original_id,
+        key: rec.key.clone(),
+        app_name: app_name.clone(),
+        source: if rec.source.is_empty() { app_name } else { rec.source.clone() },
+        summary: rec.summary.clone(),
+        body: rec.body.clone(),
+        urgency,
+        app_icon,
+        glyph: rec.glyph.clone(),
+        age_text: format_age(display_ts, now),
+        ts: rec.ts,
+        closed_ts: rec.closed_ts,
+        sticky: rec.sticky,
+        actions,
+    }
 }
 
+#[cfg(test)]
 fn parse_items(raw_json: &str) -> Vec<NotifItem> {
     let mut items = Vec::new();
+    let now = now_secs();
     if let Ok(value) = serde_json::from_str::<Value>(raw_json) {
-        collect_items(&value, &mut items);
+        collect_items(&value, &mut items, now);
     }
     items
 }
 
-fn collect_items(value: &Value, items: &mut Vec<NotifItem>) {
+#[cfg(test)]
+fn collect_items(value: &Value, items: &mut Vec<NotifItem>, now: f64) {
     match value {
         Value::Array(arr) => {
             for item in arr {
-                collect_items(item, items);
+                collect_items(item, items, now);
             }
         }
-        Value::Object(obj) if looks_like_notification(value) => {
-            let id = obj
-                .get("originalId")
-                .or_else(|| obj.get("id"))
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
-            let key = get_string(value, &["key"]).unwrap_or("").to_string();
-            let app_name = get_string(value, &["app", "app_name", "app-name", "appName"])
-                .unwrap_or("System")
-                .to_string();
-            let summary = get_string(value, &["summary"]).unwrap_or("").to_string();
-            let body = get_string(value, &["body"]).unwrap_or("").to_string();
-            let urgency = get_urgency(value);
-            let mut app_icon =
-                get_string(value, &["appIcon", "app_icon", "app-icon", "image"])
-                    .unwrap_or("")
-                    .to_string();
-            if app_icon.is_empty()
-                && let Some(img) = get_string(value, &["image"])
-            {
-                app_icon = img.to_string();
+        Value::Object(obj)
+            if obj.get("summary").is_some()
+                || obj.get("body").is_some()
+                || obj.get("app").is_some()
+                || obj.get("app_name").is_some() =>
+        {
+            if let Ok(rec) = serde_json::from_value::<NotifRecord>(value.clone()) {
+                items.push(record_to_item(&rec, now));
             }
-
-            items.push(NotifItem {
-                id,
-                key,
-                app_name,
-                summary,
-                body,
-                urgency,
-                app_icon,
-                actions: parse_actions(obj),
-            });
         }
         Value::Object(obj) => {
             for key in ["data", "notifications", "items", "history"] {
                 if let Some(child) = obj.get(key) {
-                    collect_items(child, items);
+                    collect_items(child, items, now);
                 }
             }
         }
         _ => {}
-    }
-}
-
-fn looks_like_notification(value: &Value) -> bool {
-    value.get("summary").is_some()
-        || value.get("body").is_some()
-        || value.get("app").is_some()
-        || value.get("app_name").is_some()
-        || value.get("app-name").is_some()
-}
-
-fn get_string<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
-    keys.iter().find_map(|key| value.get(*key)?.as_str())
-}
-
-fn get_urgency(value: &Value) -> String {
-    if let Some(urgency) = get_string(value, &["urgency"]) {
-        return urgency.to_lowercase();
-    }
-    match value.get("urgency").and_then(|v| v.as_i64()).unwrap_or(1) {
-        0 => "low".to_string(),
-        2 => "critical".to_string(),
-        _ => "normal".to_string(),
     }
 }
 
@@ -224,8 +231,8 @@ fn get_uptime() -> String {
 
 fn main() {
     let dir = state_dir();
-    let live_raw = std::fs::read_to_string(dir.join("live.json")).unwrap_or_default();
-    let history_raw = std::fs::read_to_string(dir.join("history.json")).unwrap_or_default();
+    let now = now_secs();
+    let state = load_and_prune(&dir, false).unwrap_or_default();
 
     let audio_handle = std::thread::spawn(is_audio_muted);
     let bt_enabled = is_bluetooth_enabled();
@@ -234,8 +241,8 @@ fn main() {
     let audio_muted = audio_handle.join().unwrap_or(false);
 
     let status = NotifStatus {
-        active: parse_items(&live_raw),
-        history: parse_items(&history_raw),
+        active: state.live.iter().map(|r| record_to_item(r, now)).collect(),
+        history: state.history.iter().map(|r| record_to_item(r, now)).collect(),
         bt_enabled,
         wifi_enabled,
         audio_muted,

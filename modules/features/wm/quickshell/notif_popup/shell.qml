@@ -12,6 +12,7 @@ Scope {
     property var historyNotifs: []
     property bool dndEnabled: false
     property bool historyExpanded: false
+    property bool pendingNotifRefresh: false
     property bool btEnabled: false
     property bool wifiEnabled: false
     property bool audioMuted: false
@@ -149,9 +150,23 @@ Scope {
         return "";
     }
 
-    function triggerRefresh() {
-        checkNotifsProc.running = false;
+    function refreshNotifsStatus() {
+        if (checkNotifsProc.running) {
+            root.pendingNotifRefresh = true;
+            return;
+        }
+        root.pendingNotifRefresh = false;
         checkNotifsProc.running = true;
+    }
+
+    function toggleNotifExpand(expandKey) {
+        var copy = Object.assign({}, root.expandedNotifIds);
+        copy[expandKey] = !copy[expandKey];
+        root.expandedNotifIds = copy;
+    }
+
+    function triggerRefresh() {
+        refreshNotifsStatus();
         checkScreentimeProc.running = false;
         checkScreentimeProc.launchedOffset = root.screentimeOffset;
         checkScreentimeProc.command = [root.homeDir + "/.local/bin/get_screentime_status", String(root.screentimeOffset)];
@@ -222,6 +237,10 @@ Scope {
             root.requestToggle();
         }
 
+        function toggleHistory() {
+            root.historyExpanded = !root.historyExpanded;
+        }
+
         target: "notif_popup"
     }
 
@@ -278,7 +297,7 @@ Scope {
             id: notifLiveFile
             path: "file://" + root.homeDir + "/.local/state/doty/notifications/live.json"
             watchChanges: true
-            onLoaded: checkNotifsProc.running = true
+            onLoaded: root.refreshNotifsStatus()
             onFileChanged: reload()
         }
 
@@ -286,7 +305,7 @@ Scope {
             id: notifHistoryFile
             path: "file://" + root.homeDir + "/.local/state/doty/notifications/history.json"
             watchChanges: true
-            onLoaded: checkNotifsProc.running = true
+            onLoaded: root.refreshNotifsStatus()
             onFileChanged: reload()
         }
 
@@ -299,8 +318,11 @@ Scope {
 
         stdout: StdioCollector {
             onStreamFinished: {
+                var raw = this.text.trim();
+                if (!raw)
+                    return;
                 try {
-                    var data = JSON.parse(this.text);
+                    var data = JSON.parse(raw);
                     root.activeNotifs = data.active || [];
                     root.historyNotifs = data.history || [];
                     root.btEnabled = data.bt_enabled || false;
@@ -310,6 +332,12 @@ Scope {
                 } catch (e) {
                     console.log("Failed to parse notifications: " + e);
                 }
+            }
+        }
+        onExited: {
+            if (root.pendingNotifRefresh) {
+                root.pendingNotifRefresh = false;
+                checkNotifsProc.running = true;
             }
         }
     }
@@ -1805,7 +1833,7 @@ Scope {
                                 spacing: 6
 
                                 Text {
-                                    text: "Active"
+                                    text: root.activeNotifs.length > 0 ? ("Active (" + root.activeNotifs.length + ")") : "Active"
                                     color: theme.accent
                                     font.family: "FiraCode Nerd Font"
                                     font.pixelSize: 8
@@ -1824,202 +1852,77 @@ Scope {
                                     visible: root.activeNotifs.length === 0
                                 }
 
-                                Repeater {
-                                    model: root.activeNotifs
+                                Item {
+                                    id: activeScrollArea
+                                    readonly property int maxListHeight: 200
+                                    visible: root.activeNotifs.length > 0
+                                    width: parent.width
+                                    height: visible ? Math.min(maxListHeight, activeContent.implicitHeight) : 0
+                                    clip: true
 
-                                    delegate: Rectangle {
-                                        id: activeNotifCard
-                                        required property var modelData
-                                        required property int index
-                                        width: parent.width
-                                        // Size dynamically to Column child layout
-                                        height: activeBoxCol.implicitHeight + 10
-                                        color: theme.bg_dark
-                                        border.width: 1
-                                        border.color: modelData.urgency === "critical" ? theme.error : theme.bg_light
+                                    Flickable {
+                                        id: activeFlickable
+                                        anchors.fill: parent
+                                        contentWidth: width
+                                        contentHeight: activeContent.implicitHeight
+                                        clip: true
+                                        boundsBehavior: Flickable.StopAtBounds
+                                        flickableDirection: Flickable.VerticalFlick
+                                        interactive: contentHeight > height
+
+                                        WheelHandler {
+                                            enabled: activeFlickable.contentHeight > activeFlickable.height
+                                            onWheel: event => {
+                                                var maxY = Math.max(0, activeFlickable.contentHeight - activeFlickable.height);
+                                                activeFlickable.contentY = Math.max(0, Math.min(maxY, activeFlickable.contentY - event.angleDelta.y * 0.6));
+                                                event.accepted = true;
+                                            }
+                                        }
 
                                         Column {
-                                            id: activeBoxCol
+                                            id: activeContent
+                                            width: activeFlickable.contentHeight > activeFlickable.height ? (parent.width - 6) : parent.width
+                                            spacing: 6
 
-                                            anchors.top: parent.top
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.margins: 5
-                                            spacing: 4
+                                            Repeater {
+                                                model: root.activeNotifs
 
-                                            Row {
-                                                width: parent.width
-                                                spacing: 8
-
-                                                // App Icon
-                                                Rectangle {
-                                                    width: 20
-                                                    height: 20
-                                                    color: "transparent"
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    visible: modelData.app_icon !== ""
-
-                                                    Image {
-                                                        anchors.fill: parent
-                                                        source: modelData.app_icon.startsWith("/") ? ("file://" + modelData.app_icon) : ("image://icon/" + modelData.app_icon)
-                                                        fillMode: Image.PreserveAspectFit
-                                                        asynchronous: true
+                                                delegate: NotifCard {
+                                                    required property var modelData
+                                                    required property int index
+                                                    itemData: modelData
+                                                    cardIndex: index
+                                                    isHistory: false
+                                                    themeObj: theme
+                                                    expandedMap: root.expandedNotifIds
+                                                    keyboardFocused: win.activeSection === 2 && win.activeSubIndex === index + 1
+                                                    focusBgColor: win.focusHighlightColor
+                                                    onToggleExpand: k => root.toggleNotifExpand(k)
+                                                    onDismissClicked: k => {
+                                                        Quickshell.execDetached(["quickshell", "-c", "notifications", "ipc", "call", "notifications", "dismissId", k]);
+                                                        root.triggerRefresh();
                                                     }
-                                                }
-
-                                                Column {
-                                                    width: parent.width - (modelData.app_icon !== "" ? 28 : 0)
-                                                    spacing: 2
-                                                    anchors.verticalCenter: parent.verticalCenter
-
-                                                    Item {
-                                                        width: parent.width
-                                                        height: 12
-
-                                                        Text {
-                                                            id: dismissBtn
-
-                                                            anchors.right: parent.right
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: "dismiss"
-                                                            color: theme.accent
-                                                            font.family: "FiraCode Nerd Font"
-                                                            font.pixelSize: 8
-                                                            font.bold: true
-                                                            renderType: Text.NativeRendering
-
-                                                            MouseArea {
-                                                                anchors.fill: parent
-                                                                hoverEnabled: true
-                                                                onEntered: dismissBtn.color = theme.accent
-                                                                onExited: dismissBtn.color = theme.accent
-                                                                onClicked: {
-                                                                    Quickshell.execDetached(["quickshell", "-c", "notifications", "ipc", "call", "notifications", "dismissId", String(modelData.key || modelData.id)]);
-                                                                    root.triggerRefresh();
-                                                                }
-                                                            }
-
-                                                            Rectangle {
-                                                                anchors.fill: parent
-                                                                color: (win.activeSection === 2 && win.activeSubIndex === index + 1) ? win.focusHighlightColor : "transparent"
-                                                                radius: 0
-                                                            }
-                                                        }
-
-                                                        Text {
-                                                            text: modelData.summary
-                                                            color: theme.accent
-                                                            font.family: "FiraCode Nerd Font"
-                                                            font.pixelSize: 8
-                                                            font.bold: true
-                                                            elide: Text.ElideRight
-                                                            anchors.left: parent.left
-                                                            anchors.right: dismissBtn.left
-                                                            anchors.rightMargin: 5
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            renderType: Text.NativeRendering
-                                                        }
+                                                    onActivateClicked: k => {
+                                                        Quickshell.execDetached(["quickshell", "-c", "notifications", "ipc", "call", "notifications", "openById", k]);
+                                                        root.triggerRefresh();
                                                     }
-                                                }
-                                            }
-
-                                            // Description Box
-                                            Column {
-                                                width: parent.width
-                                                spacing: 2
-
-                                                // Text body element
-                                                Text {
-                                                    id: descText
-
-                                                    text: modelData.body
-                                                    color: theme.accent
-                                                    font.family: "FiraCode Nerd Font"
-                                                    font.pixelSize: 8
-                                                    wrapMode: Text.Wrap
-                                                    width: parent.width
-                                                    // 1 line limit when collapsed, unlimited when expanded
-                                                    elide: root.expandedNotifIds[modelData.id] ? Text.ElideNone : Text.ElideRight
-                                                    maximumLineCount: root.expandedNotifIds[modelData.id] ? 99 : 1
-                                                    renderType: Text.NativeRendering
-                                                }
-
-                                                // Expand control row (shown as secondary line when collapsed, or bottom control when expanded)
-                                                Item {
-                                                    width: parent.width
-                                                    height: 10
-                                                    visible: modelData.body.length > 50 || modelData.body.includes("\n")
-
-                                                    Text {
-                                                        id: showMoreBtn
-
-                                                        anchors.right: parent.right
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        text: root.expandedNotifIds[modelData.id] ? "show less" : "show more"
-                                                        color: theme.accent
-                                                        font.family: "FiraCode Nerd Font"
-                                                        font.pixelSize: 7
-                                                        font.bold: true
-                                                        renderType: Text.NativeRendering
-
-                                                        MouseArea {
-                                                            anchors.fill: parent
-                                                            onClicked: {
-                                                                var copy = Object.assign({}, root.expandedNotifIds);
-                                                                copy[modelData.id] = !copy[modelData.id];
-                                                                root.expandedNotifIds = copy;
-                                                            }
-                                                        }
-                                                    }
-                                                }
-
-                                                // Action buttons row inside Notification Center
-                                                Flow {
-                                                    width: parent.width
-                                                    spacing: 4
-                                                    visible: modelData.actions && modelData.actions.length > 0
-
-                                                    Repeater {
-                                                        model: modelData.actions || []
-
-                                                        delegate: Rectangle {
-                                                            id: actChip
-                                                            required property var modelData
-                                                            height: 16
-                                                            width: actLbl.implicitWidth + 10
-                                                            color: actMouse.containsMouse ? theme.accent : theme.bg
-                                                            border.width: 1
-                                                            border.color: theme.accent
-                                                            radius: 0
-
-                                                            Text {
-                                                                id: actLbl
-                                                                anchors.centerIn: parent
-                                                                text: String(actChip.modelData.label || "")
-                                                                color: actMouse.containsMouse ? theme.bg : theme.accent
-                                                                font.family: "FiraCode Nerd Font"
-                                                                font.pixelSize: 7
-                                                                font.bold: true
-                                                                renderType: Text.NativeRendering
-                                                            }
-
-                                                            MouseArea {
-                                                                id: actMouse
-                                                                anchors.fill: parent
-                                                                hoverEnabled: true
-                                                                cursorShape: Qt.PointingHandCursor
-                                                                onClicked: {
-                                                                    var nid = String(activeNotifCard.modelData.key || activeNotifCard.modelData.id);
-                                                                    var aid = String(actChip.modelData.id || "");
-                                                                    Quickshell.execDetached(["quickshell", "-c", "notifications", "ipc", "call", "notifications", "invokeById", nid, aid]);
-                                                                    root.triggerRefresh();
-                                                                }
-                                                            }
-                                                        }
+                                                    onActionClicked: (k, aid) => {
+                                                        Quickshell.execDetached(["quickshell", "-c", "notifications", "ipc", "call", "notifications", "invokeById", k, aid]);
+                                                        root.triggerRefresh();
                                                     }
                                                 }
                                             }
                                         }
+                                    }
+
+                                    Rectangle {
+                                        visible: activeFlickable.contentHeight > activeFlickable.height + 1
+                                        anchors.right: parent.right
+                                        width: 2
+                                        y: activeFlickable.visibleArea.yPosition * parent.height
+                                        height: Math.max(18, activeFlickable.visibleArea.heightRatio * parent.height)
+                                        color: theme.accent
+                                        opacity: 0.45
                                     }
                                 }
                             }
@@ -2058,7 +1961,7 @@ Scope {
                                     }
 
                                     Text {
-                                        text: "History"
+                                        text: root.historyNotifs.length > 0 ? ("History (" + root.historyNotifs.length + ")") : "History"
                                         color: theme.accent
                                         font.family: "FiraCode Nerd Font"
                                         font.pixelSize: 8
@@ -2107,132 +2010,80 @@ Scope {
                             }
 
                             Item {
+                                id: historyScrollArea
+                                readonly property int maxListHeight: 190
                                 width: parent.width
-                                height: root.historyExpanded ? historyContent.implicitHeight : 0
+                                height: root.historyExpanded ? Math.min(maxListHeight, historyContent.implicitHeight) : 0
                                 clip: true
 
-                                Column {
-                                    id: historyContent
+                                Flickable {
+                                    id: historyFlickable
+                                    anchors.fill: parent
+                                    contentWidth: width
+                                    contentHeight: historyContent.implicitHeight
+                                    clip: true
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    flickableDirection: Flickable.VerticalFlick
+                                    interactive: contentHeight > height
 
-                                    width: parent.width
-                                    spacing: 6
-
-                                    Text {
-                                        text: "No history"
-                                        color: theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 8
-                                        opacity: 0.4
-                                        renderType: Text.NativeRendering
-                                        visible: root.historyNotifs.length === 0
+                                    Connections {
+                                        target: root
+                                        function onHistoryExpandedChanged() {
+                                            if (root.historyExpanded)
+                                                historyFlickable.contentY = 0;
+                                        }
                                     }
 
-                                    Repeater {
-                                        model: root.historyNotifs
+                                    WheelHandler {
+                                        enabled: historyFlickable.contentHeight > historyFlickable.height
+                                        onWheel: event => {
+                                            var maxY = Math.max(0, historyFlickable.contentHeight - historyFlickable.height);
+                                            historyFlickable.contentY = Math.max(0, Math.min(maxY, historyFlickable.contentY - event.angleDelta.y * 0.6));
+                                            event.accepted = true;
+                                        }
+                                    }
 
-                                        delegate: Rectangle {
-                                            width: parent.width
-                                            height: histBoxCol.implicitHeight + 10
-                                            color: theme.bg
-                                            border.width: 0
+                                    Column {
+                                        id: historyContent
 
-                                            Column {
-                                                id: histBoxCol
+                                        width: historyFlickable.contentHeight > historyFlickable.height ? (parent.width - 6) : parent.width
+                                        spacing: 6
 
-                                                anchors.top: parent.top
-                                                anchors.left: parent.left
-                                                anchors.right: parent.right
-                                                anchors.margins: 5
-                                                spacing: 4
+                                        Text {
+                                            text: "No history"
+                                            color: theme.accent
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 8
+                                            opacity: 0.4
+                                            renderType: Text.NativeRendering
+                                            visible: root.historyNotifs.length === 0
+                                        }
 
-                                                Row {
-                                                    width: parent.width
-                                                    spacing: 8
+                                        Repeater {
+                                            model: root.historyNotifs
 
-                                                    // App Icon
-                                                    Rectangle {
-                                                        width: 20
-                                                        height: 20
-                                                        color: "transparent"
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        visible: modelData.app_icon !== ""
-
-                                                        Image {
-                                                            anchors.fill: parent
-                                                            source: modelData.app_icon.startsWith("/") ? ("file://" + modelData.app_icon) : ("image://icon/" + modelData.app_icon)
-                                                            fillMode: Image.PreserveAspectFit
-                                                            asynchronous: true
-                                                        }
-                                                    }
-
-                                                    Column {
-                                                        width: parent.width - (modelData.app_icon !== "" ? 28 : 0)
-                                                        spacing: 2
-                                                        anchors.verticalCenter: parent.verticalCenter
-
-                                                        Text {
-                                                            text: modelData.summary
-                                                            color: theme.accent
-                                                            font.family: "FiraCode Nerd Font"
-                                                            font.pixelSize: 8
-                                                            font.bold: true
-                                                            elide: Text.ElideRight
-                                                            width: parent.width
-                                                            renderType: Text.NativeRendering
-                                                        }
-                                                    }
-                                                }
-
-                                                // Description Box
-                                                Column {
-                                                    width: parent.width
-                                                    spacing: 2
-
-                                                    Text {
-                                                        id: histDescText
-
-                                                        text: modelData.body
-                                                        color: theme.accent
-                                                        font.family: "FiraCode Nerd Font"
-                                                        font.pixelSize: 8
-                                                        wrapMode: Text.Wrap
-                                                        width: parent.width
-                                                        elide: root.expandedNotifIds[modelData.id + "_hist"] ? Text.ElideNone : Text.ElideRight
-                                                        maximumLineCount: root.expandedNotifIds[modelData.id + "_hist"] ? 99 : 1
-                                                        renderType: Text.NativeRendering
-                                                    }
-
-                                                    Item {
-                                                        width: parent.width
-                                                        height: 10
-                                                        visible: modelData.body.length > 60 || modelData.body.includes("\n")
-
-                                                        Text {
-                                                            id: histShowMoreBtn
-
-                                                            anchors.right: parent.right
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                            text: root.expandedNotifIds[modelData.id + "_hist"] ? "show less" : "show more"
-                                                            color: theme.accent
-                                                            font.family: "FiraCode Nerd Font"
-                                                            font.pixelSize: 7
-                                                            font.bold: true
-                                                            renderType: Text.NativeRendering
-
-                                                            MouseArea {
-                                                                anchors.fill: parent
-                                                                onClicked: {
-                                                                    var copy = Object.assign({}, root.expandedNotifIds);
-                                                                    copy[modelData.id + "_hist"] = !copy[modelData.id + "_hist"];
-                                                                    root.expandedNotifIds = copy;
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
+                                            delegate: NotifCard {
+                                                required property var modelData
+                                                required property int index
+                                                itemData: modelData
+                                                cardIndex: index
+                                                isHistory: true
+                                                themeObj: theme
+                                                expandedMap: root.expandedNotifIds
+                                                onToggleExpand: k => root.toggleNotifExpand(k)
                                             }
                                         }
                                     }
+                                }
+
+                                Rectangle {
+                                    visible: root.historyExpanded && historyFlickable.contentHeight > historyFlickable.height + 1
+                                    anchors.right: parent.right
+                                    width: 2
+                                    y: historyFlickable.visibleArea.yPosition * parent.height
+                                    height: Math.max(18, historyFlickable.visibleArea.heightRatio * parent.height)
+                                    color: theme.accent
+                                    opacity: 0.45
                                 }
 
                                 Behavior on height {

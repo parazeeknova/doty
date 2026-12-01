@@ -5,6 +5,7 @@ pub mod battery_history;
 pub mod command;
 pub mod external;
 pub mod media_db;
+pub mod notif_store;
 pub mod paths;
 pub mod power_lid;
 pub mod settings;
