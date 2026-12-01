@@ -169,7 +169,6 @@ fn run(command: &mut Command, label: &str) -> Result {
 }
 
 fn update_output(mut command: Command, label: &str) -> Result<Output> {
-    step(label);
     let start = Instant::now();
     let interactive = io::stdout().is_terminal()
         && env::var_os("NO_COLOR").is_none()
@@ -186,7 +185,7 @@ fn update_output(mut command: Command, label: &str) -> Result<Output> {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     if interactive {
                         print!(
-                            "\r\x1b[2K      Still running · {:.0}s",
+                            "\r\x1b[2K      {label} · {:.0}s",
                             start.elapsed().as_secs_f64()
                         );
                         let _ = io::stdout().flush();
@@ -204,6 +203,37 @@ fn update_output(mut command: Command, label: &str) -> Result<Output> {
         let _ = io::stdout().flush();
     }
     output.map_err(|err| format!("{label} could not run ({err})"))
+}
+
+struct SudoSession {
+    stop: std::sync::mpsc::Sender<()>,
+    refresh: Option<std::thread::JoinHandle<()>>,
+}
+
+impl SudoSession {
+    fn start() -> Result<Self> {
+        step("Authorizing system changes");
+        run(Command::new("sudo").arg("-v"), "Sudo authentication")?;
+        let (stop, receiver) = std::sync::mpsc::channel();
+        let refresh = std::thread::spawn(move || {
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                receiver.recv_timeout(Duration::from_secs(30))
+            {
+                // A refresh must never trigger a second password prompt.
+                let _ = Command::new("sudo").args(["-n", "-v"]).output();
+            }
+        });
+        Ok(Self { stop, refresh: Some(refresh) })
+    }
+}
+
+impl Drop for SudoSession {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(refresh) = self.refresh.take() {
+            let _ = refresh.join();
+        }
+    }
 }
 
 fn git(args: &[&str]) -> Result<String> {
@@ -309,6 +339,7 @@ fn tack(action: &str, pins: &[String], allow_api_fallback: bool) -> Result<bool>
     } else {
         format!("{title} · {}", pins.join(", "))
     };
+    step(&title);
     let output = update_output(command, &title)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -331,21 +362,11 @@ fn tack(action: &str, pins: &[String], allow_api_fallback: bool) -> Result<bool>
         return Err(format!("Tack {action} failed ({})", output.status));
     }
 
-    let mut unchanged = 0;
-    for line in stdout.lines() {
-        if line.ends_with(": unchanged") {
-            unchanged += 1;
-            if pins.is_empty() {
-                continue;
-            }
-        }
+    for line in stdout.lines().filter(|line| !line.ends_with(": unchanged")) {
         println!("      {line}");
     }
     for line in stderr.lines() {
         eprintln!("      {line}");
-    }
-    if pins.is_empty() && unchanged > 0 {
-        println!("      {unchanged} unchanged");
     }
     Ok(true)
 }
@@ -403,8 +424,8 @@ fn activate(action: Action, system: &Path) -> Result {
         }
     };
     run(
-        Command::new("nixos-rebuild")
-            .args([action, "--elevate", "sudo", "--store-path"])
+        Command::new("sudo")
+            .args(["-n", "--", "/run/current-system/sw/bin/nixos-rebuild", action, "--store-path"])
             .arg(system),
         "NixOS activation",
     )?;
@@ -621,7 +642,7 @@ fn update_apps(updaters: &[&str]) -> Result {
 
     step("Checking standalone releases");
     // Several updaters edit the same Nix file. Serialize those writes.
-    for (index, updater) in updaters.iter().enumerate() {
+    for updater in updaters {
         let program = Path::new("wabi/target/release").join(updater);
         let name = match *updater {
             "update_portless" => "Portless",
@@ -633,10 +654,7 @@ fn update_apps(updaters: &[&str]) -> Result {
             "update_t3code" => "T3 Code",
             _ => updater,
         };
-        let output = update_output(
-            Command::new(program),
-            &format!("{}/{} · {name}", index + 1, updaters.len()),
-        )?;
+        let output = update_output(Command::new(program), &format!("Checking {name}"))?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         if !output.status.success() {
@@ -644,10 +662,7 @@ fn update_apps(updaters: &[&str]) -> Result {
             return Err(format!("{name} update failed ({})", output.status));
         }
         for line in stdout.lines().filter(|line| {
-            line.contains("is already up to date")
-                || line.contains("are already up to date")
-                || line.starts_with("Successfully updated")
-                || line.starts_with("Updated ")
+            line.starts_with("Successfully updated") || line.starts_with("Updated ")
         }) {
             println!("      {line}");
         }
@@ -747,7 +762,9 @@ fn clean_up(system: &Path) -> Result {
     run(
         Command::new("sudo")
             .args([
-                "nix-env",
+                "-n",
+                "--",
+                "/run/current-system/sw/bin/nix-env",
                 "--profile",
                 SYSTEM_PROFILE,
                 "--delete-generations",
@@ -759,7 +776,7 @@ fn clean_up(system: &Path) -> Result {
     activate(Action::Boot, system)?;
     step("Collecting unreferenced Nix store paths");
     run(
-        Command::new("sudo").args(["systemctl", "start", "nix-gc.service"]),
+        Command::new("sudo").args(["-n", "--", "/run/current-system/sw/bin/systemctl", "start", "nix-gc.service"]),
         "Nix garbage collection",
     )
 }
@@ -790,6 +807,9 @@ fn execute(options: Options) -> Result {
     let git_dir = PathBuf::from(git(&["rev-parse", "--absolute-git-dir"])?.trim_end_matches('\n'));
     let _lock = lock_checkout(&git_dir)?;
     let start = Instant::now();
+    let needs_sudo = matches!(options.action, Action::Maintain | Action::Boot | Action::Switch)
+        || (options.action == Action::Update && options.deploy != Action::Build);
+    let _sudo = needs_sudo.then(SudoSession::start).transpose()?;
 
     match options.action {
         Action::Check => {
