@@ -37,7 +37,7 @@ Scope {
             readonly property bool floating: Colors.floatingMode
             readonly property int stub: 8
             readonly property int cardWidth: Math.min(240, modelData.width - 40)
-            readonly property int cardHeight: Math.min(page.implicitHeight + 18, modelData.height - 46, 540)
+            readonly property int cardHeight: Math.min(page.implicitHeight + 18, modelData.height - (win.floating ? 36 : 46))
             property real slide: 1
             property bool closing: false
             property bool primeFocus: popup.keyboardLaunch
@@ -201,12 +201,22 @@ Scope {
                             flickableDirection: Flickable.VerticalFlick
                             boundsBehavior: Flickable.StopAtBounds
 
+                            WheelHandler {
+                                enabled: scroll.contentHeight > scroll.height + 1
+                                onWheel: event => {
+                                    var maxY = Math.max(0, scroll.contentHeight - scroll.height);
+                                    scroll.contentY = Math.max(0, Math.min(maxY, scroll.contentY - event.angleDelta.y * 0.6));
+                                    event.accepted = true;
+                                }
+                            }
+
                             ScrollBar.vertical: ScrollBar {
-                                policy: scroll.contentHeight > scroll.height + 1 ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
-                                padding: 0
+                                policy: scroll.contentHeight > scroll.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                                padding: 1
                                 contentItem: Rectangle {
-                                    implicitWidth: 3
-                                    color: Colors.muted
+                                    implicitWidth: 2
+                                    color: Colors.accent
+                                    opacity: 0.45
                                 }
                             }
 
