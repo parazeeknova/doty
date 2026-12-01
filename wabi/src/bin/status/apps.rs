@@ -681,7 +681,7 @@ fn main() {
                 } else {
                     file_path.to_string()
                 };
-                let _ = Command::new("thunar").arg(&open_path).status();
+                let _ = Command::new("xdg-open").arg(&open_path).status();
             }
         }
         Some("--file-history") => {

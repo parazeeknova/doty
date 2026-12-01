@@ -205,18 +205,6 @@
       # -- Bluetooth --
       hardware.bluetooth.enable = true;
 
-      # -- File Manager & Thumbnails --
-      programs.thunar = {
-        enable = true;
-        plugins = with pkgs; [
-          thunar-volman
-          thunar-archive-plugin
-          thunar-vcs-plugin
-          thunar-shares-plugin
-          thunar-media-tags-plugin
-        ];
-      };
-
       environment.pathsToLink = [ "/share/thumbnailers" ];
 
       # -- Graphics (ASUS firmware MUX set to Ultimate) --
@@ -317,11 +305,6 @@
             buildInputs = (oldAttrs.buildInputs or [ ]) ++ [ prev.glaze ];
             postPatch = (oldAttrs.postPatch or "") + ''
               sed -i 's/find_package(glaze 7\.\.\.<8 QUIET)/find_package(glaze QUIET)/g' CMakeLists.txt
-            '';
-          });
-          thunar-unwrapped = prev.thunar-unwrapped.overrideAttrs (oldAttrs: {
-            postPatch = (oldAttrs.postPatch or "") + ''
-              sed -i 's/#define BORDER_RADIUS 8/#define BORDER_RADIUS 0/g' thunar/thunar-util.c
             '';
           });
         })
