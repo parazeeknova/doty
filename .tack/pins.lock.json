@@ -35,9 +35,9 @@
     "type": "github",
     "owner": "NousResearch",
     "repo": "hermes-agent",
-    "rev": "0f3d79346c3aeb267d285d32563422959cd225bd",
-    "narHash": "sha256-hXi6p8YFvsagp+CQ5kQvR3jxjmkV+OuQQWtuH4/ulzU=",
-    "lastModified": 1796108208
+    "rev": "1b9f73928f4c1e83a35043bdd56a646b0b3dcc2c",
+    "narHash": "sha256-C6rL7EnOjhW94X5FNwxPj93Q9VxPO5ZtmN7b7TuRcJY=",
+    "lastModified": 1796108516
   },
   "home-manager": {
     "type": "github",
