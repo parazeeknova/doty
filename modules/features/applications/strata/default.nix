@@ -59,41 +59,13 @@
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
       inherit (packages) strata;
       updateTheme = lib.getExe packages.strata-theme;
-      desktopId = "io.github.lgse.Strata.desktop";
-      fileChoosers = [
-        "strata"
-        "gtk"
-      ];
     in
     {
       environment.systemPackages = [ strata ];
-      services.dbus.packages = [ strata.fileManagerService ];
-      xdg.mime.defaultApplications."inode/directory" = [ desktopId ];
-
-      xdg.portal = {
-        extraPortals = [ strata.fileChooserPortal ];
-        config = {
-          common."org.freedesktop.impl.portal.FileChooser" = fileChoosers;
-          hyprland = {
-            default = [
-              "hyprland"
-              "gtk"
-            ];
-            "org.freedesktop.impl.portal.FileChooser" = fileChoosers;
-          };
-        };
-      };
 
       home-manager.users.parazeeknova = {
-        home.activation.strataMigration = inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        home.activation.strataTheme = inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           run ${updateTheme}
-
-          # User MIME associations take precedence over the NixOS defaults.
-          mimeapps="''${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"
-          if [[ -f "$mimeapps" && ! -L "$mimeapps" ]] &&
-            ${pkgs.gnugrep}/bin/grep -Eq '^inode/directory=com[.]thisisgm[.]flea[.]desktop;?$' "$mimeapps"; then
-            run ${pkgs.gnused}/bin/sed -i -E '/^\[Default Applications\]$/,/^\[/ s@^inode/directory=com[.]thisisgm[.]flea[.]desktop(;?)$@inode/directory=${desktopId}\1@' "$mimeapps"
-          fi
         '';
 
         systemd.user = {

@@ -345,9 +345,7 @@ fn clean_description(desc: &str, cmd: &str) -> String {
             return "Launch Ghostty Terminal".to_string();
         } else if cmd.contains("kitty") {
             return "Launch Kitty Terminal".to_string();
-        } else if cmd.contains("thunar --class=thunar.floating") {
-            return "Launch Floating File Manager".to_string();
-        } else if cmd.contains("thunar") {
+        } else if cmd.contains("flea --gui") {
             return "Launch File Manager".to_string();
         } else if cmd.contains("apps_popup") {
             return "Open Application Menu".to_string();

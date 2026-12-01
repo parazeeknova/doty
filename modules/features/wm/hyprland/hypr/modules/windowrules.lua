@@ -39,7 +39,7 @@ hl.window_rule({
 hl.window_rule({
 	name = "file-manager-floating",
 	match = {
-		class = "^(thunar|io[.]github[.]lgse[.]Strata)$",
+		class = "^(com[.]thisisgm[.]flea|io[.]github[.]lgse[.]Strata)$",
 	},
 	float = true,
 	size = { 1000, 650 },
