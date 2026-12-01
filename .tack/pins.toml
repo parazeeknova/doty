@@ -58,7 +58,7 @@ url = "github:nixos/nixpkgs/nixos-26.11"
 url = "github:mic92/sops-nix"
 
 [inputs.strata]
-url = "github:lgse/strata/v1.2.2"
+url = "github:lgse/strata"
 
 [inputs.strata.follows]
 nixpkgs = "nixpkgs"
