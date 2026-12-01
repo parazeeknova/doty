@@ -50,7 +50,7 @@
         powertop
         inxi
         lshw
-        fastfetch
+        self.packages.${pkgs.stdenv.hostPlatform.system}.pokefetch
         killall
         pciutils
         usbutils
