@@ -26,6 +26,7 @@
         fishPlugins.autopair
         stow
         tack
+        self.packages.${pkgs.stdenv.hostPlatform.system}.doty
 
         # -- File Utils --
         ripgrep

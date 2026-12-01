@@ -63,15 +63,27 @@ nixos-rebuild build --flake .#apostrophe
 nixos-rebuild boot --flake .#apostrophe --elevate sudo
 ```
 
->[!TIP]
-> After one time installation, there is a handy alias `doty` to update the system and user configuration with a single command. Just run `doty` in the terminal.
+[Tack](https://docs.manic.systems/tack/) manages Doty's dependencies in
+`.tack/pins.toml` and `.tack/pins.lock.json`. `doty` refreshes the pins, builds
+Apostrophe with live Nix output, commits the validated lockfile, and activates
+the built generation. The six Hyprland plugin sources stay on explicit
+revisions for compositor compatibility.
 
-[Tack](https://docs.manic.systems/tack/) manages Doty's dependency pins in
-`.tack/pins.toml` and `.tack/pins.lock.json`. The `doty` updater runs
-`tack update` before checking the flake and rebuilding. Use `doty-tack look`
-to preview updates, or `doty-tack update <name>` to refresh one pin. The six
-optional Hyprland plugin sources use explicit revisions for compatibility
-with the patched compositor.
+| Command | Action |
+| --- | --- |
+| `doty check [pin ...]` | Preview upstream changes with Tack |
+| `doty update [pin ...]` | Refresh all pins or just the named pins, then build and switch |
+| `doty update --build-only --no-commit` | Build refreshed pins and leave them for review |
+| `doty build` | Build the current checkout with the existing lockfile |
+| `doty boot` | Build the current checkout and stage it for the next reboot |
+| `doty switch` | Build and activate the current checkout |
+| `doty apps` | Refresh the standalone application definitions |
+
+`doty` can run from another directory. It finds an enclosing Doty checkout
+or falls back to `~/doty`. Set `DOTY_ROOT` to select another checkout.
+If Tack or the build reports a failure, Doty restores the previous lockfile.
+Existing lockfile edits are kept for review. Use `doty build` to validate
+them. Use `make sync` for Wabi development and installation.
 
 <br />
 
@@ -83,7 +95,7 @@ I frequently update the configuration with new features, bug fixes, and improvem
 ```shell
 cd ~/doty
 git pull
-doty # Assuming you have the alias set up, otherwise run `sudo nixos-rebuild switch --flake .#apostrophe`
+doty
 ```
 
 <br />

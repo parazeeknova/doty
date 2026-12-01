@@ -4,5 +4,6 @@ sync:
 	nix develop --command $(MAKE) -C wabi install
 
 rebuild:
-	nix develop $(filter --impure,$(ARGS)) --command bash -c 'rustc wabi/rebuild.rs -o wabi/rebuild && exec ./wabi/rebuild "$$@"' doty $(ARGS)
+	@if command -v doty >/dev/null; then exec doty $(ARGS); fi; \
+	exec nix run .#doty -- $(ARGS)
 
