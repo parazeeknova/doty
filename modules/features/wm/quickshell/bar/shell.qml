@@ -627,6 +627,8 @@ Scope {
                     ? Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.75)
                     : theme.bg
                 readonly property color activeHighlightColor: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.6)
+                readonly property color hoverBgColor: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18)
+                readonly property color activeHoverHighlightColor: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.82)
 
                 // =========================================================
                 // LEFT BAR (Tiling Mode) — shrinks to 22x44 center time pin
@@ -741,7 +743,13 @@ Scope {
 
                                         width: 22
                                         height: 16
-                                        color: isActive ? screenWrapper.activeHighlightColor : "transparent"
+                                        color: isActive
+                                            ? (leftWsMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor)
+                                            : (leftWsMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent")
+
+                                        Behavior on color {
+                                            ColorAnimation { duration: 110 }
+                                        }
 
                                         Text {
                                             anchors.centerIn: parent
@@ -755,6 +763,7 @@ Scope {
                                         }
 
                                         MouseArea {
+                                            id: leftWsMouse
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
@@ -770,13 +779,18 @@ Scope {
                             }
 
                             // hyprland/window (#window { padding: 4px 0 }, rotate 270)
-                            Item {
+                            Rectangle {
                                 id: leftWindowBox
                                 readonly property string titleStr: root.truncatedTitle(40)
                                 visible: titleStr.length > 0
                                 width: 22
                                 height: visible ? Math.min(440, Math.ceil(leftWindowText.implicitWidth) + 8) : 0
+                                color: leftWindowMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
                                 clip: true
+
+                                Behavior on color {
+                                    ColorAnimation { duration: 110 }
+                                }
 
                                 Text {
                                     id: leftWindowText
@@ -792,6 +806,7 @@ Scope {
                                 }
 
                                 MouseArea {
+                                    id: leftWindowMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -804,15 +819,20 @@ Scope {
 
                         // Center section (Full mode): clock#date pinned to exact vertical center,
                         // with custom/layout anchored 2px above it so T/F never shifts date off-center
-                        Item {
+                        Rectangle {
                             id: leftCenterLayoutBtn
                             anchors.bottom: leftCenterDate.top
                             anchors.bottomMargin: 2
                             anchors.left: parent.left
                             anchors.right: parent.right
                             height: 20
+                            color: leftLayoutMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
                             opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
                             visible: opacity > 0
+
+                            Behavior on color {
+                                ColorAnimation { duration: 110 }
+                            }
 
                             Behavior on opacity {
                                 enabled: root.barAnimEnabled
@@ -834,6 +854,7 @@ Scope {
                             }
 
                             MouseArea {
+                                id: leftLayoutMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
@@ -853,9 +874,13 @@ Scope {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             height: 44
-                            color: screenWrapper.activeHighlightColor
+                            color: leftDateMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor
                             opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
                             visible: opacity > 0
+
+                            Behavior on color {
+                                ColorAnimation { duration: 110 }
+                            }
 
                             Behavior on opacity {
                                 enabled: root.barAnimEnabled
@@ -896,6 +921,7 @@ Scope {
                             }
 
                             MouseArea {
+                                id: leftDateMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
@@ -912,10 +938,14 @@ Scope {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             height: 44
-                            color: screenWrapper.activeHighlightColor
+                            color: leftPinMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor
                             opacity: screenWrapper.isWorkspaceEmpty ? 1 : 0
                             visible: opacity > 0
                             z: 2
+
+                            Behavior on color {
+                                ColorAnimation { duration: 110 }
+                            }
 
                             Behavior on opacity {
                                 enabled: root.barAnimEnabled
@@ -956,6 +986,7 @@ Scope {
                             }
 
                             MouseArea {
+                                id: leftPinMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
@@ -1013,11 +1044,14 @@ Scope {
                                 Repeater {
                                     model: root.trayDrawerItems
 
-                                    delegate: Item {
+                                    delegate: Rectangle {
                                         id: leftTrayIconItem
                                         required property var modelData
                                         width: 22
                                         height: 18
+                                        color: leftTrayIconMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                        Behavior on color { ColorAnimation { duration: 110 } }
 
                                         Text {
                                             anchors.centerIn: parent
@@ -1042,10 +1076,13 @@ Scope {
                             }
 
                             // Separate more-arrow toggle (expands quick-popup drawer only)
-                            Item {
+                            Rectangle {
                                 id: leftArrowItem
                                 width: 22
                                 height: 18
+                                color: leftArrowMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
                                     anchors.centerIn: parent
@@ -1071,11 +1108,14 @@ Scope {
                             }
 
                             // custom/tray_toggle (upright, padding: 4px 0)
-                            Item {
+                            Rectangle {
                                 id: leftTrayCountItem
                                 visible: root.trayCount > 0
                                 width: 22
                                 height: visible ? 19 : 0
+                                color: leftTrayCountMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
                                     anchors.centerIn: parent
@@ -1088,6 +1128,7 @@ Scope {
                                 }
 
                                 MouseArea {
+                                    id: leftTrayCountMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -1101,10 +1142,13 @@ Scope {
                             }
 
                             // VPN status
-                            Item {
+                            Rectangle {
                                 id: leftVpnBox
                                 width: 22
                                 height: 22
+                                color: leftVpnMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 VpnIcon {
                                     anchors.centerIn: parent
@@ -1125,10 +1169,13 @@ Scope {
                             }
 
                             // network (rotate 270, padding: 4px 0)
-                            Item {
+                            Rectangle {
                                 id: leftNetworkBox
                                 width: 22
                                 height: Math.ceil(leftNetworkText.implicitWidth) + 7
+                                color: leftNetworkMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
                                     id: leftNetworkText
@@ -1143,6 +1190,7 @@ Scope {
                                 }
 
                                 MouseArea {
+                                    id: leftNetworkMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -1153,10 +1201,13 @@ Scope {
                             }
 
                             // pulseaudio (rotate 270, padding: 4px 0)
-                            Item {
+                            Rectangle {
                                 id: leftAudioBox
                                 width: 22
                                 height: Math.ceil(leftAudioText.implicitWidth) + 7
+                                color: leftAudioMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
                                     id: leftAudioText
@@ -1171,6 +1222,7 @@ Scope {
                                 }
 
                                 MouseArea {
+                                    id: leftAudioMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -1187,11 +1239,14 @@ Scope {
                             }
 
                             // battery (rotate 270, padding: 4px 0, hidden when full/plugged)
-                            Item {
+                            Rectangle {
                                 id: leftBatteryBox
                                 visible: root.batteryVisible()
                                 width: 22
                                 height: visible ? Math.ceil(leftBatteryText.implicitWidth) + 7 : 0
+                                color: leftBatteryMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
                                     id: leftBatteryText
@@ -1206,6 +1261,7 @@ Scope {
                                 }
 
                                 MouseArea {
+                                    id: leftBatteryMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -1220,7 +1276,9 @@ Scope {
                                 id: leftClockBox
                                 width: 22
                                 height: 44
-                                color: screenWrapper.activeHighlightColor
+                                color: leftClockMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Column {
                                     anchors.centerIn: parent
@@ -1253,6 +1311,7 @@ Scope {
                                 }
 
                                 MouseArea {
+                                    id: leftClockMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -1361,7 +1420,11 @@ Scope {
 
                                         width: Math.max(17, Math.ceil(topWsText.implicitWidth) + 2)
                                         height: 20
-                                        color: isActive ? screenWrapper.activeHighlightColor : "transparent"
+                                        color: isActive
+                                            ? (topWsMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor)
+                                            : (topWsMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent")
+
+                                        Behavior on color { ColorAnimation { duration: 110 } }
 
                                         Text {
                                             id: topWsText
@@ -1376,6 +1439,7 @@ Scope {
                                         }
 
                                         MouseArea {
+                                            id: topWsMouse
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
@@ -1391,10 +1455,13 @@ Scope {
                             }
 
                             // custom/layout (padding: 0 4px)
-                            Item {
+                            Rectangle {
                                 id: topLayoutItem
                                 width: Math.ceil(topLayoutText.implicitWidth) + 8
                                 height: 20
+                                color: topLayoutMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
                                     id: topLayoutText
@@ -1409,6 +1476,7 @@ Scope {
                                 }
 
                                 MouseArea {
+                                    id: topLayoutMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -1422,12 +1490,15 @@ Scope {
                             }
 
                             // hyprland/window (padding: 0 4px)
-                            Item {
+                            Rectangle {
                                 id: topWindowBox
                                 readonly property string titleStr: root.truncatedTitle(60)
                                 visible: titleStr.length > 0
                                 width: visible ? (Math.ceil(topWindowText.implicitWidth) + 8) : 0
                                 height: 20
+                                color: topWindowMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
                                     id: topWindowText
@@ -1442,6 +1513,7 @@ Scope {
                                 }
 
                                 MouseArea {
+                                    id: topWindowMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -1459,9 +1531,11 @@ Scope {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             width: Math.ceil(topDateText.implicitWidth) + 14
-                            color: screenWrapper.activeHighlightColor
+                            color: topDateMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor
                             opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
                             visible: opacity > 0
+
+                            Behavior on color { ColorAnimation { duration: 110 } }
 
                             Behavior on opacity {
                                 enabled: root.barAnimEnabled
@@ -1484,6 +1558,7 @@ Scope {
                             }
 
                             MouseArea {
+                                id: topDateMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
@@ -1500,10 +1575,12 @@ Scope {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             width: topBarBody.pinWidth
-                            color: screenWrapper.activeHighlightColor
+                            color: topPinMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor
                             opacity: screenWrapper.isWorkspaceEmpty ? 1 : 0
                             visible: opacity > 0
                             z: 2
+
+                            Behavior on color { ColorAnimation { duration: 110 } }
 
                             Behavior on opacity {
                                 enabled: root.barAnimEnabled
@@ -1526,6 +1603,7 @@ Scope {
                             }
 
                             MouseArea {
+                                id: topPinMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
@@ -1583,11 +1661,14 @@ Scope {
                                 Repeater {
                                     model: root.trayDrawerItems
 
-                                    delegate: Item {
+                                    delegate: Rectangle {
                                         id: topTrayIconItem
                                         required property var modelData
                                         width: 18
                                         height: 20
+                                        color: topTrayIconMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                        Behavior on color { ColorAnimation { duration: 110 } }
 
                                         Text {
                                             anchors.centerIn: parent
@@ -1612,10 +1693,13 @@ Scope {
                             }
 
                             // Separate more-arrow toggle (expands quick-popup drawer only)
-                            Item {
+                            Rectangle {
                                 id: topArrowItem
                                 width: 18
                                 height: 20
+                                color: topArrowMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
                                     anchors.centerIn: parent
@@ -1641,11 +1725,14 @@ Scope {
                             }
 
                             // custom/tray_toggle (padding: 0 4px)
-                            Item {
+                            Rectangle {
                                 id: topTrayCountItem
                                 visible: root.trayCount > 0
                                 width: visible ? (Math.ceil(topTrayText.implicitWidth) + 8) : 0
                                 height: 20
+                                color: topTrayCountMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
                                     id: topTrayText
@@ -1660,6 +1747,7 @@ Scope {
                                 }
 
                                 MouseArea {
+                                    id: topTrayCountMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -1673,10 +1761,13 @@ Scope {
                             }
 
                             // VPN status
-                            Item {
+                            Rectangle {
                                 id: topVpnBox
                                 width: 22
                                 height: 20
+                                color: topVpnMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 VpnIcon {
                                     anchors.centerIn: parent
@@ -1698,10 +1789,13 @@ Scope {
                             }
 
                             // network (padding: 0 4px)
-                            Item {
+                            Rectangle {
                                 id: topNetworkBox
                                 width: Math.ceil(topNetworkText.implicitWidth) + 8
                                 height: 20
+                                color: topNetworkMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
                                     id: topNetworkText
@@ -1716,6 +1810,7 @@ Scope {
                                 }
 
                                 MouseArea {
+                                    id: topNetworkMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -1726,10 +1821,13 @@ Scope {
                             }
 
                             // pulseaudio (padding: 0 4px)
-                            Item {
+                            Rectangle {
                                 id: topAudioBox
                                 width: Math.ceil(topAudioText.implicitWidth) + 8
                                 height: 20
+                                color: topAudioMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
                                     id: topAudioText
@@ -1744,6 +1842,7 @@ Scope {
                                 }
 
                                 MouseArea {
+                                    id: topAudioMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -1760,11 +1859,14 @@ Scope {
                             }
 
                             // battery (padding: 0 4px)
-                            Item {
+                            Rectangle {
                                 id: topBatteryBox
                                 visible: root.batteryVisible()
                                 width: visible ? (Math.ceil(topBatteryText.implicitWidth) + 8) : 0
                                 height: 20
+                                color: topBatteryMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
                                     id: topBatteryText
@@ -1779,6 +1881,7 @@ Scope {
                                 }
 
                                 MouseArea {
+                                    id: topBatteryMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -1793,7 +1896,9 @@ Scope {
                                 id: topClockBox
                                 width: Math.ceil(topClockText.implicitWidth) + 14
                                 height: 20
-                                color: screenWrapper.activeHighlightColor
+                                color: topClockMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor
+
+                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
                                     id: topClockText
@@ -1808,6 +1913,7 @@ Scope {
                                 }
 
                                 MouseArea {
+                                    id: topClockMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
