@@ -1739,8 +1739,7 @@ Scope {
                                         height: 18
                                         anchors.verticalCenter: parent.verticalCenter
                                         color: (root.dndEnabled || dndMouseArea.containsMouse) ? theme.accent : "transparent"
-                                        border.width: 1
-                                        border.color: theme.accent
+                                        border.width: 0
                                         radius: 0
 
                                         Text {
@@ -1773,8 +1772,7 @@ Scope {
                                         color: clearAllMouse.containsMouse
                                             ? theme.accent
                                             : ((win.activeSection === 2 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent")
-                                        border.width: 1
-                                        border.color: theme.accent
+                                        border.width: 0
                                         radius: 0
 
                                         Text {
