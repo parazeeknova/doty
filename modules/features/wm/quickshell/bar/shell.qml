@@ -31,6 +31,7 @@ Scope {
     property bool barAnimEnabled: false
     property bool wallpaperSwitcherOpen: false
     property bool trayExpanded: false
+    property bool sysTrayExpanded: false
 
     // Network status (polled via nmcli --rescan no + /proc/net/wireless dBm formula)
     property bool netWifiConnected: false
@@ -270,7 +271,42 @@ Scope {
 
         function trayClose(): void {
             root.trayExpanded = false;
+            root.sysTrayExpanded = false;
+            trayOptionsPopup.closePopup();
         }
+
+        function toggleSysTray(): void {
+            if (root.trayCount === 0)
+                return;
+            root.sysTrayExpanded = !root.sysTrayExpanded;
+            if (root.sysTrayExpanded)
+                root.trayExpanded = false;
+            else
+                trayOptionsPopup.closePopup();
+        }
+
+        function openTrayIndex(idx: int): void {
+            var items = SystemTray.items ? SystemTray.items.values : [];
+            if (idx < 0 || idx >= items.length)
+                return;
+            root.sysTrayExpanded = true;
+            root.trayExpanded = false;
+            var itemObj = items[idx];
+            var screenObj = Quickshell.screens.length > 0 ? Quickshell.screens[0] : null;
+            if (!screenObj)
+                return;
+            var approxPos = theme.floatingMode ? (screenObj.width - 180) : (screenObj.height - 190);
+            if (itemObj.hasMenu)
+                trayOptionsPopup.openFor(screenObj, itemObj, approxPos);
+            else
+                itemObj.activate();
+        }
+    }
+
+    TrayOptionsPopup {
+        id: trayOptionsPopup
+        themeObj: theme
+        barFont: root.barFont
     }
 
     // Track active PipeWire sink so volume & mute properties stay reactive
@@ -569,6 +605,7 @@ Scope {
 
     function togglePopup(name, ipcMethod, extraEnv) {
         root.closeAllTooltips();
+        trayOptionsPopup.closePopup();
         var method = ipcMethod || "close";
         var envPrefix = extraEnv ? (extraEnv + " ") : "";
         var cmd = "quickshell -c " + name + " ipc call " + name + " " + method
@@ -579,10 +616,33 @@ Scope {
 
     function launchFromTrayDrawer(name) {
         root.closeAllTooltips();
+        trayOptionsPopup.closePopup();
         root.trayExpanded = false;
         var cmd = "quickshell -c " + name + " ipc call " + name + " close || "
             + "env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config " + name;
         Quickshell.execDetached(["sh", "-c", cmd]);
+    }
+
+    function handleSysTrayClick(screenObj, itemObj, mouseButton, anchorPosInBar) {
+        root.closeAllTooltips();
+        if (!itemObj)
+            return;
+        if (mouseButton === Qt.MiddleButton) {
+            trayOptionsPopup.closePopup();
+            itemObj.secondaryActivate();
+            return;
+        }
+        if (mouseButton === Qt.RightButton) {
+            if (itemObj.hasMenu)
+                trayOptionsPopup.openFor(screenObj, itemObj, anchorPosInBar);
+            else
+                itemObj.secondaryActivate();
+            return;
+        }
+        if (itemObj.hasMenu)
+            trayOptionsPopup.openFor(screenObj, itemObj, anchorPosInBar);
+        else
+            itemObj.activate();
     }
 
     readonly property int trayCount: SystemTray.items ? SystemTray.items.values.length : 0
@@ -608,7 +668,7 @@ Scope {
                     : ((root.workspaceTiledCounts[screenWrapper.activeWsId] || 0) === 0))
                 readonly property bool isBarHovered: theme.floatingMode ? topBarHover.hovered : leftBarHover.hovered
                 readonly property bool isWorkspaceEmpty: root.wallpaperSwitcherOpen
-                    || (screenWrapper.isWorkspacePill && !screenWrapper.isBarHovered && !root.trayExpanded)
+                    || (screenWrapper.isWorkspacePill && !screenWrapper.isBarHovered && !root.trayExpanded && !root.sysTrayExpanded && !trayOptionsPopup.isOpen)
                 onIsWorkspaceEmptyChanged: {
                     leftTooltip.clearNow();
                     topTooltip.clearNow();
@@ -627,8 +687,7 @@ Scope {
                     ? Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.75)
                     : theme.bg
                 readonly property color activeHighlightColor: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.6)
-                readonly property color hoverBgColor: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18)
-                readonly property color activeHoverHighlightColor: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.82)
+                readonly property color activeHoverTextColor: Qt.tint(theme.bg, Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18))
 
                 // =========================================================
                 // LEFT BAR (Tiling Mode) — shrinks to 22x44 center time pin
@@ -743,19 +802,16 @@ Scope {
 
                                         width: 22
                                         height: 16
-                                        color: isActive
-                                            ? (leftWsMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor)
-                                            : (leftWsMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent")
-
-                                        Behavior on color {
-                                            ColorAnimation { duration: 110 }
-                                        }
+                                        color: isActive ? screenWrapper.activeHighlightColor : "transparent"
 
                                         Text {
+                                            Behavior on color { ColorAnimation { duration: 110 } }
                                             anchors.centerIn: parent
                                             anchors.verticalCenterOffset: 1
                                             text: root.toRoman(modelData.id)
-                                            color: isActive ? theme.bg : theme.fg_light
+                                            color: isActive
+                                                ? (leftWsMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg)
+                                                : (leftWsMouse.containsMouse ? theme.accent : theme.fg_light)
                                             font.family: root.barFont
                                             font.pointSize: root.barFontPointSize
                                             font.hintingPreference: Font.PreferVerticalHinting
@@ -779,25 +835,21 @@ Scope {
                             }
 
                             // hyprland/window (#window { padding: 4px 0 }, rotate 270)
-                            Rectangle {
+                            Item {
                                 id: leftWindowBox
                                 readonly property string titleStr: root.truncatedTitle(40)
                                 visible: titleStr.length > 0
                                 width: 22
                                 height: visible ? Math.min(440, Math.ceil(leftWindowText.implicitWidth) + 8) : 0
-                                color: leftWindowMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
                                 clip: true
 
-                                Behavior on color {
-                                    ColorAnimation { duration: 110 }
-                                }
-
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: leftWindowText
                                     anchors.centerIn: parent
                                     rotation: 90
                                     text: leftWindowBox.titleStr
-                                    color: theme.accent
+                                    color: leftWindowMouse.containsMouse ? theme.fg : theme.accent
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.letterSpacing: 0.25
@@ -819,20 +871,15 @@ Scope {
 
                         // Center section (Full mode): clock#date pinned to exact vertical center,
                         // with custom/layout anchored 2px above it so T/F never shifts date off-center
-                        Rectangle {
+                        Item {
                             id: leftCenterLayoutBtn
                             anchors.bottom: leftCenterDate.top
                             anchors.bottomMargin: 2
                             anchors.left: parent.left
                             anchors.right: parent.right
                             height: 20
-                            color: leftLayoutMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
                             opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
                             visible: opacity > 0
-
-                            Behavior on color {
-                                ColorAnimation { duration: 110 }
-                            }
 
                             Behavior on opacity {
                                 enabled: root.barAnimEnabled
@@ -843,10 +890,11 @@ Scope {
                             }
 
                             Text {
+                                Behavior on color { ColorAnimation { duration: 110 } }
                                 anchors.centerIn: parent
                                 anchors.verticalCenterOffset: 1
                                 text: theme.floatingMode ? "F" : "T"
-                                color: theme.accent
+                                color: leftLayoutMouse.containsMouse ? theme.fg : theme.accent
                                 font.family: root.barFont
                                 font.pointSize: root.barFontPointSize
                                 font.hintingPreference: Font.PreferVerticalHinting
@@ -874,13 +922,9 @@ Scope {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             height: 44
-                            color: leftDateMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor
+                            color: screenWrapper.activeHighlightColor
                             opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
                             visible: opacity > 0
-
-                            Behavior on color {
-                                ColorAnimation { duration: 110 }
-                            }
 
                             Behavior on opacity {
                                 enabled: root.barAnimEnabled
@@ -907,10 +951,11 @@ Scope {
                                         height: 12
 
                                         Text {
+                                            Behavior on color { ColorAnimation { duration: 110 } }
                                             anchors.centerIn: parent
                                             anchors.verticalCenterOffset: 1
                                             text: modelData
-                                            color: theme.bg
+                                            color: leftDateMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg
                                             font.family: root.barFont
                                             font.pointSize: root.barFontPointSize
                                             font.hintingPreference: Font.PreferVerticalHinting
@@ -938,14 +983,10 @@ Scope {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             height: 44
-                            color: leftPinMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor
+                            color: screenWrapper.activeHighlightColor
                             opacity: screenWrapper.isWorkspaceEmpty ? 1 : 0
                             visible: opacity > 0
                             z: 2
-
-                            Behavior on color {
-                                ColorAnimation { duration: 110 }
-                            }
 
                             Behavior on opacity {
                                 enabled: root.barAnimEnabled
@@ -972,10 +1013,11 @@ Scope {
                                         height: 12
 
                                         Text {
+                                            Behavior on color { ColorAnimation { duration: 110 } }
                                             anchors.centerIn: parent
                                             anchors.verticalCenterOffset: 1
                                             text: modelData
-                                            color: theme.bg
+                                            color: leftPinMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg
                                             font.family: root.barFont
                                             font.pointSize: root.barFontPointSize
                                             font.hintingPreference: Font.PreferVerticalHinting
@@ -1044,19 +1086,17 @@ Scope {
                                 Repeater {
                                     model: root.trayDrawerItems
 
-                                    delegate: Rectangle {
+                                    delegate: Item {
                                         id: leftTrayIconItem
                                         required property var modelData
                                         width: 22
                                         height: 18
-                                        color: leftTrayIconMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                        Behavior on color { ColorAnimation { duration: 110 } }
 
                                         Text {
+                                            Behavior on color { ColorAnimation { duration: 110 } }
                                             anchors.centerIn: parent
                                             text: modelData.icon
-                                            color: leftTrayIconMouse.containsMouse ? theme.fg_light : theme.accent
+                                            color: leftTrayIconMouse.containsMouse ? theme.fg : theme.accent
                                             font.family: root.barFont
                                             font.pixelSize: 10
                                             renderType: Text.NativeRendering
@@ -1076,18 +1116,16 @@ Scope {
                             }
 
                             // Separate more-arrow toggle (expands quick-popup drawer only)
-                            Rectangle {
+                            Item {
                                 id: leftArrowItem
                                 width: 22
                                 height: 18
-                                color: leftArrowMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     anchors.centerIn: parent
                                     text: root.trayExpanded ? "" : ""
-                                    color: leftArrowMouse.containsMouse ? theme.fg_light : theme.accent
+                                    color: leftArrowMouse.containsMouse ? theme.fg : theme.accent
                                     font.family: root.barFont
                                     font.pixelSize: 10
                                     renderType: Text.NativeRendering
@@ -1102,25 +1140,106 @@ Scope {
                                     onExited: leftTooltip.hideFor(leftArrowItem)
                                     onClicked: {
                                         root.trayExpanded = !root.trayExpanded;
+                                        if (root.trayExpanded) {
+                                            root.sysTrayExpanded = false;
+                                            trayOptionsPopup.closePopup();
+                                        }
                                         leftTooltip.showFor(leftArrowItem, root.trayExpanded ? "Less Tools" : "More Tools", "");
                                     }
                                 }
                             }
 
+                            // Expandable system tray icons inside bar (above tray count toggle)
+                            Column {
+                                id: leftSysTrayDrawer
+
+                                width: 22
+                                spacing: 2
+                                height: (root.sysTrayExpanded && root.trayCount > 0) ? implicitHeight : 0
+                                opacity: (root.sysTrayExpanded && root.trayCount > 0) ? 1 : 0
+                                visible: height > 0
+                                clip: true
+
+                                Behavior on height {
+                                    enabled: root.barAnimEnabled
+                                    NumberAnimation {
+                                        duration: 200
+                                        easing.type: Easing.InOutCubic
+                                    }
+                                }
+
+                                Behavior on opacity {
+                                    enabled: root.barAnimEnabled
+                                    NumberAnimation {
+                                        duration: 160
+                                        easing.type: Easing.InOutCubic
+                                    }
+                                }
+
+                                Repeater {
+                                    model: SystemTray.items
+
+                                    delegate: Item {
+                                        id: leftSysTrayItem
+                                        required property var modelData
+                                        readonly property bool isMenuActive: trayOptionsPopup.isOpen && trayOptionsPopup.trayItem === modelData
+                                        width: 22
+                                        height: 18
+
+                                        Rectangle {
+                                            visible: leftSysTrayItem.isMenuActive
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 2
+                                            height: 12
+                                            color: theme.accent
+                                        }
+
+                                        Image {
+                                            anchors.centerIn: parent
+                                            width: 13
+                                            height: 13
+                                            source: modelData.icon
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: true
+                                            opacity: (leftSysTrayMouse.containsMouse || leftSysTrayItem.isMenuActive) ? 1.0 : 0.85
+
+                                            Behavior on opacity { NumberAnimation { duration: 110 } }
+                                        }
+
+                                        MouseArea {
+                                            id: leftSysTrayMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                                            onEntered: {
+                                                var title = String(modelData.tooltipTitle || modelData.title || modelData.id || "Tray App");
+                                                var hint = modelData.hasMenu ? "Click for options" : "Click to activate";
+                                                leftTooltip.showFor(leftSysTrayItem, title, hint);
+                                            }
+                                            onExited: leftTooltip.hideFor(leftSysTrayItem)
+                                            onClicked: mouse => {
+                                                var posY = leftSysTrayItem.mapToItem(leftBarBody, 0, leftSysTrayItem.height / 2).y;
+                                                root.handleSysTrayClick(screenWrapper.modelData, modelData, mouse.button, posY);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             // custom/tray_toggle (upright, padding: 4px 0)
-                            Rectangle {
+                            Item {
                                 id: leftTrayCountItem
                                 visible: root.trayCount > 0
                                 width: 22
                                 height: visible ? 19 : 0
-                                color: leftTrayCountMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     anchors.centerIn: parent
                                     text: String(root.trayCount)
-                                    color: theme.accent
+                                    color: (leftTrayCountMouse.containsMouse || root.sysTrayExpanded) ? theme.fg : theme.accent
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.hintingPreference: Font.PreferVerticalHinting
@@ -1132,29 +1251,30 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onEntered: leftTooltip.showFor(leftTrayCountItem, "System Tray (" + root.trayCount + ")", "SUPER+ALT+X")
+                                    onEntered: leftTooltip.showFor(leftTrayCountItem, root.sysTrayExpanded ? "Hide System Tray" : ("System Tray (" + root.trayCount + ")"), "")
                                     onExited: leftTooltip.hideFor(leftTrayCountItem)
                                     onClicked: {
-                                        root.trayExpanded = false;
-                                        root.togglePopup("tray_popup", "close");
+                                        root.sysTrayExpanded = !root.sysTrayExpanded;
+                                        if (root.sysTrayExpanded)
+                                            root.trayExpanded = false;
+                                        else
+                                            trayOptionsPopup.closePopup();
+                                        leftTooltip.showFor(leftTrayCountItem, root.sysTrayExpanded ? "Hide System Tray" : ("System Tray (" + root.trayCount + ")"), "");
                                     }
                                 }
                             }
 
                             // VPN status
-                            Rectangle {
+                            Item {
                                 id: leftVpnBox
                                 width: 22
                                 height: 22
-                                color: leftVpnMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 VpnIcon {
                                     anchors.centerIn: parent
                                     warp: root.warpConnected
                                     connected: root.vpnConnected
-                                    accent: theme.accent
+                                    accent: leftVpnMouse.containsMouse ? theme.fg : theme.accent
                                 }
 
                                 MouseArea {
@@ -1169,20 +1289,18 @@ Scope {
                             }
 
                             // network (rotate 270, padding: 4px 0)
-                            Rectangle {
+                            Item {
                                 id: leftNetworkBox
                                 width: 22
                                 height: Math.ceil(leftNetworkText.implicitWidth) + 7
-                                color: leftNetworkMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: leftNetworkText
                                     anchors.centerIn: parent
                                     rotation: 90
                                     text: root.networkText()
-                                    color: theme.accent
+                                    color: leftNetworkMouse.containsMouse ? theme.fg : theme.accent
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.hintingPreference: Font.PreferVerticalHinting
@@ -1201,20 +1319,18 @@ Scope {
                             }
 
                             // pulseaudio (rotate 270, padding: 4px 0)
-                            Rectangle {
+                            Item {
                                 id: leftAudioBox
                                 width: 22
                                 height: Math.ceil(leftAudioText.implicitWidth) + 7
-                                color: leftAudioMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: leftAudioText
                                     anchors.centerIn: parent
                                     rotation: 90
                                     text: root.audioText()
-                                    color: theme.accent
+                                    color: leftAudioMouse.containsMouse ? theme.fg : theme.accent
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.hintingPreference: Font.PreferVerticalHinting
@@ -1239,21 +1355,19 @@ Scope {
                             }
 
                             // battery (rotate 270, padding: 4px 0, hidden when full/plugged)
-                            Rectangle {
+                            Item {
                                 id: leftBatteryBox
                                 visible: root.batteryVisible()
                                 width: 22
                                 height: visible ? Math.ceil(leftBatteryText.implicitWidth) + 7 : 0
-                                color: leftBatteryMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: leftBatteryText
                                     anchors.centerIn: parent
                                     rotation: 90
                                     text: root.batteryText()
-                                    color: theme.accent
+                                    color: leftBatteryMouse.containsMouse ? theme.fg : theme.accent
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.hintingPreference: Font.PreferVerticalHinting
@@ -1276,9 +1390,7 @@ Scope {
                                 id: leftClockBox
                                 width: 22
                                 height: 44
-                                color: leftClockMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
+                                color: screenWrapper.activeHighlightColor
 
                                 Column {
                                     anchors.centerIn: parent
@@ -1297,10 +1409,11 @@ Scope {
                                             height: 12
 
                                             Text {
+                                                Behavior on color { ColorAnimation { duration: 110 } }
                                                 anchors.centerIn: parent
                                                 anchors.verticalCenterOffset: 1
                                                 text: modelData
-                                                color: theme.bg
+                                                color: leftClockMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg
                                                 font.family: root.barFont
                                                 font.pointSize: root.barFontPointSize
                                                 font.hintingPreference: Font.PreferVerticalHinting
@@ -1420,18 +1533,17 @@ Scope {
 
                                         width: Math.max(17, Math.ceil(topWsText.implicitWidth) + 2)
                                         height: 20
-                                        color: isActive
-                                            ? (topWsMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor)
-                                            : (topWsMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent")
-
-                                        Behavior on color { ColorAnimation { duration: 110 } }
+                                        color: isActive ? screenWrapper.activeHighlightColor : "transparent"
 
                                         Text {
+                                            Behavior on color { ColorAnimation { duration: 110 } }
                                             id: topWsText
                                             anchors.centerIn: parent
                                             anchors.verticalCenterOffset: 1
                                             text: root.toRoman(modelData.id)
-                                            color: isActive ? theme.bg : theme.fg_light
+                                            color: isActive
+                                                ? (topWsMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg)
+                                                : (topWsMouse.containsMouse ? theme.accent : theme.fg_light)
                                             font.family: root.barFont
                                             font.pointSize: root.barFontPointSize
                                             font.hintingPreference: Font.PreferVerticalHinting
@@ -1455,20 +1567,18 @@ Scope {
                             }
 
                             // custom/layout (padding: 0 4px)
-                            Rectangle {
+                            Item {
                                 id: topLayoutItem
                                 width: Math.ceil(topLayoutText.implicitWidth) + 8
                                 height: 20
-                                color: topLayoutMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: topLayoutText
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 1
                                     text: theme.floatingMode ? "F" : "T"
-                                    color: theme.accent
+                                    color: topLayoutMouse.containsMouse ? theme.fg : theme.accent
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.hintingPreference: Font.PreferVerticalHinting
@@ -1490,22 +1600,20 @@ Scope {
                             }
 
                             // hyprland/window (padding: 0 4px)
-                            Rectangle {
+                            Item {
                                 id: topWindowBox
                                 readonly property string titleStr: root.truncatedTitle(60)
                                 visible: titleStr.length > 0
                                 width: visible ? (Math.ceil(topWindowText.implicitWidth) + 8) : 0
                                 height: 20
-                                color: topWindowMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: topWindowText
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 1
                                     text: parent.titleStr
-                                    color: theme.accent
+                                    color: topWindowMouse.containsMouse ? theme.fg : theme.accent
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.hintingPreference: Font.PreferVerticalHinting
@@ -1531,11 +1639,9 @@ Scope {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             width: Math.ceil(topDateText.implicitWidth) + 14
-                            color: topDateMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor
+                            color: screenWrapper.activeHighlightColor
                             opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
                             visible: opacity > 0
-
-                            Behavior on color { ColorAnimation { duration: 110 } }
 
                             Behavior on opacity {
                                 enabled: root.barAnimEnabled
@@ -1546,11 +1652,12 @@ Scope {
                             }
 
                             Text {
+                                Behavior on color { ColorAnimation { duration: 110 } }
                                 id: topDateText
                                 anchors.centerIn: parent
                                 anchors.verticalCenterOffset: 1
                                 text: root.pad2(sysClock.date.getDate()) + "/" + root.pad2(sysClock.date.getMonth() + 1) + "/" + root.pad2(sysClock.date.getFullYear() % 100)
-                                color: theme.bg
+                                color: topDateMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg
                                 font.family: root.barFont
                                 font.pointSize: root.barFontPointSize
                                 font.hintingPreference: Font.PreferVerticalHinting
@@ -1575,12 +1682,10 @@ Scope {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             width: topBarBody.pinWidth
-                            color: topPinMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor
+                            color: screenWrapper.activeHighlightColor
                             opacity: screenWrapper.isWorkspaceEmpty ? 1 : 0
                             visible: opacity > 0
                             z: 2
-
-                            Behavior on color { ColorAnimation { duration: 110 } }
 
                             Behavior on opacity {
                                 enabled: root.barAnimEnabled
@@ -1591,11 +1696,12 @@ Scope {
                             }
 
                             Text {
+                                Behavior on color { ColorAnimation { duration: 110 } }
                                 id: topPinClockText
                                 anchors.centerIn: parent
                                 anchors.verticalCenterOffset: 1
                                 text: root.format12Hour(sysClock.date) + ":" + root.pad2(sysClock.date.getMinutes()) + " " + root.formatAmPm(sysClock.date)
-                                color: theme.bg
+                                color: topPinMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg
                                 font.family: root.barFont
                                 font.pointSize: root.barFontPointSize
                                 font.hintingPreference: Font.PreferVerticalHinting
@@ -1661,19 +1767,17 @@ Scope {
                                 Repeater {
                                     model: root.trayDrawerItems
 
-                                    delegate: Rectangle {
+                                    delegate: Item {
                                         id: topTrayIconItem
                                         required property var modelData
                                         width: 18
                                         height: 20
-                                        color: topTrayIconMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                        Behavior on color { ColorAnimation { duration: 110 } }
 
                                         Text {
+                                            Behavior on color { ColorAnimation { duration: 110 } }
                                             anchors.centerIn: parent
                                             text: modelData.icon
-                                            color: topTrayIconMouse.containsMouse ? theme.fg_light : theme.accent
+                                            color: topTrayIconMouse.containsMouse ? theme.fg : theme.accent
                                             font.family: root.barFont
                                             font.pixelSize: 10
                                             renderType: Text.NativeRendering
@@ -1693,18 +1797,16 @@ Scope {
                             }
 
                             // Separate more-arrow toggle (expands quick-popup drawer only)
-                            Rectangle {
+                            Item {
                                 id: topArrowItem
                                 width: 18
                                 height: 20
-                                color: topArrowMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     anchors.centerIn: parent
                                     text: root.trayExpanded ? "" : ""
-                                    color: topArrowMouse.containsMouse ? theme.fg_light : theme.accent
+                                    color: topArrowMouse.containsMouse ? theme.fg : theme.accent
                                     font.family: root.barFont
                                     font.pixelSize: 10
                                     renderType: Text.NativeRendering
@@ -1719,27 +1821,108 @@ Scope {
                                     onExited: topTooltip.hideFor(topArrowItem)
                                     onClicked: {
                                         root.trayExpanded = !root.trayExpanded;
+                                        if (root.trayExpanded) {
+                                            root.sysTrayExpanded = false;
+                                            trayOptionsPopup.closePopup();
+                                        }
                                         topTooltip.showFor(topArrowItem, root.trayExpanded ? "Less Tools" : "More Tools", "");
                                     }
                                 }
                             }
 
+                            // Expandable system tray icons inside bar (beside tray count toggle)
+                            Row {
+                                id: topSysTrayDrawer
+
+                                height: 20
+                                spacing: 2
+                                width: (root.sysTrayExpanded && root.trayCount > 0) ? implicitWidth : 0
+                                opacity: (root.sysTrayExpanded && root.trayCount > 0) ? 1 : 0
+                                visible: width > 0
+                                clip: true
+
+                                Behavior on width {
+                                    enabled: root.barAnimEnabled
+                                    NumberAnimation {
+                                        duration: 200
+                                        easing.type: Easing.InOutCubic
+                                    }
+                                }
+
+                                Behavior on opacity {
+                                    enabled: root.barAnimEnabled
+                                    NumberAnimation {
+                                        duration: 160
+                                        easing.type: Easing.InOutCubic
+                                    }
+                                }
+
+                                Repeater {
+                                    model: SystemTray.items
+
+                                    delegate: Item {
+                                        id: topSysTrayItem
+                                        required property var modelData
+                                        readonly property bool isMenuActive: trayOptionsPopup.isOpen && trayOptionsPopup.trayItem === modelData
+                                        width: 18
+                                        height: 20
+
+                                        Rectangle {
+                                            visible: topSysTrayItem.isMenuActive
+                                            anchors.top: parent.top
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            width: 12
+                                            height: 2
+                                            color: theme.accent
+                                        }
+
+                                        Image {
+                                            anchors.centerIn: parent
+                                            width: 13
+                                            height: 13
+                                            source: modelData.icon
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: true
+                                            opacity: (topSysTrayMouse.containsMouse || topSysTrayItem.isMenuActive) ? 1.0 : 0.85
+
+                                            Behavior on opacity { NumberAnimation { duration: 110 } }
+                                        }
+
+                                        MouseArea {
+                                            id: topSysTrayMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                                            onEntered: {
+                                                var title = String(modelData.tooltipTitle || modelData.title || modelData.id || "Tray App");
+                                                var hint = modelData.hasMenu ? "Click for options" : "Click to activate";
+                                                topTooltip.showFor(topSysTrayItem, title, hint);
+                                            }
+                                            onExited: topTooltip.hideFor(topSysTrayItem)
+                                            onClicked: mouse => {
+                                                var posX = topSysTrayItem.mapToItem(topBarBody, topSysTrayItem.width / 2, 0).x;
+                                                root.handleSysTrayClick(screenWrapper.modelData, modelData, mouse.button, posX);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             // custom/tray_toggle (padding: 0 4px)
-                            Rectangle {
+                            Item {
                                 id: topTrayCountItem
                                 visible: root.trayCount > 0
                                 width: visible ? (Math.ceil(topTrayText.implicitWidth) + 8) : 0
                                 height: 20
-                                color: topTrayCountMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: topTrayText
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 1
                                     text: String(root.trayCount)
-                                    color: theme.accent
+                                    color: (topTrayCountMouse.containsMouse || root.sysTrayExpanded) ? theme.fg : theme.accent
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.hintingPreference: Font.PreferVerticalHinting
@@ -1751,29 +1934,30 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onEntered: topTooltip.showFor(topTrayCountItem, "System Tray (" + root.trayCount + ")", "SUPER+ALT+X")
+                                    onEntered: topTooltip.showFor(topTrayCountItem, root.sysTrayExpanded ? "Hide System Tray" : ("System Tray (" + root.trayCount + ")"), "")
                                     onExited: topTooltip.hideFor(topTrayCountItem)
                                     onClicked: {
-                                        root.trayExpanded = false;
-                                        root.togglePopup("tray_popup", "close");
+                                        root.sysTrayExpanded = !root.sysTrayExpanded;
+                                        if (root.sysTrayExpanded)
+                                            root.trayExpanded = false;
+                                        else
+                                            trayOptionsPopup.closePopup();
+                                        topTooltip.showFor(topTrayCountItem, root.sysTrayExpanded ? "Hide System Tray" : ("System Tray (" + root.trayCount + ")"), "");
                                     }
                                 }
                             }
 
                             // VPN status
-                            Rectangle {
+                            Item {
                                 id: topVpnBox
                                 width: 22
                                 height: 20
-                                color: topVpnMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 VpnIcon {
                                     anchors.centerIn: parent
                                     warp: root.warpConnected
                                     connected: root.vpnConnected
-                                    accent: theme.accent
+                                    accent: topVpnMouse.containsMouse ? theme.fg : theme.accent
                                     anchors.verticalCenterOffset: 1
                                 }
 
@@ -1789,20 +1973,18 @@ Scope {
                             }
 
                             // network (padding: 0 4px)
-                            Rectangle {
+                            Item {
                                 id: topNetworkBox
                                 width: Math.ceil(topNetworkText.implicitWidth) + 8
                                 height: 20
-                                color: topNetworkMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: topNetworkText
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 1
                                     text: root.networkText()
-                                    color: theme.accent
+                                    color: topNetworkMouse.containsMouse ? theme.fg : theme.accent
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.hintingPreference: Font.PreferVerticalHinting
@@ -1821,20 +2003,18 @@ Scope {
                             }
 
                             // pulseaudio (padding: 0 4px)
-                            Rectangle {
+                            Item {
                                 id: topAudioBox
                                 width: Math.ceil(topAudioText.implicitWidth) + 8
                                 height: 20
-                                color: topAudioMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: topAudioText
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 1
                                     text: root.audioText()
-                                    color: theme.accent
+                                    color: topAudioMouse.containsMouse ? theme.fg : theme.accent
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.hintingPreference: Font.PreferVerticalHinting
@@ -1859,21 +2039,19 @@ Scope {
                             }
 
                             // battery (padding: 0 4px)
-                            Rectangle {
+                            Item {
                                 id: topBatteryBox
                                 visible: root.batteryVisible()
                                 width: visible ? (Math.ceil(topBatteryText.implicitWidth) + 8) : 0
                                 height: 20
-                                color: topBatteryMouse.containsMouse ? screenWrapper.hoverBgColor : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
 
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: topBatteryText
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 1
                                     text: root.batteryText()
-                                    color: theme.accent
+                                    color: topBatteryMouse.containsMouse ? theme.fg : theme.accent
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.hintingPreference: Font.PreferVerticalHinting
@@ -1896,16 +2074,15 @@ Scope {
                                 id: topClockBox
                                 width: Math.ceil(topClockText.implicitWidth) + 14
                                 height: 20
-                                color: topClockMouse.containsMouse ? screenWrapper.activeHoverHighlightColor : screenWrapper.activeHighlightColor
-
-                                Behavior on color { ColorAnimation { duration: 110 } }
+                                color: screenWrapper.activeHighlightColor
 
                                 Text {
+                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: topClockText
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 1
                                     text: root.format12Hour(sysClock.date) + ":" + root.pad2(sysClock.date.getMinutes()) + " " + root.formatAmPm(sysClock.date)
-                                    color: theme.bg
+                                    color: topClockMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.hintingPreference: Font.PreferVerticalHinting
