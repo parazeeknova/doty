@@ -9,6 +9,9 @@ import Quickshell.Wayland
 Scope {
     id: root
 
+    readonly property string commandGroup: Quickshell.env("WABI_MEDIA_GROUP")
+    property bool searchOpen: commandGroup.length > 0
+    readonly property var themeObject: theme
     property string homeDir: Quickshell.env("HOME")
     property bool isRecording: false
     property int monitorFps: 60
@@ -533,6 +536,14 @@ Scope {
                 property real animProgress: 0
                 property real animOpacity: 0
 
+                function setSearchOpen(open) {
+                    root.searchOpen = open;
+                    if (open)
+                        commandSearch.focusSearch();
+                    else
+                        mainContainer.forceActiveFocus();
+                }
+
                 function closePopup() {
                     if (isClosing)
                         return;
@@ -546,7 +557,10 @@ Scope {
                     win.animSlideX = -win.cardWidth;
                     win.animSlideY = -Math.max(120, win.cardHeight);
                     introAnim.start();
-                    mainContainer.forceActiveFocus();
+                    if (root.searchOpen)
+                        commandSearch.focusSearch();
+                    else
+                        mainContainer.forceActiveFocus();
                 }
                 screen: modelData
                 color: "transparent"
@@ -724,6 +738,12 @@ Scope {
                     antialiasing: false
                     focus: true
                     Keys.onPressed: event => {
+                        if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_K) {
+                            win.setSearchOpen(!root.searchOpen);
+                            event.accepted = true;
+                            return;
+                        }
+
                         if (root.previewAsset !== null || root.previewOcrText !== "") {
                             if (event.key === Qt.Key_Escape || event.key === Qt.Key_Q) {
                                 root.closePreview();
@@ -844,41 +864,48 @@ Scope {
                         anchors.margins: 8
                         spacing: 6
 
-                        // HEADER
-                        Row {
+                        RowLayout {
                             width: parent.width
+                            spacing: 6
 
                             Text {
+                                Layout.fillWidth: true
                                 text: "Media Actions"
                                 color: theme.accent
                                 font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
+                                font.pixelSize: 10
                                 font.bold: true
                             }
 
-                            Item {
-                                width: parent.width - closeText.width - 4
-                                height: 1
-                            }
-
                             Text {
-                                id: closeText
-
                                 text: "✕"
-                                color: "#a89984"
+                                color: closeButton.containsMouse ? theme.error : theme.fg_light
                                 font.family: "FiraCode Nerd Font"
                                 font.pixelSize: 10
 
                                 MouseArea {
+                                    id: closeButton
                                     anchors.fill: parent
-                                    anchors.margins: -4
+                                    anchors.margins: -3
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onEntered: closeText.color = theme.error
-                                    onExited: closeText.color = "#a89984"
                                     onClicked: win.closePopup()
                                 }
                             }
+                        }
+
+                        CommandActions {
+                            id: commandSearch
+                            width: parent.width
+                            theme: root.themeObject
+                            expanded: root.searchOpen
+                            initialGroup: root.commandGroup
+                            onOpened: win.setSearchOpen(true)
+                            onChosen: command => {
+                                root.afterClose = ["wabi-desktop", "menu", "run-action", command];
+                                win.closePopup();
+                            }
+                            onDismissed: win.setSearchOpen(false)
                         }
 
                         // SCREENSHOTS SECTION

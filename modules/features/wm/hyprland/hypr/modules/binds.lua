@@ -365,7 +365,7 @@ if desktop.universal then
 else
 	hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("wabi-desktop clipboard history"), { description = "Clipboard history" })
 end
-hl.bind(mainMod .. " + CTRL + SPACE", hl.dsp.exec_cmd("wabi-desktop menu"), { description = "Command palette" })
+hl.bind(mainMod .. " + CTRL + SPACE", hl.dsp.exec_cmd("wabi-desktop menu popup media_popup"), { description = "Media & OCR" })
 hl.bind(
 	mainMod .. " + comma",
 	hl.dsp.exec_cmd(
@@ -433,12 +433,7 @@ hl.bind(
 		"pgrep -f '[q]uickshell --config podman_popup' >/dev/null && quickshell -c podman_popup ipc call podman_popup close || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config podman_popup"
 	)
 )
-hl.bind(
-	mainMod .. " + G",
-	hl.dsp.exec_cmd(
-		"pgrep -f '[q]uickshell --config media_popup' >/dev/null && quickshell -c media_popup ipc call media_popup close || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config media_popup"
-	)
-)
+hl.bind(mainMod .. " + G", hl.dsp.exec_cmd("wabi-desktop menu popup media_popup"), { description = "Media & OCR" })
 hl.bind(
 	mainMod .. " + SHIFT + W",
 	hl.dsp.exec_cmd(

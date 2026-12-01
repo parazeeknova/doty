@@ -1,8 +1,13 @@
 use super::*;
 use serde::{Deserialize, Serialize};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 
 pub fn popup(name: &str) -> Result {
+    popup_with_group(name, None)
+}
+
+fn popup_with_group(name: &str, group: Option<&str>) -> Result {
     let operation = if name == "apps_popup" {
         "toggle"
     } else {
@@ -19,6 +24,7 @@ pub fn popup(name: &str) -> Result {
             .args(["--no-duplicate", "--config", name])
             .env("QS_KEYBOARD", "1")
             .env("QS_LAYOUT_MODE", mode.trim())
+            .env("WABI_MEDIA_GROUP", group.unwrap_or_default())
             .spawn()?;
     }
     Ok(())
@@ -179,6 +185,11 @@ pub fn file(directory: Option<&Path>) -> Result<Option<PathBuf>> {
 #[derive(Deserialize)]
 struct Item {
     label: String,
+    summary: Option<String>,
+    keys: Option<String>,
+    icon: Option<String>,
+    #[serde(default)]
+    quick: bool,
     id: Option<String>,
     action: Option<Vec<String>>,
     exec: Option<Vec<String>>,
@@ -205,54 +216,105 @@ fn items() -> Result<Vec<Item>> {
     Ok(palette.items)
 }
 
-fn group<'a>(items: &'a [Item], id: &str) -> Option<&'a Item> {
+impl Item {
+    fn command_id(&self) -> String {
+        let mut key = DefaultHasher::new();
+        (&self.label, &self.action, &self.exec).hash(&mut key);
+        format!("{:016x}", key.finish())
+    }
+}
+
+#[derive(Serialize)]
+struct MenuRow<'a> {
+    label: &'a str,
+    group: Option<&'a str>,
+    category: &'a str,
+    summary: Option<&'a str>,
+    keys: Option<&'a str>,
+    icon: Option<&'a str>,
+    quick: bool,
+    choice: Option<String>,
+    children: Vec<MenuRow<'a>>,
+}
+
+fn rows<'a>(items: &'a [Item], category: &'a str) -> Vec<MenuRow<'a>> {
+    items
+        .iter()
+        .map(|item| {
+            let parent = if category.is_empty() && !item.items.is_empty() {
+                &item.label
+            } else {
+                category
+            };
+            MenuRow {
+                label: &item.label,
+                group: item.id.as_deref(),
+                category: parent,
+                summary: item.summary.as_deref(),
+                keys: item.keys.as_deref(),
+                icon: item.icon.as_deref(),
+                quick: item.quick,
+                choice: item.items.is_empty().then(|| item.command_id()),
+                children: rows(&item.items, parent),
+            }
+        })
+        .collect()
+}
+
+fn command<'a>(items: &'a [Item], key: &str) -> Option<&'a Item> {
     items.iter().find_map(|item| {
-        if item.id.as_deref() == Some(id) {
-            Some(item)
+        if item.items.is_empty() {
+            (item.command_id() == key).then_some(item)
         } else {
-            group(&item.items, id)
+            command(&item.items, key)
         }
     })
 }
 
-fn palette(prompt: &str, items: &[Item], nested: bool) -> Result<bool> {
-    loop {
-        let mut labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
-        if nested {
-            labels.push("‹ Back");
-        }
-        let chosen = select(prompt, &labels)?;
-        let Some(item) = chosen.and_then(|index| items.get(index)) else {
-            return Ok(false);
-        };
-        if !item.items.is_empty() {
-            if palette(&item.label, &item.items, true)? {
-                return Ok(true);
-            }
-        } else if let Some(action) = &item.action {
-            // The palette doesn't consume the calling terminal's stdin when it pastes from history.
-            if action == &["clipboard", "paste-text"] {
-                let mut child = Command::new(std::env::current_exe()?)
-                    .args(action)
-                    .stdin(Stdio::null())
-                    .spawn()?;
-                if !child.wait()?.success() {
-                    return Err("Could not paste a clipboard entry".into());
-                }
-            } else {
-                dispatch(action)?;
-            }
-            return Ok(true);
-        } else if let Some((program, args)) = item.exec.as_deref().and_then(<[_]>::split_first) {
-            Command::new(program)
-                .args(args)
+fn has_group(items: &[Item], id: &str) -> bool {
+    items.iter().any(|item| {
+        (!item.items.is_empty() && item.id.as_deref() == Some(id)) || has_group(&item.items, id)
+    })
+}
+
+fn run_item(item: &Item) -> Result {
+    if let Some(action) = &item.action {
+        if action == &["clipboard", "paste-text"] {
+            let status = Command::new(std::env::current_exe()?)
+                .args(action)
                 .stdin(Stdio::null())
-                .spawn()?;
-            return Ok(true);
+                .status()?;
+            if !status.success() {
+                return Err("Could not paste a clipboard entry".into());
+            }
         } else {
-            return Err(format!("No action configured for {}", item.label).into());
+            dispatch(action)?;
         }
+    } else if let Some((program, args)) = item.exec.as_deref().and_then(<[_]>::split_first) {
+        Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .spawn()?;
+    } else {
+        return Err(format!("No action configured for {}", item.label).into());
     }
+    Ok(())
+}
+
+fn palette(group: Option<&str>) -> Result {
+    if let Some(group) = group
+        && !has_group(&items()?, group)
+    {
+        return Err("Unknown menu group".into());
+    }
+    popup_with_group("media_popup", group)
+}
+
+fn open_command(id: &str) -> Result {
+    let items = items()?;
+    let action =
+        command(&items, id).ok_or("Command changed. Reopen the media popup and try again.")?;
+    run_item(action)
 }
 
 fn file_kind(path: &Path) -> Option<&'static str> {
@@ -552,14 +614,17 @@ pub fn run(args: &[String]) -> Result {
         {
             popup(name)?
         }
-        [] => {
-            palette("Wabi", &items()?, false)?;
+        [action] if action == "entries" => {
+            println!("{}", serde_json::to_string(&rows(&items()?, ""))?);
         }
-        [id] => {
-            let items = items()?;
-            let entry = group(&items, id).ok_or("Unknown menu group")?;
-            palette(&entry.label, &entry.items, false)?;
+        [action, id] if action == "run-action" => open_command(id)?,
+        [action] if action == "ocr-file" => {
+            if let Some(path) = file(Some(&home().join("Pictures")))? {
+                capture::run(&["ocr".into(), path.to_string_lossy().into_owned()])?;
+            }
         }
+        [] => palette(None)?,
+        [id] => palette(Some(id))?,
         _ => return Err("Use menu [group], select, input, file, images, or keys".into()),
     }
     Ok(())
