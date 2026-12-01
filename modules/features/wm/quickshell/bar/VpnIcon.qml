@@ -15,8 +15,8 @@ Image {
         const tintedSvg = svg.replace(/fill="(?:black|#[0-9a-f]{6})"/gi, 'fill="' + icon.accent + '"');
         return "data:image/svg+xml," + encodeURIComponent(tintedSvg);
     }
-    width: warp ? 17 : 13
-    height: 13
+    width: warp ? 17 : 11
+    height: warp ? 13 : 11
     sourceSize.width: width * 2
     sourceSize.height: height * 2
     fillMode: Image.PreserveAspectFit

@@ -16,7 +16,7 @@ Panel.Popup {
     property string passwordSsid: ""
     property string passphrase: ""
     property string confirmForget: ""
-    property bool moreOpen: false
+    property bool moreOpen: Quickshell.env("QS_VPN_SETTINGS") === "1"
     property bool dnsOpen: false
     property string customDnsUuid: ""
     property string error: ""

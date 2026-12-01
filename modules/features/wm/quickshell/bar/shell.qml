@@ -1016,7 +1016,7 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.togglePopup("network_popup", "close")
+                                    onClicked: root.togglePopup("tailscale_popup", "close", root.warpConnected ? "QS_WARP_ACTIVE=1" : "")
                                 }
 
                                 PopupWindow {
@@ -1568,7 +1568,7 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.togglePopup("network_popup", "close")
+                                    onClicked: root.togglePopup("tailscale_popup", "close", root.warpConnected ? "QS_WARP_ACTIVE=1" : "")
                                 }
 
                                 PopupWindow {
