@@ -300,18 +300,13 @@ hl.bind(
 		"pgrep -f '[q]uickshell --config recents_popup' >/dev/null && quickshell -c recents_popup ipc call recents_popup close || env QS_KEYBOARD=1 env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config recents_popup"
 	)
 )
-hl.bind(mainMod .. " + TAB", function()
-	-- mutually exclusive with scrolloverview: close it first so both
-	-- overviews never stack, then toggle hymission.
-	if hl.plugin.scrolloverview then
-		hl.plugin.scrolloverview.overview("close")
-	end
-	if hl.plugin.hymission then
-		hl.plugin.hymission.toggle()
-	end
-	-- bars follow the overview state (hide while open, restore after)
-	hl.exec_cmd("sh -c 'sleep 0.35; hyprctl layoutmode syncoverview >/dev/null 2>&1'")
-end)
+hl.bind(
+	mainMod .. " + TAB",
+	hl.dsp.exec_cmd(
+		"quickshell -c stage_manager ipc call stage_manager toggle || (quickshell --no-duplicate --daemonize --config stage_manager && quickshell -c stage_manager ipc call stage_manager toggle)"
+	),
+	{ description = "Stage Manager" }
+)
 hl.bind("ALT + TAB", function()
 	-- mutually exclusive with hymission: close it first so both
 	-- overviews never stack, then toggle scrolloverview.

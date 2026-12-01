@@ -29,6 +29,7 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd(
 		"sh -lc 'if command -v quickshell >/dev/null 2>&1; then uwsm app -- quickshell --config workspace_overview; elif command -v qs >/dev/null 2>&1; then uwsm app -- qs --config workspace_overview; fi'"
 	)
+	hl.exec_cmd("uwsm app -- quickshell --no-duplicate --config stage_manager")
 	hl.exec_cmd(
 		"sh -lc 'if command -v quickshell >/dev/null 2>&1; then uwsm app -- env QS_START_HIDDEN=1 quickshell --config apps_popup; fi'"
 	)

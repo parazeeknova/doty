@@ -27,3 +27,19 @@ hl.gesture({
 	direction = "horizontal",
 	action = "workspace",
 })
+
+hl.gesture({
+	fingers = 4,
+	direction = "up",
+	action = function()
+		-- Close scrolloverview before toggling hymission to keep them exclusive.
+		if hl.plugin.scrolloverview then
+			hl.plugin.scrolloverview.overview("close")
+		end
+		if hl.plugin.hymission then
+			hl.plugin.hymission.toggle()
+		end
+		-- Sync bar visibility once the overview transition settles.
+		hl.exec_cmd("sh -c 'sleep 0.35; hyprctl layoutmode syncoverview >/dev/null 2>&1'")
+	end,
+})

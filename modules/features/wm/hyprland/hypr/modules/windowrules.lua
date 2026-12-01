@@ -387,3 +387,9 @@ hl.window_rule({
 	pin = true,
 	border_size = 0,
 })
+
+hl.layer_rule({
+	name = "stage-manager",
+	match = { namespace = "^doty-stage-manager$" },
+	no_anim = true,
+})
