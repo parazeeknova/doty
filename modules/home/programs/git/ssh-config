@@ -1,0 +1,13 @@
+Host github.com
+    User git
+    IdentityFile ~/.ssh/github_auth_key
+    IdentityAgent ${XDG_RUNTIME_DIR}/ssh-agent.socket
+    IdentitiesOnly yes
+    AddKeysToAgent yes
+    ForwardAgent no
+    PreferredAuthentications publickey
+    StrictHostKeyChecking yes
+    HostKeyAlgorithms ssh-ed25519
+    UserKnownHostsFile ~/.config/git/github-known-hosts
+    GlobalKnownHostsFile none
+    UpdateHostKeys no

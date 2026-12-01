@@ -221,14 +221,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let (latest_cli_opt, latest_driver_opt) = get_latest_cua_versions();
-    let latest_cli = match latest_cli_opt {
+    let latest_cli = match latest_cli_opt.or_else(|| {
+        wabi::command::github_release_asset("trycua/cua", "cua-sdk-v", "cua-sdk-v*", |version| {
+            format!("cua-cli-{version}-linux-x64.tar.gz")
+        })
+    }) {
         Some(v) => v,
         None => {
             eprintln!("Warning: Could not check for Cua CLI updates. Skipping update check.");
             return Ok(());
         }
     };
-    let latest_driver = match latest_driver_opt {
+    let latest_driver = match latest_driver_opt.or_else(|| {
+        wabi::command::github_release_asset(
+            "trycua/cua",
+            "cua-driver-rs-v",
+            "cua-driver-rs-v*",
+            |version| format!("cua-driver-rs-{version}-linux-x86_64-binary.tar.gz"),
+        )
+    }) {
         Some(v) => v,
         None => {
             eprintln!("Warning: Could not check for Cua driver updates. Skipping update check.");

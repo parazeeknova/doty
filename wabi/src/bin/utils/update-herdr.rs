@@ -166,7 +166,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Current local herdr version: {}", current_version);
 
-    let latest_version = match get_latest_herdr_version() {
+    let latest_version = match get_latest_herdr_version().or_else(|| {
+        wabi::command::github_release_asset("herdrdev/herdr", "v", "v[0-9]*", |_| {
+            "herdr-linux-x86_64".into()
+        })
+    }) {
         Some(v) => v,
         None => {
             eprintln!("Warning: Could not check for Herdr updates. Skipping update check.");

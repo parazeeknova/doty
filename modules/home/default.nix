@@ -32,16 +32,13 @@
           programs.home-manager.enable = true;
 
           # -- Systemd User Services --
+          systemd.user.sessionVariables.SSH_AUTH_SOCK = "$XDG_RUNTIME_DIR/ssh-agent.socket";
+
           systemd.user.services.ssh-agent = {
-            Unit = {
-              Description = "SSH key agent";
-              ConditionPathExists = "%h/.ssh/github_signing_key";
-            };
+            Unit.Description = "SSH key agent";
             Service = {
               Type = "simple";
-              Environment = "SSH_AUTH_SOCK=%t/ssh-agent.socket";
-              ExecStart = "${pkgs.openssh}/bin/ssh-agent -D -a %t/ssh-agent.socket";
-              ExecStartPost = "${pkgs.openssh}/bin/ssh-add %h/.ssh/github_signing_key";
+              ExecStart = "${pkgs.openssh}/bin/ssh-agent -D -a %t/ssh-agent.socket -t 12h";
             };
             Install = {
               WantedBy = [ "default.target" ];

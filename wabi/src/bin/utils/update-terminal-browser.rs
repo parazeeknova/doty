@@ -187,7 +187,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         current_version
     );
 
-    let latest_version = match get_latest_terminal_browser_version() {
+    let latest_version = match get_latest_terminal_browser_version().or_else(|| {
+        wabi::command::github_release_asset("zenbu-labs/terminal-browser", "v", "v[0-9]*", |_| {
+            "terminal-browser-linux-x64.tar.gz".into()
+        })
+    }) {
         Some(v) => v,
         None => {
             eprintln!(

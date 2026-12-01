@@ -33,12 +33,37 @@
         export NPM_CONFIG_PREFIX="$HOME/.npm-global"
         ${lockNpmPrefix}
 
-        echo "Updating declarative npm global packages to latest..."
         packages=(
-          ${lib.concatMapStringsSep "\n          " (p: ''"${p}@latest"'') globalPackages}
+          ${lib.concatMapStringsSep "\n          " (p: ''"${p}"'') globalPackages}
         )
-        ${pkgs.nodejs}/bin/npm install -g --no-fund --no-audit "''${packages[@]}"
-        echo "All declarative npm packages are up to date."
+        npm=${pkgs.nodejs}/bin/npm
+        jq=${pkgs.jq}/bin/jq
+        outdated_status=0
+        outdated=$("$npm" outdated -g --depth=0 --json -- "''${packages[@]}") || outdated_status=$?
+        if (( outdated_status > 1 )) || ! "$jq" -e 'type == "object" and (has("error") | not)' >/dev/null <<< "$outdated"; then
+          echo "Could not check managed npm packages for updates." >&2
+          exit 1
+        fi
+
+        pending=()
+        for package in "''${packages[@]}"; do
+          manifest="$NPM_CONFIG_PREFIX/lib/node_modules/$package/package.json"
+          if [ ! -r "$manifest" ]; then
+            pending+=("$package@latest")
+            continue
+          fi
+          latest=$("$jq" -r --arg name "$package" '.[$name].latest // empty' <<< "$outdated")
+          current=$("$jq" -r '.version // empty' "$manifest")
+          if [[ -n "$latest" && "$latest" != "$current" ]]; then
+            pending+=("$package@$latest")
+          fi
+        done
+        if (( ''${#pending[@]} > 0 )); then
+          printf 'Updating managed global npm packages: %s\n' "''${pending[*]}"
+          "$npm" install -g --no-fund --no-audit --no-progress "''${pending[@]}"
+        else
+          echo "Managed global npm packages are current."
+        fi
       '';
       npmSyncGlobals = pkgs.writeShellScript "sync-npm-globals" ''
         set -euo pipefail

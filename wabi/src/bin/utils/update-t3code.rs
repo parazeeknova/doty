@@ -207,7 +207,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Current local T3 Code version: {}", current_version);
 
-    let latest_version = match get_latest_t3code_nightly_version() {
+    let latest_version = match get_latest_t3code_nightly_version().or_else(|| {
+        wabi::command::github_release_asset("pingdotgg/t3code", "v", "v*-nightly.*", |_| {
+            "T3-Code-Nightly-x86_64.AppImage".into()
+        })
+    }) {
         Some(v) => v,
         None => {
             eprintln!("Warning: Could not check for T3 Code updates. Skipping update check.");

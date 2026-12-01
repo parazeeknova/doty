@@ -519,6 +519,83 @@ hbox#titlebar {
   outline: none !important;
 }
 
+/* External links open in Zen's Little Window. */
+:root[zen-little-window]:not([zen-little-window-urlbar-only]) {
+  --zen-little-window-open-background: var(--matugen-bg) !important;
+  --zen-little-window-open-color: var(--matugen-accent) !important;
+  --zen-little-window-open-muted-color: var(--matugen-fg) !important;
+  --zen-little-window-open-space-color: var(--matugen-accent) !important;
+  --zen-little-window-open-shortcut-color: var(--matugen-fg-light) !important;
+  --zen-little-window-open-shortcut-background: var(--matugen-bg-light) !important;
+
+  & #nav-bar {
+    gap: 4px !important;
+    padding-inline: 8px !important;
+  }
+
+  & #zen-little-window-open-in-space {
+    height: calc(var(--urlbar-height) + 4px) !important;
+    max-inline-size: 45%;
+    font-size: 11px !important;
+    border: 1px solid color-mix(in srgb, var(--matugen-accent) 40%, transparent) !important;
+    border-radius: 0 !important;
+
+    & > :last-child {
+      border-inline-start-color: color-mix(in srgb, var(--matugen-accent) 25%, transparent);
+    }
+  }
+
+  & #zen-little-window-open-button {
+    min-inline-size: 0;
+  }
+
+  & #zen-little-window-open-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  & #zen-little-window-open-shortcut {
+    flex-shrink: 0;
+  }
+
+  & #zen-little-window-spaces-button > .toolbarbutton-icon {
+    opacity: 1 !important;
+  }
+
+  & #zen-little-window-open-shortcut,
+  & #zen-little-window-container {
+    border-radius: 0 !important;
+  }
+
+  & #zen-little-window-container {
+    height: 22px !important;
+    margin-inline-start: 0 !important;
+    padding-inline: 6px !important;
+    font-size: 10px !important;
+    color: var(--matugen-accent) !important;
+    background: color-mix(in srgb, var(--matugen-accent) 12%, var(--matugen-bg)) !important;
+    border: 1px solid color-mix(in srgb, var(--matugen-accent) 25%, transparent);
+  }
+
+  & #urlbar:not([breakout-extend]) {
+    & > .urlbar-background {
+      margin: 0 !important;
+    }
+
+    & > .urlbar-input-container {
+      gap: 6px !important;
+      padding-inline: 4px !important;
+    }
+
+    & .urlbar-input {
+      position: static !important;
+      padding-inline: 2px !important;
+      text-align: start !important;
+      color: var(--matugen-fg) !important;
+    }
+  }
+}
+
 .urlbarView-url,
 #urlbar-results .urlbarView-url,
 .ac-url-text,

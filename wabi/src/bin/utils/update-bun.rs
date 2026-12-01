@@ -167,7 +167,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Current local bun version: {}", current_version);
 
-    let latest_version = match get_latest_bun_version() {
+    let latest_version = match get_latest_bun_version().or_else(|| {
+        wabi::command::github_release_asset("oven-sh/bun", "bun-v", "bun-v[0-9]*", |_| {
+            "bun-linux-x64.zip".into()
+        })
+    }) {
         Some(v) => v,
         None => {
             eprintln!("Warning: Could not check for bun updates. Skipping update check.");

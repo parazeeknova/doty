@@ -182,7 +182,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Current local terminal-code version: {}", current_version);
 
-    let latest_version = match get_latest_terminal_code_version() {
+    let latest_version = match get_latest_terminal_code_version().or_else(|| {
+        wabi::command::github_release_asset("zenbu-labs/terminal-code", "v", "v[0-9]*", |_| {
+            "tode-linux-x64.tar.gz".into()
+        })
+    }) {
         Some(v) => v,
         None => {
             eprintln!("Warning: Could not check for terminal-code updates. Skipping update check.");

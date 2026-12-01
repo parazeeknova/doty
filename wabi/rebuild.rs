@@ -233,7 +233,7 @@ fn lock_checkout(git_dir: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn tack(action: &str, pins: &[String]) -> Result {
+fn tack(action: &str, pins: &[String], allow_api_fallback: bool) -> Result<bool> {
     let directory = env::current_dir()
         .map_err(|err| err.to_string())?
         .join(".tack");
@@ -242,7 +242,19 @@ fn tack(action: &str, pins: &[String]) -> Result {
     if env::var_os("GITHUB_TOKEN").is_none() && env::var_os("GH_TOKEN").is_none() {
         let token = env::var("GITHUB_PERSONAL_ACCESS_TOKEN")
             .ok()
-            .or_else(|| fs::read_to_string("/run/secrets/github-token").ok());
+            .or_else(|| fs::read_to_string("/run/secrets/github-token").ok())
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                let output = Command::new("gh")
+                    .args(["auth", "token", "--hostname", "github.com"])
+                    .output()
+                    .ok()?;
+                if output.status.success() {
+                    String::from_utf8(output.stdout).ok()
+                } else {
+                    None
+                }
+            });
         if let Some(token) = token.filter(|value| !value.trim().is_empty()) {
             command.env("GITHUB_TOKEN", token.trim());
         }
@@ -255,6 +267,20 @@ fn tack(action: &str, pins: &[String]) -> Result {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
+        let problems: Vec<_> = stdout
+            .lines()
+            .chain(stderr.lines())
+            .filter_map(|line| line.split_once(": FAILED: ").map(|(_, reason)| reason))
+            .collect();
+        if allow_api_fallback
+            && !problems.is_empty()
+            && problems
+                .iter()
+                .all(|reason| reason.starts_with("auth: https://api.github.com/"))
+        {
+            step("GitHub API denied Tack requests. Keeping the existing pins for this run");
+            return Ok(false);
+        }
         eprint!("{stdout}{stderr}");
         return Err(format!("Tack {action} failed ({})", output.status));
     }
@@ -270,7 +296,7 @@ fn tack(action: &str, pins: &[String]) -> Result {
     if !has_changes {
         step("Tack pins are current");
     }
-    Ok(())
+    Ok(true)
 }
 
 fn build(options: &Options, git_dir: &Path) -> Result<PathBuf> {
@@ -432,7 +458,17 @@ fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
     }
 
     step("Refreshing Tack pins");
-    let refreshed = tack("update", &options.pins).and_then(|()| update_apps(&app_updaters));
+    let refreshed =
+        tack("update", &options.pins, options.action == Action::Maintain).and_then(|ready| {
+            if !ready {
+                let pins = &mut files[0];
+                pins.candidate = read_update_file(LOCKFILE)?;
+                if pins.changed() {
+                    pins.restore()?;
+                }
+            }
+            update_apps(&app_updaters)
+        });
     for file in &mut files {
         file.candidate = read_update_file(file.path)?;
     }
@@ -497,10 +533,13 @@ fn updaters_are_current(updaters: &[&str]) -> bool {
         .iter()
         .map(|name| PathBuf::from(format!("wabi/src/bin/utils/{}.rs", name.replace('_', "-"))));
     [
-        PathBuf::from("wabi/Cargo.toml"),
-        PathBuf::from("wabi/Cargo.lock"),
+        "wabi/Cargo.toml",
+        "wabi/Cargo.lock",
+        "wabi/src/lib.rs",
+        "wabi/src/command.rs",
     ]
     .into_iter()
+    .map(PathBuf::from)
     .chain(sources)
     .all(|source| metadata_time(&source).is_ok_and(|time| time <= oldest_binary))
 }
@@ -671,7 +710,7 @@ fn execute(options: Options) -> Result {
     match options.action {
         Action::Check => {
             step("Checking Tack pins");
-            tack("look", &options.pins)?;
+            tack("look", &options.pins, false)?;
         }
         Action::Maintain => maintain(&options, &git_dir)?,
         Action::Apps => {
