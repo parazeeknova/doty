@@ -3,7 +3,7 @@
 ---------------------
 local mainMod = "SUPER"
 local terminal = "uwsm app -- kitty"
-local fileManager = "uwsm app -- thunar"
+local fileManager = "uwsm app -- flea --gui"
 local dotfiles = os.getenv("WABI_DOTFILES_DIR") or (os.getenv("HOME") .. "/doty")
 local osdctl = os.getenv("HOME") .. "/.config/quickshell/osd/bin/osdctl"
 
@@ -14,7 +14,7 @@ local osdctl = os.getenv("HOME") .. "/.config/quickshell/osd/bin/osdctl"
 hl.bind(mainMod .. " + RETURN", hl.dsp.exec_cmd(terminal))
 hl.bind(mainMod .. " + SHIFT + RETURN", hl.dsp.exec_cmd("uwsm app -- kitty --class=kitty.floating"))
 hl.bind(mainMod .. " + T", hl.dsp.exec_cmd(terminal))
-hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
+hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager)) -- Launch Flea File Manager
 
 -- Browsers
 hl.bind(

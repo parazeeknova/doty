@@ -11,6 +11,10 @@ const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
 const GENERATIONS_TO_KEEP: usize = 12;
 const APP_UPDATERS: &[(&str, &[&str])] = &[
     (
+        "modules/features/applications/flea/release.json",
+        &["update_flea"],
+    ),
+    (
         "modules/features/applications/portless/default.nix",
         &["update_portless"],
     ),
@@ -645,6 +649,7 @@ fn update_apps(updaters: &[&str]) -> Result {
     for updater in updaters {
         let program = Path::new("wabi/target/release").join(updater);
         let name = match *updater {
+            "update_flea" => "Flea",
             "update_portless" => "Portless",
             "update_cua" => "CUA",
             "update_herdr" => "Herdr",
