@@ -59,6 +59,15 @@ Scope {
     readonly property var networkIcons: ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"]
     readonly property var batteryDefaultIcons: ["󰂎", "󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"]
     readonly property var batteryChargingIcons: ["󰢟", "󰢜", "󰂆", "󰂇", "󰂈", "󰢝", "󰂉", "󰢞", "󰂊", "󰂋", "󰂅"]
+    readonly property var trayDrawerItems: [
+        { popup: "bluetooth_popup", icon: "󰂯", label: "Bluetooth", shortcut: "SUPER+SHIFT+F" },
+        { popup: "brightness_popup", icon: "󰃠", label: "Brightness", shortcut: "SUPER+SHIFT+B" },
+        { popup: "colorscheme_popup", icon: "", label: "Colorscheme", shortcut: "SUPER+ALT+C" },
+        { popup: "emoji_popup", icon: "󰙃", label: "Emoji Picker", shortcut: "SUPER+," },
+        { popup: "media_popup", icon: "", label: "Media & OCR", shortcut: "SUPER+G" }
+    ]
+
+    signal closeAllTooltips()
 
     Theme {
         id: theme
@@ -328,6 +337,16 @@ Scope {
         return vol + " " + icon;
     }
 
+    function audioTooltipName(): string {
+        var sink = root.activeAudioSink;
+        if (!sink || !sink.audio)
+            return "Audio · Unavailable";
+        if (sink.audio.muted)
+            return "Volume · Muted";
+        var vol = Math.round((sink.audio.volume || 0) * 100);
+        return "Volume · " + vol + "%";
+    }
+
     // Battery helper (matches format-full: "" and format-plugged: "")
     readonly property var batteryDevice: {
         var disp = UPower.displayDevice;
@@ -364,6 +383,15 @@ Scope {
         var idx = Math.min(10, Math.max(0, Math.floor(cap / 10)));
         var icons = (bat.state === UPowerDeviceState.Charging) ? root.batteryChargingIcons : root.batteryDefaultIcons;
         return cap + " " + icons[idx];
+    }
+
+    function batteryTooltipName(): string {
+        var bat = root.batteryDevice;
+        if (!bat || !bat.isPresent)
+            return "Battery";
+        var pctRaw = bat.percentage || 0;
+        var cap = (pctRaw <= 1.0 && pctRaw > 0) ? Math.round(pctRaw * 100) : Math.round(pctRaw);
+        return "Battery · " + Math.max(0, Math.min(100, cap)) + "%";
     }
 
     // Network helper (via nmcli --rescan no + /proc/net/wireless dBm formula matching Waybar)
@@ -444,6 +472,14 @@ Scope {
             }
         }
         return "󰖪";
+    }
+
+    function networkTooltipName(): string {
+        if (root.netWifiConnected)
+            return "Wi-Fi · " + (root.netSsid !== "" ? root.netSsid + " (" + root.netSignal + "%)" : (root.netSignal + "%"));
+        if (root.netWiredConnected)
+            return "Ethernet · Connected";
+        return "Network · Disconnected";
     }
 
     Process {
@@ -532,6 +568,7 @@ Scope {
     }
 
     function togglePopup(name, ipcMethod, extraEnv) {
+        root.closeAllTooltips();
         var method = ipcMethod || "close";
         var envPrefix = extraEnv ? (extraEnv + " ") : "";
         var cmd = "quickshell -c " + name + " ipc call " + name + " " + method
@@ -541,6 +578,7 @@ Scope {
     }
 
     function launchFromTrayDrawer(name) {
+        root.closeAllTooltips();
         root.trayExpanded = false;
         var cmd = "quickshell -c " + name + " ipc call " + name + " close || "
             + "env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config " + name;
@@ -571,6 +609,19 @@ Scope {
                 readonly property bool isBarHovered: theme.floatingMode ? topBarHover.hovered : leftBarHover.hovered
                 readonly property bool isWorkspaceEmpty: root.wallpaperSwitcherOpen
                     || (screenWrapper.isWorkspacePill && !screenWrapper.isBarHovered && !root.trayExpanded)
+                onIsWorkspaceEmptyChanged: {
+                    leftTooltip.clearNow();
+                    topTooltip.clearNow();
+                }
+
+                Connections {
+                    function onCloseAllTooltips() {
+                        leftTooltip.clearNow();
+                        topTooltip.clearNow();
+                    }
+
+                    target: root
+                }
                 readonly property var workspacesList: root.sortedWorkspacesForMonitor(modelData)
                 readonly property color barBgColor: theme.glassEnabled
                     ? Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.75)
@@ -581,11 +632,33 @@ Scope {
                 // LEFT BAR (Tiling Mode) — shrinks to 22x44 center time pin
                 // when active workspace is empty, grows from center outward
                 // =========================================================
+                BarTooltip {
+                    id: leftTooltip
+                    themeObj: theme
+                    barFont: root.barFont
+                    barWin: leftWin
+                    barBody: leftBarBody
+                    verticalBar: true
+                }
+
+                BarTooltip {
+                    id: topTooltip
+                    themeObj: theme
+                    barFont: root.barFont
+                    barWin: topWin
+                    barBody: topBarBody
+                    verticalBar: false
+                }
+
                 PanelWindow {
                     id: leftWin
 
                     screen: screenWrapper.modelData
                     visible: root.isVisible && !theme.floatingMode
+                    onVisibleChanged: {
+                        if (!visible)
+                            leftTooltip.clearNow();
+                    }
                     color: "transparent"
                     focusable: false
                     exclusionMode: PanelWindow.ExclusionMode.Auto
@@ -662,6 +735,7 @@ Scope {
                                     model: screenWrapper.workspacesList
 
                                     delegate: Rectangle {
+                                        id: leftWsItem
                                         required property var modelData
                                         readonly property bool isActive: modelData.id === screenWrapper.activeWsId
 
@@ -682,8 +756,14 @@ Scope {
 
                                         MouseArea {
                                             anchors.fill: parent
+                                            hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: Hyprland.dispatch("workspace " + modelData.id)
+                                            onEntered: leftTooltip.showFor(leftWsItem, "Workspace " + root.toRoman(modelData.id), "SUPER+" + (modelData.id % 10))
+                                            onExited: leftTooltip.hideFor(leftWsItem)
+                                            onClicked: {
+                                                leftTooltip.clearNow();
+                                                Hyprland.dispatch("workspace " + modelData.id);
+                                            }
                                         }
                                     }
                                 }
@@ -713,7 +793,10 @@ Scope {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: leftTooltip.showFor(leftWindowBox, "Workspaces", "SUPER+SPACE")
+                                    onExited: leftTooltip.hideFor(leftWindowBox)
                                     onClicked: root.togglePopup("workspace_popup", "close")
                                 }
                             }
@@ -752,8 +835,14 @@ Scope {
 
                             MouseArea {
                                 anchors.fill: parent
+                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"])
+                                onEntered: leftTooltip.showFor(leftCenterLayoutBtn, theme.floatingMode ? "Floating Layout" : "Tiling Layout", "SUPER+D")
+                                onExited: leftTooltip.hideFor(leftCenterLayoutBtn)
+                                onClicked: {
+                                    leftTooltip.clearNow();
+                                    Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"]);
+                                }
                             }
                         }
 
@@ -808,7 +897,10 @@ Scope {
 
                             MouseArea {
                                 anchors.fill: parent
+                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
+                                onEntered: leftTooltip.showFor(leftCenterDate, "Notifications", "SUPER+SHIFT+N")
+                                onExited: leftTooltip.hideFor(leftCenterDate)
                                 onClicked: root.togglePopup("notif_popup", "toggle")
                             }
                         }
@@ -865,7 +957,10 @@ Scope {
 
                             MouseArea {
                                 anchors.fill: parent
+                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
+                                onEntered: leftTooltip.showFor(leftCenterTimePin, "System Monitor", "")
+                                onExited: leftTooltip.hideFor(leftCenterTimePin)
                                 onClicked: root.togglePopup("sysmon_popup", "close", "QS_CENTER_PIN=1")
                             }
                         }
@@ -916,15 +1011,10 @@ Scope {
                                 }
 
                                 Repeater {
-                                    model: [
-                                        { popup: "bluetooth_popup", icon: "󰂯" },
-                                        { popup: "brightness_popup", icon: "󰃠" },
-                                        { popup: "colorscheme_popup", icon: "" },
-                                        { popup: "emoji_popup", icon: "󰙃" },
-                                        { popup: "media_popup", icon: "" }
-                                    ]
+                                    model: root.trayDrawerItems
 
                                     delegate: Item {
+                                        id: leftTrayIconItem
                                         required property var modelData
                                         width: 22
                                         height: 18
@@ -943,6 +1033,8 @@ Scope {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
+                                            onEntered: leftTooltip.showFor(leftTrayIconItem, modelData.label, modelData.shortcut)
+                                            onExited: leftTooltip.hideFor(leftTrayIconItem)
                                             onClicked: root.launchFromTrayDrawer(modelData.popup)
                                         }
                                     }
@@ -951,6 +1043,7 @@ Scope {
 
                             // Separate more-arrow toggle (expands quick-popup drawer only)
                             Item {
+                                id: leftArrowItem
                                 width: 22
                                 height: 18
 
@@ -968,12 +1061,18 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.trayExpanded = !root.trayExpanded
+                                    onEntered: leftTooltip.showFor(leftArrowItem, root.trayExpanded ? "Less Tools" : "More Tools", "")
+                                    onExited: leftTooltip.hideFor(leftArrowItem)
+                                    onClicked: {
+                                        root.trayExpanded = !root.trayExpanded;
+                                        leftTooltip.showFor(leftArrowItem, root.trayExpanded ? "Less Tools" : "More Tools", "");
+                                    }
                                 }
                             }
 
                             // custom/tray_toggle (upright, padding: 4px 0)
                             Item {
+                                id: leftTrayCountItem
                                 visible: root.trayCount > 0
                                 width: 22
                                 height: visible ? 19 : 0
@@ -990,7 +1089,10 @@ Scope {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: leftTooltip.showFor(leftTrayCountItem, "System Tray (" + root.trayCount + ")", "SUPER+ALT+X")
+                                    onExited: leftTooltip.hideFor(leftTrayCountItem)
                                     onClicked: {
                                         root.trayExpanded = false;
                                         root.togglePopup("tray_popup", "close");
@@ -1016,37 +1118,9 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: leftTooltip.showFor(leftVpnBox, root.vpnTooltip, "")
+                                    onExited: leftTooltip.hideFor(leftVpnBox)
                                     onClicked: root.togglePopup("tailscale_popup", "close", root.warpConnected ? "QS_WARP_ACTIVE=1" : "")
-                                }
-
-                                PopupWindow {
-                                    anchor.item: leftVpnBox
-                                    anchor.edges: Edges.Right
-                                    anchor.gravity: Edges.Right
-                                    anchor.margins.left: 4
-                                    visible: leftVpnMouse.containsMouse && leftWin.visible && !screenWrapper.isWorkspaceEmpty
-                                    color: "transparent"
-                                    implicitWidth: leftTsTipText.implicitWidth + 12
-                                    implicitHeight: leftTsTipText.implicitHeight + 8
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        color: theme.bg
-                                        border.width: 1
-                                        border.color: theme.accent
-                                        radius: 0
-
-                                        Text {
-                                            id: leftTsTipText
-                                            anchors.centerIn: parent
-                                            text: root.vpnTooltip
-                                            color: theme.accent
-                                            font.family: root.barFont
-                                            font.pointSize: root.barFontPointSize
-                                            font.hintingPreference: Font.PreferVerticalHinting
-                                            renderType: Text.NativeRendering
-                                        }
-                                    }
                                 }
                             }
 
@@ -1070,7 +1144,10 @@ Scope {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: leftTooltip.showFor(leftNetworkBox, root.networkTooltipName(), "SUPER+ALT+W")
+                                    onExited: leftTooltip.hideFor(leftNetworkBox)
                                     onClicked: root.togglePopup("network_popup", "close")
                                 }
                             }
@@ -1095,7 +1172,10 @@ Scope {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: leftTooltip.showFor(leftAudioBox, root.audioTooltipName(), "SUPER+SHIFT+M")
+                                    onExited: leftTooltip.hideFor(leftAudioBox)
                                     onClicked: root.togglePopup("volume_popup", "close")
                                     onWheel: wheel => {
                                         if (wheel.angleDelta.y > 0)
@@ -1127,13 +1207,17 @@ Scope {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: leftTooltip.showFor(leftBatteryBox, root.batteryTooltipName(), "SUPER+SHIFT+P")
+                                    onExited: leftTooltip.hideFor(leftBatteryBox)
                                     onClicked: root.togglePopup("battery_popup", "close")
                                 }
                             }
 
                             // clock (padding: 4px 0, 3 lines * 12px + 8px = 44px)
                             Rectangle {
+                                id: leftClockBox
                                 width: 22
                                 height: 44
                                 color: screenWrapper.activeHighlightColor
@@ -1170,7 +1254,10 @@ Scope {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: leftTooltip.showFor(leftClockBox, "System Monitor", "")
+                                    onExited: leftTooltip.hideFor(leftClockBox)
                                     onClicked: root.togglePopup("sysmon_popup", "close")
                                 }
                             }
@@ -1187,6 +1274,10 @@ Scope {
 
                     screen: screenWrapper.modelData
                     visible: root.isVisible && theme.floatingMode
+                    onVisibleChanged: {
+                        if (!visible)
+                            topTooltip.clearNow();
+                    }
                     color: "transparent"
                     focusable: false
                     exclusionMode: PanelWindow.ExclusionMode.Auto
@@ -1264,6 +1355,7 @@ Scope {
                                     model: screenWrapper.workspacesList
 
                                     delegate: Rectangle {
+                                        id: topWsItem
                                         required property var modelData
                                         readonly property bool isActive: modelData.id === screenWrapper.activeWsId
 
@@ -1285,8 +1377,14 @@ Scope {
 
                                         MouseArea {
                                             anchors.fill: parent
+                                            hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: Hyprland.dispatch("workspace " + modelData.id)
+                                            onEntered: topTooltip.showFor(topWsItem, "Workspace " + root.toRoman(modelData.id), "SUPER+" + (modelData.id % 10))
+                                            onExited: topTooltip.hideFor(topWsItem)
+                                            onClicked: {
+                                                topTooltip.clearNow();
+                                                Hyprland.dispatch("workspace " + modelData.id);
+                                            }
                                         }
                                     }
                                 }
@@ -1294,6 +1392,7 @@ Scope {
 
                             // custom/layout (padding: 0 4px)
                             Item {
+                                id: topLayoutItem
                                 width: Math.ceil(topLayoutText.implicitWidth) + 8
                                 height: 20
 
@@ -1311,13 +1410,20 @@ Scope {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"])
+                                    onEntered: topTooltip.showFor(topLayoutItem, theme.floatingMode ? "Floating Layout" : "Tiling Layout", "SUPER+D")
+                                    onExited: topTooltip.hideFor(topLayoutItem)
+                                    onClicked: {
+                                        topTooltip.clearNow();
+                                        Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"]);
+                                    }
                                 }
                             }
 
                             // hyprland/window (padding: 0 4px)
                             Item {
+                                id: topWindowBox
                                 readonly property string titleStr: root.truncatedTitle(60)
                                 visible: titleStr.length > 0
                                 width: visible ? (Math.ceil(topWindowText.implicitWidth) + 8) : 0
@@ -1337,7 +1443,10 @@ Scope {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: topTooltip.showFor(topWindowBox, "Workspaces", "SUPER+SPACE")
+                                    onExited: topTooltip.hideFor(topWindowBox)
                                     onClicked: root.togglePopup("workspace_popup", "close")
                                 }
                             }
@@ -1345,6 +1454,7 @@ Scope {
 
                         // Center section (Full mode): clock#date (padding: 0 6px)
                         Rectangle {
+                            id: topDateBox
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
@@ -1375,7 +1485,10 @@ Scope {
 
                             MouseArea {
                                 anchors.fill: parent
+                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
+                                onEntered: topTooltip.showFor(topDateBox, "Notifications", "SUPER+SHIFT+N")
+                                onExited: topTooltip.hideFor(topDateBox)
                                 onClicked: root.togglePopup("notif_popup", "toggle")
                             }
                         }
@@ -1414,7 +1527,10 @@ Scope {
 
                             MouseArea {
                                 anchors.fill: parent
+                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
+                                onEntered: topTooltip.showFor(topCenterTimePin, "System Monitor", "")
+                                onExited: topTooltip.hideFor(topCenterTimePin)
                                 onClicked: root.togglePopup("sysmon_popup", "close", "QS_CENTER_PIN=1")
                             }
                         }
@@ -1465,15 +1581,10 @@ Scope {
                                 }
 
                                 Repeater {
-                                    model: [
-                                        { popup: "bluetooth_popup", icon: "󰂯" },
-                                        { popup: "brightness_popup", icon: "󰃠" },
-                                        { popup: "colorscheme_popup", icon: "" },
-                                        { popup: "emoji_popup", icon: "󰙃" },
-                                        { popup: "media_popup", icon: "" }
-                                    ]
+                                    model: root.trayDrawerItems
 
                                     delegate: Item {
+                                        id: topTrayIconItem
                                         required property var modelData
                                         width: 18
                                         height: 20
@@ -1492,6 +1603,8 @@ Scope {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
+                                            onEntered: topTooltip.showFor(topTrayIconItem, modelData.label, modelData.shortcut)
+                                            onExited: topTooltip.hideFor(topTrayIconItem)
                                             onClicked: root.launchFromTrayDrawer(modelData.popup)
                                         }
                                     }
@@ -1500,6 +1613,7 @@ Scope {
 
                             // Separate more-arrow toggle (expands quick-popup drawer only)
                             Item {
+                                id: topArrowItem
                                 width: 18
                                 height: 20
 
@@ -1517,12 +1631,18 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.trayExpanded = !root.trayExpanded
+                                    onEntered: topTooltip.showFor(topArrowItem, root.trayExpanded ? "Less Tools" : "More Tools", "")
+                                    onExited: topTooltip.hideFor(topArrowItem)
+                                    onClicked: {
+                                        root.trayExpanded = !root.trayExpanded;
+                                        topTooltip.showFor(topArrowItem, root.trayExpanded ? "Less Tools" : "More Tools", "");
+                                    }
                                 }
                             }
 
                             // custom/tray_toggle (padding: 0 4px)
                             Item {
+                                id: topTrayCountItem
                                 visible: root.trayCount > 0
                                 width: visible ? (Math.ceil(topTrayText.implicitWidth) + 8) : 0
                                 height: 20
@@ -1541,7 +1661,10 @@ Scope {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: topTooltip.showFor(topTrayCountItem, "System Tray (" + root.trayCount + ")", "SUPER+ALT+X")
+                                    onExited: topTooltip.hideFor(topTrayCountItem)
                                     onClicked: {
                                         root.trayExpanded = false;
                                         root.togglePopup("tray_popup", "close");
@@ -1568,42 +1691,15 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: topTooltip.showFor(topVpnBox, root.vpnTooltip, "")
+                                    onExited: topTooltip.hideFor(topVpnBox)
                                     onClicked: root.togglePopup("tailscale_popup", "close", root.warpConnected ? "QS_WARP_ACTIVE=1" : "")
-                                }
-
-                                PopupWindow {
-                                    anchor.item: topVpnBox
-                                    anchor.edges: Edges.Bottom
-                                    anchor.gravity: Edges.Bottom
-                                    anchor.margins.top: 4
-                                    visible: topVpnMouse.containsMouse && topWin.visible && !screenWrapper.isWorkspaceEmpty
-                                    color: "transparent"
-                                    implicitWidth: topTsTipText.implicitWidth + 12
-                                    implicitHeight: topTsTipText.implicitHeight + 8
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        color: theme.bg
-                                        border.width: 1
-                                        border.color: theme.accent
-                                        radius: 0
-
-                                        Text {
-                                            id: topTsTipText
-                                            anchors.centerIn: parent
-                                            text: root.vpnTooltip
-                                            color: theme.accent
-                                            font.family: root.barFont
-                                            font.pointSize: root.barFontPointSize
-                                            font.hintingPreference: Font.PreferVerticalHinting
-                                            renderType: Text.NativeRendering
-                                        }
-                                    }
                                 }
                             }
 
                             // network (padding: 0 4px)
                             Item {
+                                id: topNetworkBox
                                 width: Math.ceil(topNetworkText.implicitWidth) + 8
                                 height: 20
 
@@ -1621,13 +1717,17 @@ Scope {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: topTooltip.showFor(topNetworkBox, root.networkTooltipName(), "SUPER+ALT+W")
+                                    onExited: topTooltip.hideFor(topNetworkBox)
                                     onClicked: root.togglePopup("network_popup", "close")
                                 }
                             }
 
                             // pulseaudio (padding: 0 4px)
                             Item {
+                                id: topAudioBox
                                 width: Math.ceil(topAudioText.implicitWidth) + 8
                                 height: 20
 
@@ -1645,7 +1745,10 @@ Scope {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: topTooltip.showFor(topAudioBox, root.audioTooltipName(), "SUPER+SHIFT+M")
+                                    onExited: topTooltip.hideFor(topAudioBox)
                                     onClicked: root.togglePopup("volume_popup", "close")
                                     onWheel: wheel => {
                                         if (wheel.angleDelta.y > 0)
@@ -1658,6 +1761,7 @@ Scope {
 
                             // battery (padding: 0 4px)
                             Item {
+                                id: topBatteryBox
                                 visible: root.batteryVisible()
                                 width: visible ? (Math.ceil(topBatteryText.implicitWidth) + 8) : 0
                                 height: 20
@@ -1676,13 +1780,17 @@ Scope {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: topTooltip.showFor(topBatteryBox, root.batteryTooltipName(), "SUPER+SHIFT+P")
+                                    onExited: topTooltip.hideFor(topBatteryBox)
                                     onClicked: root.togglePopup("battery_popup", "close")
                                 }
                             }
 
                             // clock (padding: 0 6px)
                             Rectangle {
+                                id: topClockBox
                                 width: Math.ceil(topClockText.implicitWidth) + 14
                                 height: 20
                                 color: screenWrapper.activeHighlightColor
@@ -1701,7 +1809,10 @@ Scope {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onEntered: topTooltip.showFor(topClockBox, "System Monitor", "")
+                                    onExited: topTooltip.hideFor(topClockBox)
                                     onClicked: root.togglePopup("sysmon_popup", "close")
                                 }
                             }
