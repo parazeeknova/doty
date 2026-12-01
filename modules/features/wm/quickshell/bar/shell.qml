@@ -686,13 +686,15 @@ Scope {
                             }
                         }
 
-                        // Center section (Full mode): custom/layout + clock#date
-                        Column {
-                            id: leftCenterModules
-                            anchors.verticalCenter: parent.verticalCenter
+                        // Center section (Full mode): clock#date pinned to exact vertical center,
+                        // with custom/layout anchored 2px above it so T/F never shifts date off-center
+                        Item {
+                            id: leftCenterLayoutBtn
+                            anchors.bottom: leftCenterDate.top
+                            anchors.bottomMargin: 2
                             anchors.left: parent.left
                             anchors.right: parent.right
-                            spacing: 2
+                            height: 20
                             opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
                             visible: opacity > 0
 
@@ -704,70 +706,77 @@ Scope {
                                 }
                             }
 
-                            // custom/layout (padding: 4px 0, min-width: 22px -> 12 + 8 = 20px)
-                            Item {
-                                width: 22
-                                height: 20
+                            Text {
+                                anchors.centerIn: parent
+                                anchors.verticalCenterOffset: 1
+                                text: theme.floatingMode ? "F" : "T"
+                                color: theme.accent
+                                font.family: root.barFont
+                                font.pointSize: root.barFontPointSize
+                                font.hintingPreference: Font.PreferVerticalHinting
+                                renderType: Text.NativeRendering
+                            }
 
-                                Text {
-                                    anchors.centerIn: parent
-                                    anchors.verticalCenterOffset: 1
-                                    text: theme.floatingMode ? "F" : "T"
-                                    color: theme.accent
-                                    font.family: root.barFont
-                                    font.pointSize: root.barFontPointSize
-                                    font.hintingPreference: Font.PreferVerticalHinting
-                                    renderType: Text.NativeRendering
-                                }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"])
+                            }
+                        }
 
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"])
+                        // clock#date (padding: 4px 0, 3 lines * 12px + 8px = 44px, exact vertical center)
+                        Rectangle {
+                            id: leftCenterDate
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            height: 44
+                            color: screenWrapper.activeHighlightColor
+                            opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
+                            visible: opacity > 0
+
+                            Behavior on opacity {
+                                enabled: root.barAnimEnabled
+                                NumberAnimation {
+                                    duration: 180
+                                    easing.type: Easing.InOutCubic
                                 }
                             }
 
-                            // clock#date (padding: 4px 0, 3 lines * 12px + 8px = 44px)
-                            Rectangle {
-                                width: 22
-                                height: 44
-                                color: screenWrapper.activeHighlightColor
+                            Column {
+                                anchors.centerIn: parent
+                                spacing: 0
 
-                                Column {
-                                    anchors.centerIn: parent
-                                    spacing: 0
+                                Repeater {
+                                    model: [
+                                        root.pad2(sysClock.date.getDate()),
+                                        root.pad2(sysClock.date.getMonth() + 1),
+                                        root.pad2(sysClock.date.getFullYear() % 100)
+                                    ]
 
-                                    Repeater {
-                                        model: [
-                                            root.pad2(sysClock.date.getDate()),
-                                            root.pad2(sysClock.date.getMonth() + 1),
-                                            root.pad2(sysClock.date.getFullYear() % 100)
-                                        ]
+                                    delegate: Item {
+                                        required property string modelData
+                                        width: 22
+                                        height: 12
 
-                                        delegate: Item {
-                                            required property string modelData
-                                            width: 22
-                                            height: 12
-
-                                            Text {
-                                                anchors.centerIn: parent
-                                                anchors.verticalCenterOffset: 1
-                                                text: modelData
-                                                color: theme.bg
-                                                font.family: root.barFont
-                                                font.pointSize: root.barFontPointSize
-                                                font.hintingPreference: Font.PreferVerticalHinting
-                                                renderType: Text.NativeRendering
-                                            }
+                                        Text {
+                                            anchors.centerIn: parent
+                                            anchors.verticalCenterOffset: 1
+                                            text: modelData
+                                            color: theme.bg
+                                            font.family: root.barFont
+                                            font.pointSize: root.barFontPointSize
+                                            font.hintingPreference: Font.PreferVerticalHinting
+                                            renderType: Text.NativeRendering
                                         }
                                     }
                                 }
+                            }
 
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.togglePopup("notif_popup", "open")
-                                }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.togglePopup("notif_popup", "open")
                             }
                         }
 
