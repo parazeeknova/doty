@@ -227,6 +227,14 @@ zen-folder[expanded] .tab-group-label-container {
   box-shadow: none !important;
 }
 
+#tabbrowser-tabs[orient="vertical"] .zen-current-workspace-indicator {
+  display: none !important;
+}
+
+#tabbrowser-tabs[orient="vertical"] .zen-workspace-pinned-tabs-section:not([hide-separator]) .pinned-tabs-container-separator {
+  height: 16px !important;
+}
+
 #tabbrowser-tabs[orient="vertical"] .tabbrowser-tab .tab-label,
 #tabbrowser-tabs[orient="vertical"] .tabbrowser-tab[selected] .tab-label,
 #zen-workspaces-button,
@@ -338,6 +346,18 @@ toolbarbutton.bookmark-item,
   fill: var(--matugen-accent) !important;
 }
 
+#tabbrowser-tabs[orient="vertical"] #tabs-newtab-button:not([in-urlbar]) {
+  justify-content: center !important;
+  align-items: center !important;
+
+  & > .toolbarbutton-text {
+    max-inline-size: max-content;
+    min-height: 0 !important;
+    height: auto !important;
+    padding: 0 !important;
+  }
+}
+
 /* ============================================================
  * 3c. SIDEBAR SPLITTER / DRAGGER
  *     Zero out layout gap, make transparent, kill hover pill
@@ -401,6 +421,20 @@ toolbarbutton.bookmark-item,
 /* ============================================================
  * 4. TABS (selected = subtle bg_light, not bright accent)
  * ============================================================ */
+#tabbrowser-tabs[orient="vertical"] {
+  --tab-min-height: 28px !important;
+  --tab-margin-block: 1px !important;
+}
+
+#tabbrowser-tabs[orient="vertical"] #zen-essentials {
+  --tab-min-height: 34px !important;
+}
+
+#tabbrowser-tabs[orient="vertical"] .tabbrowser-tab > .tab-stack > .tab-content > .tab-icon-stack > :is(.tab-icon-image, .tab-throbber) {
+  width: 14px !important;
+  height: 14px !important;
+}
+
 .tabbrowser-tab[selected] .tab-background,
 .tabbrowser-tab[selected] .tab-stack,
 .tabbrowser-tab:hover .tab-background {
@@ -643,10 +677,39 @@ panel ::-moz-selection {
   background-color: color-mix(in srgb, var(--matugen-accent) 15%, var(--matugen-bg-dark) 85%) !important;
 }
 
+/* Tint Bitwarden's original icon so its lock state and badge stay readable. */
+#navigator-toolbox .unified-extensions-item[data-extensionid="{446900e4-71c2-419f-a6a7-df9c091e268b}"] .toolbarbutton-badge-stack {
+  position: relative;
+  isolation: isolate;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: var(--uei-icon-size, 16px);
+    height: var(--uei-icon-size, 16px);
+    border-radius: 3px;
+    background-color: var(--matugen-accent);
+    mix-blend-mode: color;
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  & > .toolbarbutton-badge {
+    z-index: 2;
+  }
+}
+
 /* ============================================================
  * 6. PANEL POPUPS (context menus, dropdowns)
  *    No rounded corners, no shadow, subtle accent border.
  * ============================================================ */
+#zen-unified-site-data-panel :is(.permission-popup-boost-icon, .permission-popup-permission-icon)::before {
+  background: color-mix(in srgb, var(--matugen-accent) 18%, var(--matugen-bg-dark)) !important;
+  border-radius: 0 !important;
+}
+
 menupopup,
 panel,
 #contentAreaContextMenu,
