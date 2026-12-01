@@ -845,8 +845,29 @@ Scope {
                 property bool startHidden: Quickshell.env("QS_START_HIDDEN") === "1"
                 visible: !startHidden
                 property bool isClosing: false
+                readonly property int endStub: 8
+                readonly property int cardWidth: 240
+                readonly property int cardHeight: {
+                    var spacingAndStatic = activeWindowsArea.visible ? 94 : 52;
+                    var contentH = 0;
+                    if (!root.isLoaded)
+                        contentH = 200;
+                    else if (root.isBookmarkMode)
+                        contentH = bookmarkList ? bookmarkList.contentHeight : 0;
+                    else if (root.isGitRepoMode)
+                        contentH = gitRepoList ? gitRepoList.contentHeight : 0;
+                    else if (root.isFileSearchMode)
+                        contentH = fileSearchList ? fileSearchList.contentHeight : 0;
+                    else if (root.isWebSearchMode)
+                        contentH = webSearchList ? webSearchList.contentHeight : 0;
+                    else
+                        contentH = appsList ? appsList.contentHeight : 0;
+                    return Math.min(320, spacingAndStatic + Math.max(48, contentH) + bottomRow.implicitHeight);
+                }
                 property real animOpacity: 0
-                property real animOffsetY: -20
+                property real animSlideX: -240
+                property real animSlideY: -360
+                property real animProgress: 0
 
                 function closePopup() {
                     if (isClosing || !win.visible)
@@ -890,7 +911,9 @@ Scope {
                         getAppsProc.running = true;
                     }
                     win.animOpacity = 0;
-                    win.animOffsetY = -20;
+                    win.animSlideX = -win.cardWidth;
+                    win.animSlideY = -Math.max(120, win.cardHeight);
+                    win.animProgress = 0;
                     introAnim.restart();
                 }
 
@@ -903,32 +926,18 @@ Scope {
                 }
 
                 screen: modelData
-                WlrLayershell.namespace: theme.floatingMode ? "quickshell-top" : "quickshell"
-                WlrLayershell.layer: WlrLayer.Overlay
+                WlrLayershell.namespace: theme.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
+                WlrLayershell.layer: WlrLayer.Top
                 WlrLayershell.keyboardFocus: win.visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
                 exclusionMode: PanelWindow.ExclusionMode.Ignore
                 focusable: true
                 color: "transparent"
-                implicitWidth: 240
-                implicitHeight: {
-                    var spacingAndStatic = activeWindowsArea.visible ? 94 : 52;
-                    var contentH = 0;
-                    if (!root.isLoaded)
-                        contentH = 200;
-                    else if (root.isBookmarkMode)
-                        contentH = bookmarkList ? bookmarkList.contentHeight : 0;
-                    else if (root.isGitRepoMode)
-                        contentH = gitRepoList ? gitRepoList.contentHeight : 0;
-                    else if (root.isFileSearchMode)
-                        contentH = fileSearchList ? fileSearchList.contentHeight : 0;
-                    else if (root.isWebSearchMode)
-                        contentH = webSearchList ? webSearchList.contentHeight : 0;
-                    else
-                        contentH = appsList ? appsList.contentHeight : 0;
-                    return Math.min(320, spacingAndStatic + Math.max(48, contentH) + bottomRow.implicitHeight);
-                }
+                implicitWidth: cardWidth + 1
+                implicitHeight: cardViewport.height + 1
                 Component.onCompleted: {
                     if (win.visible) {
+                        win.animSlideX = -win.cardWidth;
+                        win.animSlideY = -Math.max(120, win.cardHeight);
                         introAnim.start();
                         searchInput.forceActiveFocus();
                     }
@@ -951,14 +960,21 @@ Scope {
                 }
 
                 anchors {
-                    top: true
                     left: true
+                    top: true
+                    bottom: !theme.floatingMode
+                    right: theme.floatingMode
                 }
 
                 margins {
-                    top: theme.floatingMode ? 28 : 4
-                    left: theme.floatingMode ? 8 : 32
-                    right: 0
+                    bottom: theme.floatingMode ? 0 : 2
+                    top: theme.floatingMode ? 19 : 2
+                    left: theme.floatingMode ? 2 : 23
+                    right: theme.floatingMode ? 2 : 0
+                }
+
+                mask: Region {
+                    item: cardViewport
                 }
 
                 ParallelAnimation {
@@ -969,17 +985,35 @@ Scope {
                         property: "animOpacity"
                         from: 0
                         to: 1
-                        duration: 150
+                        duration: 140
                         easing.type: Easing.OutCubic
                     }
 
                     NumberAnimation {
                         target: win
-                        property: "animOffsetY"
-                        from: -20
+                        property: "animSlideX"
+                        from: -win.cardWidth
                         to: 0
                         duration: 180
-                        easing.type: Easing.OutExpo
+                        easing.type: Easing.OutCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animSlideY"
+                        from: -Math.max(120, win.cardHeight)
+                        to: 0
+                        duration: 180
+                        easing.type: Easing.OutCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animProgress"
+                        from: 0
+                        to: 1
+                        duration: 220
+                        easing.type: Easing.OutCubic
                     }
                 }
 
@@ -1001,16 +1035,34 @@ Scope {
                         from: 1
                         to: 0
                         duration: 120
-                        easing.type: Easing.OutCubic
+                        easing.type: Easing.InCubic
                     }
 
                     NumberAnimation {
                         target: win
-                        property: "animOffsetY"
+                        property: "animSlideX"
                         from: 0
-                        to: -20
-                        duration: 120
-                        easing.type: Easing.OutCubic
+                        to: -win.cardWidth
+                        duration: 130
+                        easing.type: Easing.InCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animSlideY"
+                        from: 0
+                        to: -Math.max(120, win.cardHeight)
+                        duration: 130
+                        easing.type: Easing.InCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animProgress"
+                        from: 1
+                        to: 0
+                        duration: 150
+                        easing.type: Easing.InCubic
                     }
                 }
 
@@ -1025,14 +1077,56 @@ Scope {
                     }
                 }
 
+                // Full-bar seam lines extending from popup corners along the bar edge
+                Rectangle {
+                    readonly property real fullLen: Math.max(0, theme.floatingMode ? (cardViewport.x + 1) : (cardViewport.y + 1))
+                    readonly property real curLen: fullLen * win.animProgress
+
+                    x: theme.floatingMode ? (cardViewport.x + 1 - curLen) : 0
+                    y: theme.floatingMode ? 0 : (cardViewport.y + 1 - curLen)
+                    width: theme.floatingMode ? curLen : 1
+                    height: theme.floatingMode ? 1 : curLen
+                    color: theme.accent
+                    opacity: win.animOpacity
+                }
+
+                Rectangle {
+                    readonly property real startPos: theme.floatingMode ? (cardViewport.x + cardViewport.width - 1) : (cardViewport.y + cardViewport.height - 1)
+                    readonly property real fullLen: Math.max(0, (theme.floatingMode ? parent.width : parent.height) - startPos)
+                    readonly property real curLen: fullLen * win.animProgress
+
+                    x: theme.floatingMode ? startPos : 0
+                    y: theme.floatingMode ? 0 : startPos
+                    width: theme.floatingMode ? curLen : 1
+                    height: theme.floatingMode ? 1 : curLen
+                    color: theme.accent
+                    opacity: win.animOpacity
+                }
+
+                Item {
+                    id: cardViewport
+
+                    x: theme.floatingMode ? win.endStub : 1
+                    y: theme.floatingMode ? 1 : win.endStub
+                    width: win.cardWidth
+                    height: win.cardHeight
+                    clip: true
+
+                    Behavior on height {
+                        NumberAnimation {
+                            duration: 180
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+
                 Rectangle {
                     id: mainContainer
 
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    height: parent.height
+                    x: theme.floatingMode ? 0 : (win.animSlideX - 1)
+                    y: theme.floatingMode ? (win.animSlideY - 1) : 0
+                    width: parent.width + (theme.floatingMode ? 0 : 1)
+                    height: parent.height + (theme.floatingMode ? 1 : 0)
                     opacity: win.animOpacity
-                    y: win.animOffsetY
                     color: theme.popupBgColor
                     border.width: 1
                     border.color: theme.accent
@@ -2157,12 +2251,6 @@ Scope {
                         }
                     }
                 }
-
-                Behavior on implicitHeight {
-                    NumberAnimation {
-                        duration: 180
-                        easing.type: Easing.OutCubic
-                    }
                 }
             }
         }

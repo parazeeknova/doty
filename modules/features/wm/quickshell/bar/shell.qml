@@ -30,6 +30,7 @@ Scope {
     property bool wsCountsPending: false
     property bool barAnimEnabled: false
     property bool wallpaperSwitcherOpen: false
+    property bool trayExpanded: false
 
     // Network status (polled via nmcli --rescan no + /proc/net/wireless dBm formula)
     property bool netWifiConnected: false
@@ -246,6 +247,10 @@ Scope {
 
         function wallpaperClose(): void {
             root.wallpaperSwitcherOpen = false;
+        }
+
+        function trayClose(): void {
+            root.trayExpanded = false;
         }
     }
 
@@ -538,6 +543,13 @@ Scope {
         Quickshell.execDetached(["sh", "-c", cmd]);
     }
 
+    function launchFromTrayDrawer(name) {
+        root.trayExpanded = false;
+        var cmd = "quickshell -c " + name + " ipc call " + name + " close || "
+            + "env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config " + name;
+        Quickshell.execDetached(["sh", "-c", cmd]);
+    }
+
     readonly property int trayCount: SystemTray.items ? SystemTray.items.values.length : 0
 
     Variants {
@@ -561,7 +573,7 @@ Scope {
                     : ((root.workspaceTiledCounts[screenWrapper.activeWsId] || 0) === 0))
                 readonly property bool isBarHovered: theme.floatingMode ? topBarHover.hovered : leftBarHover.hovered
                 readonly property bool isWorkspaceEmpty: root.wallpaperSwitcherOpen
-                    || (screenWrapper.isWorkspacePill && !screenWrapper.isBarHovered)
+                    || (screenWrapper.isWorkspacePill && !screenWrapper.isBarHovered && !root.trayExpanded)
                 readonly property var workspacesList: root.sortedWorkspacesForMonitor(modelData)
                 readonly property color barBgColor: theme.glassEnabled
                     ? Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.75)
@@ -879,6 +891,90 @@ Scope {
                                 }
                             }
 
+                            // Expandable quick-popup icons toggled with more-arrow button
+                            Column {
+                                id: leftTrayDrawer
+
+                                width: 22
+                                spacing: 2
+                                height: root.trayExpanded ? implicitHeight : 0
+                                opacity: root.trayExpanded ? 1 : 0
+                                visible: height > 0
+                                clip: true
+
+                                Behavior on height {
+                                    enabled: root.barAnimEnabled
+                                    NumberAnimation {
+                                        duration: 200
+                                        easing.type: Easing.InOutCubic
+                                    }
+                                }
+
+                                Behavior on opacity {
+                                    enabled: root.barAnimEnabled
+                                    NumberAnimation {
+                                        duration: 160
+                                        easing.type: Easing.InOutCubic
+                                    }
+                                }
+
+                                Repeater {
+                                    model: [
+                                        { popup: "bluetooth_popup", icon: "󰂯" },
+                                        { popup: "brightness_popup", icon: "󰃠" },
+                                        { popup: "colorscheme_popup", icon: "" },
+                                        { popup: "emoji_popup", icon: "󰙃" },
+                                        { popup: "media_popup", icon: "" }
+                                    ]
+
+                                    delegate: Item {
+                                        required property var modelData
+                                        width: 22
+                                        height: 18
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: modelData.icon
+                                            color: leftTrayIconMouse.containsMouse ? theme.fg_light : theme.accent
+                                            font.family: root.barFont
+                                            font.pixelSize: 10
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        MouseArea {
+                                            id: leftTrayIconMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.launchFromTrayDrawer(modelData.popup)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Separate more-arrow toggle (expands quick-popup drawer only)
+                            Item {
+                                width: 22
+                                height: 18
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: root.trayExpanded ? "" : ""
+                                    color: leftArrowMouse.containsMouse ? theme.fg_light : theme.accent
+                                    font.family: root.barFont
+                                    font.pixelSize: 10
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    id: leftArrowMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.trayExpanded = !root.trayExpanded
+                                }
+                            }
+
                             // custom/tray_toggle (upright, padding: 4px 0)
                             Item {
                                 visible: root.trayCount > 0
@@ -898,7 +994,10 @@ Scope {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.togglePopup("tray_popup", "close")
+                                    onClicked: {
+                                        root.trayExpanded = false;
+                                        root.togglePopup("tray_popup", "close");
+                                    }
                                 }
                             }
 
@@ -1346,6 +1445,90 @@ Scope {
                                 }
                             }
 
+                            // Expandable quick-popup icons toggled with more-arrow button
+                            Row {
+                                id: topTrayDrawer
+
+                                height: 20
+                                spacing: 2
+                                width: root.trayExpanded ? implicitWidth : 0
+                                opacity: root.trayExpanded ? 1 : 0
+                                visible: width > 0
+                                clip: true
+
+                                Behavior on width {
+                                    enabled: root.barAnimEnabled
+                                    NumberAnimation {
+                                        duration: 200
+                                        easing.type: Easing.InOutCubic
+                                    }
+                                }
+
+                                Behavior on opacity {
+                                    enabled: root.barAnimEnabled
+                                    NumberAnimation {
+                                        duration: 160
+                                        easing.type: Easing.InOutCubic
+                                    }
+                                }
+
+                                Repeater {
+                                    model: [
+                                        { popup: "bluetooth_popup", icon: "󰂯" },
+                                        { popup: "brightness_popup", icon: "󰃠" },
+                                        { popup: "colorscheme_popup", icon: "" },
+                                        { popup: "emoji_popup", icon: "󰙃" },
+                                        { popup: "media_popup", icon: "" }
+                                    ]
+
+                                    delegate: Item {
+                                        required property var modelData
+                                        width: 18
+                                        height: 20
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: modelData.icon
+                                            color: topTrayIconMouse.containsMouse ? theme.fg_light : theme.accent
+                                            font.family: root.barFont
+                                            font.pixelSize: 10
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        MouseArea {
+                                            id: topTrayIconMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.launchFromTrayDrawer(modelData.popup)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Separate more-arrow toggle (expands quick-popup drawer only)
+                            Item {
+                                width: 18
+                                height: 20
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: root.trayExpanded ? "" : ""
+                                    color: topArrowMouse.containsMouse ? theme.fg_light : theme.accent
+                                    font.family: root.barFont
+                                    font.pixelSize: 10
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    id: topArrowMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.trayExpanded = !root.trayExpanded
+                                }
+                            }
+
                             // custom/tray_toggle (padding: 0 4px)
                             Item {
                                 visible: root.trayCount > 0
@@ -1367,7 +1550,10 @@ Scope {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.togglePopup("tray_popup", "close")
+                                    onClicked: {
+                                        root.trayExpanded = false;
+                                        root.togglePopup("tray_popup", "close");
+                                    }
                                 }
                             }
 

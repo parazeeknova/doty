@@ -204,7 +204,12 @@ Scope {
 
                 required property var modelData
                 property bool isClosing: false
-                property real animOffsetY: -350
+                readonly property int endStub: 8
+                readonly property int cardWidth: 320
+                readonly property int cardHeight: Math.min(450, 32 + portsList.contentHeight + bottomRow.implicitHeight)
+                property real animSlideX: -320
+                property real animSlideY: -360
+                property real animProgress: 0
                 property real animOpacity: 0
 
                 function closePopup() {
@@ -216,15 +221,17 @@ Scope {
                 }
 
                 screen: modelData
-                WlrLayershell.namespace: theme.floatingMode ? "quickshell-top" : "quickshell"
-                WlrLayershell.layer: WlrLayer.Overlay
+                WlrLayershell.namespace: theme.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
+                WlrLayershell.layer: WlrLayer.Top
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
                 exclusionMode: PanelWindow.ExclusionMode.Ignore
                 focusable: true
                 color: "transparent"
-                implicitWidth: 320
-                implicitHeight: Math.min(450, 32 + portsList.contentHeight + bottomRow.implicitHeight)
+                implicitWidth: cardWidth + 1
+                implicitHeight: theme.floatingMode ? (cardHeight + 1) : (cardHeight + 2 * endStub)
                 Component.onCompleted: {
+                    win.animSlideX = -win.cardWidth;
+                    win.animSlideY = -Math.max(120, win.cardHeight);
                     introAnim.start();
                     searchInput.forceActiveFocus();
                 }
@@ -238,15 +245,21 @@ Scope {
                 }
 
                 anchors {
+                    left: true
                     top: true
-                    left: !theme.floatingMode
+                    bottom: !theme.floatingMode
                     right: theme.floatingMode
                 }
 
                 margins {
-                    top: theme.floatingMode ? win.animOffsetY + 24 : win.animOffsetY
-                    left: theme.floatingMode ? 0 : 32
-                    right: theme.floatingMode ? 8 : 0
+                    bottom: theme.floatingMode ? 0 : 2
+                    top: theme.floatingMode ? 19 : 2
+                    left: theme.floatingMode ? 2 : 23
+                    right: theme.floatingMode ? 2 : 0
+                }
+
+                mask: Region {
+                    item: cardViewport
                 }
 
                 ParallelAnimation {
@@ -254,10 +267,28 @@ Scope {
 
                     NumberAnimation {
                         target: win
-                        property: "animOffsetY"
-                        from: -350
-                        to: 4
-                        duration: 120
+                        property: "animSlideX"
+                        from: -win.cardWidth
+                        to: 0
+                        duration: 180
+                        easing.type: Easing.OutCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animSlideY"
+                        from: -Math.max(120, win.cardHeight)
+                        to: 0
+                        duration: 180
+                        easing.type: Easing.OutCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animProgress"
+                        from: 0
+                        to: 1
+                        duration: 220
                         easing.type: Easing.OutCubic
                     }
 
@@ -266,7 +297,7 @@ Scope {
                         property: "animOpacity"
                         from: 0
                         to: 1
-                        duration: 120
+                        duration: 140
                         easing.type: Easing.OutCubic
                     }
                 }
@@ -278,11 +309,29 @@ Scope {
 
                     NumberAnimation {
                         target: win
-                        property: "animOffsetY"
-                        from: 4
-                        to: -350
-                        duration: 120
-                        easing.type: Easing.OutCubic
+                        property: "animSlideX"
+                        from: 0
+                        to: -win.cardWidth
+                        duration: 130
+                        easing.type: Easing.InCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animSlideY"
+                        from: 0
+                        to: -Math.max(120, win.cardHeight)
+                        duration: 130
+                        easing.type: Easing.InCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animProgress"
+                        from: 1
+                        to: 0
+                        duration: 150
+                        easing.type: Easing.InCubic
                     }
 
                     NumberAnimation {
@@ -291,7 +340,7 @@ Scope {
                         from: 1
                         to: 0
                         duration: 120
-                        easing.type: Easing.OutCubic
+                        easing.type: Easing.InCubic
                     }
                 }
 
@@ -304,10 +353,48 @@ Scope {
                     }
                 }
 
+                // Full-bar seam lines extending from popup corners along the bar edge
+                Rectangle {
+                    readonly property real fullLen: Math.max(0, theme.floatingMode ? (cardViewport.x + 1) : (cardViewport.y + 1))
+                    readonly property real curLen: fullLen * win.animProgress
+
+                    x: theme.floatingMode ? (cardViewport.x + 1 - curLen) : 0
+                    y: theme.floatingMode ? 0 : (cardViewport.y + 1 - curLen)
+                    width: theme.floatingMode ? curLen : 1
+                    height: theme.floatingMode ? 1 : curLen
+                    color: theme.accent
+                    opacity: win.animOpacity
+                }
+
+                Rectangle {
+                    readonly property real startPos: theme.floatingMode ? (cardViewport.x + cardViewport.width - 1) : (cardViewport.y + cardViewport.height - 1)
+                    readonly property real fullLen: Math.max(0, (theme.floatingMode ? parent.width : parent.height) - startPos)
+                    readonly property real curLen: fullLen * win.animProgress
+
+                    x: theme.floatingMode ? startPos : 0
+                    y: theme.floatingMode ? 0 : startPos
+                    width: theme.floatingMode ? curLen : 1
+                    height: theme.floatingMode ? 1 : curLen
+                    color: theme.accent
+                    opacity: win.animOpacity
+                }
+
+                Item {
+                    id: cardViewport
+
+                    x: theme.floatingMode ? (parent.width - win.cardWidth - win.endStub) : 1
+                    y: theme.floatingMode ? 1 : win.endStub
+                    width: win.cardWidth
+                    height: win.cardHeight
+                    clip: true
+
                 Rectangle {
                     id: mainContainer
 
-                    anchors.fill: parent
+                    x: theme.floatingMode ? 0 : (win.animSlideX - 1)
+                    y: theme.floatingMode ? (win.animSlideY - 1) : 0
+                    width: parent.width + (theme.floatingMode ? 0 : 1)
+                    height: parent.height + (theme.floatingMode ? 1 : 0)
                     opacity: win.animOpacity
                     color: theme.popupBgColor
                     border.width: 1
@@ -714,6 +801,7 @@ Scope {
                             }
                         }
                     }
+                }
                 }
             }
         }

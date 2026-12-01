@@ -112,6 +112,7 @@
           install -Dm755 flea flea-gui -t "$out/bin"
           install -Dm755 tools/flea-gio-auth tools/flea-mpris tools/flea-udisks \
             tools/flea-filemanager1 tools/flea-portal -t "$out/lib/flea"
+          patchShebangs --build "$out/lib/flea"
           install -Dm644 packaging/com.thisisgm.flea.FileManager1.service \
             "$out/share/dbus-1/services/org.freedesktop.FileManager1.service"
           install -Dm644 packaging/org.freedesktop.impl.portal.desktop.flea.service -t "$out/share/dbus-1/services"
@@ -155,7 +156,7 @@
             --prefix XDG_DATA_DIRS : ${thumbnailData}/share \
             --prefix LD_PRELOAD : ${pkgs.libredirect}/lib/libredirect.so \
             --prefix NIX_REDIRECTS : "/usr/share/mime=${pkgs.shared-mime-info}/share/mime:/usr/lib/flea=$out/lib/flea" \
-            --prefix GI_TYPELIB_PATH : ${pkgs.glib}/lib/girepository-1.0 \
+            --prefix GI_TYPELIB_PATH : ${pkgs.lib.getLib pkgs.glib}/lib/girepository-1.0 \
             --suffix LD_LIBRARY_PATH : /run/opengl-driver/lib \
             --set FLEA_I18N "$out/share/flea/i18n" \
             --set FLEA_UI "$out/share/flea/ui"
@@ -163,7 +164,7 @@
           for helper in flea-filemanager1 flea-portal; do
             wrapProgram "$out/lib/flea/$helper" \
               --set FLEA_BIN "$out/bin/flea" \
-              --prefix GI_TYPELIB_PATH : ${pkgs.glib}/lib/girepository-1.0
+              --prefix GI_TYPELIB_PATH : ${pkgs.lib.getLib pkgs.glib}/lib/girepository-1.0
           done
         '';
 

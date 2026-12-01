@@ -139,7 +139,7 @@ Scope {
                 }
 
                 mask: Region {
-                    item: win.isMenuOpen ? trayClipViewport : trayBar
+                    item: trayClipViewport
                 }
 
                 // Slide-in + fade-in
@@ -281,11 +281,11 @@ Scope {
 
                 // Full-bar seam lines extending from trayBar corners along the bar edge
                 Rectangle {
-                    readonly property real fullLen: Math.max(0, theme.floatingMode ? (trayClipViewport.x + trayBar.x + 1) : (trayClipViewport.height - trayBar.height + 1))
+                    readonly property real fullLen: Math.max(0, theme.floatingMode ? (trayClipViewport.x + trayBar.x + 1) : (trayClipViewport.y + trayClipViewport.height - trayBar.height + 1))
                     readonly property real curLen: fullLen * win.animProgress
 
                     x: theme.floatingMode ? (trayClipViewport.x + trayBar.x + 1 - curLen) : 0
-                    y: theme.floatingMode ? 0 : (trayClipViewport.height - trayBar.height + 1 - curLen)
+                    y: theme.floatingMode ? 0 : (trayClipViewport.y + trayClipViewport.height - trayBar.height + 1 - curLen)
                     width: theme.floatingMode ? curLen : 1
                     height: theme.floatingMode ? 1 : curLen
                     color: theme.accent
@@ -293,7 +293,7 @@ Scope {
                 }
 
                 Rectangle {
-                    readonly property real startPos: theme.floatingMode ? (trayClipViewport.x + trayBar.x + trayBar.width - 1) : (trayClipViewport.height - 1)
+                    readonly property real startPos: theme.floatingMode ? (trayClipViewport.x + trayBar.x + trayBar.width - 1) : (trayClipViewport.y + trayClipViewport.height - 1)
                     readonly property real fullLen: Math.max(0, (theme.floatingMode ? parent.width : parent.height) - startPos)
                     readonly property real curLen: fullLen * win.animProgress
 
@@ -308,10 +308,12 @@ Scope {
                 Item {
                     id: trayClipViewport
 
-                    x: theme.floatingMode ? 0 : 1
-                    y: theme.floatingMode ? 1 : 0
-                    width: parent.width - (theme.floatingMode ? win.endStub : 1)
-                    height: parent.height - (theme.floatingMode ? 1 : 130)
+                    readonly property int boxH: Math.min(500, modelData.height - 200)
+
+                    x: theme.floatingMode ? Math.max(0, parent.width - win.endStub - 320) : 1
+                    y: theme.floatingMode ? 1 : Math.max(0, parent.height - 130 - boxH)
+                    width: Math.min(320, parent.width - (theme.floatingMode ? win.endStub : 1))
+                    height: theme.floatingMode ? boxH : Math.min(boxH, Math.max(60, parent.height - 130))
                     clip: true
 
                 Item {
@@ -418,7 +420,7 @@ Scope {
                     anchors.top: theme.floatingMode ? trayBar.bottom : undefined
                     anchors.bottomMargin: theme.floatingMode ? 0 : 8
                     anchors.topMargin: theme.floatingMode ? 8 : 0
-                    x: Math.max(8, Math.min(win.width - width - 8, win.menuX - width / 2 + 9))
+                    x: Math.max(8, Math.min(parent.width - width - 8, win.menuX - width / 2 + 9))
 
                     Column {
                         id: menuColumn
@@ -554,13 +556,13 @@ Scope {
                                     onClicked: mouse => {
                                         if (mouse.button === Qt.RightButton) {
                                             if (modelData.hasMenu) {
-                                                win.openMenu(modelData.menu, trayIconItem.mapToItem(null, 0, 0).x);
+                                                win.openMenu(modelData.menu, trayIconItem.mapToItem(slideContainer, 0, 0).x);
                                             } else {
                                                 modelData.secondaryActivate();
                                             }
                                         } else {
                                             if (modelData.hasMenu && modelData.onlyMenu) {
-                                                win.openMenu(modelData.menu, trayIconItem.mapToItem(null, 0, 0).x);
+                                                win.openMenu(modelData.menu, trayIconItem.mapToItem(slideContainer, 0, 0).x);
                                             } else {
                                                 modelData.activate();
                                                 win.closePopup();

@@ -152,12 +152,17 @@ Scope {
         delegate: Component {
             PanelWindow {
                 id: win
-                WlrLayershell.namespace: theme.floatingMode ? "quickshell-top" : "quickshell"
+                WlrLayershell.namespace: theme.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
+                WlrLayershell.layer: WlrLayer.Top
 
                 required property var modelData
                 property bool isClosing: false
-                property real animLeftMargin: -260
-                property real animTop: -320
+                readonly property int endStub: 8
+                readonly property int cardWidth: 240
+                readonly property int cardHeight: mainLayout.implicitHeight + 20
+                property real animSlideX: -240
+                property real animSlideY: -320
+                property real animProgress: 0
                 property real animOpacity: 0
                 property int activeSection: root.lastActiveSection
                 property int activeSubIndex: root.lastActiveSubIndex
@@ -272,10 +277,12 @@ Scope {
                 color: "transparent"
                 exclusionMode: PanelWindow.ExclusionMode.Ignore
                 focusable: true
-                implicitWidth: 240
-                implicitHeight: mainLayout.implicitHeight + 20
+                implicitWidth: cardWidth + 1
+                implicitHeight: theme.floatingMode ? (cardHeight + 1) : (cardHeight + 2 * endStub)
                 Component.onCompleted: {
                     isLoaded = true;
+                    win.animSlideX = -win.cardWidth;
+                    win.animSlideY = -Math.max(120, win.cardHeight);
                     introAnim.start();
                 }
 
@@ -288,17 +295,21 @@ Scope {
                 }
 
                 anchors {
-                    left: !theme.floatingMode
+                    left: true
+                    top: true
                     bottom: !theme.floatingMode
-                    top: theme.floatingMode
                     right: theme.floatingMode
                 }
 
                 margins {
-                    bottom: 18
-                    top: theme.floatingMode ? win.animTop : 0
-                    left: theme.floatingMode ? 0 : win.animLeftMargin
-                    right: theme.floatingMode ? 8 : 0
+                    bottom: theme.floatingMode ? 0 : 2
+                    top: theme.floatingMode ? 19 : 2
+                    left: theme.floatingMode ? 2 : 23
+                    right: theme.floatingMode ? 2 : 0
+                }
+
+                mask: Region {
+                    item: cardViewport
                 }
 
                 // Slide-in + fade-in
@@ -307,28 +318,37 @@ Scope {
 
                     NumberAnimation {
                         target: win
-                        property: "animLeftMargin"
-                        from: -260
-                        to: 32
-                        duration: 120
+                        property: "animSlideX"
+                        from: -win.cardWidth
+                        to: 0
+                        duration: 180
                         easing.type: Easing.OutCubic
                     }
 
                     NumberAnimation {
                         target: win
-                        property: "animTop"
-                        from: -320
-                        to: 24
-                        duration: 120
+                        property: "animSlideY"
+                        from: -Math.max(120, win.cardHeight)
+                        to: 0
+                        duration: 180
+                        easing.type: Easing.OutCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animProgress"
+                        from: 0
+                        to: 1
+                        duration: 220
                         easing.type: Easing.OutCubic
                     }
 
                     NumberAnimation {
                         target: win
                         property: "animOpacity"
-                        from: 0
+                        from: 0.2
                         to: 1
-                        duration: 120
+                        duration: 140
                         easing.type: Easing.OutCubic
                     }
                 }
@@ -341,19 +361,28 @@ Scope {
 
                     NumberAnimation {
                         target: win
-                        property: "animLeftMargin"
-                        from: 32
-                        to: -260
-                        duration: 100
+                        property: "animSlideX"
+                        from: 0
+                        to: -win.cardWidth
+                        duration: 130
                         easing.type: Easing.InCubic
                     }
 
                     NumberAnimation {
                         target: win
-                        property: "animTop"
-                        from: 24
-                        to: -320
-                        duration: 100
+                        property: "animSlideY"
+                        from: 0
+                        to: -Math.max(120, win.cardHeight)
+                        duration: 130
+                        easing.type: Easing.InCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animProgress"
+                        from: 1
+                        to: 0
+                        duration: 150
                         easing.type: Easing.InCubic
                     }
 
@@ -362,7 +391,7 @@ Scope {
                         property: "animOpacity"
                         from: 1
                         to: 0
-                        duration: 100
+                        duration: 120
                         easing.type: Easing.InCubic
                     }
                 }
@@ -375,8 +404,46 @@ Scope {
                     }
                 }
 
+                // Full-bar seam lines extending from popup corners along the bar edge
                 Rectangle {
-                    anchors.fill: parent
+                    readonly property real fullLen: Math.max(0, theme.floatingMode ? (cardViewport.x + 1) : (cardViewport.y + 1))
+                    readonly property real curLen: fullLen * win.animProgress
+
+                    x: theme.floatingMode ? (cardViewport.x + 1 - curLen) : 0
+                    y: theme.floatingMode ? 0 : (cardViewport.y + 1 - curLen)
+                    width: theme.floatingMode ? curLen : 1
+                    height: theme.floatingMode ? 1 : curLen
+                    color: theme.accent
+                    opacity: win.animOpacity
+                }
+
+                Rectangle {
+                    readonly property real startPos: theme.floatingMode ? (cardViewport.x + cardViewport.width - 1) : (cardViewport.y + cardViewport.height - 1)
+                    readonly property real fullLen: Math.max(0, (theme.floatingMode ? parent.width : parent.height) - startPos)
+                    readonly property real curLen: fullLen * win.animProgress
+
+                    x: theme.floatingMode ? startPos : 0
+                    y: theme.floatingMode ? 0 : startPos
+                    width: theme.floatingMode ? curLen : 1
+                    height: theme.floatingMode ? 1 : curLen
+                    color: theme.accent
+                    opacity: win.animOpacity
+                }
+
+                Item {
+                    id: cardViewport
+
+                    x: theme.floatingMode ? (parent.width - win.cardWidth - win.endStub) : 1
+                    y: theme.floatingMode ? 1 : (parent.height - win.cardHeight - win.endStub)
+                    width: win.cardWidth
+                    height: win.cardHeight
+                    clip: true
+
+                Rectangle {
+                    x: theme.floatingMode ? 0 : (win.animSlideX - 1)
+                    y: theme.floatingMode ? (win.animSlideY - 1) : 0
+                    width: parent.width + (theme.floatingMode ? 0 : 1)
+                    height: parent.height + (theme.floatingMode ? 1 : 0)
                     opacity: win.animOpacity
                     color: theme.popupBgColor
                     border.width: 1
@@ -921,6 +988,7 @@ Scope {
                             visible: root.btEnabled === false
                         }
                     }
+                }
                 }
             }
         }
