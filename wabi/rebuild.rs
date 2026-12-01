@@ -11,6 +11,10 @@ const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
 const GENERATIONS_TO_KEEP: usize = 12;
 const APP_UPDATERS: &[(&str, &[&str])] = &[
     (
+        "modules/features/applications/flea/release.json",
+        &["update_flea"],
+    ),
+    (
         "modules/features/applications/portless/default.nix",
         &["update_portless"],
     ),
@@ -446,6 +450,7 @@ struct UpdateFile {
     original: Vec<u8>,
     permissions: Permissions,
     candidate: Option<Vec<u8>>,
+    new: bool,
 }
 
 fn read_update_file(path: &str) -> Result<Option<Vec<u8>>> {
@@ -457,9 +462,11 @@ fn read_update_file(path: &str) -> Result<Option<Vec<u8>>> {
 }
 
 impl UpdateFile {
-    fn open(path: &'static str) -> Result<Option<Self>> {
+    fn open(path: &'static str, allow_new: bool) -> Result<Option<Self>> {
         git(&["ls-files", "--error-unmatch", "--", path])?;
-        if !git(&["status", "--porcelain=v1", "--", path])?.is_empty() {
+        let status = git(&["status", "--porcelain=v1", "--", path])?;
+        let new = allow_new && matches!(status.get(..3), Some(" A " | "A  "));
+        if !status.is_empty() && !new {
             return Ok(None);
         }
         let original = read_update_file(path)?.ok_or_else(|| format!("{path} is missing"))?;
@@ -471,6 +478,7 @@ impl UpdateFile {
             original,
             permissions,
             candidate: None,
+            new,
         }))
     }
 
@@ -512,13 +520,13 @@ impl UpdateFile {
 }
 
 fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
-    let pins = UpdateFile::open(LOCKFILE)?
+    let pins = UpdateFile::open(LOCKFILE, false)?
         .ok_or("The Tack lockfile has local changes. Use doty build to validate them")?;
     let mut files = vec![pins];
     let mut app_updaters = Vec::new();
     if options.action == Action::Maintain {
         for &(path, updaters) in APP_UPDATERS {
-            if let Some(file) = UpdateFile::open(path)? {
+            if let Some(file) = UpdateFile::open(path, true)? {
                 files.push(file);
                 app_updaters.extend_from_slice(updaters);
             } else {
@@ -565,7 +573,13 @@ fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
     for file in &changed {
         file.verify()?;
     }
-    if !changed.is_empty() && options.commit {
+    // A new app pin should be committed together with its application definition.
+    let commit_paths: Vec<_> = changed
+        .iter()
+        .filter(|file| !file.new)
+        .map(|file| file.path)
+        .collect();
+    if !commit_paths.is_empty() && options.commit {
         step("Committing validated updates");
         run(
             Command::new("git")
@@ -577,10 +591,11 @@ fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
                     "chore[UPDATE]: refresh validated dependency pins",
                     "--",
                 ])
-                .args(changed.iter().map(|file| file.path)),
+                .args(&commit_paths),
             "Update commit",
         )?;
-    } else if !changed.is_empty() {
+    }
+    if !changed.is_empty() && (!options.commit || changed.len() != commit_paths.len()) {
         step("Validated updates are ready for review");
     }
     Ok(system)
@@ -645,6 +660,7 @@ fn update_apps(updaters: &[&str]) -> Result {
     for updater in updaters {
         let program = Path::new("wabi/target/release").join(updater);
         let name = match *updater {
+            "update_flea" => "Flea",
             "update_portless" => "Portless",
             "update_cua" => "CUA",
             "update_herdr" => "Herdr",
