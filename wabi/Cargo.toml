@@ -208,7 +208,3 @@ path = "src/bin/desktop/main.rs"
 [[bin]]
 name = "notif_store"
 path = "src/bin/utils/notif_store.rs"
-
-[[bin]]
-name = "pokefetch"
-path = "src/bin/utils/pokefetch.rs"
