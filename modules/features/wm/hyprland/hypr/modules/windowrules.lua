@@ -47,6 +47,17 @@ hl.window_rule({
 })
 
 hl.window_rule({
+	name = "connectivity-settings-popup",
+	match = {
+		initial_class = "^(nm-connection-editor|blueman-manager)$",
+	},
+	float = true,
+	size = { 560, 400 },
+	move = { "(monitor_w*.5-window_w*.5)", "48" },
+	animation = "slide top",
+})
+
+hl.window_rule({
 	name = "kitty-floating",
 	match = {
 		class = "kitty.floating",

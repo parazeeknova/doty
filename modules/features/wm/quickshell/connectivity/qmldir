@@ -1,0 +1,6 @@
+singleton Colors 1.0 Colors.qml
+Theme 1.0 Theme.qml
+Caption 1.0 Caption.qml
+Control 1.0 Control.qml
+Section 1.0 Section.qml
+Popup 1.0 Popup.qml

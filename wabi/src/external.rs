@@ -75,7 +75,7 @@ pub fn active_wifi_device() -> Option<String> {
     let out = run_cmd("nmcli", &["-t", "-f", "DEVICE,TYPE,STATE", "dev"])?;
     for line in out.lines() {
         let parts = split_nmcli_t_line(line);
-        if parts.len() >= 3 && parts[1] == "wifi" && parts[2].contains("connected") {
+        if parts.len() >= 3 && parts[1] == "wifi" && parts[2].starts_with("connected") {
             return Some(parts[0].clone());
         }
     }

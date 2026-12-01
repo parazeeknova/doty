@@ -1,1613 +1,700 @@
 import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Io
-import Quickshell.Wayland
+import "connectivity" as Panel
 
-Scope {
+Panel.Popup {
     id: root
 
-    property string homeDir: Quickshell.env("HOME")
-    // Network state properties
-    property bool wifiEnabled: false
-    property bool airplaneMode: false
-    property bool connected: false
-    property string activeSsid: ""
-    property int activeSignal: 0
-    property string wifiDevice: "wlo1"
-    property bool warpConnected: false
-    property bool tailscaleConnected: false
-    property string tailscaleIp: ""
-    property var details: ({
-            "ip_address": "",
-            "gateway": "",
-            "dns": "",
-            "subnet": "",
-            "security": "",
-            "bssid": ""
-        })
-    property var networks: []
-    property var vpns: []
-    property bool detailsExpanded: false
-    property bool moreExpanded: false
-    property string expandedNetworkSsid: "" // Tracks which scanned network is expanded for actions
-    property bool isScanning: false
-    property int lastActiveSection: 0
-    property int lastActiveSubIndex: 0
-    property bool isKeyboardTriggered: Quickshell.env("QS_KEYBOARD") === "1"
+    ipcTarget: "network_popup"
+    holdWhileClosing: action.running
+    readonly property string helper: Qt.resolvedUrl("get_network_status").toString().replace(/^file:\/\//, "")
+    property var status: null
+    property string selectedSsid: ""
+    property string passwordSsid: ""
+    property string passphrase: ""
+    property string confirmForget: ""
+    property bool moreOpen: false
+    property bool dnsOpen: false
+    property string customDnsUuid: ""
+    property string error: ""
+    property string workingLabel: ""
+    property bool scanning: false
+    property bool resetRequested: false
+    property bool showWarpTerms: false
 
-    signal requestClose
+    readonly property bool busy: action.running || scanning
+    readonly property bool wifi: status?.wifi_enabled ?? false
+    readonly property bool connected: status?.connected ?? false
+    readonly property string iface: status?.wifi_device ?? ""
+    readonly property var dnsProfile: status?.dns_profile ?? null
+    readonly property string warpState: status?.warp_state ?? "unavailable"
+    readonly property string tailscaleState: status?.tailscale_state ?? ""
+    readonly property bool warpActive: warpState === "connected" || warpState === "connecting"
 
-    function getNetworkSectionItemsCount() {
-        var count = 0;
-        for (var i = 0; i < root.networks.length; i++) {
-            count++; // the header row
-            if (root.expandedNetworkSsid === root.networks[i].ssid) {
-                if (root.networks[i].saved)
-                    count += 3;
-                else
-                    // Connect, Forget, Auto
-                    count += 1; // Connect
-            }
-        }
-        return count;
+    function switchVpn(target) {
+        showWarpTerms = false;
+        const label = target === "register-warp" ? "Registering WARP…" :
+            target === "warp" ? "Switching to WARP…" : "Switching to Tailscale…";
+        run(label, [helper, "--vpn", target]);
     }
 
-    function getNetworkItemAtSubIndex(subIndex) {
-        var current = 0;
-        for (var i = 0; i < root.networks.length; i++) {
-            if (current === subIndex)
-                return {
-                    "type": "header",
-                    "netIndex": i,
-                    "netData": root.networks[i]
-                };
-
-            current++;
-            if (root.expandedNetworkSsid === root.networks[i].ssid) {
-                if (current === subIndex)
-                    return {
-                        "type": "connect",
-                        "netIndex": i,
-                        "netData": root.networks[i]
-                    };
-
-                current++;
-                if (root.networks[i].saved) {
-                    if (current === subIndex)
-                        return {
-                            "type": "forget",
-                            "netIndex": i,
-                            "netData": root.networks[i]
-                        };
-
-                    current++;
-                    if (current === subIndex)
-                        return {
-                            "type": "auto",
-                            "netIndex": i,
-                            "netData": root.networks[i]
-                        };
-
-                    current++;
-                }
-            }
-        }
-        return null;
+    function signalIcon(strength) {
+        return strength >= 75 ? "󰤨" : strength >= 50 ? "󰤥" : strength >= 25 ? "󰤢" : "󰤟";
     }
 
-    function saveFocusState(sec, sub) {
-        var state = {
-            "activeSection": sec,
-            "activeSubIndex": sub
-        };
-        var stateStr = JSON.stringify(state);
-        saveFocusProc.command = ["sh", "-c", "mkdir -p " + root.homeDir + "/.cache && echo '" + stateStr + "' > " + root.homeDir + "/.cache/quickshell_network_focus.json"];
-        saveFocusProc.running = false;
-        saveFocusProc.running = true;
+    function band(frequency) {
+        return frequency >= 5925 ? "6 GHz" : frequency >= 4900 ? "5 GHz" : frequency > 0 ? "2.4 GHz" : "";
     }
 
-    function triggerRefresh() {
-        refreshTimer.restart();
-        focusStateFile.reload();
+    function secure(net) {
+        return !!net.security && net.security !== "--" && !/^OWE(?:-TM)?$/i.test(net.security);
     }
 
-    function triggerScan() {
-        if (updateStatusProc.running)
+    function refresh(scan) {
+        if (reader.running || action.running)
             return;
-        root.isScanning = true;
-        updateStatusProc.running = false;
-        updateStatusProc.running = true;
+        scanning = scan;
+        reader.command = scan ? [helper, "--rescan"] : [helper];
+        reader.running = true;
     }
 
-    Component.onCompleted: {
-        checkStatusProc.running = true;
+    function useSnapshot(data) {
+        if (dnsProfile?.uuid !== data.dns_profile?.uuid)
+            dnsOpen = false;
+        status = data;
+        if (customDnsUuid !== (dnsProfile?.uuid ?? ""))
+            customDnsUuid = "";
+        syncNetworks(wifiNetworks, data.networks);
     }
 
-    Process {
-        id: saveFocusProc
-
-        running: false
-    }
-
-    FileView {
-        id: focusStateFile
-
-        path: "file://" + root.homeDir + "/.cache/quickshell_network_focus.json"
-        watchChanges: false
-        onLoaded: {
-            try {
-                var raw = focusStateFile.text().trim();
-                if (raw === "")
-                    return;
-
-                var parsed = JSON.parse(raw);
-                if (parsed.activeSection !== undefined)
-                    root.lastActiveSection = parsed.activeSection;
-
-                if (parsed.activeSubIndex !== undefined)
-                    root.lastActiveSubIndex = parsed.activeSubIndex;
-            } catch (e) {
-                console.log("Failed to parse network focus state: " + e);
-            }
-        }
-    }
-
-    FileView {
-        id: statusCacheFile
-
-        path: "file://" + root.homeDir + "/.cache/quickshell/network_status.json"
-        watchChanges: true
-        onLoaded: {
-            try {
-                var raw = statusCacheFile.text().trim();
-                if (raw === "")
-                    return;
-
-                var data = JSON.parse(raw);
-                root.wifiEnabled = data.wifi_enabled ?? false;
-                root.airplaneMode = data.airplane_mode ?? false;
-                root.connected = data.connected ?? false;
-                root.activeSsid = data.active_ssid || "";
-                root.activeSignal = data.active_signal || 0;
-                root.wifiDevice = data.wifi_device || "wlo1";
-                root.warpConnected = data.warp_connected || false;
-                root.tailscaleConnected = data.tailscale_connected || false;
-                root.tailscaleIp = data.tailscale_ip || "";
-                root.details = data.details || ({
-                        "ip_address": "",
-                        "gateway": "",
-                        "dns": "",
-                        "subnet": "",
-                        "security": "",
-                        "bssid": ""
-                    });
-                root.networks = data.networks || [];
-                root.vpns = data.vpns || [];
-            } catch (e) {
-                console.log("Failed to parse network status cache: " + e);
-            }
-        }
-    }
-
-    Theme {
-        id: theme
-    }
-
-    IpcHandler {
-        function close() {
-            root.requestClose();
-        }
-
-        target: "network_popup"
-    }
-
-    // Process to run the Rust helper
-    Process {
-        id: checkStatusProc
-
-        command: [root.homeDir + "/.config/quickshell/network_popup/get_network_status"]
-        running: false
-
-        stdout: StdioCollector {
-            onStreamFinished: {
-                try {
-                    var data = JSON.parse(this.text);
-                    root.wifiEnabled = data.wifi_enabled;
-                    root.airplaneMode = data.airplane_mode;
-                    root.connected = data.connected;
-                    root.activeSsid = data.active_ssid || "";
-                    root.activeSignal = data.active_signal || 0;
-                    root.wifiDevice = data.wifi_device || "wlo1";
-                    root.warpConnected = data.warp_connected || false;
-                    root.tailscaleConnected = data.tailscale_connected || false;
-                    root.tailscaleIp = data.tailscale_ip || "";
-                    root.details = data.details || ({
-                            "ip_address": "",
-                            "gateway": "",
-                            "dns": "",
-                            "subnet": "",
-                            "security": "",
-                            "bssid": ""
-                        });
-                    root.networks = data.networks || [];
-                    root.vpns = data.vpns || [];
-                } catch (e) {
-                    console.log("Failed to parse network status: " + e);
-                }
-            }
-        }
-    }
-
-    // Process to run the Rust helper with --rescan to force a hardware scan
-    Process {
-        id: updateStatusProc
-
-        command: [root.homeDir + "/.config/quickshell/network_popup/get_network_status", "--rescan"]
-        running: false
-
-        onRunningChanged: {
-            if (running) {
-                root.isScanning = true;
+    function syncNetworks(model, networks) {
+        for (let index = 0; index < networks.length; index++) {
+            const network = networks[index];
+            const snapshot = JSON.stringify(network);
+            let previous = index;
+            while (previous < model.count && model.get(previous).ssidKey !== network.ssid)
+                previous++;
+            if (previous === model.count) {
+                model.insert(index, {ssidKey: network.ssid, snapshot: snapshot});
             } else {
-                root.isScanning = false;
+                if (previous !== index)
+                    model.move(previous, index, 1);
+                if (model.get(index).snapshot !== snapshot)
+                    model.setProperty(index, "snapshot", snapshot);
             }
         }
+        if (model.count > networks.length)
+            model.remove(networks.length, model.count - networks.length);
+    }
+
+    ListModel { id: wifiNetworks }
+
+    function run(label, command, secret = "") {
+        if (busy)
+            return;
+        error = "";
+        workingLabel = label;
+        passphrase = secret;
+        action.command = command;
+        action.running = true;
+    }
+
+    function toggleNetwork(net) {
+        confirmForget = "";
+        error = "";
+        selectedSsid = selectedSsid === net.ssid ? "" : net.ssid;
+        if (passwordSsid !== selectedSsid)
+            passwordSsid = "";
+    }
+
+    function activateNetwork(net) {
+        if (net.active) {
+            run("Disconnecting…", ["nmcli", "--wait", "15", "device", "disconnect", iface]);
+        } else if (net.uuid) {
+            const args = ["nmcli", "--wait", "28", "connection", "up", "uuid", net.uuid, "ifname", iface];
+            if (net.bssid)
+                args.push("ap", net.bssid);
+            run("Connecting…", args);
+        } else if (!secure(net)) {
+            run("Connecting…", ["nmcli", "--wait", "28", "device", "wifi", "connect", net.bssid || net.ssid, "ifname", iface]);
+        } else if (/(802\.1X|EAP|WEP)/i.test(net.security)) {
+            Quickshell.execDetached(["nm-connection-editor"]);
+            closeRequested();
+        } else {
+            selectedSsid = net.ssid;
+            passwordSsid = net.ssid;
+            error = "";
+        }
+    }
+
+    function join(net, password) {
+        const sae = /WPA3|SAE/i.test(net.security) && !/WPA1|WPA2/.test(net.security);
+        run("Connecting…", [helper, "--join-psk", net.ssid, iface, net.bssid, sae ? "sae" : "wpa-psk"], password);
+    }
+
+    function setDns(provider, servers = "") {
+        if (dnsProfile)
+            run("Applying DNS…", [helper, "--dns", iface, dnsProfile.uuid, provider, servers]);
+    }
+
+    Component.onCompleted: refresh(false)
+
+    Timer {
+        interval: 5000
+        repeat: true
+        running: true
+        onTriggered: root.refresh(false)
+    }
+
+    Process {
+        id: reader
+        environment: ({
+                "LC_ALL": "C"
+            })
 
         stdout: StdioCollector {
+            id: snapshot
             onStreamFinished: {
                 try {
-                    var data = JSON.parse(this.text);
-                    root.wifiEnabled = data.wifi_enabled;
-                    root.airplaneMode = data.airplane_mode;
-                    root.connected = data.connected;
-                    root.activeSsid = data.active_ssid || "";
-                    root.activeSignal = data.active_signal || 0;
-                    root.wifiDevice = data.wifi_device || "wlo1";
-                    root.warpConnected = data.warp_connected || false;
-                    root.tailscaleConnected = data.tailscale_connected || false;
-                    root.tailscaleIp = data.tailscale_ip || "";
-                    root.details = data.details || ({
-                            "ip_address": "",
-                            "gateway": "",
-                            "dns": "",
-                            "subnet": "",
-                            "security": "",
-                            "bssid": ""
-                        });
-                    root.networks = data.networks || [];
-                    root.vpns = data.vpns || [];
-                } catch (e) {
-                    console.log("Failed to parse network scan status: " + e);
+                    root.useSnapshot(JSON.parse(text));
+                } catch (_) {
+                    if (!root.status)
+                        root.error = "NetworkManager status is unavailable.";
                 }
-                root.isScanning = false;
             }
         }
-    }
 
-    // Timer to wait and refresh status after actions
-    Timer {
-        id: refreshTimer
-
-        interval: 800
-        repeat: false
-        running: false
-        onTriggered: {
-            checkStatusProc.running = false;
-            checkStatusProc.running = true;
+        onExited: (code, status) => {
+            if (code !== 0 || status !== 0)
+                root.error = root.scanning ? "Wi-Fi scan failed." : "NetworkManager status is unavailable.";
+            root.scanning = false;
         }
     }
 
-    // Periodic polling every 3 seconds
-    Timer {
-        id: pollTimer
+    Process {
+        id: action
+        stdinEnabled: true
+        environment: ({
+                "LC_ALL": "C"
+            })
+        stderr: StdioCollector {
+            id: actionError
+        }
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (action.command[0] !== root.helper || action.command[1] !== "--vpn" || !text.trim())
+                    return;
+                try {
+                    const url = JSON.parse(text).auth_url;
+                    if (typeof url === "string" && /^https:\/\/\S+$/.test(url))
+                        Qt.openUrlExternally(url);
+                } catch (_) {
+                }
+            }
+        }
 
-        interval: 3000
-        repeat: true
-        running: true
-        triggeredOnStart: true
-        onTriggered: {
-            if (!checkStatusProc.running && !updateStatusProc.running)
-                checkStatusProc.running = true;
+        onStarted: {
+            if (root.passphrase !== "")
+                write(root.passphrase + "\n");
+            root.passphrase = "";
+        }
+
+        onExited: (code, status) => {
+            root.passphrase = "";
+            if (code !== 0 || status !== 0) {
+                root.error = actionError.text.trim().replace(/^Error:\s*/i, "") || "Could not complete the action.";
+            } else {
+                root.passwordSsid = "";
+                root.confirmForget = "";
+                root.customDnsUuid = "";
+            }
+            root.workingLabel = "";
+            refreshAfterAction.restart();
         }
     }
 
-    // Timer to trigger full hardware rescans in the background (every 15 seconds)
     Timer {
-        id: backgroundScanTimer
+        id: refreshAfterAction
+        interval: 220
+        onTriggered: root.refresh(false)
+    }
 
-        interval: 15000
-        repeat: true
-        running: true
-        triggeredOnStart: false
-        onTriggered: {
-            if (!updateStatusProc.running)
-                root.triggerScan();
+    component EntryField: TextField {
+        id: field
+        Layout.fillWidth: true
+        implicitHeight: 18
+        enabled: !root.busy
+        placeholderTextColor: Panel.Colors.muted
+        color: Panel.Colors.accent
+        selectionColor: Panel.Colors.highlight
+        selectedTextColor: Panel.Colors.accent
+        font.family: "FiraCode Nerd Font"
+        font.pixelSize: 8
+
+        background: Rectangle {
+            color: Panel.Colors.line
+            border.color: field.activeFocus ? Panel.Colors.accent : Panel.Colors.line
         }
     }
 
-    Variants {
-        model: Quickshell.screens
+    component Metric: RowLayout {
+        property string label
+        property string value
+        Layout.fillWidth: true
+        spacing: 7
 
-        delegate: Component {
-            PanelWindow {
-                id: win
-                WlrLayershell.namespace: theme.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
-                WlrLayershell.layer: WlrLayer.Top
+        Panel.Caption {
+            text: parent.label
+            color: Panel.Colors.muted
+        }
 
-                required property var modelData
-                property bool isClosing: false
-                readonly property int endStub: 8
-                readonly property int cardWidth: 240
-                readonly property int cardHeight: mainLayout.implicitHeight + 20
-                property real animSlideX: -240
-                property real animSlideY: -320
-                property real animProgress: 0
-                property real animOpacity: 0
-                property int activeSection: root.lastActiveSection
-                property int activeSubIndex: root.lastActiveSubIndex
-                property bool isLoaded: false
-                property bool showFocusHighlight: root.isKeyboardTriggered
-                property string focusHighlightColor: showFocusHighlight ? "#30d5c4a1" : "transparent"
+        Panel.Caption {
+            Layout.fillWidth: true
+            text: parent.value || "—"
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideMiddle
+        }
+    }
 
-                property bool isRestartingWifi: false
-                property bool isDnsFlushed: false
-                property bool isResettingNet: false
+    component WifiRow: ColumnLayout {
+        id: row
 
-                Timer {
-                    id: feedbackTimer
+        required property var network
+        readonly property bool expanded: root.selectedSsid === network.ssid
+        readonly property bool needsEditor: !network.uuid && /(802\.1X|EAP|WEP)/i.test(network.security)
 
-                    interval: 1500
-                    repeat: false
-                    onTriggered: {
-                        win.isRestartingWifi = false;
-                        win.isDnsFlushed = false;
-                        win.isResettingNet = false;
-                    }
-                }
+        Layout.fillWidth: true
+        spacing: 3
 
-                function navigateSubIndex(dir) {
-                    var maxItems = 0;
-                    if (win.activeSection === 0)
-                        maxItems = 2;
-                    else if (win.activeSection === 1)
-                        maxItems = 1;
-                    else if (win.activeSection === 2)
-                        maxItems = 2 + root.vpns.length;
-                    else if (win.activeSection === 3)
-                        maxItems = root.getNetworkSectionItemsCount();
-                    else if (win.activeSection === 4)
-                        maxItems = root.moreExpanded ? 5 : 1;
-                    if (maxItems > 0)
-                        win.activeSubIndex = (win.activeSubIndex + dir + maxItems) % maxItems;
-                    else
-                        win.activeSubIndex = 0;
-                }
+        Panel.Control {
+            Layout.fillWidth: true
+            row: true
+            selected: row.expanded
+            text: (row.network.active ? "󰄬" : root.signalIcon(row.network.signal)) + "  " + row.network.ssid
+            detail: row.network.available ? (root.secure(row.network) ? "󰌾 " : "") + row.network.signal + "%" : "Out of range"
+            onClicked: root.toggleNetwork(row.network)
+        }
 
-                function triggerActiveElement() {
-                    if (win.activeSection === 0) {
-                        if (win.activeSubIndex === 0) {
-                            if (root.wifiEnabled)
-                                Quickshell.execDetached(["nmcli", "radio", "wifi", "off"]);
-                            else
-                                Quickshell.execDetached(["nmcli", "radio", "wifi", "on"]);
-                            root.triggerRefresh();
-                        } else if (win.activeSubIndex === 1) {
-                            if (root.airplaneMode)
-                                Quickshell.execDetached(["rfkill", "unblock", "all"]);
-                            else
-                                Quickshell.execDetached(["rfkill", "block", "all"]);
-                            root.triggerRefresh();
-                        }
-                    } else if (win.activeSection === 1) {
-                        if (win.activeSubIndex === 0)
-                            root.detailsExpanded = !root.detailsExpanded;
-                    } else if (win.activeSection === 2) {
-                        if (win.activeSubIndex === 0) {
-                            if (root.warpConnected)
-                                Quickshell.execDetached(["warp-cli", "disconnect"]);
-                            else
-                                Quickshell.execDetached(["warp-cli", "connect"]);
-                            root.triggerRefresh();
-                        } else if (win.activeSubIndex === 1) {
-                            if (root.tailscaleConnected)
-                                Quickshell.execDetached(["sudo", "tailscale", "down"]);
-                            else
-                                Quickshell.execDetached(["sudo", "tailscale", "up"]);
-                            root.triggerRefresh();
-                        } else {
-                            var idx = win.activeSubIndex - 2;
-                            if (idx >= 0 && idx < root.vpns.length) {
-                                var vpn = root.vpns[idx];
-                                if (vpn.active)
-                                    Quickshell.execDetached(["nmcli", "connection", "down", vpn.name]);
-                                else
-                                    Quickshell.execDetached(["nmcli", "connection", "up", vpn.name]);
-                                root.triggerRefresh();
-                            }
-                        }
-                    } else if (win.activeSection === 3) {
-                        var item = root.getNetworkItemAtSubIndex(win.activeSubIndex);
-                        if (item) {
-                            if (item.type === "header") {
-                                if (root.expandedNetworkSsid === item.netData.ssid)
-                                    root.expandedNetworkSsid = "";
-                                else
-                                    root.expandedNetworkSsid = item.netData.ssid;
-                            } else if (item.type === "connect") {
-                                var isNetActive = item.netData.active || (root.connected && root.activeSsid === item.netData.ssid);
-                                if (isNetActive) {
-                                    Quickshell.execDetached(["nmcli", "device", "disconnect", root.wifiDevice || "wlo1"]);
-                                } else {
-                                    var script = "SSID=\"$1\"; SECURITY=\"$2\"; if nmcli connection show id \"$SSID\" >/dev/null 2>&1; then nmcli device wifi connect \"$SSID\"; else if [ \"$SECURITY\" != \"--\" ] && [ -n \"$SECURITY\" ]; then pass=$(rofi -dmenu -password -p \"Password for $SSID\"); [ -n \"$pass\" ] && nmcli device wifi connect \"$SSID\" password \"$pass\"; else nmcli device wifi connect \"$SSID\"; fi; fi";
-                                    Quickshell.execDetached(["sh", "-c", script, "sh", item.netData.ssid, item.netData.security]);
-                                }
-                                root.expandedNetworkSsid = "";
-                                root.triggerRefresh();
-                            } else if (item.type === "forget") {
-                                Quickshell.execDetached(["nmcli", "connection", "delete", item.netData.ssid]);
-                                root.expandedNetworkSsid = "";
-                                root.triggerRefresh();
-                            } else if (item.type === "auto") {
-                                if (item.netData.saved) {
-                                    var nextVal = !item.netData.autoconnect;
-                                    item.netData.autoconnect = nextVal;
-                                    Quickshell.execDetached(["nmcli", "connection", "modify", item.netData.ssid, "connection.autoconnect", nextVal ? "yes" : "no"]);
-                                    root.triggerRefresh();
-                                }
-                            }
-                        }
-                    } else if (win.activeSection === 4) {
-                        if (win.activeSubIndex === 0) {
-                            root.moreExpanded = !root.moreExpanded;
-                        } else if (win.activeSubIndex === 1) {
-                            Quickshell.execDetached(["hyprctl", "dispatch", 'hl.dsp.exec_cmd("[float;size 55% 65%;center] kitty --title impala impala")']);
-                            win.closePopup();
-                        } else if (win.activeSubIndex === 2) {
-                            win.isRestartingWifi = true;
-                            feedbackTimer.restart();
-                            Quickshell.execDetached(["nmcli", "radio", "wifi", "off"]);
-                            Quickshell.execDetached(["sh", "-c", "sleep 0.5 && nmcli radio wifi on"]);
-                            root.triggerRefresh();
-                        } else if (win.activeSubIndex === 3) {
-                            win.isDnsFlushed = true;
-                            feedbackTimer.restart();
-                            Quickshell.execDetached(["sh", "-c", "sudo resolvectl flush-caches 2>/dev/null || true; notify-send -u low -i network-wireless -a 'Network' 'DNS Flushed' 'System DNS caches cleared.'"]);
-                            root.triggerRefresh();
-                        } else if (win.activeSubIndex === 4) {
-                            win.isResettingNet = true;
-                            feedbackTimer.restart();
-                            Quickshell.execDetached(["sh", "-c", "sudo ip route flush cache 2>/dev/null || true; nmcli networking off && sleep 0.5 && nmcli networking on; notify-send -u low -i network-wireless -a 'Network' 'Network Offloaded' 'IP route cache & network stack reset.'"]);
-                            root.triggerRefresh();
-                        }
-                    }
-                }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: row.expanded && root.passwordSsid !== row.network.ssid
+            spacing: 3
 
-                function closePopup() {
-                    if (isClosing)
+            Panel.Control {
+                Layout.fillWidth: true
+                text: row.network.active ? "Disconnect" : row.needsEditor ? "Settings" : "Connect"
+                enabled: !root.busy && root.iface !== "" && (row.network.available === true || row.network.active === true)
+                onClicked: root.activateNetwork(row.network)
+            }
+
+            Panel.Control {
+                visible: !!row.network.uuid
+                text: "Auto " + (row.network.autoconnect ? "on" : "off")
+                selected: row.network.autoconnect === true
+                enabled: !root.busy
+                onClicked: root.run("Saving…", ["nmcli", "connection", "modify", "uuid", row.network.uuid, "connection.autoconnect", row.network.autoconnect ? "no" : "yes"])
+            }
+
+            Panel.Control {
+                visible: !!row.network.uuid
+                text: root.confirmForget === row.network.uuid ? "Confirm" : "Forget"
+                enabled: !root.busy
+                onClicked: {
+                    if (root.confirmForget !== row.network.uuid) {
+                        root.confirmForget = row.network.uuid;
                         return;
+                    }
+                    root.run("Forgetting…", ["nmcli", "connection", "delete", "uuid", row.network.uuid]);
+                }
+            }
+        }
 
-                    isClosing = true;
-                    exitAnim.start();
+        ColumnLayout {
+            visible: row.expanded && row.network.active === true
+            Layout.fillWidth: true
+            spacing: 2
+
+            Metric {
+                label: "Link"
+                value: [root.band(row.network.frequency), root.status?.active_speed].filter(Boolean).join(" · ")
+            }
+            Metric {
+                label: "IP"
+                value: root.status?.details?.ip_address ?? ""
+            }
+            Metric {
+                label: "Gateway"
+                value: root.status?.details?.gateway ?? ""
+            }
+            Metric {
+                label: "DNS"
+                value: root.status?.details?.dns ?? ""
+            }
+            Metric {
+                label: "Subnet"
+                value: root.status?.details?.subnet ?? ""
+            }
+            Metric {
+                label: "Security"
+                value: root.status?.details?.security ?? ""
+            }
+            Metric {
+                label: "BSSID"
+                value: root.status?.details?.bssid ?? ""
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: row.expanded && root.passwordSsid === row.network.ssid
+            spacing: 3
+
+            EntryField {
+                id: password
+                echoMode: TextInput.Password
+                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                placeholderText: "Wi-Fi password"
+                Accessible.name: "Wi-Fi password"
+
+                onVisibleChanged: {
+                    if (visible)
+                        forceActiveFocus(Qt.TabFocusReason);
+                    else
+                        clear();
+                }
+                onAccepted: joinBtn.clicked()
+            }
+
+            Panel.Control {
+                id: joinBtn
+                text: "Join"
+                enabled: !root.busy && password.text.length > 0
+                onClicked: {
+                    if (!enabled)
+                        return;
+                    root.join(row.network, password.text);
+                    password.clear();
+                }
+            }
+
+            Panel.Control {
+                text: "Cancel"
+                enabled: !root.busy
+                onClicked: {
+                    root.passwordSsid = "";
+                    root.error = "";
+                }
+            }
+        }
+
+        Panel.Caption {
+            Layout.fillWidth: true
+            visible: row.expanded && root.passwordSsid === row.network.ssid && text !== ""
+            text: root.workingLabel || root.error
+            wrapMode: Text.Wrap
+            font.bold: true
+        }
+    }
+
+    panelContent: Component {
+        ColumnLayout {
+            spacing: 5
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Panel.Caption {
+                    text: root.wifi ? root.signalIcon(root.status?.active_signal ?? 0) : "󰤭"
+                    font.pixelSize: 12
                 }
 
-                onActiveSectionChanged: {
-                    if (isLoaded)
-                        root.saveFocusState(activeSection, activeSubIndex);
-                }
-                onActiveSubIndexChanged: {
-                    if (isLoaded)
-                        root.saveFocusState(activeSection, activeSubIndex);
-                }
-                screen: modelData
-                color: "transparent"
-                exclusionMode: PanelWindow.ExclusionMode.Ignore
-                focusable: true
-                implicitWidth: cardWidth + 1
-                implicitHeight: theme.floatingMode ? (cardHeight + 1) : (cardHeight + 2 * endStub)
-                Component.onCompleted: {
-                    isLoaded = true;
-                    win.animSlideX = -win.cardWidth;
-                    win.animSlideY = -Math.max(120, win.cardHeight);
-                    introAnim.start();
-                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    spacing: 1
 
-                Connections {
-                    function onRequestClose() {
-                        win.closePopup();
+                    Panel.Caption {
+                        text: "Wi-Fi"
+                        font.pixelSize: 9
+                        font.bold: true
                     }
 
-                    target: root
-                }
-
-                anchors {
-                    left: true
-                    top: true
-                    bottom: !theme.floatingMode
-                    right: theme.floatingMode
-                }
-
-                margins {
-                    bottom: theme.floatingMode ? 0 : 2
-                    top: theme.floatingMode ? 19 : 2
-                    left: theme.floatingMode ? 2 : 23
-                    right: theme.floatingMode ? 2 : 0
-                }
-
-                mask: Region {
-                    item: cardViewport
-                }
-
-                // Slide-in out from bar edge
-                ParallelAnimation {
-                    id: introAnim
-
-                    NumberAnimation {
-                        target: win
-                        property: "animSlideX"
-                        from: -win.cardWidth
-                        to: 0
-                        duration: 180
-                        easing.type: Easing.OutCubic
-                    }
-
-                    NumberAnimation {
-                        target: win
-                        property: "animSlideY"
-                        from: -Math.max(120, win.cardHeight)
-                        to: 0
-                        duration: 180
-                        easing.type: Easing.OutCubic
-                    }
-
-                    NumberAnimation {
-                        target: win
-                        property: "animProgress"
-                        from: 0
-                        to: 1
-                        duration: 220
-                        easing.type: Easing.OutCubic
-                    }
-
-                    NumberAnimation {
-                        target: win
-                        property: "animOpacity"
-                        from: 0.2
-                        to: 1
-                        duration: 140
-                        easing.type: Easing.OutCubic
-                    }
-                }
-
-                // Slide-out back into bar edge
-                ParallelAnimation {
-                    id: exitAnim
-
-                    onStopped: Qt.quit()
-
-                    NumberAnimation {
-                        target: win
-                        property: "animSlideX"
-                        from: 0
-                        to: -win.cardWidth
-                        duration: 130
-                        easing.type: Easing.InCubic
-                    }
-
-                    NumberAnimation {
-                        target: win
-                        property: "animSlideY"
-                        from: 0
-                        to: -Math.max(120, win.cardHeight)
-                        duration: 130
-                        easing.type: Easing.InCubic
-                    }
-
-                    NumberAnimation {
-                        target: win
-                        property: "animProgress"
-                        from: 1
-                        to: 0
-                        duration: 150
-                        easing.type: Easing.InCubic
-                    }
-
-                    NumberAnimation {
-                        target: win
-                        property: "animOpacity"
-                        from: 1
-                        to: 0
-                        duration: 120
-                        easing.type: Easing.InCubic
+                    Panel.Caption {
+                        Layout.fillWidth: true
+                        text: !root.status ? "Reading NetworkManager…" : root.connected ? (root.status.active_ssid || "Connected") : root.wifi ? "Disconnected" : "Turned off"
+                        color: Panel.Colors.muted
+                        elide: Text.ElideRight
                     }
                 }
 
-                HyprlandFocusGrab {
-                    active: !win.isClosing
-                    windows: [win]
-                    onCleared: {
-                        win.closePopup();
-                    }
+                Panel.Control {
+                    text: root.wifi ? "On" : "Off"
+                    Accessible.name: root.wifi ? "Turn Wi-Fi off" : "Turn Wi-Fi on"
+                    selected: root.wifi
+                    enabled: root.status != null && !root.busy
+                    onClicked: root.run("Changing Wi-Fi…", ["nmcli", "radio", "wifi", root.wifi ? "off" : "on"])
                 }
-
-                // Full-bar seam lines extending from popup corners along the bar edge
-                Rectangle {
-                    readonly property real fullLen: Math.max(0, theme.floatingMode ? (cardViewport.x + 1) : (cardViewport.y + 1))
-                    readonly property real curLen: fullLen * win.animProgress
-
-                    x: theme.floatingMode ? (cardViewport.x + 1 - curLen) : 0
-                    y: theme.floatingMode ? 0 : (cardViewport.y + 1 - curLen)
-                    width: theme.floatingMode ? curLen : 1
-                    height: theme.floatingMode ? 1 : curLen
-                    color: theme.accent
-                    opacity: win.animOpacity
-                }
-
-                Rectangle {
-                    readonly property real startPos: theme.floatingMode ? (cardViewport.x + cardViewport.width - 1) : (cardViewport.y + cardViewport.height - 1)
-                    readonly property real fullLen: Math.max(0, (theme.floatingMode ? parent.width : parent.height) - startPos)
-                    readonly property real curLen: fullLen * win.animProgress
-
-                    x: theme.floatingMode ? startPos : 0
-                    y: theme.floatingMode ? 0 : startPos
-                    width: theme.floatingMode ? curLen : 1
-                    height: theme.floatingMode ? 1 : curLen
-                    color: theme.accent
-                    opacity: win.animOpacity
-                }
-
-                Item {
-                    id: cardViewport
-
-                    x: theme.floatingMode ? (parent.width - win.cardWidth - win.endStub) : 1
-                    y: theme.floatingMode ? 1 : (parent.height - win.cardHeight - win.endStub)
-                    width: win.cardWidth
-                    height: win.cardHeight
-                    clip: true
-
-                    Rectangle {
-                        x: theme.floatingMode ? 0 : (win.animSlideX - 1)
-                        y: theme.floatingMode ? (win.animSlideY - 1) : 0
-                        width: parent.width + (theme.floatingMode ? 0 : 1)
-                        height: parent.height + (theme.floatingMode ? 1 : 0)
-                        opacity: win.animOpacity
-                        color: theme.popupBgColor
-                        border.width: 1
-                        border.color: theme.accent
-                        radius: 0
-                        antialiasing: false
-                        focus: true
-                    Keys.onPressed: event => {
-                        if (event.key === Qt.Key_Escape) {
-                            win.closePopup();
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Tab) {
-                            win.showFocusHighlight = true;
-                            if ((event.modifiers & Qt.ShiftModifier) || (event.modifiers & Qt.ControlModifier))
-                                win.activeSection = (win.activeSection + 4) % 5;
-                            else
-                                win.activeSection = (win.activeSection + 1) % 5;
-                            win.activeSubIndex = 0;
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Right) {
-                            win.showFocusHighlight = true;
-                            win.navigateSubIndex(1);
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Left) {
-                            win.showFocusHighlight = true;
-                            win.navigateSubIndex(-1);
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
-                            win.showFocusHighlight = true;
-                            win.triggerActiveElement();
-                            event.accepted = true;
-                        }
-                    }
-                    Component.onCompleted: {
-                        forceActiveFocus();
-                    }
-
-                    Column {
-                        id: mainLayout
-
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.margins: 10
-                        spacing: 8
-
-                        // --- SECTION 1: HEADER STATUS ---
-                        Column {
-                            width: parent.width
-                            spacing: 2
-
-                            Text {
-                                text: root.connected ? "Wi-Fi Connected" : "Wi-Fi Disconnected"
-                                color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 10
-                                font.bold: true
-                                renderType: Text.NativeRendering
-                            }
-
-                            Column {
-                                width: parent.width
-                                spacing: 1
-                                visible: root.connected
-
-                                Text {
-                                    text: "SSID: " + root.activeSsid
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    elide: Text.ElideRight
-                                    renderType: Text.NativeRendering
-                                }
-
-                                Text {
-                                    text: "Signal: " + root.activeSignal + "%"
-                                    color: theme.accent
-                                    opacity: 0.6
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    renderType: Text.NativeRendering
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            width: parent.width
-                            height: 1
-                            color: theme.accent
-                            opacity: 0.15
-                        }
-
-                        // --- SECTION 2: QUICK TOGGLES ---
-                        Row {
-                            spacing: 20
-                            anchors.horizontalCenter: parent.horizontalCenter
-
-                            // WiFi Toggle Button
-                            Text {
-                                id: wifiToggleText
-
-                                text: "󰤨 Wi-Fi: " + (root.wifiEnabled ? "On" : "Off")
-                                color: theme.accent
-                                opacity: (wifiToggleMouse.containsMouse || (win.activeSection === 0 && win.activeSubIndex === 0) || root.wifiEnabled) ? 1.0 : 0.6
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                font.bold: true
-                                renderType: Text.NativeRendering
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: -2
-                                    color: (win.activeSection === 0 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                }
-
-                                MouseArea {
-                                    id: wifiToggleMouse
-
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        if (root.wifiEnabled)
-                                            Quickshell.execDetached(["nmcli", "radio", "wifi", "off"]);
-                                        else
-                                            Quickshell.execDetached(["nmcli", "radio", "wifi", "on"]);
-                                        root.triggerRefresh();
-                                    }
-                                }
-                            }
-
-                            // Airplane Mode Button
-                            Text {
-                                id: airplaneToggleText
-
-                                text: "󰀝 Airplane: " + (root.airplaneMode ? "On" : "Off")
-                                color: theme.accent
-                                opacity: (airplaneToggleMouse.containsMouse || (win.activeSection === 0 && win.activeSubIndex === 1) || root.airplaneMode) ? 1.0 : 0.6
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                font.bold: true
-                                renderType: Text.NativeRendering
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: -2
-                                    color: (win.activeSection === 0 && win.activeSubIndex === 1) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                }
-
-                                MouseArea {
-                                    id: airplaneToggleMouse
-
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        if (root.airplaneMode)
-                                            Quickshell.execDetached(["rfkill", "unblock", "all"]);
-                                        else
-                                            Quickshell.execDetached(["rfkill", "block", "all"]);
-                                        root.triggerRefresh();
-                                    }
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            width: parent.width
-                            height: 1
-                            color: theme.accent
-                            opacity: 0.15
-                        }
-
-                        // --- SECTION 3: CONNECTION DETAILS ---
-                        Column {
-                            width: parent.width
-                            spacing: 2
-                            visible: root.connected
-
-                            Rectangle {
-                                width: parent.width
-                                height: 16
-                                color: (win.activeSection === 1 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
-                                radius: 0
-
-                                Row {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 4
-
-                                    Text {
-                                        text: root.detailsExpanded ? "󰅁" : "󰅂"
-                                        color: theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 8
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    Text {
-                                        text: "Details"
-                                        color: theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 8
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        renderType: Text.NativeRendering
-                                    }
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        root.detailsExpanded = !root.detailsExpanded;
-                                    }
-                                }
-                            }
-
-                            Column {
-                                width: parent.width
-                                spacing: 2
-                                visible: root.detailsExpanded
-
-                                Text {
-                                    text: "  IP: " + (root.details.ip_address || "None")
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    renderType: Text.NativeRendering
-                                }
-
-                                Text {
-                                    text: "  Gateway: " + (root.details.gateway || "None")
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    renderType: Text.NativeRendering
-                                }
-
-                                Text {
-                                    text: "  DNS: " + (root.details.dns || "None")
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    renderType: Text.NativeRendering
-                                }
-
-                                Text {
-                                    text: "  Subnet: " + (root.details.subnet || "None")
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    renderType: Text.NativeRendering
-                                }
-
-                                Text {
-                                    text: "  Security: " + (root.details.security || "None")
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    renderType: Text.NativeRendering
-                                }
-
-                                Text {
-                                    text: "  BSSID: " + (root.details.bssid || "None")
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    renderType: Text.NativeRendering
-                                }
-                            }
-                        }
-
-                        // --- SECTION 4: VPNS & PROXIES ---
-                        Column {
-                            width: parent.width
-                            spacing: 4
-
-                            Text {
-                                text: "VPNs & Proxies"
-                                color: theme.accent
-                                opacity: 0.5
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                font.bold: true
-                                renderType: Text.NativeRendering
-                            }
-
-                            // WARP Toggle
-                            Rectangle {
-                                width: parent.width
-                                height: 16
-                                color: (win.activeSection === 2 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
-                                radius: 0
-
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "WARP: " + (root.warpConnected ? "Connected" : "Disconnected")
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    renderType: Text.NativeRendering
-                                }
-
-                                Text {
-                                    id: warpToggleBtn
-
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: root.warpConnected ? "disconnect" : "connect"
-                                    color: theme.accent
-                                    opacity: (warpMouse.containsMouse || (win.activeSection === 2 && win.activeSubIndex === 0) || root.warpConnected) ? 1.0 : 0.6
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    renderType: Text.NativeRendering
-
-                                    MouseArea {
-                                        id: warpMouse
-
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            if (root.warpConnected)
-                                                Quickshell.execDetached(["warp-cli", "disconnect"]);
-                                            else
-                                                Quickshell.execDetached(["warp-cli", "connect"]);
-                                            root.triggerRefresh();
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Tailscale Toggle
-                            Rectangle {
-                                width: parent.width
-                                height: root.tailscaleConnected ? 28 : 16
-                                color: (win.activeSection === 2 && win.activeSubIndex === 1) ? win.focusHighlightColor : "transparent"
-                                radius: 0
-
-                                Column {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 1
-
-                                    Text {
-                                        text: "Tailscale: " + (root.tailscaleConnected ? "Connected" : "Disconnected")
-                                        color: theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 8
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    Text {
-                                        text: "  IP: " + root.tailscaleIp
-                                        visible: root.tailscaleConnected
-                                        color: theme.accent
-                                        opacity: 0.7
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 8
-                                        renderType: Text.NativeRendering
-                                    }
-                                }
-
-                                Text {
-                                    id: tailscaleToggleBtn
-
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: root.tailscaleConnected ? "disconnect" : "connect"
-                                    color: theme.accent
-                                    opacity: (tsMouse.containsMouse || (win.activeSection === 2 && win.activeSubIndex === 1) || root.tailscaleConnected) ? 1.0 : 0.6
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    renderType: Text.NativeRendering
-
-                                    MouseArea {
-                                        id: tsMouse
-
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            if (root.tailscaleConnected)
-                                                Quickshell.execDetached(["sudo", "tailscale", "down"]);
-                                            else
-                                                Quickshell.execDetached(["sudo", "tailscale", "up"]);
-                                            root.triggerRefresh();
-                                        }
-                                    }
-                                }
-                            }
-
-                            Column {
-                                width: parent.width
-                                spacing: 2
-                                visible: root.vpns.length > 0
-
-                                Repeater {
-                                    model: root.vpns
-
-                                    delegate: Rectangle {
-                                        width: parent.width
-                                        height: 16
-                                        color: (win.activeSection === 2 && win.activeSubIndex === (index + 2)) ? win.focusHighlightColor : "transparent"
-                                        radius: 0
-
-                                        Text {
-                                            id: vpnNameText
-
-                                            anchors.left: parent.left
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: modelData.name + " (" + modelData.vpn_type + ")"
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 8
-                                            renderType: Text.NativeRendering
-                                        }
-
-                                        Text {
-                                            id: vpnActionBtn
-
-                                            anchors.right: parent.right
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: modelData.active ? "disconnect" : "connect"
-                                            color: theme.accent
-                                            opacity: (vpnMouse.containsMouse || (win.activeSection === 2 && win.activeSubIndex === (index + 2)) || modelData.active) ? 1.0 : 0.6
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 8
-                                            renderType: Text.NativeRendering
-
-                                            MouseArea {
-                                                id: vpnMouse
-
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: {
-                                                    if (modelData.active)
-                                                        Quickshell.execDetached(["nmcli", "connection", "down", modelData.name]);
-                                                    else
-                                                        Quickshell.execDetached(["nmcli", "connection", "up", modelData.name]);
-                                                    root.triggerRefresh();
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            Text {
-                                text: "  Disabled"
-                                color: theme.accent
-                                opacity: 0.5
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 8
-                                renderType: Text.NativeRendering
-                                visible: root.vpns.length === 0
-                            }
-                        }
-
-                        // --- SECTION 5: SCANNED NETWORK LIST ---
-                        Column {
-                            width: parent.width
-                            spacing: 4
-
-                            // Header with WiFi Networks label and Rescan text button
-                            Item {
-                                width: parent.width
-                                height: 16
-
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "WiFi Networks"
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    font.bold: true
-                                    renderType: Text.NativeRendering
-                                }
-
-                                Text {
-                                    id: scanBtn
-
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: root.isScanning ? "󰑐 searching..." : "󰑐 refresh"
-                                    color: theme.accent
-                                    opacity: (scanMouse.containsMouse || root.isScanning) ? 1.0 : 0.6
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    renderType: Text.NativeRendering
-
-                                    MouseArea {
-                                        id: scanMouse
-
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            root.triggerScan();
-                                        }
-                                    }
-                                }
-                            }
-
-                            Column {
-                                width: parent.width
-                                spacing: 3
-
-                                Repeater {
-                                    model: root.networks
-
-                                    delegate: Column {
-                                        id: netRowCol
-
-                                        width: parent.width
-                                        spacing: 2
-
-                                        property bool isNetActive: modelData.active || (root.connected && root.activeSsid === modelData.ssid)
-
-                                        Rectangle {
-                                            width: parent.width
-                                            height: 16
-                                            color: {
-                                                var item = root.getNetworkItemAtSubIndex(win.activeSubIndex);
-                                                if (win.activeSection === 3 && item && item.type === "header" && item.netIndex === index)
-                                                    return win.focusHighlightColor;
-
-                                                return rowMouse.containsMouse ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.1) : "transparent";
-                                            }
-                                            radius: 0
-
-                                            Row {
-                                                anchors.left: parent.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                spacing: 4
-
-                                                Text {
-                                                    text: (netRowCol.isNetActive ? "* " : "  ") + modelData.ssid
-                                                    color: theme.accent
-                                                    font.family: "FiraCode Nerd Font"
-                                                    font.pixelSize: 8
-                                                    font.bold: netRowCol.isNetActive
-                                                    elide: Text.ElideRight
-                                                    width: 140
-                                                    renderType: Text.NativeRendering
-                                                }
-                                            }
-
-                                            // Signal Strength Bars
-                                            Text {
-                                                anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                textFormat: Text.RichText
-                                                text: {
-                                                    var activeLimit = Math.round(modelData.signal / 20);
-                                                    var activeColor = theme.accent;
-                                                    var inactiveColor = theme.bg_light;
-                                                    var str = "";
-                                                    for (var i = 0; i < 5; i++) {
-                                                        var color = (i < activeLimit) ? activeColor : inactiveColor;
-                                                        str += "<font color='" + color + "'>█</font>";
-                                                    }
-                                                    return str;
-                                                }
-                                                font.family: "FiraCode Nerd Font"
-                                                font.pixelSize: 8
-                                                renderType: Text.NativeRendering
-                                            }
-
-                                            MouseArea {
-                                                id: rowMouse
-
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: {
-                                                    if (root.expandedNetworkSsid === modelData.ssid)
-                                                        root.expandedNetworkSsid = "";
-                                                    else
-                                                        root.expandedNetworkSsid = modelData.ssid;
-                                                }
-                                            }
-                                        }
-
-                                        // Expanded connection/forget/auto-connect options
-                                        Column {
-                                            width: parent.width
-                                            spacing: 2
-                                            visible: root.expandedNetworkSsid === modelData.ssid
-
-                                            Row {
-                                                spacing: 12
-                                                anchors.horizontalCenter: parent.horizontalCenter
-
-                                                // Connect / Disconnect button
-                                                Text {
-                                                    id: connActionBtn
-
-                                                    property bool itemConnectFocused: {
-                                                        var item = root.getNetworkItemAtSubIndex(win.activeSubIndex);
-                                                        return item && item.type === "connect" && item.netIndex === index;
-                                                    }
-
-                                                    text: netRowCol.isNetActive ? "Disconnect" : "Connect"
-                                                    color: theme.accent
-                                                    opacity: (connMouse.containsMouse || connActionBtn.itemConnectFocused || netRowCol.isNetActive) ? 1.0 : 0.6
-                                                    font.family: "FiraCode Nerd Font"
-                                                    font.pixelSize: 8
-                                                    font.bold: netRowCol.isNetActive
-                                                    renderType: Text.NativeRendering
-
-                                                    Rectangle {
-                                                        anchors.fill: parent
-                                                        anchors.margins: -2
-                                                        color: connActionBtn.itemConnectFocused ? win.focusHighlightColor : "transparent"
-                                                        radius: 0
-                                                    }
-
-                                                    MouseArea {
-                                                        id: connMouse
-
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: {
-                                                            if (netRowCol.isNetActive) {
-                                                                Quickshell.execDetached(["nmcli", "device", "disconnect", root.wifiDevice || "wlo1"]);
-                                                            } else {
-                                                                var script = "SSID=\"$1\"; SECURITY=\"$2\"; " + "if nmcli connection show id \"$SSID\" >/dev/null 2>&1; then " + "  nmcli device wifi connect \"$SSID\"; " + "else " + "  if [ \"$SECURITY\" != \"--\" ] && [ -n \"$SECURITY\" ]; then " + "    pass=$(rofi -dmenu -password -p \"Password for $SSID\"); " + "    [ -n \"$pass\" ] && nmcli device wifi connect \"$SSID\" password \"$pass\"; " + "  else " + "    nmcli device wifi connect \"$SSID\"; " + "  fi; " + "fi";
-                                                                Quickshell.execDetached(["sh", "-c", script, "sh", modelData.ssid, modelData.security]);
-                                                            }
-                                                            root.expandedNetworkSsid = "";
-                                                            root.triggerRefresh();
-                                                        }
-                                                    }
-                                                }
-
-                                                // Forget button (only for saved networks)
-                                                Text {
-                                                    id: forgetActionBtn
-
-                                                    property bool itemForgetFocused: {
-                                                        var item = root.getNetworkItemAtSubIndex(win.activeSubIndex);
-                                                        return item && item.type === "forget" && item.netIndex === index;
-                                                    }
-
-                                                    visible: modelData.saved
-                                                    text: "Forget"
-                                                    color: forgetMouse.containsMouse ? theme.error : theme.accent
-                                                    opacity: (forgetMouse.containsMouse || forgetActionBtn.itemForgetFocused) ? 1.0 : 0.6
-                                                    font.family: "FiraCode Nerd Font"
-                                                    font.pixelSize: 8
-                                                    renderType: Text.NativeRendering
-
-                                                    Rectangle {
-                                                        anchors.fill: parent
-                                                        anchors.margins: -2
-                                                        color: forgetActionBtn.itemForgetFocused ? win.focusHighlightColor : "transparent"
-                                                        radius: 0
-                                                    }
-
-                                                    MouseArea {
-                                                        id: forgetMouse
-
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: {
-                                                            Quickshell.execDetached(["nmcli", "connection", "delete", modelData.ssid]);
-                                                            root.expandedNetworkSsid = "";
-                                                            root.triggerRefresh();
-                                                        }
-                                                    }
-                                                }
-
-                                                // Auto button (only for saved networks)
-                                                Text {
-                                                    id: autoActionBtn
-
-                                                    property bool itemAutoFocused: {
-                                                        var item = root.getNetworkItemAtSubIndex(win.activeSubIndex);
-                                                        return item && item.type === "auto" && item.netIndex === index;
-                                                    }
-
-                                                    visible: modelData.saved
-                                                    text: "Auto: " + (modelData.autoconnect ? "On" : "Off")
-                                                    color: theme.accent
-                                                    opacity: (autoMouse.containsMouse || autoActionBtn.itemAutoFocused || modelData.autoconnect) ? 1.0 : 0.6
-                                                    font.family: "FiraCode Nerd Font"
-                                                    font.pixelSize: 8
-                                                    font.bold: modelData.autoconnect
-                                                    renderType: Text.NativeRendering
-
-                                                    Rectangle {
-                                                        anchors.fill: parent
-                                                        anchors.margins: -2
-                                                        color: autoActionBtn.itemAutoFocused ? win.focusHighlightColor : "transparent"
-                                                        radius: 0
-                                                    }
-
-                                                    MouseArea {
-                                                        id: autoMouse
-
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: {
-                                                            var nextVal = !modelData.autoconnect;
-                                                            modelData.autoconnect = nextVal;
-                                                            Quickshell.execDetached(["nmcli", "connection", "modify", modelData.ssid, "connection.autoconnect", nextVal ? "yes" : "no"]);
-                                                            root.triggerRefresh();
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            // Additional details for scanned network
-                                            Text {
-                                                anchors.horizontalCenter: parent.horizontalCenter
-                                                text: "Security: " + modelData.security + " | Rate: " + modelData.rate
-                                                color: theme.accent
-                                                opacity: 0.6
-                                                font.family: "FiraCode Nerd Font"
-                                                font.pixelSize: 8
-                                                renderType: Text.NativeRendering
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // --- SECTION 6: FOOTER ACTIONS (MORE) ---
-                        Column {
-                            width: parent.width
-                            spacing: 4
-
-                            Rectangle {
-                                width: parent.width
-                                height: 16
-                                color: (win.activeSection === 4 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
-                                radius: 0
-
-                                Row {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 4
-
-                                    Text {
-                                        text: root.moreExpanded ? "󰅁" : "󰅂"
-                                        color: theme.accent
-                                        opacity: (moreMouse.containsMouse || (win.activeSection === 4 && win.activeSubIndex === 0)) ? 1.0 : 0.6
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 9
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    Text {
-                                        text: "More"
-                                        color: theme.accent
-                                        opacity: (moreMouse.containsMouse || (win.activeSection === 4 && win.activeSubIndex === 0)) ? 1.0 : 0.6
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 9
-                                        font.bold: true
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        renderType: Text.NativeRendering
-                                    }
-                                }
-
-                                MouseArea {
-                                    id: moreMouse
-
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        root.moreExpanded = !root.moreExpanded;
-                                    }
-                                }
-                            }
-
-                            Column {
-                                width: parent.width
-                                spacing: 4
-                                visible: root.moreExpanded
-
-                                Row {
-                                    spacing: 20
-                                    anchors.horizontalCenter: parent.horizontalCenter
-
-                                    // Button 0: Settings
-                                    Text {
-                                        id: settingsBtn
-
-                                        text: "󰒓 Settings"
-                                        color: theme.accent
-                                        opacity: (settingsMouse.containsMouse || (win.activeSection === 4 && win.activeSubIndex === 1)) ? 1.0 : 0.6
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 9
-                                        renderType: Text.NativeRendering
-
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            anchors.margins: -2
-                                            color: (win.activeSection === 4 && win.activeSubIndex === 1) ? win.focusHighlightColor : "transparent"
-                                            radius: 0
-                                        }
-
-                                        MouseArea {
-                                            id: settingsMouse
-
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                Quickshell.execDetached(["hyprctl", "dispatch", 'hl.dsp.exec_cmd("[float;size 55% 65%;center] kitty --title impala impala")']);
-                                                win.closePopup();
-                                            }
-                                        }
-                                    }
-
-                                    // Button 1: Restart Wi-Fi
-                                    Text {
-                                        id: restartBtn
-
-                                        text: win.isRestartingWifi ? "󰑐 Restarting..." : "󰑐 Restart Wi-Fi"
-                                        color: theme.accent
-                                        opacity: (restartMouse.containsMouse || (win.activeSection === 4 && win.activeSubIndex === 2) || win.isRestartingWifi) ? 1.0 : 0.6
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 9
-                                        renderType: Text.NativeRendering
-
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            anchors.margins: -2
-                                            color: (win.activeSection === 4 && win.activeSubIndex === 2) ? win.focusHighlightColor : "transparent"
-                                            radius: 0
-                                        }
-
-                                        MouseArea {
-                                            id: restartMouse
-
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                win.isRestartingWifi = true;
-                                                feedbackTimer.restart();
-                                                Quickshell.execDetached(["nmcli", "radio", "wifi", "off"]);
-                                                Quickshell.execDetached(["sh", "-c", "sleep 0.5 && nmcli radio wifi on"]);
-                                                root.triggerRefresh();
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Row {
-                                    spacing: 20
-                                    anchors.horizontalCenter: parent.horizontalCenter
-
-                                    // Button 2: Flush DNS
-                                    Text {
-                                        id: flushDnsBtn
-
-                                        text: win.isDnsFlushed ? "󰃢 Flushed!" : "󰃢 Flush DNS"
-                                        color: theme.accent
-                                        opacity: (flushMouse.containsMouse || (win.activeSection === 4 && win.activeSubIndex === 3) || win.isDnsFlushed) ? 1.0 : 0.6
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 9
-                                        renderType: Text.NativeRendering
-
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            anchors.margins: -2
-                                            color: (win.activeSection === 4 && win.activeSubIndex === 3) ? win.focusHighlightColor : "transparent"
-                                            radius: 0
-                                        }
-
-                                        MouseArea {
-                                            id: flushMouse
-
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                win.isDnsFlushed = true;
-                                                feedbackTimer.restart();
-                                                Quickshell.execDetached(["sh", "-c", "sudo resolvectl flush-caches 2>/dev/null || true; notify-send -u low -i network-wireless -a 'Network' 'DNS Flushed' 'System DNS caches cleared.'"]);
-                                                root.triggerRefresh();
-                                            }
-                                        }
-                                    }
-
-                                    // Button 3: Offload / Reset Network
-                                    Text {
-                                        id: offloadBtn
-
-                                        text: win.isResettingNet ? "󰌘 Resetting..." : "󰌘 Offload Network"
-                                        color: theme.accent
-                                        opacity: (offloadMouse.containsMouse || (win.activeSection === 4 && win.activeSubIndex === 4) || win.isResettingNet) ? 1.0 : 0.6
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 9
-                                        renderType: Text.NativeRendering
-
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            anchors.margins: -2
-                                            color: (win.activeSection === 4 && win.activeSubIndex === 4) ? win.focusHighlightColor : "transparent"
-                                            radius: 0
-                                        }
-
-                                        MouseArea {
-                                            id: offloadMouse
-
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                win.isResettingNet = true;
-                                                feedbackTimer.restart();
-                                                Quickshell.execDetached(["sh", "-c", "sudo ip route flush cache 2>/dev/null || true; nmcli networking off && sleep 0.5 && nmcli networking on; notify-send -u low -i network-wireless -a 'Network' 'Network Offloaded' 'IP route cache & network stack reset.'"]);
-                                                root.triggerRefresh();
-                                            }
-                                        }
-                                    }
-                                }
+            }
+
+            Panel.Control {
+                Layout.fillWidth: true
+                visible: root.dnsProfile !== null
+                row: true
+                text: "DNS"
+                detail: root.dnsProfile?.provider ?? ""
+                trailingMark: root.dnsOpen ? "▴" : "▾"
+                selected: root.dnsOpen
+                enabled: !root.busy
+                Accessible.name: "DNS provider: " + detail + (root.dnsOpen ? ", expanded" : ", collapsed")
+                onClicked: root.dnsOpen = !root.dnsOpen
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 8
+                visible: root.dnsProfile !== null && root.dnsOpen
+                spacing: 1
+                Repeater {
+                    model: ["DHCP", "Cloudflare", "Google", "Custom"]
+                    Panel.Control {
+                        required property string modelData
+                        Layout.fillWidth: true
+                        row: true
+                        text: modelData
+                        selected: root.dnsProfile?.provider === modelData
+                        enabled: !root.busy
+                        onClicked: {
+                            root.dnsOpen = false;
+                            if (modelData === "Custom") {
+                                dnsServers.text = root.dnsProfile.provider === "Custom" ? root.dnsProfile.servers : "";
+                                root.error = "";
+                                root.customDnsUuid = root.dnsProfile.uuid;
+                                dnsServers.forceActiveFocus(Qt.TabFocusReason);
+                            } else {
+                                root.customDnsUuid = "";
+                                root.setDns(modelData);
                             }
                         }
                     }
                 }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: root.customDnsUuid !== ""
+                spacing: 3
+
+                EntryField {
+                    id: dnsServers
+                    placeholderText: "IPv4 or IPv6 addresses"
+                    Accessible.name: "Custom DNS servers"
+                    onAccepted: applyDnsButton.clicked()
                 }
+
+                Panel.Control {
+                    id: applyDnsButton
+                    text: "Apply"
+                    enabled: !root.busy && dnsServers.text.trim() !== ""
+                    onClicked: {
+                        if (enabled)
+                            root.setDns("Custom", dnsServers.text);
+                    }
+                }
+
+                Panel.Control {
+                    text: "Cancel"
+                    enabled: !root.busy
+                    onClicked: {
+                        root.customDnsUuid = "";
+                        root.error = "";
+                    }
+                }
+            }
+
+            Panel.Section {
+                title: "Wi-Fi networks"
+                visible: root.wifi
+
+                headerAction: Panel.Control {
+                    row: true
+                    text: root.scanning ? "Scanning…" : "󰑐 Refresh"
+                    enabled: !root.busy && !reader.running
+                    onClicked: root.refresh(true)
+                }
+
+                Repeater {
+                    model: wifiNetworks
+                    delegate: WifiRow {
+                        required property string snapshot
+                        network: JSON.parse(snapshot)
+                    }
+                }
+
+                Panel.Caption {
+                    visible: !root.scanning && wifiNetworks.count === 0
+                    text: "No networks found"
+                    color: Panel.Colors.muted
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: Panel.Colors.line
+            }
+
+            Panel.Control {
+                Layout.fillWidth: true
+                row: true
+                text: "More"
+                trailingMark: root.moreOpen ? "−" : "+"
+                onClicked: {
+                    root.moreOpen = !root.moreOpen;
+                    root.resetRequested = false;
+                }
+            }
+
+            ColumnLayout {
+                visible: root.moreOpen
+                Layout.fillWidth: true
+                spacing: 4
+
+                Panel.Control {
+                    Layout.fillWidth: true
+                    row: true
+                    text: "Airplane mode"
+                    detail: root.status?.airplane_mode ? "On" : "Off"
+                    selected: root.status?.airplane_mode ?? false
+                    enabled: root.status != null && !root.busy
+                    onClicked: root.run("Changing airplane mode…", ["rfkill", root.status.airplane_mode ? "unblock" : "block", "all"])
+                }
+
+                Panel.Control {
+                    Layout.fillWidth: true
+                    row: true
+                    text: "WARP"
+                    detail: ({
+                        unregistered: "Set up",
+                        connected: "On",
+                        connecting: "Connecting…",
+                        disconnecting: "Disconnecting…",
+                        unable: "Connection failed",
+                        unavailable: "Unavailable"
+                    })[root.warpState] ?? "Off"
+                    selected: root.warpActive
+                    enabled: !root.busy && root.warpState !== "unavailable"
+                    onClicked: {
+                        if (root.warpState === "unregistered")
+                            root.showWarpTerms = !root.showWarpTerms;
+                        else
+                            root.switchVpn(root.warpActive ? "tailscale" : "warp");
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: root.showWarpTerms && root.warpState === "unregistered"
+                    spacing: 3
+
+                    Panel.Control {
+                        Layout.fillWidth: true
+                        text: "WARP terms ↗"
+                        onClicked: Qt.openUrlExternally("https://developers.cloudflare.com/warp-client/legal/")
+                    }
+
+                    Panel.Control {
+                        Layout.fillWidth: true
+                        text: "Accept & connect"
+                        enabled: !root.busy
+                        onClicked: root.switchVpn("register-warp")
+                    }
+                }
+
+                Panel.Control {
+                    Layout.fillWidth: true
+                    row: true
+                    text: "Tailscale"
+                    detail: ({
+                        Running: root.status?.tailscale_ip || "On",
+                        Starting: "Connecting…",
+                        NeedsLogin: "Sign in",
+                        NeedsMachineAuth: "Approval required",
+                        "": "Unavailable"
+                    })[root.tailscaleState] ?? "Off"
+                    selected: root.tailscaleState === "Running"
+                    enabled: !root.busy && root.tailscaleState !== "" &&
+                        (root.tailscaleState !== "Running" || root.warpActive)
+                    onClicked: root.switchVpn("tailscale")
+                }
+
+                Repeater {
+                    model: root.status?.vpns ?? []
+                    Panel.Control {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        row: true
+                        text: modelData.name
+                        detail: modelData.active ? "Disconnect" : "Connect"
+                        enabled: !root.busy
+                        onClicked: root.run("Changing VPN…", ["nmcli", "--wait", "25", "connection", modelData.active ? "down" : "up", "uuid", modelData.uuid])
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
+
+                    Panel.Control {
+                        Layout.fillWidth: true
+                        text: "Settings"
+                        Accessible.name: "Network settings"
+                        onClicked: {
+                            Quickshell.execDetached(["nm-connection-editor"]);
+                            root.closeRequested();
+                        }
+                    }
+
+                    Panel.Control {
+                        Layout.fillWidth: true
+                        text: "Restart Wi-Fi"
+                        enabled: root.wifi && !root.busy
+                        onClicked: root.run("Restarting Wi-Fi…", ["sh", "-c", "nmcli radio wifi off && sleep 0.5 && nmcli radio wifi on"])
+                    }
+
+                    Panel.Control {
+                        Layout.fillWidth: true
+                        text: "Flush DNS"
+                        enabled: !root.busy
+                        onClicked: root.run("Flushing DNS…", ["nmcli", "--wait", "10", "general", "reload", "dns-full"])
+                    }
+
+                    Panel.Control {
+                        Layout.fillWidth: true
+                        text: root.resetRequested ? "Confirm" : "Reset"
+                        Accessible.name: root.resetRequested ? "Confirm network reset" : "Reset networking"
+                        enabled: !root.busy
+                        onClicked: {
+                            if (!root.resetRequested) {
+                                root.resetRequested = true;
+                                return;
+                            }
+                            root.resetRequested = false;
+                            root.run("Resetting networking…", ["sh", "-c", "nmcli networking off && sleep 0.5 && nmcli networking on"])
+                        }
+                    }
+                }
+            }
+
+            Panel.Caption {
+                Layout.fillWidth: true
+                visible: root.passwordSsid === "" && text !== ""
+                text: root.workingLabel || root.error
+                wrapMode: Text.Wrap
+                font.bold: true
             }
         }
     }

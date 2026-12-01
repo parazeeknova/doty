@@ -38,10 +38,20 @@ Scope {
     property string netSsid: ""
     property int netSignal: 0
 
-    // Tailscale status
-    property bool tailscaleConnected: false
-    property string tailscaleIp: ""
-    property string tailscaleTooltip: "Tailscale: Disconnected"
+    property var vpnStatus: ({})
+    readonly property bool warpConnected: vpnStatus.warp_connected ?? false
+    readonly property bool vpnConnected: warpConnected || (vpnStatus.tailscale_connected ?? false)
+    readonly property string vpnTooltip: {
+        if (warpConnected)
+            return "Cloudflare WARP: Connected";
+        if (vpnStatus.tailscale_connected)
+            return vpnStatus.tailscale_ip ? "Tailscale: Connected (" + vpnStatus.tailscale_ip + ")" : "Tailscale: Connected";
+        if (vpnStatus.warp_state === "connecting")
+            return "Cloudflare WARP: Connecting…";
+        if (vpnStatus.tailscale_state === "NeedsLogin")
+            return "Tailscale: Sign in required";
+        return "VPN disconnected";
+    }
 
     // Audio defaults (matching Waybar config)
     readonly property var ignoredSinks: ["Easy Effects Sink"]
@@ -436,29 +446,16 @@ Scope {
         return "󰖪";
     }
 
-    // Tailscale poller (every 5s, matches Waybar custom/tailscale)
     Process {
-        id: tailscaleProc
-        command: ["tailscale", "status", "--json"]
-        running: false
+        id: vpnStatusProc
+        command: [root.homeDir + "/.config/quickshell/network_popup/get_network_status", "--vpn-status"]
 
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
-                    var data = JSON.parse(this.text);
-                    var connected = (data.BackendState === "Running");
-                    var ip = "";
-                    if (data.Self && data.Self.TailscaleIPs && data.Self.TailscaleIPs.length > 0)
-                        ip = String(data.Self.TailscaleIPs[0]);
-                    root.tailscaleConnected = connected;
-                    root.tailscaleIp = ip;
-                    root.tailscaleTooltip = connected
-                        ? ("Tailscale: Connected (" + ip + ")")
-                        : "Tailscale: Disconnected";
-                } catch (e) {
-                    root.tailscaleConnected = false;
-                    root.tailscaleIp = "";
-                    root.tailscaleTooltip = "Tailscale: Disconnected";
+                    root.vpnStatus = JSON.parse(text);
+                } catch (_) {
+                    root.vpnStatus = {};
                 }
             }
         }
@@ -470,8 +467,8 @@ Scope {
         running: true
         triggeredOnStart: true
         onTriggered: {
-            if (!tailscaleProc.running)
-                tailscaleProc.running = true;
+            if (!vpnStatusProc.running)
+                vpnStatusProc.running = true;
         }
     }
 
@@ -1001,26 +998,21 @@ Scope {
                                 }
                             }
 
-                            // custom/tailscale (rotate 270, padding: 4px 0)
+                            // VPN status
                             Item {
-                                id: leftTailscaleBox
+                                id: leftVpnBox
                                 width: 22
-                                height: Math.ceil(leftTailscaleText.implicitWidth) + 8
+                                height: 22
 
-                                Text {
-                                    id: leftTailscaleText
+                                VpnIcon {
                                     anchors.centerIn: parent
-                                    rotation: 90
-                                    text: "T"
-                                    color: theme.accent
-                                    font.family: root.barFont
-                                    font.pointSize: root.barFontPointSize
-                                    font.hintingPreference: Font.PreferVerticalHinting
-                                    renderType: Text.NativeRendering
+                                    warp: root.warpConnected
+                                    connected: root.vpnConnected
+                                    accent: theme.accent
                                 }
 
                                 MouseArea {
-                                    id: leftTailscaleMouse
+                                    id: leftVpnMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -1028,11 +1020,11 @@ Scope {
                                 }
 
                                 PopupWindow {
-                                    anchor.item: leftTailscaleBox
+                                    anchor.item: leftVpnBox
                                     anchor.edges: Edges.Right
                                     anchor.gravity: Edges.Right
                                     anchor.margins.left: 4
-                                    visible: leftTailscaleMouse.containsMouse && leftWin.visible && !screenWrapper.isWorkspaceEmpty
+                                    visible: leftVpnMouse.containsMouse && leftWin.visible && !screenWrapper.isWorkspaceEmpty
                                     color: "transparent"
                                     implicitWidth: leftTsTipText.implicitWidth + 12
                                     implicitHeight: leftTsTipText.implicitHeight + 8
@@ -1047,7 +1039,7 @@ Scope {
                                         Text {
                                             id: leftTsTipText
                                             anchors.centerIn: parent
-                                            text: root.tailscaleTooltip
+                                            text: root.vpnTooltip
                                             color: theme.accent
                                             font.family: root.barFont
                                             font.pointSize: root.barFontPointSize
@@ -1557,26 +1549,22 @@ Scope {
                                 }
                             }
 
-                            // custom/tailscale (padding: 0 4px)
+                            // VPN status
                             Item {
-                                id: topTailscaleBox
-                                width: Math.ceil(topTailscaleText.implicitWidth) + 8
+                                id: topVpnBox
+                                width: 22
                                 height: 20
 
-                                Text {
-                                    id: topTailscaleText
+                                VpnIcon {
                                     anchors.centerIn: parent
+                                    warp: root.warpConnected
+                                    connected: root.vpnConnected
+                                    accent: theme.accent
                                     anchors.verticalCenterOffset: 1
-                                    text: "T"
-                                    color: theme.accent
-                                    font.family: root.barFont
-                                    font.pointSize: root.barFontPointSize
-                                    font.hintingPreference: Font.PreferVerticalHinting
-                                    renderType: Text.NativeRendering
                                 }
 
                                 MouseArea {
-                                    id: topTailscaleMouse
+                                    id: topVpnMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -1584,11 +1572,11 @@ Scope {
                                 }
 
                                 PopupWindow {
-                                    anchor.item: topTailscaleBox
+                                    anchor.item: topVpnBox
                                     anchor.edges: Edges.Bottom
                                     anchor.gravity: Edges.Bottom
                                     anchor.margins.top: 4
-                                    visible: topTailscaleMouse.containsMouse && topWin.visible && !screenWrapper.isWorkspaceEmpty
+                                    visible: topVpnMouse.containsMouse && topWin.visible && !screenWrapper.isWorkspaceEmpty
                                     color: "transparent"
                                     implicitWidth: topTsTipText.implicitWidth + 12
                                     implicitHeight: topTsTipText.implicitHeight + 8
@@ -1603,7 +1591,7 @@ Scope {
                                         Text {
                                             id: topTsTipText
                                             anchors.centerIn: parent
-                                            text: root.tailscaleTooltip
+                                            text: root.vpnTooltip
                                             color: theme.accent
                                             font.family: root.barFont
                                             font.pointSize: root.barFontPointSize
