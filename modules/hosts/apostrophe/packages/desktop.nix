@@ -40,7 +40,6 @@
         pyprland
         awww
         mpvpaper
-        waybar
         hyprlock
         hypridle
         hyprshot

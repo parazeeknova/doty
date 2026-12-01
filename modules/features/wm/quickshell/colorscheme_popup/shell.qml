@@ -1079,7 +1079,7 @@ Scope {
                                 width: parent.width
                                 height: 14
                                 onClicked: {
-                                    Quickshell.execDetached([root.homeDir + "/.config/waybar/scripts/waybar_toggle"]);
+                                    Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/bar_toggle"]);
                                 }
 
                                 Row {
@@ -1087,7 +1087,7 @@ Scope {
                                     spacing: 8
 
                                     Text {
-                                        text: "Waybar Panel"
+                                        text: "Status Bar"
                                         color: theme.accent
                                         font.family: "FiraCode Nerd Font"
                                         font.pixelSize: 8
@@ -1231,7 +1231,7 @@ Scope {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             onClicked: {
-                                                Quickshell.execDetached([root.homeDir + "/.config/waybar/scripts/toggle_widgets", "--set-mode", "default"]);
+                                                Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "default"]);
                                             }
                                         }
                                     }
@@ -1260,7 +1260,7 @@ Scope {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             onClicked: {
-                                                Quickshell.execDetached([root.homeDir + "/.config/waybar/scripts/toggle_widgets", "--set-mode", "both"]);
+                                                Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "both"]);
                                             }
                                         }
                                     }
@@ -1289,7 +1289,7 @@ Scope {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             onClicked: {
-                                                Quickshell.execDetached([root.homeDir + "/.config/waybar/scripts/toggle_widgets", "--set-mode", "github"]);
+                                                Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "github"]);
                                             }
                                         }
                                     }
@@ -1318,7 +1318,7 @@ Scope {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             onClicked: {
-                                                Quickshell.execDetached([root.homeDir + "/.config/waybar/scripts/toggle_widgets", "--set-mode", "workspace"]);
+                                                Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "workspace"]);
                                             }
                                         }
                                     }
@@ -1347,7 +1347,7 @@ Scope {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             onClicked: {
-                                                Quickshell.execDetached([root.homeDir + "/.config/waybar/scripts/toggle_widgets", "--set-mode", "none"]);
+                                                Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "none"]);
                                             }
                                         }
                                     }

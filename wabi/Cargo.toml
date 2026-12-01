@@ -69,10 +69,6 @@ name = "get_vm_status"
 path = "src/bin/status/vm.rs"
 
 [[bin]]
-name = "get_tailscale_status"
-path = "src/bin/status/tailscale.rs"
-
-[[bin]]
 name = "log_battery"
 path = "src/bin/utils/battery_log.rs"
 
@@ -87,10 +83,6 @@ path = "src/bin/utils/waybar_toggle.rs"
 [[bin]]
 name = "toggle_widgets"
 path = "src/bin/utils/toggle_widgets.rs"
-
-[[bin]]
-name = "tray_count"
-path = "src/bin/utils/tray_count.rs"
 
 [[bin]]
 name = "parse_binds"

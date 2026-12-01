@@ -61,43 +61,16 @@ fn spawn_command_robust(cmd: &str, args: &[&str]) -> std::io::Result<std::proces
     }
 }
 
-fn is_waybar_running() -> bool {
-    let is_normal = Command::new("pgrep")
-        .args(["-x", "waybar"])
-        .stdout(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if is_normal {
-        return true;
-    }
+fn is_bar_running() -> bool {
     Command::new("pgrep")
-        .args(["-x", ".waybar-wrapped"])
+        .args(["-f", "[q]uickshell --config bar"])
         .stdout(std::process::Stdio::null())
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
 }
 
-fn kill_waybar() {
-    // bars ignore SIGTERM here (stuck exec children), so SIGKILL up front
-    let _ = Command::new("pkill")
-        .args(["-KILL", "-x", "waybar"])
-        .status();
-    let _ = Command::new("pkill")
-        .args(["-KILL", "-x", ".waybar-wrapped"])
-        .status();
-}
-
-fn waybar_variant() -> String {
-    // written by the layoutmode plugin: top bar in floating mode, else left
-    let home = env::var("HOME").unwrap_or_default();
-    fs::read_to_string(format!("{}/.cache/hypr_layout_waybar", home))
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| "left".to_string())
-}
-
-fn apply_state(github_visible: bool, workspace_visible: bool, waybar_visible: bool) {
+fn apply_state(github_visible: bool, workspace_visible: bool, bar_visible: bool) {
     let _ = run_command_robust(
         "quickshell",
         &[
@@ -125,24 +98,15 @@ fn apply_state(github_visible: bool, workspace_visible: bool, waybar_visible: bo
         ],
     );
 
-    if waybar_visible {
-        let _ = fs::write(TMPFS_WAYBAR, "true");
-        if !is_waybar_running() {
-            let home = env::var("HOME").unwrap_or_default();
-            let (cfg, style) = match waybar_variant().as_str() {
-                "top" => ("config-top.jsonc", "style-top.css"),
-                _ => ("config.jsonc", "style.css"),
-            };
-            let cfg_path = format!("{}/.config/waybar/{}", home, cfg);
-            let style_path = format!("{}/.config/waybar/{}", home, style);
-            let _ = spawn_command_robust(
-                "uwsm",
-                &["app", "--", "waybar", "-c", &cfg_path, "-s", &style_path],
-            );
+    let _ = fs::write(TMPFS_WAYBAR, if bar_visible { "true" } else { "false" });
+    if bar_visible {
+        if !is_bar_running() {
+            let _ = spawn_command_robust("uwsm", &["app", "--", "quickshell", "--config", "bar"]);
+        } else {
+            let _ = run_command_robust("quickshell", &["-c", "bar", "ipc", "call", "bar", "onShow"]);
         }
-    } else {
-        let _ = fs::write(TMPFS_WAYBAR, "false");
-        kill_waybar();
+    } else if is_bar_running() {
+        let _ = run_command_robust("quickshell", &["-c", "bar", "ipc", "call", "bar", "onHide"]);
     }
 }
 

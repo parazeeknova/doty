@@ -21,7 +21,7 @@ install: build
 	-pkill -f screentime_daemon 2>/dev/null || true
 	-pkill -f mtp_notify 2>/dev/null || true
 	@sleep 0.5
-	mkdir -p ../modules/features/wm/quickshell/battery_popup ../modules/features/wm/quickshell/volume_popup ../modules/features/wm/quickshell/osd/bin ../modules/features/wm/quickshell/network_popup ../modules/features/wm/quickshell/clipboard_popup ../modules/features/wm/quickshell/bluetooth_popup ../modules/features/wm/quickshell/brightness_popup ../modules/features/wm/quickshell/notif_popup ../modules/features/wm/quickshell/sysmon_popup ../modules/features/wm/quickshell/podman_popup ../modules/features/wm/quickshell/media_popup ../modules/features/wm/quickshell/vm_popup ../modules/features/wm/quickshell/ports_popup ../modules/features/wm/quickshell/sunset_popup ../modules/features/wm/quickshell/apps_popup ../modules/features/wm/quickshell/recents_popup ../modules/features/wm/quickshell/wallpaper_switcher ../modules/features/wm/quickshell/github_graph ../modules/features/wm/shortcut_popup ../modules/features/wm/volume_popup ../modules/features/wm/waybar/scripts ../modules/features/wm/theming/scripts ../modules/scripts
+	mkdir -p ../modules/features/wm/quickshell/bar ../modules/features/wm/quickshell/battery_popup ../modules/features/wm/quickshell/volume_popup ../modules/features/wm/quickshell/osd/bin ../modules/features/wm/quickshell/network_popup ../modules/features/wm/quickshell/clipboard_popup ../modules/features/wm/quickshell/bluetooth_popup ../modules/features/wm/quickshell/brightness_popup ../modules/features/wm/quickshell/notif_popup ../modules/features/wm/quickshell/sysmon_popup ../modules/features/wm/quickshell/podman_popup ../modules/features/wm/quickshell/media_popup ../modules/features/wm/quickshell/vm_popup ../modules/features/wm/quickshell/ports_popup ../modules/features/wm/quickshell/sunset_popup ../modules/features/wm/quickshell/apps_popup ../modules/features/wm/quickshell/recents_popup ../modules/features/wm/quickshell/wallpaper_switcher ../modules/features/wm/quickshell/github_graph ../modules/features/wm/quickshell/power_popup ../modules/features/wm/shortcut_popup ../modules/features/wm/volume_popup ../modules/features/wm/theming/scripts ../modules/scripts
 	cp --remove-destination target/release/get_battery_status ../modules/features/wm/quickshell/battery_popup/get_battery_status
 	cp --remove-destination target/release/log_battery ../modules/features/wm/quickshell/battery_popup/log_battery
 	cp --remove-destination target/release/battery_daemon ../modules/features/wm/quickshell/battery_popup/battery_daemon
@@ -41,11 +41,9 @@ install: build
 	cp --remove-destination target/release/get_apps_list ../modules/features/wm/quickshell/apps_popup/get_apps_list
 	cp --remove-destination target/release/get_recents_list ../modules/features/wm/quickshell/recents_popup/get_recents_list
 	cp --remove-destination target/release/get_github_repos ../modules/features/wm/quickshell/apps_popup/get_github_repos
-	cp --remove-destination target/release/waybar_toggle ../modules/features/wm/waybar/scripts/waybar_toggle
-	cp --remove-destination target/release/toggle_widgets ../modules/features/wm/waybar/scripts/toggle_widgets
-	cp --remove-destination target/release/wabi_power ../modules/features/wm/waybar/scripts/wabi_power
-	cp --remove-destination target/release/tray_count ../modules/features/wm/waybar/scripts/tray_count
-	cp --remove-destination target/release/get_tailscale_status ../modules/features/wm/waybar/scripts/get_tailscale_status
+	cp --remove-destination target/release/waybar_toggle ../modules/features/wm/quickshell/bar/bar_toggle
+	cp --remove-destination target/release/toggle_widgets ../modules/features/wm/quickshell/bar/toggle_widgets
+	cp --remove-destination target/release/wabi_power ../modules/features/wm/quickshell/power_popup/wabi_power
 	cp --remove-destination target/release/wallpaper_thumb_watcher ../modules/features/wm/quickshell/wallpaper_switcher/wallpaper_thumb_watcher
 	cp --remove-destination target/release/get_github_graph ../modules/features/wm/quickshell/github_graph/get_github_graph
 	cp --remove-destination target/release/theme_switcher ../modules/scripts/theme_switcher

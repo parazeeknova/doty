@@ -115,7 +115,10 @@ if hl.plugin.hyprglass then
 		},
 	})
 
-	hg.layer("waybar", {
+	hg.layer("quickshell-bar", {
+		preset = "clear",
+	})
+	hg.layer("quickshell-bar-top", {
 		preset = "clear",
 	})
 	hg.layer("quickshell", {

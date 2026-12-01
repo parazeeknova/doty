@@ -113,9 +113,9 @@ fn main() {
             ipc_socket: None,
         },
         Daemon {
-            name: "Waybar",
-            process_name: "waybar",
-            start_command: "uwsm app -- waybar",
+            name: "Quickshell Bar",
+            process_name: "quickshell --config bar",
+            start_command: "uwsm app -- quickshell --config bar",
             ipc_socket: None,
         },
         Daemon {

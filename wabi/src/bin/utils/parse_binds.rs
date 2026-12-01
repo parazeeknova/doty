@@ -287,7 +287,7 @@ fn clean_description(desc: &str, cmd: &str) -> String {
             return "Toggle Herdr Terminal (Top)".to_string();
         } else if cmd.contains("pypr toggle term") {
             return "Toggle Dropdown Terminal".to_string();
-        } else if cmd.contains("waybar_toggle") {
+        } else if cmd.contains("waybar_toggle") || cmd.contains("bar_toggle") {
             return "Toggle Status Bar".to_string();
         } else if cmd.contains("toggle_widgets") {
             return "Toggle Widgets".to_string();

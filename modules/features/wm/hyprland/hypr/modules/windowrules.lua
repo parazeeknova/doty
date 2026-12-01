@@ -37,9 +37,9 @@ hl.window_rule({
 })
 
 hl.window_rule({
-	name = "thunar-floating",
+	name = "file-manager-floating",
 	match = {
-		class = "^thunar$",
+		class = "^(thunar|com[.]thisisgm[.]flea)$",
 	},
 	float = true,
 	size = { 1000, 650 },
@@ -98,9 +98,9 @@ hl.layer_rule({
 })
 
 hl.layer_rule({
-	name = "waybar-blur",
+	name = "quickshell-bar-blur",
 	match = {
-		namespace = "waybar",
+		namespace = "^quickshell-bar$",
 	},
 	animation = "slide left",
 	blur = true,
@@ -108,11 +108,10 @@ hl.layer_rule({
 })
 
 -- Top variant (floating mode) slides down from the top edge instead.
--- The top config sets name = "waybar-top", which becomes the layer namespace.
 hl.layer_rule({
-	name = "waybar-top-slide",
+	name = "quickshell-bar-top-slide",
 	match = {
-		namespace = "^waybar-top$",
+		namespace = "^quickshell-bar-top$",
 	},
 	animation = "slide top",
 	blur = true,

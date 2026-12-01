@@ -677,10 +677,6 @@ fn main() {
             "modules/features/wm/hyprland/hypr/modules/colors.lua",
         ),
         (
-            "modules/features/wm/waybar/colors.css.template",
-            "modules/features/wm/waybar/colors/matugen.css",
-        ),
-        (
             ".config/rofi/colors.rasi.template",
             ".config/rofi/colors.rasi",
         ),
@@ -1090,26 +1086,7 @@ fn main() {
         .arg(icon_theme)
         .status();
     let _ = Command::new("hyprctl").arg("reload").status();
-    let _ = Command::new("pkill")
-        .args(["-USR2", "-f", "bin/waybar"])
-        .status();
     let _ = Command::new("makoctl").arg("reload").status();
-    if Command::new("pgrep")
-        .arg("-f")
-        .arg("bin/thunar")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-    {
-        let _ = Command::new("thunar").arg("-q").status();
-        let _ = Command::new("uwsm")
-            .arg("app")
-            .arg("--")
-            .arg("thunar")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-    }
     let _ = Command::new("killall").arg("-USR2").arg("cava").status();
     let _ = Command::new("killall").arg("-USR1").arg("kitty").status();
     let _ = Command::new("herdr")
@@ -1242,29 +1219,8 @@ fn apply_glass_state() {
         ("1.0", "1.0", "false")
     };
 
-    let waybar_css = home.join(".config").join("waybar").join("style.css");
-    let waybar_css_top = home.join(".config").join("waybar").join("style-top.css");
     let rofi_colors = home.join(".config").join("rofi").join("colors.rasi");
     let mako_config = home.join(".config").join("mako").join("config");
-
-    let toggle_waybar_glass = |path: &std::path::Path| {
-        if let Ok(content) = fs::read_to_string(path) {
-            let updated = if glass_enabled {
-                content.replace(
-                    "background-color: @bg0;",
-                    "background-color: alpha(@bg0, 0.75);",
-                )
-            } else {
-                content.replace(
-                    "background-color: alpha(@bg0, 0.75);",
-                    "background-color: @bg0;",
-                )
-            };
-            let _ = fs::write(path, updated);
-        }
-    };
-    toggle_waybar_glass(&waybar_css);
-    toggle_waybar_glass(&waybar_css_top);
 
     if let Ok(content) = fs::read_to_string(&rofi_colors) {
         let updated = toggle_hex_alpha_lines(&content, "bg0:", ";", glass_enabled);
@@ -1304,9 +1260,6 @@ fn apply_glass_state() {
     }
 
     let _ = Command::new("makoctl").arg("reload").status();
-    let _ = Command::new("pkill")
-        .args(["-USR2", "-f", "bin/waybar"])
-        .status();
 
     let layers_enabled = if glass_enabled { 1 } else { 0 };
     let hypr_eval = format!(

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Switch mako notification position with the layout mode:
-#   floating -> top-right, below the top waybar (top margin 30)
+#   floating -> top-right, below the top bar (top margin 30)
 #   tiling   -> top-left (original), margin 4
 mode="${1:-tiling}"
 cfg="$HOME/.config/mako/config"

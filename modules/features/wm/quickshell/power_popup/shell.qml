@@ -41,7 +41,7 @@ Scope {
     signal requestClose
 
     function executeAction(action) {
-        Quickshell.execDetached([root.homeDir + "/.config/waybar/scripts/wabi_power", action]);
+        Quickshell.execDetached([root.homeDir + "/.config/quickshell/power_popup/wabi_power", action]);
         root.requestClose();
     }
 

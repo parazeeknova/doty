@@ -528,7 +528,7 @@ hl.bind(
 ---------------------
 
 -- Widget toggle
-hl.bind(mainMod .. " + R", hl.dsp.exec_cmd("~/.config/waybar/scripts/toggle_widgets"))
+hl.bind(mainMod .. " + R", hl.dsp.exec_cmd("~/.config/quickshell/bar/toggle_widgets"))
 
 -- Lock screen
 hl.bind(mainMod .. " + SHIFT + L", hl.dsp.exec_cmd("hyprlock -c ~/.config/hypr/hyprlock.conf"))

@@ -343,10 +343,6 @@ Scope {
         SystemTray.isService = true;
         root.updateTrayCount();
     }
-    onTrayItemCountChanged: {
-        waybarSignalProc.running = false;
-        waybarSignalProc.running = true;
-    }
 
     Theme {
         id: theme
@@ -1113,12 +1109,5 @@ Scope {
                 }
             }
         }
-    }
-
-    Process {
-        id: waybarSignalProc
-
-        command: ["pkill", "-RTMIN+5", "waybar"]
-        running: false
     }
 }
