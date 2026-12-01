@@ -23,8 +23,17 @@ Scope {
     property bool isClearingSearch: false
     property int preSearchIndex: 0
     property string preSearchPath: ""
+    property bool barClosedNotified: false
 
     signal requestClose
+
+    function notifyBarState(isOpen) {
+        if (!isOpen && root.barClosedNotified)
+            return;
+        if (!isOpen)
+            root.barClosedNotified = true;
+        Quickshell.execDetached(["quickshell", "-c", "bar", "ipc", "call", "bar", isOpen ? "wallpaperOpen" : "wallpaperClose"]);
+    }
 
     function setLastWallpaper(path) {
         root.lastWallpaperLoaded = true;
@@ -155,6 +164,7 @@ Scope {
         Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/theme_switcher", "wallpaper", path]);
         Quickshell.execDetached(["mkdir", "-p", root.homeDir + "/.cache"]);
         Quickshell.execDetached(["sh", "-c", "printf %s \"$1\" > " + root.homeDir + "/.cache/last_wallpaper", "sh", path]);
+        root.notifyBarState(false);
         Qt.quit();
     }
 
@@ -162,7 +172,11 @@ Scope {
         root.selectLastWallpaper();
     }
     Component.onCompleted: {
+        root.notifyBarState(true);
         scanWallpapers();
+    }
+    Component.onDestruction: {
+        root.notifyBarState(false);
     }
 
     Timer {
@@ -286,7 +300,7 @@ Scope {
 
                 required property var modelData
                 property bool isClosing: false
-                property real animLeftMargin: -300
+                property real animSlideX: -280
                 property real animOpacity: 0
                 property bool hasInitialized: false
 
@@ -295,6 +309,7 @@ Scope {
                         return;
 
                     isClosing = true;
+                    root.notifyBarState(false);
 
                     if (root.activeWallpaper !== "") {
                         Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/set_wallpaper", root.activeWallpaper]);
@@ -339,9 +354,9 @@ Scope {
                 exclusionMode: PanelWindow.ExclusionMode.Ignore
                 focusable: true
                 WlrLayershell.namespace: "wallpaper_switcher"
-                WlrLayershell.layer: WlrLayer.Overlay
+                WlrLayershell.layer: WlrLayer.Top
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
-                implicitWidth: 280
+                implicitWidth: theme.floatingMode ? 280 : 281
                 implicitHeight: 650
                 Component.onCompleted: {
                     if (root.isReady)
@@ -372,9 +387,13 @@ Scope {
 
                 anchors {
                     left: true
-                    right: true
-                    top: true
-                    bottom: true
+                    right: false
+                    top: false
+                    bottom: false
+                }
+
+                margins {
+                    left: theme.floatingMode ? 12 : 23
                 }
 
                 ParallelAnimation {
@@ -382,10 +401,10 @@ Scope {
 
                     NumberAnimation {
                         target: win
-                        property: "animLeftMargin"
-                        from: -300
-                        to: 32
-                        duration: 140
+                        property: "animSlideX"
+                        from: -280
+                        to: 0
+                        duration: 180
                         easing.type: Easing.OutCubic
                     }
 
@@ -406,10 +425,10 @@ Scope {
 
                     NumberAnimation {
                         target: win
-                        property: "animLeftMargin"
-                        from: 32
-                        to: -300
-                        duration: 110
+                        property: "animSlideX"
+                        from: 0
+                        to: -280
+                        duration: 130
                         easing.type: Easing.InCubic
                     }
 
@@ -418,7 +437,7 @@ Scope {
                         property: "animOpacity"
                         from: 1
                         to: 0
-                        duration: 110
+                        duration: 120
                         easing.type: Easing.InCubic
                     }
                 }
@@ -431,16 +450,41 @@ Scope {
                     }
                 }
 
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: win.closePopup()
+                // Connected pill seam line (vertical 44px pill height + horizontal bridge to active card)
+                Rectangle {
+                    visible: !theme.floatingMode
+                    x: 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 1
+                    height: 44
+                    color: theme.accent
+                    opacity: win.animOpacity
+                }
+
+                Rectangle {
+                    visible: !theme.floatingMode
+                    x: 1
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenterOffset: -5
+                    width: Math.max(0, 16 + win.animSlideX)
+                    height: 1
+                    color: theme.accent
+                    opacity: win.animOpacity
                 }
 
                 Item {
+                    x: theme.floatingMode ? 0 : 1
+                    y: 0
+                    width: 280
+                    height: parent.height
+                    clip: true
+
+                Item {
+                    id: slideContent
+
                     width: 280
                     height: 650
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: win.animLeftMargin
+                    x: win.animSlideX
                     opacity: win.animOpacity
                     focus: true
 
@@ -876,6 +920,7 @@ Scope {
                             }
                         }
                     }
+                }
                 }
             }
         }

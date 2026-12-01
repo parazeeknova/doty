@@ -127,6 +127,9 @@ if hl.plugin.hyprglass then
 	hg.layer("quickshell-attached-top", {
 		preset = "clear",
 	})
+	hg.layer("wallpaper_switcher", {
+		preset = "clear",
+	})
 	hg.layer("quickshell", {
 		preset = "clear",
 	})

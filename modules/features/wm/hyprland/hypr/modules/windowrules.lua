@@ -164,10 +164,11 @@ hl.layer_rule({
 hl.layer_rule({
 	name = "wallpaper-switcher-effects",
 	match = {
-		namespace = "wallpaper_switcher",
+		namespace = "^wallpaper_switcher$",
 	},
-	animation = "slide left",
-	dim_around = true,
+	no_anim = true,
+	blur = true,
+	ignore_alpha = 0.01,
 })
 
 -- Workspace assignments for specific applications using exact class names (anchored regex)

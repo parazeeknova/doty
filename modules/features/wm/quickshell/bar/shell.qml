@@ -22,12 +22,14 @@ Scope {
     readonly property string barFont: "FiraCode Nerd Font"
     readonly property real barFontPointSize: 7.2
 
-    // Active window title & per-workspace window counts (for empty-workspace pin mode)
+    // Active window title & per-workspace window counts (for empty/floating-only pill mode)
     property string activeWindowTitle: ""
     property var workspaceWindowCounts: ({})
+    property var workspaceTiledCounts: ({})
     property bool wsCountsReady: false
     property bool wsCountsPending: false
     property bool barAnimEnabled: false
+    property bool wallpaperSwitcherOpen: false
 
     // Network status (polled via nmcli --rescan no + /proc/net/wireless dBm formula)
     property bool netWifiConnected: false
@@ -79,7 +81,7 @@ Scope {
 
     Process {
         id: wsCountsProc
-        command: ["hyprctl", "workspaces", "-j"]
+        command: ["hyprctl", "clients", "-j"]
         running: false
 
         onRunningChanged: {
@@ -94,14 +96,22 @@ Scope {
                 try {
                     var list = JSON.parse(this.text);
                     var counts = {};
+                    var tiled = {};
                     if (Array.isArray(list)) {
                         for (var i = 0; i < list.length; i++) {
-                            var ws = list[i];
-                            if (ws && typeof ws.id === "number" && ws.id > 0)
-                                counts[ws.id] = ws.windows || 0;
+                            var cl = list[i];
+                            if (!cl || cl.mapped === false || cl.hidden === true)
+                                continue;
+                            var wsId = (cl.workspace && typeof cl.workspace.id === "number") ? cl.workspace.id : -1;
+                            if (wsId <= 0)
+                                continue;
+                            counts[wsId] = (counts[wsId] || 0) + 1;
+                            if (!cl.floating)
+                                tiled[wsId] = (tiled[wsId] || 0) + 1;
                         }
                     }
                     root.workspaceWindowCounts = counts;
+                    root.workspaceTiledCounts = tiled;
                     if (!root.wsCountsReady) {
                         root.wsCountsReady = true;
                         animEnableTimer.start();
@@ -154,6 +164,7 @@ Scope {
                     || event.name === "closewindow"
                     || event.name === "movewindow"
                     || event.name === "movewindowv2"
+                    || event.name === "changefloatingmode"
                     || event.name === "workspace"
                     || event.name === "workspacev2"
                     || event.name === "createworkspace"
@@ -227,6 +238,14 @@ Scope {
 
         function onToggle(): void {
             root.ipcHidden = !root.ipcHidden;
+        }
+
+        function wallpaperOpen(): void {
+            root.wallpaperSwitcherOpen = true;
+        }
+
+        function wallpaperClose(): void {
+            root.wallpaperSwitcherOpen = false;
         }
     }
 
@@ -537,8 +556,12 @@ Scope {
                         return Hyprland.focusedWorkspace.id;
                     return 1;
                 }
-                readonly property bool isWorkspaceEmpty: root.wsCountsReady
-                    && ((root.workspaceWindowCounts[screenWrapper.activeWsId] || 0) === 0)
+                readonly property bool isWorkspacePill: root.wsCountsReady && (theme.floatingMode
+                    ? ((root.workspaceWindowCounts[screenWrapper.activeWsId] || 0) === 0)
+                    : ((root.workspaceTiledCounts[screenWrapper.activeWsId] || 0) === 0))
+                readonly property bool isBarHovered: theme.floatingMode ? topBarHover.hovered : leftBarHover.hovered
+                readonly property bool isWorkspaceEmpty: root.wallpaperSwitcherOpen
+                    || (screenWrapper.isWorkspacePill && !screenWrapper.isBarHovered)
                 readonly property var workspacesList: root.sortedWorkspacesForMonitor(modelData)
                 readonly property color barBgColor: theme.glassEnabled
                     ? Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.75)
@@ -589,6 +612,10 @@ Scope {
                         height: screenWrapper.isWorkspaceEmpty ? 44 : leftWin.height
                         color: screenWrapper.barBgColor
                         clip: true
+
+                        HoverHandler {
+                            id: leftBarHover
+                        }
 
                         Behavior on height {
                             enabled: root.barAnimEnabled
@@ -1106,6 +1133,10 @@ Scope {
                         width: screenWrapper.isWorkspaceEmpty ? pinWidth : topWin.width
                         color: screenWrapper.barBgColor
                         clip: true
+
+                        HoverHandler {
+                            id: topBarHover
+                        }
 
                         Behavior on width {
                             enabled: root.barAnimEnabled
