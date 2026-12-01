@@ -1086,7 +1086,6 @@ fn main() {
         .arg(icon_theme)
         .status();
     let _ = Command::new("hyprctl").arg("reload").status();
-    let _ = Command::new("makoctl").arg("reload").status();
     let _ = Command::new("killall").arg("-USR2").arg("cava").status();
     let _ = Command::new("killall").arg("-USR1").arg("kitty").status();
     let _ = Command::new("herdr")
@@ -1258,8 +1257,6 @@ fn apply_glass_state() {
         };
         let _ = fs::write(&colors_dest, updated);
     }
-
-    let _ = Command::new("makoctl").arg("reload").status();
 
     let layers_enabled = if glass_enabled { 1 } else { 0 };
     let hypr_eval = format!(

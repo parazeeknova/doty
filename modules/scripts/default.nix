@@ -27,11 +27,21 @@ in
           sd-gen-dash-bin = pkgs.writeShellScriptBin "sd-gen" ''
             exec ${scriptsDir}/sd_gen "$@"
           '';
+
+          doty-notify-bin = pkgs.writeShellScriptBin "doty-notify" ''
+            exec ${scriptsDir}/doty-notify "$@"
+          '';
+
+          doty-notify-ctl-bin = pkgs.writeShellScriptBin "doty-notify-ctl" ''
+            exec ${scriptsDir}/doty-notify-ctl "$@"
+          '';
         in
         {
           home.packages = [
             sd-gen-bin
             sd-gen-dash-bin
+            doty-notify-bin
+            doty-notify-ctl-bin
           ];
 
           home.file = {
@@ -44,7 +54,8 @@ in
             "scripts/tmux-sessionizer".source = mkOutOfStoreSymlink "${scriptsDir}/tmux-sessionizer";
             "scripts/toggle_wallpaper_pause".source =
               mkOutOfStoreSymlink "${scriptsDir}/toggle_wallpaper_pause";
-            "scripts/mako_mode".source = mkOutOfStoreSymlink "${scriptsDir}/mako_mode";
+            "scripts/doty-notify".source = mkOutOfStoreSymlink "${scriptsDir}/doty-notify";
+            "scripts/doty-notify-ctl".source = mkOutOfStoreSymlink "${scriptsDir}/doty-notify-ctl";
             "scripts/layout_mode_switch".source = mkOutOfStoreSymlink "${scriptsDir}/layout_mode_switch";
             "scripts/load_secrets".source = mkOutOfStoreSymlink "${scriptsDir}/load_secrets";
           };

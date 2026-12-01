@@ -163,7 +163,7 @@ hl.layer_rule({
 })
 
 hl.layer_rule({
-	name = "mako-blur",
+	name = "notifications-blur",
 	match = {
 		namespace = "notifications",
 	},

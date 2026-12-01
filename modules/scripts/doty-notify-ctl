@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+call_ipc() {
+  quickshell -c notifications ipc call notifications "$@"
+}
+
+cmd="${1:-help}"
+shift || true
+
+case "$cmd" in
+  dnd)
+    sub="${1:-toggle}"
+    case "$sub" in
+      on|true|1) call_ipc setDnd true ;;
+      off|false|0) call_ipc setDnd false ;;
+      toggle) call_ipc toggleDnd ;;
+      status|get) call_ipc isDnd ;;
+      *) echo "Usage: doty-notify-ctl dnd [on|off|toggle|status]" >&2; exit 1 ;;
+    esac
+    ;;
+  dismiss)
+    target="${1:-one}"
+    case "$target" in
+      all|-a) call_ipc dismissAll ;;
+      one) call_ipc dismissOne ;;
+      *) call_ipc dismissId "$target" ;;
+    esac
+    ;;
+  restore) call_ipc restoreLast ;;
+  history) call_ipc showHistory ;;
+  clear-history) call_ipc clearHistory ;;
+  keyboard) call_ipc keyboard ;;
+  expand) call_ipc expand ;;
+  count) call_ipc count ;;
+  list) call_ipc listActive ;;
+  probe) call_ipc probe ;;
+  action) call_ipc invokeAction "${1:-1}" ;;
+  last) call_ipc invokeLast ;;
+  *)
+    cat >&2 <<'EOF'
+Usage: doty-notify-ctl <command> [args]
+  dnd [on|off|toggle|status]
+  dismiss [one|all|<id>]
+  restore | history | clear-history
+  keyboard | expand | count | list | probe
+  action <1..N> | last
+EOF
+    exit 1
+    ;;
+esac

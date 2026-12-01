@@ -20,10 +20,7 @@ fi
 echo "$mode" > "$CACHE_DIR/hypr_layout_mode"
 echo "$variant" > "$CACHE_DIR/hypr_layout_waybar"
 
-# 2. Update mako notification position and kill stale notif_popup
-if [ -x "$HOME_DIR/doty/modules/scripts/mako_mode" ]; then
-    "$HOME_DIR/doty/modules/scripts/mako_mode" "$mode" 2>/dev/null || true
-fi
+# 2. Kill stale notif_popup so it reopens docked cleanly for the new layout
 if pgrep -f 'quickshell --config notif_popup' >/dev/null 2>&1; then
     pkill -KILL -f 'quickshell --config notif_popup' 2>/dev/null || true
 fi

@@ -10,6 +10,7 @@ Scope {
     property string homeDir: Quickshell.env("HOME")
     property var activeNotifs: []
     property var historyNotifs: []
+    property bool dndEnabled: false
     property bool historyExpanded: false
     property bool btEnabled: false
     property bool wifiEnabled: false
@@ -113,7 +114,6 @@ Scope {
             "kitty": "kitty",
             "org.wezfurlong.wezterm": "org.wezfurlong.wezterm",
             "steam": "steam",
-            "thunar": "org.xfce.thunar",
             "vesktop": "vesktop",
             "wezterm": "org.wezfurlong.wezterm",
             "zen": "zen-browser"
@@ -157,6 +157,9 @@ Scope {
         checkScreentimeProc.command = [root.homeDir + "/.local/bin/get_screentime_status", String(root.screentimeOffset)];
         checkScreentimeProc.running = true;
         focusStateFile.reload();
+        notifQuietFile.reload();
+        notifLiveFile.reload();
+        notifHistoryFile.reload();
     }
 
     function savePomoState() {
@@ -255,7 +258,39 @@ Scope {
         }
     }
 
-    // Process to fetch notification lists
+        FileView {
+            id: notifQuietFile
+            path: "file://" + root.homeDir + "/.local/state/doty/notifications/quiet.json"
+            watchChanges: true
+            onLoaded: {
+                try {
+                    var txt = notifQuietFile.text().trim();
+                    if (txt) {
+                        var parsed = JSON.parse(txt);
+                        root.dndEnabled = parsed.dnd === true;
+                    }
+                } catch (e) {}
+            }
+            onFileChanged: reload()
+        }
+
+        FileView {
+            id: notifLiveFile
+            path: "file://" + root.homeDir + "/.local/state/doty/notifications/live.json"
+            watchChanges: true
+            onLoaded: checkNotifsProc.running = true
+            onFileChanged: reload()
+        }
+
+        FileView {
+            id: notifHistoryFile
+            path: "file://" + root.homeDir + "/.local/state/doty/notifications/history.json"
+            watchChanges: true
+            onLoaded: checkNotifsProc.running = true
+            onFileChanged: reload()
+        }
+
+        // Process to fetch notification lists
     Process {
         id: checkNotifsProc
 
@@ -465,14 +500,14 @@ Scope {
                             root.calendarMonthOffset += 1;
                     } else if (win.activeSection === 2) {
                         if (win.activeSubIndex === 0) {
-                            Quickshell.execDetached(["makoctl", "dismiss", "-a"]);
+                            Quickshell.execDetached(["quickshell", "-c", "notifications", "ipc", "call", "notifications", "dismissAll"]);
                             root.activeNotifs = [];
                             root.triggerRefresh();
                         } else {
                             var idx = win.activeSubIndex - 1;
                             if (idx >= 0 && idx < root.activeNotifs.length) {
                                 var notif = root.activeNotifs[idx];
-                                Quickshell.execDetached(["makoctl", "dismiss", "-n", String(notif.id)]);
+                                Quickshell.execDetached(["quickshell", "-c", "notifications", "ipc", "call", "notifications", "dismissId", String(notif.key || notif.id)]);
                                 root.triggerRefresh();
                             }
                         }
@@ -480,7 +515,7 @@ Scope {
                         if (win.activeSubIndex === 0) {
                             root.historyExpanded = !root.historyExpanded;
                         } else if (win.activeSubIndex === 1) {
-                            Quickshell.execDetached(["makoctl", "restore"]);
+                            Quickshell.execDetached(["quickshell", "-c", "notifications", "ipc", "call", "notifications", "restoreLast"]);
                             root.triggerRefresh();
                         }
                     } else if (win.activeSection === 4) {
@@ -1693,34 +1728,75 @@ Scope {
                                     renderType: Text.NativeRendering
                                 }
 
-                                Text {
-                                    id: clearAllBtn
-
+                                Row {
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "Clear All"
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    font.bold: false
-                                    renderType: Text.NativeRendering
+                                    spacing: 4
 
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onEntered: clearAllBtn.color = theme.accent
-                                        onExited: clearAllBtn.color = theme.accent
-                                        onClicked: {
-                                            Quickshell.execDetached(["makoctl", "dismiss", "-a"]);
-                                            root.activeNotifs = [];
-                                            root.triggerRefresh();
+                                    Rectangle {
+                                        id: dndToggleBtn
+                                        width: 18
+                                        height: 18
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: (root.dndEnabled || dndMouseArea.containsMouse) ? theme.accent : "transparent"
+                                        border.width: 1
+                                        border.color: theme.accent
+                                        radius: 0
+
+                                        Text {
+                                            id: dndTxt
+                                            anchors.centerIn: parent
+                                            text: root.dndEnabled ? "󰂛" : "󰂚"
+                                            color: (root.dndEnabled || dndMouseArea.containsMouse) ? theme.bg : theme.accent
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 10
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        MouseArea {
+                                            id: dndMouseArea
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                root.dndEnabled = !root.dndEnabled;
+                                                Quickshell.execDetached(["quickshell", "-c", "notifications", "ipc", "call", "notifications", "toggleDnd"]);
+                                            }
                                         }
                                     }
 
                                     Rectangle {
-                                        anchors.fill: parent
-                                        color: (win.activeSection === 2 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
+                                        id: clearAllBtn
+                                        width: 18
+                                        height: 18
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: clearAllMouse.containsMouse
+                                            ? theme.accent
+                                            : ((win.activeSection === 2 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent")
+                                        border.width: 1
+                                        border.color: theme.accent
                                         radius: 0
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰎟"
+                                            color: clearAllMouse.containsMouse ? theme.bg : theme.accent
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 10
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        MouseArea {
+                                            id: clearAllMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                Quickshell.execDetached(["quickshell", "-c", "notifications", "ipc", "call", "notifications", "dismissAll"]);
+                                                root.activeNotifs = [];
+                                                root.triggerRefresh();
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1754,6 +1830,9 @@ Scope {
                                     model: root.activeNotifs
 
                                     delegate: Rectangle {
+                                        id: activeNotifCard
+                                        required property var modelData
+                                        required property int index
                                         width: parent.width
                                         // Size dynamically to Column child layout
                                         height: activeBoxCol.implicitHeight + 10
@@ -1817,7 +1896,7 @@ Scope {
                                                                 onEntered: dismissBtn.color = theme.accent
                                                                 onExited: dismissBtn.color = theme.accent
                                                                 onClicked: {
-                                                                    Quickshell.execDetached(["makoctl", "dismiss", "-n", String(modelData.id)]);
+                                                                    Quickshell.execDetached(["quickshell", "-c", "notifications", "ipc", "call", "notifications", "dismissId", String(modelData.key || modelData.id)]);
                                                                     root.triggerRefresh();
                                                                 }
                                                             }
@@ -1891,6 +1970,52 @@ Scope {
                                                                 var copy = Object.assign({}, root.expandedNotifIds);
                                                                 copy[modelData.id] = !copy[modelData.id];
                                                                 root.expandedNotifIds = copy;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Action buttons row inside Notification Center
+                                                Flow {
+                                                    width: parent.width
+                                                    spacing: 4
+                                                    visible: modelData.actions && modelData.actions.length > 0
+
+                                                    Repeater {
+                                                        model: modelData.actions || []
+
+                                                        delegate: Rectangle {
+                                                            id: actChip
+                                                            required property var modelData
+                                                            height: 16
+                                                            width: actLbl.implicitWidth + 10
+                                                            color: actMouse.containsMouse ? theme.accent : theme.bg
+                                                            border.width: 1
+                                                            border.color: theme.accent
+                                                            radius: 0
+
+                                                            Text {
+                                                                id: actLbl
+                                                                anchors.centerIn: parent
+                                                                text: String(actChip.modelData.label || "")
+                                                                color: actMouse.containsMouse ? theme.bg : theme.accent
+                                                                font.family: "FiraCode Nerd Font"
+                                                                font.pixelSize: 7
+                                                                font.bold: true
+                                                                renderType: Text.NativeRendering
+                                                            }
+
+                                                            MouseArea {
+                                                                id: actMouse
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                onClicked: {
+                                                                    var nid = String(activeNotifCard.modelData.key || activeNotifCard.modelData.id);
+                                                                    var aid = String(actChip.modelData.id || "");
+                                                                    Quickshell.execDetached(["quickshell", "-c", "notifications", "ipc", "call", "notifications", "invokeById", nid, aid]);
+                                                                    root.triggerRefresh();
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -1970,7 +2095,7 @@ Scope {
                                         onEntered: restoreBtn.color = theme.accent
                                         onExited: restoreBtn.color = theme.accent
                                         onClicked: {
-                                            Quickshell.execDetached(["makoctl", "restore"]);
+                                            Quickshell.execDetached(["quickshell", "-c", "notifications", "ipc", "call", "notifications", "restoreLast"]);
                                             root.triggerRefresh();
                                         }
                                     }
