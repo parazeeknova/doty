@@ -134,6 +134,7 @@
       # -- Services --
       services.cloudflare-warp.enable = true;
       services.gnome.gnome-keyring.enable = true;
+      services.gnome.gcr-ssh-agent.enable = false;
       services.gnome.at-spi2-core.enable = true;
       services.blueman.enable = true;
       services.upower.enable = true;

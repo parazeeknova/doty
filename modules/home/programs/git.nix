@@ -19,11 +19,31 @@ in
         { config, pkgs, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
+
+          credentialAskpass = pkgs.writeShellScript "github-credential-askpass" ''
+            case "$1" in
+              "Enter passphrase for "*) ;;
+              *) exit 1 ;;
+            esac
+            exec ${pkgs.systemd}/bin/systemd-creds --user --no-ask-password \
+              --name="$DOTY_GITHUB_CREDENTIAL_NAME" decrypt "$DOTY_GITHUB_CREDENTIAL" -
+          '';
+
+          githubKeys = pkgs.writeShellApplication {
+            name = "doty-github-keys";
+            runtimeInputs = [ pkgs.coreutils pkgs.openssh pkgs.systemd ];
+            runtimeEnv = {
+              DOTY_GITHUB_ASKPASS = credentialAskpass;
+              DOTY_GITHUB_GUI_PROMPT = "${pkgs.seahorse}/libexec/seahorse/ssh-askpass";
+            };
+            text = builtins.readFile ./git/github-keys.sh;
+          };
         in
         {
           home.packages = [
             pkgs.git
             pkgs.git-lfs
+            githubKeys
           ];
 
           home.file.".ssh/config".source = mkOutOfStoreSymlink "${gitDir}/ssh-config";
@@ -39,32 +59,28 @@ in
 
           systemd.user.services.github-ssh-keys = {
             Unit = {
-              Description = "Unlock GitHub SSH keys for the desktop session";
+              Description = "Load saved GitHub SSH keys";
               Requires = [ "ssh-agent.service" ];
               After = [ "ssh-agent.service" ];
               PartOf = [ "graphical-session.target" ];
-              ConditionPathExists = [
-                "%h/.ssh/github_signing_key"
-                "%h/.ssh/github_auth_key"
-              ];
             };
             Service = {
-              Type = "exec";
-              Environment = [
-                "SSH_AUTH_SOCK=%t/ssh-agent.socket"
-                "SSH_ASKPASS=${pkgs.seahorse}/libexec/seahorse/ssh-askpass"
-                "SSH_ASKPASS_REQUIRE=force"
-              ];
-              ExecStart = "${pkgs.writeShellScript "unlock-github-ssh-keys" ''
-                result=0
-                for key in "$HOME/.ssh/github_signing_key" "$HOME/.ssh/github_auth_key"; do
-                  if ${pkgs.openssh}/bin/ssh-add -T "$key.pub" >/dev/null 2>&1; then
-                    continue
-                  fi
-                  ${pkgs.openssh}/bin/ssh-add "$key" || result=1
-                done
-                exit "$result"
-              ''}";
+              Type = "oneshot";
+              ExecStart = "${lib.getExe githubKeys} unlock";
+            };
+          };
+
+          systemd.user.timers.github-ssh-keys = {
+            Unit = {
+              Description = "Keep saved GitHub SSH keys available in the desktop session";
+              PartOf = [ "graphical-session.target" "ssh-agent.service" ];
+              After = [ "wayland-session-waitenv.service" "ssh-agent.service" ];
+            };
+            Timer = {
+              OnActiveSec = "1s";
+              OnCalendar = "*-*-* 00,06,12,18:00:00";
+              Persistent = true;
+              AccuracySec = "1s";
             };
             Install.WantedBy = [ "graphical-session.target" ];
           };
