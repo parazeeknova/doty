@@ -7,6 +7,9 @@
       lib,
       ...
     }:
+    let
+      sleepHelper = lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.doty-sleep;
+    in
     {
       imports = [
         self.nixosModules.apostropheHardware
@@ -134,6 +137,7 @@
       services.gnome.at-spi2-core.enable = true;
       services.blueman.enable = true;
       services.upower.enable = true;
+      services.power-profiles-daemon.enable = false;
       services.tumbler.enable = true;
       services.gvfs.enable = true;
       services.udisks2.enable = true;
@@ -145,13 +149,12 @@
         # (e.g. Performance) must stick across plug/unplug. Upstream defaults
         # are change_* = true, which overrides a manual profile with Quiet
         # on battery and Performance on AC behind the widget's back.
-        # NOTE: this takes ownership of /etc/asusd/asusd.ron, so runtime
-        # changes asusd would persist itself there (e.g. charge-control
-        # threshold via asusctl) must be mirrored here instead.
+        # Activation seeds the hardware with the 80% cap. The battery daemon
+        # reapplies the saved user choice through asusd after login.
         asusdConfig.text = ''
           (
-              charge_control_end_threshold: 100,
-              base_charge_control_end_threshold: 0,
+              charge_control_end_threshold: 80,
+              base_charge_control_end_threshold: 80,
               disable_nvidia_powerd_on_battery: true,
               ac_command: "",
               bat_command: "",
@@ -196,10 +199,35 @@
           )
         '';
       };
-      services.logind.settings = {
-        Login = {
-          HandlePowerKey = "ignore";
+      systemd.services.asusd.restartTriggers = [ config.environment.etc."asusd/asusd.ron".source ];
+      systemd.services.doty-battery-sleep = {
+        description = "Record battery drain and hardware residency across sleep";
+        wantedBy = [ "sleep.target" ];
+        before = [ "sleep.target" ];
+        path = [ pkgs.util-linux pkgs.systemd ];
+        unitConfig.StopWhenUnneeded = true;
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          RuntimeDirectory = "doty-battery-sleep";
+          RuntimeDirectoryPreserve = true;
+          StateDirectory = "doty-battery-sleep";
+          ExecStart = "${sleepHelper} before";
+          ExecStop = "${sleepHelper} after";
         };
+      };
+      systemd.services.systemd-hibernate = {
+        serviceConfig = {
+          ExecStartPre = [ "${sleepHelper} hibernate-before" ];
+          ExecStopPost = [ "${sleepHelper} hibernate-after" ];
+        };
+      };
+      services.logind.settings.Login = {
+        HandlePowerKey = "ignore";
+        HandleLidSwitch = "suspend";
+        HandleLidSwitchExternalPower = "ignore";
+        HandleLidSwitchDocked = "ignore";
+        InhibitDelayMaxSec = 15;
       };
 
       # -- Bluetooth --

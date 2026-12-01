@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+libc = "0.2"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 toml = "1.1.2"
@@ -201,3 +202,7 @@ path = "src/bin/utils/sd_gen.rs"
 [[bin]]
 name = "load_secrets"
 path = "src/bin/utils/load_secrets.rs"
+
+[[bin]]
+name = "doty-sleep"
+path = "src/bin/utils/sleep.rs"

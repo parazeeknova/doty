@@ -16,7 +16,10 @@ build:
 
 install: build
 	@echo "==> Stopping running daemons before install..."
-	-pkill -f battery_daemon 2>/dev/null || true
+	@if systemctl --user cat doty-battery-automation.service >/dev/null 2>&1; then \
+		systemctl --user stop doty-battery-automation.service; \
+	fi
+	-pkill -f '[/]battery_daemon' 2>/dev/null || true
 	-pkill -f wallpaper_thumb_watcher 2>/dev/null || true
 	-pkill -f screentime_daemon 2>/dev/null || true
 	-pkill -f mtp_notify 2>/dev/null || true
@@ -69,7 +72,11 @@ install: build
 
 
 	@echo "==> Restarting daemons..."
-	@uwsm app -- ~/.config/quickshell/battery_popup/battery_daemon >/dev/null 2>&1 &
+	@if systemctl --user cat doty-battery-automation.service >/dev/null 2>&1; then \
+		systemctl --user start doty-battery-automation.service; \
+	else \
+		uwsm app -- ~/.config/quickshell/battery_popup/battery_daemon >/dev/null 2>&1 & \
+	fi
 	@uwsm app -- ~/.config/quickshell/wallpaper_switcher/wallpaper_thumb_watcher >/dev/null 2>&1 &
 	@uwsm app -- ~/.local/bin/screentime_daemon >/dev/null 2>&1 &
 	@uwsm app -- ~/.local/bin/mtp_notify >/dev/null 2>&1 &

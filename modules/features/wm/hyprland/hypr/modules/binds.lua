@@ -408,6 +408,10 @@ hl.bind(
 	)
 )
 hl.bind(
+	mainMod .. " + CTRL + ALT + B",
+	hl.dsp.exec_cmd("~/.config/quickshell/battery_popup/get_battery_status notify")
+)
+hl.bind(
 	mainMod .. " + SHIFT + N",
 	hl.dsp.exec_cmd(
 		"pgrep -f '[q]uickshell --config notif_popup' >/dev/null && quickshell -c notif_popup ipc call notif_popup open || (env QS_KEYBOARD=1 env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config notif_popup &)"
@@ -599,3 +603,12 @@ hl.bind("XF86AudioPlay", hl.dsp.exec_cmd("playerctl play-pause"), {
 hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), {
 	locked = true,
 })
+
+-- Reconcile the lid immediately. The power daemon also checks it after hotplug.
+for _, state in ipairs({ "on", "off" }) do
+	hl.bind(
+		"switch:" .. state .. ":Lid Switch",
+		hl.dsp.exec_cmd("~/.config/quickshell/power_popup/wabi_power lid-changed"),
+		{ locked = true }
+	)
+end

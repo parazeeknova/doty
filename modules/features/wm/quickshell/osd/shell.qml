@@ -21,9 +21,6 @@ Scope {
     property bool isInitialLoad: true
     property int lastKbdBrightness: -1
     property int kbdPollCount: 0
-    property int lastBatteryCapacity: -1
-    property bool lowBatteryAlerted: false
-    property string lastBatteryStatus: ""
     property string lastPlatformProfile: ""
     property int trayItemCount: 0
     property bool pomoActive: false
@@ -548,66 +545,11 @@ Scope {
         }
     }
 
-    // System Monitor Poller (Battery & Power Profiles)
     Timer {
-        id: systemMonitorTimer
-
         interval: 1000
         repeat: true
         running: true
-        onTriggered: {
-            batteryStatusFile.reload();
-            batteryCapacityFile.reload();
-            platformProfileFile.reload();
-        }
-    }
-
-    FileView {
-        id: batteryCapacityFile
-
-        path: "file:///sys/class/power_supply/BAT1/capacity"
-        onLoaded: {
-            var val = parseInt(batteryCapacityFile.text().trim());
-            if (!isNaN(val)) {
-                // Alert once when crossing down to 30% while discharging
-                if (val <= 30 && lastBatteryCapacity > 30 && root.lastBatteryStatus === "Discharging") {
-                    root.showOSD("low battery " + val + "%", "bad", 2500);
-                    lowBatteryAlerted = true;
-                }
-                // Also alert at 15% and 5% critical
-                if (val <= 15 && lastBatteryCapacity > 15 && root.lastBatteryStatus === "Discharging")
-                    root.showOSD("critical battery " + val + "%", "bad", 3000);
-
-                if (val <= 5 && lastBatteryCapacity > 5 && root.lastBatteryStatus === "Discharging")
-                    root.showOSD("battery dying " + val + "%", "bad", 4000);
-
-                // Reset alert flag when charging
-                if (root.lastBatteryStatus === "Charging")
-                    lowBatteryAlerted = false;
-
-                lastBatteryCapacity = val;
-            }
-        }
-    }
-
-    FileView {
-        id: batteryStatusFile
-
-        path: "file:///sys/class/power_supply/BAT1/status"
-        onLoaded: {
-            var val = batteryStatusFile.text().trim();
-            if (val !== "") {
-                if (lastBatteryStatus !== "" && lastBatteryStatus !== val) {
-                    if (val === "Charging")
-                        root.showOSD("charging", "good", 1200);
-                    else if (val === "Discharging")
-                        root.showOSD("battery", "warn", 1200);
-                    else if (val === "Full")
-                        root.showOSD("battery full", "good", 1500);
-                }
-                lastBatteryStatus = val;
-            }
-        }
+        onTriggered: platformProfileFile.reload()
     }
 
     FileView {

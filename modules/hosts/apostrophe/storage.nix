@@ -31,6 +31,9 @@
     boot.initrd.luks.devices."luks-c5eaf553-4266-47e1-b4a5-c74edc4bf5e6".device =
       "/dev/disk/by-uuid/c5eaf553-4266-47e1-b4a5-c74edc4bf5e6";
 
+    # Resume from the same persistent LUKS mapping used by swapon.
+    boot.resumeDevice = "/dev/mapper/luks-c5eaf553-4266-47e1-b4a5-c74edc4bf5e6";
+
     swapDevices = [
       { device = "/dev/mapper/luks-c5eaf553-4266-47e1-b4a5-c74edc4bf5e6"; }
     ];

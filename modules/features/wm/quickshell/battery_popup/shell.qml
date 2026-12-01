@@ -1,4 +1,6 @@
 import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -7,141 +9,130 @@ import Quickshell.Wayland
 Scope {
     id: root
 
-    // Battery status properties
-    property string homeDir: Quickshell.env("HOME")
-    property int capacity: 0
-    property string status: "Unknown"
-    property double health: 100
-    property double powerDraw: 0
-    property string timeRemaining: "N/A"
-    property string activeProfile: "Unknown"
-    property var history: []
-    // Battery Automations settings
-    property bool automationEnabled: true
-    property int lowBatteryThreshold: 25
-    property string lowProfile: "Quiet"
-    property string batProfile: "Balanced"
-    property string acProfile: "Performance"
-    property int batScreenBrightness: 70
-    property int batKbdBrightness: 33
-    property int acScreenBrightness: 100
-    property int acKbdBrightness: 90
-    property int lowScreenBrightness: 30
-    property int lowKbdBrightness: 0
-    property bool acExpanded: false
-    property bool batExpanded: false
-    property bool lowExpanded: false
-    // Active state indicators (what happens in the battery daemon)
-    property bool isACActive: status === "Charging" || status === "Full"
-    property bool isLowActive: !isACActive && capacity < lowBatteryThreshold
-    property bool isBatActive: !isACActive && !isLowActive
-    property int lastActiveSection: 0
-    property int lastActiveSubIndex: 0
-    property bool isKeyboardTriggered: Quickshell.env("QS_KEYBOARD") === "1"
+    readonly property string configDir: Quickshell.env("HOME") + "/.config/quickshell/battery_popup"
+    readonly property string helper: configDir + "/get_battery_status"
+    readonly property var profiles: ["Quiet", "Balanced", "Performance"]
+    readonly property var presets: [
+        {
+            key: "ac",
+            name: "AC"
+        },
+        {
+            key: "bat",
+            name: "Battery"
+        },
+        {
+            key: "low",
+            name: "Low battery"
+        }
+    ]
+    readonly property var defaults: ({
+            automation_enabled: true,
+            low_battery_threshold: 25,
+            ac_profile: "Performance",
+            bat_profile: "Balanced",
+            low_profile: "Quiet"
+        })
+    property var settings: defaults
+    property var battery: null
+    property bool loaded: false
+    property string error: ""
+    property string commandLabel: ""
+    property double powerChangedAt: 0
+    property double lastReadingAt: 0
+    readonly property bool keyboardLaunch: Quickshell.env("QS_KEYBOARD") === "1"
+    readonly property string monitorName: Hyprland.focusedMonitor?.name ?? ""
+    readonly property bool charging: battery?.on_ac === true && battery.status === "Charging"
+    readonly property bool topUp: battery?.charge_mode === "top_up"
+    readonly property bool limited: topUp || (battery?.charge_limit ?? 100) < 100
+    readonly property string activePreset: {
+        if (!battery)
+            return "";
+        if (battery.on_ac)
+            return "ac";
+        return battery.capacity < settings.low_battery_threshold ? "low" : "bat";
+    }
+    readonly property var fanCurves: battery?.fans ?? []
+    readonly property int customFans: fanCurves.filter(fan => fan.enabled).length
+    readonly property bool lowBattery: battery != null && !battery.on_ac && battery.capacity <= 15
+    readonly property color muted: accentShade(0.72)
+    readonly property color trackColor: accentShade(0.14)
+    readonly property color selectedColor: accentShade(0.24)
 
-    function saveSettings() {
-        var data = {
-            "automation_enabled": root.automationEnabled,
-            "low_battery_threshold": root.lowBatteryThreshold,
-            "low_profile": root.lowProfile,
-            "bat_profile": root.batProfile,
-            "ac_profile": root.acProfile,
-            "bat_screen_brightness": root.batScreenBrightness,
-            "bat_kbd_brightness": root.batKbdBrightness,
-            "ac_screen_brightness": root.acScreenBrightness,
-            "ac_kbd_brightness": root.acKbdBrightness,
-            "low_screen_brightness": root.lowScreenBrightness,
-            "low_kbd_brightness": root.lowKbdBrightness
-        };
-        var jsonStr = JSON.stringify(data);
-        Quickshell.execDetached(["python3", "-c", "import json, sys; json.dump(json.loads(sys.argv[1]), open('" + root.homeDir + "/.config/quickshell/battery_popup/settings.json', 'w'), indent=4)", jsonStr]);
+    signal requestClose
+    signal revealControl(Item control)
+
+    function accentShade(alpha) {
+        return Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, alpha);
     }
 
-    function runCmd(cmdList) {
-        actionProc.command = cmdList;
+    function statusText() {
+        if (!battery)
+            return loaded ? "Battery unavailable" : "Reading battery…";
+        if (battery.holding)
+            return "Holding at " + battery.charge_limit + "%";
+        if (charging)
+            return topUp ? "Topping up to 100%" : "Charging";
+        if (battery.on_ac)
+            return battery.capacity === 100 ? "Fully charged" : "Plugged in";
+        return "On battery";
+    }
+
+    function duration(seconds) {
+        const minutes = Math.floor(seconds / 60);
+        const hours = Math.floor(minutes / 60);
+        if (hours > 0)
+            return hours + "h " + (minutes % 60) + "m";
+        return minutes > 0 ? minutes + "m" : "<1m";
+    }
+
+    function reading(value, suffix, precision) {
+        return value == null ? "—" : Number(value).toFixed(precision) + suffix;
+    }
+
+    function saveSetting(key, value) {
+        settings = Object.assign({}, settings, {
+            [key]: value
+        });
+        settingsFile.setText(JSON.stringify(settings, null, 4) + "\n");
+    }
+
+    function run(label, command) {
+        if (actionProc.running)
+            return;
+        error = "";
+        commandLabel = label;
+        actionProc.command = command;
         actionProc.running = true;
     }
 
-    function setProfile(profile) {
-        runCmd(["sh", "-c", "asusctl profile set " + profile + " && " + root.homeDir + "/.config/quickshell/osd/bin/osdctl show 'profile: " + profile.toLowerCase() + "' good 1500"]);
+    function changeCharge(mode) {
+        run("Charge limit", [helper, "charge", mode]);
     }
 
-    function saveFocusState(sec, sub) {
-        var state = {
-            "activeSection": sec,
-            "activeSubIndex": sub
-        };
-        var stateStr = JSON.stringify(state);
-        saveFocusProc.command = ["sh", "-c", "mkdir -p " + root.homeDir + "/.cache && echo '" + stateStr + "' > " + root.homeDir + "/.cache/quickshell_battery_focus.json"];
-        saveFocusProc.running = false;
-        saveFocusProc.running = true;
-    }
-
-    Component.onCompleted: {
-        checkStatusProc.running = true;
-        focusStateFile.reload();
-    }
-
-    Process {
-        id: saveFocusProc
-
-        running: false
+    Theme {
+        id: theme
     }
 
     FileView {
-        id: focusStateFile
-
-        path: "file://" + root.homeDir + "/.cache/quickshell_battery_focus.json"
-        watchChanges: false
-        onLoaded: {
-            try {
-                var raw = focusStateFile.text().trim();
-                if (raw === "")
-                    return;
-
-                var parsed = JSON.parse(raw);
-                if (parsed.activeSection !== undefined)
-                    root.lastActiveSection = parsed.activeSection;
-
-                if (parsed.activeSubIndex !== undefined)
-                    root.lastActiveSubIndex = parsed.activeSubIndex;
-            } catch (e) {
-                console.log("Failed to parse battery focus state: " + e);
-            }
-        }
-    }
-
-    FileView {
-        id: settingsWatcher
-
-        path: "file://" + root.homeDir + "/.config/quickshell/battery_popup/settings.json"
+        id: settingsFile
+        path: root.configDir + "/settings.json"
+        atomicWrites: true
+        blockWrites: true
         watchChanges: true
         onLoaded: {
             try {
-                var txt = settingsWatcher.text().trim();
-                if (txt === "")
-                    return;
-
-                var data = JSON.parse(txt);
-                root.automationEnabled = data.automation_enabled ?? true;
-                root.lowBatteryThreshold = data.low_battery_threshold ?? 25;
-                root.lowProfile = data.low_profile ?? "Quiet";
-                root.batProfile = data.bat_profile ?? "Balanced";
-                root.acProfile = data.ac_profile ?? "Performance";
-                root.batScreenBrightness = data.bat_screen_brightness ?? 70;
-                root.batKbdBrightness = data.bat_kbd_brightness ?? 33;
-                root.acScreenBrightness = data.ac_screen_brightness ?? 100;
-                root.acKbdBrightness = data.ac_kbd_brightness ?? 90;
-                root.lowScreenBrightness = data.low_screen_brightness ?? 30;
-                root.lowKbdBrightness = data.low_kbd_brightness ?? 0;
-            } catch (e) {
-                console.log("Failed to parse settings: " + e);
+                root.settings = Object.assign({}, root.defaults, JSON.parse(text()));
+            } catch (error) {
+                root.error = "Could not read automation settings.";
             }
         }
         onFileChanged: reload()
+        onSaveFailed: {
+            root.error = "Could not save automation settings.";
+            reload();
+        }
     }
-
-    signal requestClose()
 
     IpcHandler {
         target: "battery_popup"
@@ -151,168 +142,314 @@ Scope {
         }
     }
 
-    Theme {
-        id: theme
-    }
-
-    // Process to run the Rust helper
     Process {
-        id: checkStatusProc
-
-        command: [root.homeDir + "/.config/quickshell/battery_popup/get_battery_status"]
-        running: false
-
+        id: statusProc
+        command: [root.helper]
+        running: true
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
-                    var data = JSON.parse(this.text);
-                    root.capacity = data.capacity;
-                    root.status = data.status;
-                    root.health = data.health;
-                    root.powerDraw = data.power_draw_w;
-                    root.timeRemaining = data.time_remaining_str;
-                    root.activeProfile = data.active_profile;
-                    root.history = data.history || [];
-                } catch (e) {
-                    console.log("Failed to parse status: " + e);
+                    const next = JSON.parse(text);
+                    root.lastReadingAt = Date.now();
+                    if (next?.on_ac !== root.battery?.on_ac)
+                        root.powerChangedAt = root.lastReadingAt;
+                    root.battery = next;
+                    root.loaded = true;
+                } catch (error) {
+                    root.loaded = true;
+                    console.warn("Could not read battery status:", error);
                 }
             }
         }
     }
 
-    // Timer to poll battery status every 5 seconds
-    Timer {
-        id: refreshTimer
-
-        interval: 5000
-        repeat: true
-        running: true
-        triggeredOnStart: true
-        onTriggered: {
-            checkStatusProc.running = true;
+    Process {
+        id: actionProc
+        stderr: StdioCollector {
+            id: actionError
+        }
+        onExited: (code, exitStatus) => {
+            if (code !== 0 || exitStatus !== 0)
+                root.error = root.commandLabel + ": " + (actionError.text.trim() || "Could not apply the change.");
+            statusProc.running = true;
         }
     }
 
-    // Process for executing commands
-    Process {
-        id: actionProc
+    Timer {
+        interval: 5000
+        repeat: true
+        running: true
+        onTriggered: statusProc.running = true
+    }
 
-        running: false
-        onRunningChanged: {
-            if (!running)
-                checkStatusProc.running = true;
+    component LabelText: Text {
+        color: theme.accent
+        font.family: "FiraCode Nerd Font"
+        font.pixelSize: 9
+        textFormat: Text.PlainText
+    }
+
+    component PanelTip: ToolTip {
+        id: tip
+
+        padding: 5
+        delay: 250
+        contentItem: LabelText {
+            text: tip.text
+        }
+        background: Rectangle {
+            color: theme.bg
+            border.color: theme.accent
+        }
+    }
+
+    component SectionTitle: LabelText {
+        font.bold: true
+        font.pixelSize: 10
+    }
+
+    component Divider: Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: 1
+        color: root.trackColor
+    }
+
+    component Metric: RowLayout {
+        property string label
+        property string value
+        Layout.fillWidth: true
+        spacing: 4
+
+        LabelText {
+            text: parent.label
+            color: root.muted
+            Layout.fillWidth: true
+        }
+
+        LabelText {
+            text: parent.value
+            horizontalAlignment: Text.AlignRight
+        }
+    }
+
+    component PowerButton: Button {
+        id: control
+
+        property bool selected: false
+        property string detail: ""
+        property string endMark: ""
+        property bool switchStyle: false
+        property bool rowStyle: false
+        readonly property bool keyboardFocus: visualFocus || (root.keyboardLaunch && activeFocus)
+
+        Layout.fillWidth: true
+        padding: 4
+        leftPadding: rowStyle ? 5 : 2
+        rightPadding: rowStyle ? 5 : 2
+        implicitHeight: 20
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+        onActiveFocusChanged: if (activeFocus)
+            root.revealControl(control)
+
+        background: Rectangle {
+            color: control.down || control.selected ? root.selectedColor : control.hovered || control.rowStyle ? root.trackColor : "transparent"
+            border.width: 1
+            border.color: control.keyboardFocus ? theme.accent : root.trackColor
+            opacity: control.enabled ? 1 : 0.45
+        }
+
+        contentItem: RowLayout {
+            spacing: 4
+            opacity: control.enabled ? 1 : 0.5
+
+            LabelText {
+                Layout.fillWidth: true
+                text: control.text
+                color: theme.accent
+                horizontalAlignment: control.rowStyle ? Text.AlignLeft : Text.AlignHCenter
+                elide: Text.ElideRight
+            }
+
+            LabelText {
+                visible: control.detail !== ""
+                text: control.detail
+                color: root.muted
+            }
+
+            LabelText {
+                visible: control.endMark !== ""
+                Layout.preferredWidth: 10
+                horizontalAlignment: Text.AlignHCenter
+                text: control.endMark
+                color: theme.accent
+            }
+
+            Rectangle {
+                visible: control.switchStyle
+                implicitWidth: 20
+                implicitHeight: 11
+                color: control.selected ? theme.accent : root.trackColor
+                border.color: root.trackColor
+
+                Rectangle {
+                    width: 5
+                    height: width
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: control.selected ? parent.width - width - 3 : 3
+                    color: control.selected ? Qt.darker(theme.accent, 3) : root.muted
+                    Behavior on x {
+                        NumberAnimation {
+                            duration: 140
+                        }
+                    }
+                }
+            }
+        }
+
+        Accessible.name: switchStyle ? text + (selected ? ", on" : ", off") : detail ? text + ", " + detail : text
+    }
+
+    component Disclosure: PowerButton {
+        property bool expanded: false
+        rowStyle: true
+        selected: expanded
+        endMark: expanded ? "−" : "+"
+        Accessible.name: text + (expanded ? ", expanded" : ", collapsed")
+    }
+
+    component ProfileRow: RowLayout {
+        id: profileRow
+
+        property string currentProfile: ""
+        signal choose(string profile)
+
+        Layout.fillWidth: true
+        spacing: 4
+
+        Repeater {
+            model: root.profiles
+
+            PowerButton {
+                required property string modelData
+                Layout.preferredWidth: 1
+                text: modelData
+                selected: profileRow.currentProfile === modelData
+                onClicked: profileRow.choose(modelData)
+            }
+        }
+    }
+
+    component CurveLine: RowLayout {
+        id: line
+
+        property string label
+        property var points
+        property bool duty: false
+
+        Layout.fillWidth: true
+        spacing: 2
+
+        LabelText {
+            Layout.preferredWidth: 27
+            text: line.label
+            font.pixelSize: 8
+            color: root.muted
+        }
+
+        Repeater {
+            model: line.points
+
+            LabelText {
+                required property string modelData
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                text: {
+                    const parts = modelData.split(":");
+                    return line.duty ? parts[1]?.replace("%", "") ?? "—" : parts[0].replace(/[cC]$/, "");
+                }
+                horizontalAlignment: Text.AlignHCenter
+                font.pixelSize: 8
+                color: line.duty ? theme.accent : root.muted
+            }
+        }
+    }
+
+    component Stepper: RowLayout {
+        id: stepper
+
+        property string label
+        property int value
+        property int minimum: 0
+        property int maximum: 100
+        property int step: 5
+        signal changed(int value)
+
+        Layout.fillWidth: true
+        spacing: 4
+
+        LabelText {
+            Layout.fillWidth: true
+            text: stepper.label
+            color: root.muted
+        }
+
+        PowerButton {
+            Layout.fillWidth: false
+            Layout.preferredWidth: 21
+            text: "−"
+            Accessible.name: "Decrease " + stepper.label
+            enabled: stepper.value > stepper.minimum
+            onClicked: stepper.changed(Math.max(stepper.minimum, stepper.value - stepper.step))
+        }
+
+        LabelText {
+            Layout.preferredWidth: 32
+            text: stepper.value + "%"
+            horizontalAlignment: Text.AlignHCenter
+        }
+
+        PowerButton {
+            Layout.fillWidth: false
+            Layout.preferredWidth: 21
+            text: "+"
+            Accessible.name: "Increase " + stepper.label
+            enabled: stepper.value < stepper.maximum
+            onClicked: stepper.changed(Math.min(stepper.maximum, stepper.value + stepper.step))
         }
     }
 
     Variants {
-        model: Quickshell.screens
+        model: {
+            const screens = Quickshell.screens;
+            const active = screens.find(screen => screen.name === root.monitorName);
+            return active ? [active] : screens.slice(0, 1);
+        }
 
         delegate: Component {
             PanelWindow {
-                // Section 2: Power Mode Override Buttons (Quiet (0), Balanced (1), Performance (2))
-                // Section 3: Exit (0) / Off (1) buttons
-
                 id: win
-                WlrLayershell.namespace: theme.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
-                WlrLayershell.layer: WlrLayer.Top
 
                 required property var modelData
-                property bool isClosing: false
                 readonly property int endStub: 8
-                readonly property int cardWidth: 240
-                readonly property int cardHeight: (powerRow.y + powerRow.height) + 20
-                property real animSlideX: -240
-                property real animSlideY: -320
-                property real animProgress: 0
-                property real animOpacity: 0
-                property int activeSection: root.lastActiveSection
-                property int activeSubIndex: root.lastActiveSubIndex
-                property bool isLoaded: false
-                property bool showFocusHighlight: root.isKeyboardTriggered
-                property string focusHighlightColor: showFocusHighlight ? "#30d5c4a1" : "transparent"
+                readonly property int cardWidth: Math.min(260, modelData.width - 40)
+                readonly property int cardHeight: Math.min(content.implicitHeight + 22, modelData.height - 46)
+                property real slide: 1
+                property bool closing: false
+                property string openDetails: ""
+                property string presetTab: "ac"
+                property bool primingFocus: root.keyboardLaunch
 
-                function getMaxItemsForSection(section) {
-                    if (section === 0) {
-                        // Section 0: Auto Power Control toggle button
-                        return 1;
-                    } else if (section === 1) {
-                        // Section 1: Mode adjusters (AC (0), Bat (1), Low (2) mode cards)
-                        if (!root.automationEnabled)
-                            return 0;
-
-                        return 3;
-                    } else if (section === 2)
-                        return 3;
-                    else if (section === 3)
-                        return 2;
-                    return 0;
-                }
-
-                function triggerActiveElement() {
-                    if (win.activeSection === 0) {
-                        root.automationEnabled = !root.automationEnabled;
-                        root.saveSettings();
-                    } else if (win.activeSection === 1) {
-                        if (win.activeSubIndex === 0)
-                            root.acExpanded = !root.acExpanded;
-                        else if (win.activeSubIndex === 1)
-                            root.batExpanded = !root.batExpanded;
-                        else if (win.activeSubIndex === 2)
-                            root.lowExpanded = !root.lowExpanded;
-                    } else if (win.activeSection === 2) {
-                        if (win.activeSubIndex === 0)
-                            root.setProfile("Quiet");
-                        else if (win.activeSubIndex === 1)
-                            root.setProfile("Balanced");
-                        else if (win.activeSubIndex === 2)
-                            root.setProfile("Performance");
-                    } else if (win.activeSection === 3) {
-                        if (win.activeSubIndex === 0) {
-                            win.closePopup();
-                            root.runCmd(["sh", "-c", "hyprctl dispatch 'hl.dsp.exit()' || pkill -x Hyprland"]);
-                        } else if (win.activeSubIndex === 1) {
-                            win.closePopup();
-                            root.runCmd(["systemctl", "poweroff"]);
-                        }
-                    }
-                }
-
-                function navigateSubIndex(dir) {
-                    var maxItems = getMaxItemsForSection(win.activeSection);
-                    if (maxItems > 0)
-                        win.activeSubIndex = (win.activeSubIndex + dir + maxItems) % maxItems;
-                    else
-                        win.activeSubIndex = 0;
-                }
-
-                function closePopup() {
-                    if (isClosing)
-                        return;
-
-                    isClosing = true;
-                    exitAnim.start();
-                }
-
-                onActiveSectionChanged: {
-                    if (isLoaded)
-                        root.saveFocusState(activeSection, activeSubIndex);
-                }
-                onActiveSubIndexChanged: {
-                    if (isLoaded)
-                        root.saveFocusState(activeSection, activeSubIndex);
-                }
                 screen: modelData
                 color: "transparent"
                 exclusionMode: PanelWindow.ExclusionMode.Ignore
-                focusable: true
+                WlrLayershell.namespace: theme.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
+                WlrLayershell.layer: WlrLayer.Top
+                WlrLayershell.keyboardFocus: primingFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
                 implicitWidth: cardWidth + 1
-                implicitHeight: theme.floatingMode ? (cardHeight + 1) : (cardHeight + 2 * endStub)
-                Component.onCompleted: {
-                    isLoaded = true;
-                    win.animSlideX = -win.cardWidth;
-                    win.animSlideY = -Math.max(120, win.cardHeight);
-                    introAnim.start();
-                }
+                implicitHeight: theme.floatingMode ? cardHeight + 1 : cardHeight + 2 * endStub
 
                 anchors {
                     left: true
@@ -332,135 +469,78 @@ Scope {
                     item: cardViewport
                 }
 
+                function closePopup() {
+                    if (closing)
+                        return;
+                    closing = true;
+                    opening.stop();
+                    closingAnimation.start();
+                }
+
+                Component.onCompleted: opening.start()
+
+                Timer {
+                    interval: 75
+                    running: win.primingFocus
+                    onTriggered: win.primingFocus = false
+                }
+
                 Connections {
+                    target: root
                     function onRequestClose() {
                         win.closePopup();
                     }
-
-                    target: root
                 }
 
-                ParallelAnimation {
-                    id: introAnim
-
-                    NumberAnimation {
-                        target: win
-                        property: "animSlideX"
-                        from: -win.cardWidth
-                        to: 0
-                        duration: 180
-                        easing.type: Easing.OutCubic
-                    }
-
-                    NumberAnimation {
-                        target: win
-                        property: "animSlideY"
-                        from: -Math.max(120, win.cardHeight)
-                        to: 0
-                        duration: 180
-                        easing.type: Easing.OutCubic
-                    }
-
-                    NumberAnimation {
-                        target: win
-                        property: "animProgress"
-                        from: 0
-                        to: 1
-                        duration: 220
-                        easing.type: Easing.OutCubic
-                    }
-
-                    NumberAnimation {
-                        target: win
-                        property: "animOpacity"
-                        from: 0
-                        to: 1
-                        duration: 140
-                        easing.type: Easing.OutCubic
-                    }
+                NumberAnimation {
+                    id: opening
+                    target: win
+                    property: "slide"
+                    to: 0
+                    duration: 180
+                    easing.type: Easing.OutCubic
                 }
 
-                ParallelAnimation {
-                    id: exitAnim
-
-                    onStopped: Qt.quit()
-
-                    NumberAnimation {
-                        target: win
-                        property: "animSlideX"
-                        from: 0
-                        to: -win.cardWidth
-                        duration: 140
-                        easing.type: Easing.InCubic
-                    }
-
-                    NumberAnimation {
-                        target: win
-                        property: "animSlideY"
-                        from: 0
-                        to: -Math.max(120, win.cardHeight)
-                        duration: 140
-                        easing.type: Easing.InCubic
-                    }
-
-                    NumberAnimation {
-                        target: win
-                        property: "animProgress"
-                        from: 1
-                        to: 0
-                        duration: 150
-                        easing.type: Easing.InCubic
-                    }
-
-                    NumberAnimation {
-                        target: win
-                        property: "animOpacity"
-                        from: 1
-                        to: 0
-                        duration: 120
-                        easing.type: Easing.InCubic
-                    }
+                NumberAnimation {
+                    id: closingAnimation
+                    target: win
+                    property: "slide"
+                    to: 1
+                    duration: 140
+                    easing.type: Easing.InCubic
+                    onFinished: Qt.quit()
                 }
 
                 HyprlandFocusGrab {
-                    active: !win.isClosing
+                    active: !win.closing
                     windows: [win]
-                    onCleared: {
-                        win.closePopup();
+                    onCleared: win.closePopup()
+                }
+
+                Repeater {
+                    model: 2
+
+                    Rectangle {
+                        required property int index
+                        readonly property real start: theme.floatingMode ? cardViewport.x : cardViewport.y
+                        readonly property real end: start + (theme.floatingMode ? cardViewport.width : cardViewport.height) - 1
+                        readonly property real extent: theme.floatingMode ? win.width : win.height
+                        readonly property real length: Math.max(0, index === 0 ? start + 1 : extent - end) * (1 - win.slide)
+                        readonly property real offset: index === 0 ? start + 1 - length : end
+
+                        x: theme.floatingMode ? offset : 0
+                        y: theme.floatingMode ? 0 : offset
+                        width: theme.floatingMode ? length : 1
+                        height: theme.floatingMode ? 1 : length
+                        color: theme.accent
+                        opacity: 1 - win.slide
                     }
-                }
-
-                // Full-bar seam lines extending from popup corners along the bar edge
-                Rectangle {
-                    readonly property real fullLen: Math.max(0, theme.floatingMode ? (cardViewport.x + 1) : (cardViewport.y + 1))
-                    readonly property real curLen: fullLen * win.animProgress
-
-                    x: theme.floatingMode ? (cardViewport.x + 1 - curLen) : 0
-                    y: theme.floatingMode ? 0 : (cardViewport.y + 1 - curLen)
-                    width: theme.floatingMode ? curLen : 1
-                    height: theme.floatingMode ? 1 : curLen
-                    color: theme.accent
-                    opacity: win.animOpacity
-                }
-
-                Rectangle {
-                    readonly property real startPos: theme.floatingMode ? (cardViewport.x + cardViewport.width - 1) : (cardViewport.y + cardViewport.height - 1)
-                    readonly property real fullLen: Math.max(0, (theme.floatingMode ? parent.width : parent.height) - startPos)
-                    readonly property real curLen: fullLen * win.animProgress
-
-                    x: theme.floatingMode ? startPos : 0
-                    y: theme.floatingMode ? 0 : startPos
-                    width: theme.floatingMode ? curLen : 1
-                    height: theme.floatingMode ? 1 : curLen
-                    color: theme.accent
-                    opacity: win.animOpacity
                 }
 
                 Item {
                     id: cardViewport
-
-                    x: theme.floatingMode ? (parent.width - win.cardWidth - win.endStub) : 1
-                    y: theme.floatingMode ? 1 : (parent.height - win.cardHeight - win.endStub)
+                    x: theme.floatingMode ? parent.width - win.cardWidth - win.endStub : 1
+                    y: theme.floatingMode ? 1 : parent.height - win.cardHeight - win.endStub
                     width: win.cardWidth
                     height: win.cardHeight
                     clip: true
@@ -468,1454 +548,496 @@ Scope {
                     Rectangle {
                         width: parent.width + (theme.floatingMode ? 0 : 1)
                         height: parent.height + (theme.floatingMode ? 1 : 0)
-                        x: theme.floatingMode ? 0 : (win.animSlideX - 1)
-                        y: theme.floatingMode ? (win.animSlideY - 1) : 0
-                        opacity: win.animOpacity
+                        x: theme.floatingMode ? 0 : -1 - win.slide * width
+                        y: theme.floatingMode ? -1 - win.slide * height : 0
+                        opacity: 1 - win.slide
                         color: theme.popupBgColor
-                        border.width: 1
                         border.color: theme.accent
-                        radius: 0
-                        antialiasing: false
-                        focus: true
-                    Keys.onPressed: event => {
-                        if (event.key === Qt.Key_Escape) {
-                            win.closePopup();
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Tab) {
-                            win.showFocusHighlight = true;
-                            var attempts = 0;
-                            var nextSec = win.activeSection;
-                            while (attempts < 4) {
-                                if ((event.modifiers & Qt.ShiftModifier) || (event.modifiers & Qt.ControlModifier))
-                                    nextSec = (nextSec + 3) % 4;
-                                else
-                                    nextSec = (nextSec + 1) % 4;
-                                if (win.getMaxItemsForSection(nextSec) > 0) {
-                                    win.activeSection = nextSec;
-                                    break;
-                                }
-                                attempts++;
-                            }
-                            win.activeSubIndex = 0;
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Right) {
-                            win.showFocusHighlight = true;
-                            win.navigateSubIndex(1);
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Left) {
-                            win.showFocusHighlight = true;
-                            win.navigateSubIndex(-1);
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
-                            win.showFocusHighlight = true;
-                            win.triggerActiveElement();
-                            event.accepted = true;
-                        }
-                    }
-                    Component.onCompleted: {
-                        forceActiveFocus();
-                    }
 
-                    // Main Layout Container
-                    Item {
-                        anchors.fill: parent
-                        anchors.margins: 10
+                        FocusScope {
+                            id: panelFocus
+                            anchors.fill: parent
+                            focus: true
+                            Keys.onEscapePressed: win.closePopup()
 
-                        // Header: Battery Icon + Status
-                        Text {
-                            id: titleLabel
-
-                            anchors.top: parent.top
-                            anchors.left: parent.left
-                            text: (root.status === "Charging" ? "󰢝 " : "󰁹 ") + "Battery: " + root.capacity + "%"
-                            color: theme.accent
-                            font.family: "FiraCode Nerd Font"
-                            font.pixelSize: 10
-                            font.bold: true
-                            renderType: Text.NativeRendering
-                        }
-
-                        Text {
-                            id: drawLabel
-
-                            anchors.top: parent.top
-                            anchors.right: parent.right
-                            text: root.powerDraw + "W"
-                            color: theme.accent
-                            font.family: "FiraCode Nerd Font"
-                            font.pixelSize: 9
-                            renderType: Text.NativeRendering
-                        }
-
-                        // Stats grid area
-                        Item {
-                            id: statsArea
-
-                            anchors.top: titleLabel.bottom
-                            anchors.topMargin: 6
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            height: 32
-
-                            Text {
-                                id: healthLabel
-
-                                anchors.left: parent.left
-                                anchors.top: parent.top
-                                text: "Health: " + root.health + "%"
-                                color: theme.accent
-                                opacity: 0.8
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                renderType: Text.NativeRendering
-                            }
-
-                            Text {
-                                id: timeLabel
-
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                text: root.timeRemaining
-                                color: theme.accent
-                                opacity: 0.8
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                renderType: Text.NativeRendering
-                            }
-
-                            // Sparkline/History Bar Graph (Full Width)
-                            Row {
-                                id: graphRow
-
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                height: 12
-                                spacing: 2
-
-                                Repeater {
-                                    model: root.history
-
-                                    delegate: Rectangle {
-                                        width: (graphRow.width - (graphRow.spacing * 9)) / 10
-                                        height: {
-                                            var max = Math.max.apply(null, root.history);
-                                            if (max > 0)
-                                                return Math.max(2, (modelData / max) * graphRow.height);
-
-                                            return 2;
-                                        }
-                                        anchors.bottom: parent.bottom
-                                        color: theme.accent
-                                        radius: 0
-                                    }
-                                }
-                            }
-                        }
-
-                        // Separator 1
-                        Rectangle {
-                            id: sep1
-
-                            anchors.top: statsArea.bottom
-                            anchors.topMargin: 4
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            height: 1
-                            color: theme.accent
-                            opacity: 0.25
-                        }
-
-                        // Section 4: Battery Automations
-                        Text {
-                            id: autoTitle
-
-                            anchors.top: sep1.bottom
-                            anchors.topMargin: 6
-                            anchors.left: parent.left
-                            text: "Battery Automations"
-                            color: theme.accent
-                            font.family: "FiraCode Nerd Font"
-                            font.pixelSize: 9
-                            font.bold: true
-                            renderType: Text.NativeRendering
-                        }
-
-                        MouseArea {
-                            id: autoToggleArea
-
-                            anchors.top: autoTitle.bottom
-                            anchors.topMargin: 5
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            height: 16
-                            onClicked: {
-                                root.automationEnabled = !root.automationEnabled;
-                                root.saveSettings();
-                            }
-
-                            Rectangle {
+                            Flickable {
+                                id: scroll
                                 anchors.fill: parent
-                                color: (win.activeSection === 0 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
-                                radius: 0
-                            }
-
-                            Row {
-                                anchors.fill: parent
-                                spacing: 8
-
-                                Text {
-                                    text: "Auto Power Control"
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    renderType: Text.NativeRendering
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: parent.width - 36
-                                }
-
-                                Rectangle {
-                                    width: 28
-                                    height: 12
-                                    color: root.automationEnabled ? theme.accent : theme.bg_light
-                                    border.color: theme.accent
-                                    border.width: 1
-                                    anchors.verticalCenter: parent.verticalCenter
-
-                                    Rectangle {
-                                        width: 8
-                                        height: 8
-                                        color: root.automationEnabled ? theme.bg : theme.accent
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        x: root.automationEnabled ? 18 : 2
-
-                                        Behavior on x {
-                                            NumberAnimation {
-                                                duration: 150
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-                                    }
-
-                                    Behavior on color {
-                                        ColorAnimation {
-                                            duration: 150
-                                        }
+                                anchors.margins: 1
+                                clip: true
+                                contentWidth: width
+                                contentHeight: content.implicitHeight + 20
+                                flickableDirection: Flickable.VerticalFlick
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: ScrollBar {
+                                    policy: scroll.contentHeight > scroll.height + 1 ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
+                                    padding: 0
+                                    contentItem: Rectangle {
+                                        implicitWidth: 3
+                                        color: root.muted
                                     }
                                 }
-                            }
-                        }
 
-                        Column {
-                            id: adjustersCol
+                                Connections {
+                                    target: root
 
-                            anchors.top: autoToggleArea.bottom
-                            anchors.topMargin: 6
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            spacing: 6
-                            visible: root.automationEnabled
-
-                            // 1. AC Mode Card
-                            Rectangle {
-                                width: parent.width
-                                height: acCardCol.implicitHeight + 12
-                                color: root.isACActive ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.12) : theme.bg_dark
-                                border.width: 0
-                                radius: 2
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    color: (win.activeSection === 1 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                    z: 10
-                                }
-
-                                Column {
-                                    id: acCardCol
-
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.top: parent.top
-                                    anchors.leftMargin: 6
-                                    anchors.rightMargin: 6
-                                    anchors.topMargin: 6
-                                    spacing: 8
-
-                                    MouseArea {
-                                        width: parent.width
-                                        height: 12
-                                        onClicked: root.acExpanded = !root.acExpanded
-
-                                        Text {
-                                            anchors.left: parent.left
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: "󰢝 AC Mode " + (root.acExpanded ? "▴" : "▾")
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 8
-                                            font.bold: true
-                                            renderType: Text.NativeRendering
-                                        }
-
-                                        Text {
-                                            anchors.right: parent.right
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: "Active"
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 7
-                                            font.bold: true
-                                            visible: root.isACActive
-                                            renderType: Text.NativeRendering
-                                        }
-                                    }
-
-                                    // Row 1: Profile Selector (stretch-aligned to full width)
-                                    Item {
-                                        width: parent.width
-                                        height: 12
-
-                                        Row {
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            spacing: 4
-
-                                            Repeater {
-                                                model: ["Quiet", "Balanced", "Performance"]
-
-                                                delegate: Item {
-                                                    width: (parent.width - 8) / 3
-                                                    height: 11
-
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: (root.acProfile === modelData ? "* " : "") + modelData
-                                                        color: theme.accent
-                                                        font.family: "FiraCode Nerd Font"
-                                                        font.pixelSize: 7
-                                                        font.bold: root.acProfile === modelData
-                                                        renderType: Text.NativeRendering
-                                                    }
-
-                                                    MouseArea {
-                                                        anchors.fill: parent
-                                                        onClicked: {
-                                                            root.acProfile = modelData;
-                                                            root.saveSettings();
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Row 2: Brightness controls (full width distribution via anchors)
-                                    Item {
-                                        width: parent.width
-                                        height: 12
-                                        visible: root.acExpanded
-
-                                        // Screen Brightness (Left half, fully anchored)
-                                        Item {
-                                            anchors.left: parent.left
-                                            anchors.right: parent.horizontalCenter
-                                            anchors.rightMargin: 6
-                                            height: parent.height
-
-                                            Text {
-                                                id: acScrIcon
-
-                                                anchors.left: parent.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "󰃠 Screen"
-                                                color: theme.accent
-                                                font.pixelSize: 8
-                                            }
-
-                                            Item {
-                                                id: acScrDec
-
-                                                anchors.left: acScrIcon.right
-                                                anchors.leftMargin: 4
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: 12
-                                                height: 11
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "-"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: decAcBr.containsMouse ? 1 : 0.7
-                                                }
-
-                                                MouseArea {
-                                                    id: decAcBr
-
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.acScreenBrightness = Math.max(10, root.acScreenBrightness - 5);
-                                                        root.saveSettings();
-                                                    }
-                                                }
-                                            }
-
-                                            Item {
-                                                id: acScrInc
-
-                                                anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: 12
-                                                height: 11
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "+"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: incAcBr.containsMouse ? 1 : 0.7
-                                                }
-
-                                                MouseArea {
-                                                    id: incAcBr
-
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.acScreenBrightness = Math.min(100, root.acScreenBrightness + 5);
-                                                        root.saveSettings();
-                                                    }
-                                                }
-                                            }
-
-                                            Text {
-                                                anchors.left: acScrDec.right
-                                                anchors.right: acScrInc.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: root.acScreenBrightness + "%"
-                                                color: theme.accent
-                                                font.pixelSize: 7
-                                                horizontalAlignment: Text.AlignHCenter
-                                            }
-                                        }
-
-                                        // Keyboard (Right half, fully anchored)
-                                        Item {
-                                            anchors.left: parent.horizontalCenter
-                                            anchors.leftMargin: 6
-                                            anchors.right: parent.right
-                                            height: parent.height
-
-                                            Text {
-                                                id: acKbIcon
-
-                                                anchors.left: parent.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "󰥻 Keyboard"
-                                                color: theme.accent
-                                                font.pixelSize: 8
-                                            }
-
-                                            Item {
-                                                id: acKbDec
-
-                                                anchors.left: acKbIcon.right
-                                                anchors.leftMargin: 4
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: 12
-                                                height: 11
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "-"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: decAcKb.containsMouse ? 1 : 0.7
-                                                }
-
-                                                MouseArea {
-                                                    id: decAcKb
-
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.acKbdBrightness = Math.max(0, root.acKbdBrightness - 10);
-                                                        root.saveSettings();
-                                                    }
-                                                }
-                                            }
-
-                                            Item {
-                                                id: acKbInc
-
-                                                anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: 12
-                                                height: 11
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "+"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: incAcKb.containsMouse ? 1 : 0.7
-                                                }
-
-                                                MouseArea {
-                                                    id: incAcKb
-
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.acKbdBrightness = Math.min(100, root.acKbdBrightness + 10);
-                                                        root.saveSettings();
-                                                    }
-                                                }
-                                            }
-
-                                            Text {
-                                                anchors.left: acKbDec.right
-                                                anchors.right: acKbInc.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: root.acKbdBrightness + "%"
-                                                color: theme.accent
-                                                font.pixelSize: 7
-                                                horizontalAlignment: Text.AlignHCenter
-                                            }
-                                        }
+                                    function onRevealControl(item) {
+                                        const top = item.mapToItem(scroll.contentItem, 0, 0).y;
+                                        if (top < scroll.contentY)
+                                            scroll.contentY = Math.max(0, top - 12);
+                                        else if (top + item.height > scroll.contentY + scroll.height)
+                                            scroll.contentY = Math.min(scroll.contentHeight - scroll.height, top + item.height - scroll.height + 12);
                                     }
                                 }
-                            }
 
-                            // 2. Battery Mode Card
-                            Rectangle {
-                                width: parent.width
-                                height: batCardCol.implicitHeight + 12
-                                color: root.isBatActive ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.12) : theme.bg_dark
-                                border.width: 0
-                                radius: 2
+                                ColumnLayout {
+                                    id: content
+                                    x: 10
+                                    y: 10
+                                    width: scroll.width - 20
+                                    spacing: 7
 
-                                Rectangle {
-                                    anchors.fill: parent
-                                    color: (win.activeSection === 1 && win.activeSubIndex === 1) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                    z: 10
-                                }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
 
-                                Column {
-                                    id: batCardCol
-
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.top: parent.top
-                                    anchors.leftMargin: 6
-                                    anchors.rightMargin: 6
-                                    anchors.topMargin: 6
-                                    spacing: 8
-
-                                    MouseArea {
-                                        width: parent.width
-                                        height: 12
-                                        onClicked: root.batExpanded = !root.batExpanded
-
-                                        Text {
-                                            anchors.left: parent.left
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: "󰁹 Battery Mode " + (root.batExpanded ? "▴" : "▾")
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 8
-                                            font.bold: true
-                                            renderType: Text.NativeRendering
+                                        LabelText {
+                                            text: root.charging ? "󰂄" : root.battery?.on_ac ? "󰚥" : root.lowBattery ? "󰂃" : "󰁹"
+                                            font.pixelSize: 15
                                         }
 
-                                        Text {
-                                            anchors.right: parent.right
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: "Active"
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 7
-                                            font.bold: true
-                                            visible: root.isBatActive
-                                            renderType: Text.NativeRendering
-                                        }
-                                    }
+                                        ColumnLayout {
+                                            spacing: 2
 
-                                    // Row 1: Profile Selector (stretch-aligned to full width)
-                                    Item {
-                                        width: parent.width
-                                        height: 12
-
-                                        Row {
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            spacing: 4
-
-                                            Repeater {
-                                                model: ["Quiet", "Balanced", "Performance"]
-
-                                                delegate: Item {
-                                                    width: (parent.width - 8) / 3
-                                                    height: 11
-
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: (root.batProfile === modelData ? "* " : "") + modelData
-                                                        color: theme.accent
-                                                        font.family: "FiraCode Nerd Font"
-                                                        font.pixelSize: 7
-                                                        font.bold: root.batProfile === modelData
-                                                        renderType: Text.NativeRendering
-                                                    }
-
-                                                    MouseArea {
-                                                        anchors.fill: parent
-                                                        onClicked: {
-                                                            root.batProfile = modelData;
-                                                            root.saveSettings();
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Row 2: Brightness controls (full width distribution via anchors)
-                                    Item {
-                                        width: parent.width
-                                        height: 12
-                                        visible: root.batExpanded
-
-                                        // Screen Brightness (Left half, fully anchored)
-                                        Item {
-                                            anchors.left: parent.left
-                                            anchors.right: parent.horizontalCenter
-                                            anchors.rightMargin: 6
-                                            height: parent.height
-
-                                            Text {
-                                                id: batScrIcon
-
-                                                anchors.left: parent.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "󰃠 Screen"
-                                                color: theme.accent
-                                                font.pixelSize: 8
-                                            }
-
-                                            Item {
-                                                id: batScrDec
-
-                                                anchors.left: batScrIcon.right
-                                                anchors.leftMargin: 4
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: 12
-                                                height: 11
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "-"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: decBatBr.containsMouse ? 1 : 0.7
-                                                }
-
-                                                MouseArea {
-                                                    id: decBatBr
-
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.batScreenBrightness = Math.max(10, root.batScreenBrightness - 5);
-                                                        root.saveSettings();
-                                                    }
-                                                }
-                                            }
-
-                                            Item {
-                                                id: batScrInc
-
-                                                anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: 12
-                                                height: 11
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "+"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: incBatBr.containsMouse ? 1 : 0.7
-                                                }
-
-                                                MouseArea {
-                                                    id: incBatBr
-
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.batScreenBrightness = Math.min(100, root.batScreenBrightness + 5);
-                                                        root.saveSettings();
-                                                    }
-                                                }
-                                            }
-
-                                            Text {
-                                                anchors.left: batScrDec.right
-                                                anchors.right: batScrInc.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: root.batScreenBrightness + "%"
-                                                color: theme.accent
-                                                font.pixelSize: 7
-                                                horizontalAlignment: Text.AlignHCenter
-                                            }
-                                        }
-
-                                        // Keyboard (Right half, fully anchored)
-                                        Item {
-                                            anchors.left: parent.horizontalCenter
-                                            anchors.leftMargin: 6
-                                            anchors.right: parent.right
-                                            height: parent.height
-
-                                            Text {
-                                                id: batKbIcon
-
-                                                anchors.left: parent.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "󰥻 Keyboard"
-                                                color: theme.accent
-                                                font.pixelSize: 8
-                                            }
-
-                                            Item {
-                                                id: batKbDec
-
-                                                anchors.left: batKbIcon.right
-                                                anchors.leftMargin: 4
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: 12
-                                                height: 11
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "-"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: decBatKb.containsMouse ? 1 : 0.7
-                                                }
-
-                                                MouseArea {
-                                                    id: decBatKb
-
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.batKbdBrightness = Math.max(0, root.batKbdBrightness - 33);
-                                                        root.saveSettings();
-                                                    }
-                                                }
-                                            }
-
-                                            Item {
-                                                id: batKbInc
-
-                                                anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: 12
-                                                height: 11
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "+"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: incBatKb.containsMouse ? 1 : 0.7
-                                                }
-
-                                                MouseArea {
-                                                    id: incBatKb
-
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.batKbdBrightness = Math.min(100, root.batKbdBrightness + 33);
-                                                        root.saveSettings();
-                                                    }
-                                                }
-                                            }
-
-                                            Text {
-                                                anchors.left: batKbDec.right
-                                                anchors.right: batKbInc.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: root.batKbdBrightness + "%"
-                                                color: theme.accent
-                                                font.pixelSize: 7
-                                                horizontalAlignment: Text.AlignHCenter
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // 3. Low Battery Mode Card
-                            Rectangle {
-                                width: parent.width
-                                height: lowCardCol.implicitHeight + 12
-                                color: root.isLowActive ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.12) : theme.bg_dark
-                                border.width: 0
-                                radius: 2
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    color: (win.activeSection === 1 && win.activeSubIndex === 2) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                    z: 10
-                                }
-
-                                Column {
-                                    id: lowCardCol
-
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.top: parent.top
-                                    anchors.leftMargin: 6
-                                    anchors.rightMargin: 6
-                                    anchors.topMargin: 6
-                                    spacing: 8
-
-                                    MouseArea {
-                                        width: parent.width
-                                        height: 12
-                                        onClicked: root.lowExpanded = !root.lowExpanded
-
-                                        Text {
-                                            anchors.left: parent.left
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: "󰂃 Low Battery" + (root.isLowActive ? " (Active)" : "") + " " + (root.lowExpanded ? "▴" : "▾")
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 8
-                                            font.bold: true
-                                            renderType: Text.NativeRendering
-                                        }
-
-                                        Row {
-                                            id: thresholdRow
-
-                                            anchors.right: parent.right
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            spacing: 3
-
-                                            Text {
-                                                text: "Threshold:"
-                                                color: theme.accent
-                                                font.pixelSize: 7
+                                            LabelText {
+                                                text: "Battery"
                                                 font.bold: true
-                                                anchors.verticalCenter: parent.verticalCenter
+                                                font.pixelSize: 11
                                             }
 
-                                            Item {
-                                                width: 12
-                                                height: 11
+                                            LabelText {
+                                                text: root.statusText().toUpperCase()
+                                                font.pixelSize: 8
+                                                font.bold: true
+                                                font.letterSpacing: 0.55
+                                                color: root.muted
+                                            }
+                                        }
 
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "-"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: decThres.containsMouse ? 1 : 0.7
+                                        Item {
+                                            Layout.fillWidth: true
+                                        }
+
+                                        LabelText {
+                                            text: root.reading(root.battery?.capacity, "%", 0)
+                                            font.pixelSize: 16
+                                            font.bold: true
+                                        }
+                                    }
+
+                                    Item {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 8
+
+                                        Rectangle {
+                                            id: track
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: parent.width
+                                            height: 5
+                                            color: root.trackColor
+                                        }
+
+                                        Rectangle {
+                                            anchors.verticalCenter: track.verticalCenter
+                                            width: track.width * (root.battery?.capacity ?? 0) / 100
+                                            height: track.height
+                                            color: theme.accent
+                                            opacity: 1
+                                            Behavior on width {
+                                                NumberAnimation {
+                                                    duration: 280
+                                                    easing.type: Easing.OutCubic
                                                 }
+                                            }
 
-                                                MouseArea {
-                                                    id: decThres
+                                            SequentialAnimation on opacity {
+                                                running: root.charging && !win.closing
+                                                loops: Animation.Infinite
+                                                alwaysRunToEnd: true
+                                                NumberAnimation {
+                                                    from: 1
+                                                    to: 0.55
+                                                    duration: 950
+                                                    easing.type: Easing.InOutSine
+                                                }
+                                                NumberAnimation {
+                                                    from: 0.55
+                                                    to: 1
+                                                    duration: 950
+                                                    easing.type: Easing.InOutSine
+                                                }
+                                            }
+                                        }
 
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.lowBatteryThreshold = Math.max(5, root.lowBatteryThreshold - 5);
-                                                        root.saveSettings();
+                                        Rectangle {
+                                            visible: (root.battery?.charge_limit ?? 100) < 100
+                                            x: track.width * (root.battery?.charge_limit ?? 100) / 100 - width / 2
+                                            width: 2
+                                            height: 8
+                                            color: theme.accent
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 10
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 4
+                                            Metric {
+                                                label: "Capacity"
+                                                value: root.reading(root.battery?.full_wh, " Wh", 1)
+                                            }
+                                            Metric {
+                                                label: "Health"
+                                                value: root.reading(root.battery?.health, "%", 0)
+                                            }
+                                            Metric {
+                                                label: "Cycles"
+                                                value: root.reading(root.battery?.cycles, "", 0)
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 4
+                                            Metric {
+                                                label: root.charging ? (root.battery.charge_limit < 100 ? "Until limit" : "Until full") : "Time left"
+                                                value: root.battery?.estimate_seconds != null ? root.duration(root.battery.estimate_seconds) : "—"
+                                            }
+                                            Metric {
+                                                label: "Rate"
+                                                value: root.charging && root.battery.power_w === 0 && root.lastReadingAt - root.powerChangedAt < 90000 ? "Settling" : root.reading(root.battery?.power_w, " W", 1)
+                                            }
+                                            Metric {
+                                                id: sleepMetric
+                                                label: "Last sleep"
+                                                value: {
+                                                    const sleep = root.battery?.sleep;
+                                                    if (!sleep)
+                                                        return "—";
+                                                    if (sleep.on_ac)
+                                                        return root.duration(sleep.seconds) + " · AC";
+                                                    return sleep.watts != null ? root.reading(sleep.watts, " W", 1) : root.duration(sleep.seconds);
+                                                }
+                                                PanelTip {
+                                                    parent: sleepMetric
+                                                    visible: sleepHover.hovered && root.battery?.sleep != null
+                                                    text: {
+                                                        const sleep = root.battery?.sleep;
+                                                        if (!sleep)
+                                                            return "";
+                                                        const parts = [root.duration(sleep.seconds), sleep.mode];
+                                                        if (sleep.drain_percent != null)
+                                                            parts.push(sleep.drain_percent.toFixed(1) + "% used");
+                                                        if (sleep.s0ix != null)
+                                                            parts.push(sleep.s0ix.toFixed(0) + "% S0ix");
+                                                        return parts.join(" · ");
                                                     }
                                                 }
-                                            }
-
-                                            Text {
-                                                text: root.lowBatteryThreshold + "%"
-                                                color: theme.accent
-                                                font.pixelSize: 7
-                                                width: 24
-                                                horizontalAlignment: Text.AlignHCenter
-                                                anchors.verticalCenter: parent.verticalCenter
-                                            }
-
-                                            Item {
-                                                width: 12
-                                                height: 11
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "+"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: incThres.containsMouse ? 1 : 0.7
-                                                }
-
-                                                MouseArea {
-                                                    id: incThres
-
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.lowBatteryThreshold = Math.min(95, root.lowBatteryThreshold + 5);
-                                                        root.saveSettings();
-                                                    }
+                                                HoverHandler {
+                                                    id: sleepHover
                                                 }
                                             }
                                         }
                                     }
 
-                                    // Row 1: Profile Selector (stretch-aligned to full width)
-                                    Item {
-                                        width: parent.width
-                                        height: 12
+                                    LabelText {
+                                        Layout.fillWidth: true
+                                        visible: (root.battery?.sleep?.s0ix ?? 100) < 80
+                                        font.bold: true
+                                        text: "Shallow sleep · " + root.reading(root.battery?.sleep?.s0ix, "% S0ix", 0)
+                                    }
 
-                                        Row {
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            spacing: 4
+                                    Divider {}
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+
+                                        SectionTitle {
+                                            text: "Battery history · 24 h"
+                                        }
+
+                                        RowLayout {
+                                            id: chart
+                                            Layout.fillWidth: true
+                                            spacing: 2
 
                                             Repeater {
-                                                model: ["Quiet", "Balanced", "Performance"]
+                                                model: root.battery?.history?.hours ?? []
 
-                                                delegate: Item {
-                                                    width: (parent.width - 8) / 3
-                                                    height: 11
+                                                Item {
+                                                    id: bar
+                                                    required property var modelData
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 28
 
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: (root.lowProfile === modelData ? "* " : "") + modelData
-                                                        color: theme.accent
-                                                        font.family: "FiraCode Nerd Font"
-                                                        font.pixelSize: 7
-                                                        font.bold: root.lowProfile === modelData
-                                                        renderType: Text.NativeRendering
+                                                    Rectangle {
+                                                        anchors.fill: parent
+                                                        color: root.trackColor
+                                                        opacity: historyHover.hovered ? 1 : 0.45
                                                     }
 
-                                                    MouseArea {
-                                                        anchors.fill: parent
-                                                        onClicked: {
-                                                            root.lowProfile = modelData;
-                                                            root.saveSettings();
+                                                    Rectangle {
+                                                        visible: bar.modelData.level != null
+                                                        anchors.bottom: parent.bottom
+                                                        anchors.bottomMargin: 4
+                                                        width: parent.width
+                                                        height: Math.max(1, 23 * (bar.modelData.level ?? 0) / 100)
+                                                        color: theme.accent
+                                                        opacity: bar.modelData.measured ? 0.9 : 0.35
+                                                    }
+
+                                                    Rectangle {
+                                                        anchors.bottom: parent.bottom
+                                                        width: parent.width * bar.modelData.ac_seconds / 3600
+                                                        height: 2
+                                                        color: root.muted
+                                                    }
+
+                                                    HoverHandler {
+                                                        id: historyHover
+                                                    }
+                                                    PanelTip {
+                                                        parent: bar
+                                                        visible: historyHover.hovered
+                                                        text: {
+                                                            const hour = bar.modelData;
+                                                            const from = new Date(hour.start * 1000);
+                                                            const to = new Date((hour.start + 3600) * 1000);
+                                                            const time = Qt.formatTime(from, "h:mm AP") + " – " + Qt.formatTime(to, "h:mm AP");
+                                                            if (hour.level == null)
+                                                                return time + "\nNo samples";
+                                                            let detail = Math.round(hour.level) + "% battery";
+                                                            if (hour.observed_seconds > 0) {
+                                                                detail += " · +" + hour.gained.toFixed(1) + "% / −" + hour.used.toFixed(1) + "%";
+                                                                if (hour.ac_seconds > 0)
+                                                                    detail += " · " + root.duration(hour.ac_seconds) + " on AC";
+                                                            }
+                                                            return time + "\n" + detail;
                                                         }
                                                     }
                                                 }
                                             }
                                         }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 10
+                                            Metric {
+                                                label: "Screen active"
+                                                value: root.battery?.history?.active_seconds == null ? "—" : root.battery.history.active_seconds === 0 ? "0m" : root.duration(root.battery.history.active_seconds)
+                                            }
+                                            Metric {
+                                                label: "Battery used"
+                                                value: root.reading(root.battery?.history?.used, "%", 1)
+                                            }
+                                        }
                                     }
 
-                                    // Row 2: Brightness controls (full width distribution via anchors)
-                                    Item {
-                                        width: parent.width
-                                        height: 12
-                                        visible: root.lowExpanded
+                                    Divider {}
 
-                                        // Screen Brightness (Left half, fully anchored)
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+
+                                        SectionTitle {
+                                            text: "Battery saver"
+                                        }
+
+                                        PowerButton {
+                                            text: "Limit charging to 80%"
+                                            switchStyle: true
+                                            rowStyle: true
+                                            selected: root.limited
+                                            enabled: root.battery?.charge_limit != null && !actionProc.running
+                                            detail: root.battery?.charge_limit == null ? "Unavailable" : ""
+                                            onClicked: root.changeCharge(root.limited ? "full" : "limited")
+                                        }
+
                                         Item {
-                                            anchors.left: parent.left
-                                            anchors.right: parent.horizontalCenter
-                                            anchors.rightMargin: 6
-                                            height: parent.height
+                                            Layout.fillWidth: true
+                                            implicitHeight: showTopUp ? topUpButton.implicitHeight : 0
+                                            visible: height > 0
+                                            clip: true
+                                            readonly property bool showTopUp: root.limited && root.battery?.charge_limit != null
 
-                                            Text {
-                                                id: lowScrIcon
+                                            Behavior on implicitHeight {
+                                                NumberAnimation {
+                                                    duration: 150
+                                                }
+                                            }
 
+                                            PowerButton {
+                                                id: topUpButton
                                                 anchors.left: parent.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "󰃠 Screen"
-                                                color: theme.accent
-                                                font.pixelSize: 8
-                                            }
-
-                                            Item {
-                                                id: lowScrDec
-
-                                                anchors.left: lowScrIcon.right
-                                                anchors.leftMargin: 4
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: 12
-                                                height: 11
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "-"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: decLowBr.containsMouse ? 1 : 0.7
-                                                }
-
-                                                MouseArea {
-                                                    id: decLowBr
-
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.lowScreenBrightness = Math.max(10, root.lowScreenBrightness - 5);
-                                                        root.saveSettings();
-                                                    }
-                                                }
-                                            }
-
-                                            Item {
-                                                id: lowScrInc
-
                                                 anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: 12
-                                                height: 11
+                                                text: root.topUp ? "Cancel top-up" : "Top up once"
+                                                detail: root.topUp ? "To 100%" : !root.battery?.on_ac ? "Plug in first" : root.battery.capacity === 100 ? "Already full" : "100%"
+                                                rowStyle: true
+                                                selected: root.topUp
+                                                enabled: parent.showTopUp && !actionProc.running && (root.topUp || (root.battery?.on_ac && root.battery.capacity < 100))
+                                                onClicked: root.changeCharge(root.topUp ? "limited" : "top_up")
+                                            }
+                                        }
+                                    }
 
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "+"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: incLowBr.containsMouse ? 1 : 0.7
-                                                }
+                                    Divider {}
 
-                                                MouseArea {
-                                                    id: incLowBr
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
 
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.lowScreenBrightness = Math.min(100, root.lowScreenBrightness + 5);
-                                                        root.saveSettings();
+                                        SectionTitle {
+                                            text: "ASUS power profile"
+                                        }
+
+                                        ProfileRow {
+                                            currentProfile: root.battery?.active_profile ?? ""
+                                            enabled: !actionProc.running && currentProfile !== ""
+                                            onChoose: profile => root.run("Power profile", ["asusctl", "profile", "set", profile])
+                                        }
+
+                                        Disclosure {
+                                            text: "Power presets"
+                                            detail: root.settings.automation_enabled ? "Auto" : "Manual"
+                                            expanded: win.openDetails === "presets"
+                                            onClicked: {
+                                                if (!expanded)
+                                                    win.presetTab = root.activePreset || "ac";
+                                                win.openDetails = expanded ? "" : "presets";
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            id: presetEditor
+
+                                            readonly property string profileKey: win.presetTab + "_profile"
+
+                                            visible: win.openDetails === "presets"
+                                            Layout.fillWidth: true
+                                            spacing: 4
+
+                                            PowerButton {
+                                                text: "Switch automatically"
+                                                rowStyle: true
+                                                switchStyle: true
+                                                selected: root.settings.automation_enabled
+                                                onClicked: root.saveSetting("automation_enabled", !root.settings.automation_enabled)
+                                            }
+
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 4
+
+                                                Repeater {
+                                                    model: root.presets
+
+                                                    PowerButton {
+                                                        required property var modelData
+                                                        Layout.preferredWidth: 1
+                                                        text: modelData.name
+                                                        selected: win.presetTab === modelData.key
+                                                        onClicked: win.presetTab = modelData.key
                                                     }
                                                 }
                                             }
 
-                                            Text {
-                                                anchors.left: lowScrDec.right
-                                                anchors.right: lowScrInc.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: root.lowScreenBrightness + "%"
-                                                color: theme.accent
-                                                font.pixelSize: 7
-                                                horizontalAlignment: Text.AlignHCenter
+                                            LabelText {
+                                                readonly property bool inUse: root.settings.automation_enabled && root.activePreset === win.presetTab
+                                                text: inUse ? "Preset profile · Active" : "Preset profile"
+                                                color: root.muted
+                                            }
+
+                                            ProfileRow {
+                                                currentProfile: root.settings[presetEditor.profileKey]
+                                                onChoose: profile => root.saveSetting(presetEditor.profileKey, profile)
+                                            }
+
+                                            Stepper {
+                                                visible: win.presetTab === "low"
+                                                label: "Low battery threshold"
+                                                minimum: 5
+                                                maximum: 95
+                                                value: root.settings.low_battery_threshold
+                                                onChanged: value => root.saveSetting("low_battery_threshold", value)
                                             }
                                         }
 
-                                        // Keyboard (Right half, fully anchored)
-                                        Item {
-                                            anchors.left: parent.horizontalCenter
-                                            anchors.leftMargin: 6
-                                            anchors.right: parent.right
-                                            height: parent.height
+                                        Disclosure {
+                                            text: "ASUS fan curves"
+                                            detail: root.fanCurves.length === 0 ? "Unavailable" : root.customFans === 0 ? "Firmware" : root.customFans === root.fanCurves.length ? "Custom" : root.customFans + " custom"
+                                            expanded: win.openDetails === "fans"
+                                            onClicked: win.openDetails = expanded ? "" : "fans"
+                                        }
 
-                                            Text {
-                                                id: lowKbIcon
+                                        ColumnLayout {
+                                            visible: win.openDetails === "fans"
+                                            Layout.fillWidth: true
+                                            spacing: 5
 
-                                                anchors.left: parent.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "󰥻 Keyboard"
-                                                color: theme.accent
-                                                font.pixelSize: 8
+                                            LabelText {
+                                                visible: root.fanCurves.length === 0
+                                                text: "Fan curve data unavailable"
+                                                color: root.muted
                                             }
 
-                                            Item {
-                                                id: lowKbDec
+                                            Repeater {
+                                                model: root.fanCurves
 
-                                                anchors.left: lowKbIcon.right
-                                                anchors.leftMargin: 4
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: 12
-                                                height: 11
+                                                ColumnLayout {
+                                                    id: fan
+                                                    required property var modelData
+                                                    Layout.fillWidth: true
+                                                    spacing: 3
 
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "-"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: decLowKb.containsMouse ? 1 : 0.7
-                                                }
+                                                    Divider {}
 
-                                                MouseArea {
-                                                    id: decLowKb
+                                                    Metric {
+                                                        label: fan.modelData.name + " fan"
+                                                        value: fan.modelData.enabled ? "Custom" : "Firmware control"
+                                                    }
 
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.lowKbdBrightness = Math.max(0, root.lowKbdBrightness - 33);
-                                                        root.saveSettings();
+                                                    CurveLine {
+                                                        visible: fan.modelData.enabled
+                                                        label: "°C"
+                                                        points: fan.modelData.points
+                                                    }
+
+                                                    CurveLine {
+                                                        visible: fan.modelData.enabled
+                                                        label: "PWM%"
+                                                        points: fan.modelData.points
+                                                        duty: true
                                                     }
                                                 }
                                             }
-
-                                            Item {
-                                                id: lowKbInc
-
-                                                anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: 12
-                                                height: 11
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "+"
-                                                    color: theme.accent
-                                                    font.pixelSize: 8
-                                                    font.bold: true
-                                                    opacity: incLowKb.containsMouse ? 1 : 0.7
-                                                }
-
-                                                MouseArea {
-                                                    id: incLowKb
-
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    onClicked: {
-                                                        root.lowKbdBrightness = Math.min(100, root.lowKbdBrightness + 33);
-                                                        root.saveSettings();
-                                                    }
-                                                }
-                                            }
-
-                                            Text {
-                                                anchors.left: lowKbDec.right
-                                                anchors.right: lowKbInc.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: root.lowKbdBrightness + "%"
-                                                color: theme.accent
-                                                font.pixelSize: 7
-                                                horizontalAlignment: Text.AlignHCenter
-                                            }
                                         }
                                     }
-                                }
-                            }
-                        }
 
-                        // Separator 2
-                        Rectangle {
-                            id: sep2
-
-                            anchors.top: root.automationEnabled ? adjustersCol.bottom : autoToggleArea.bottom
-                            anchors.topMargin: 6
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            height: 1
-                            color: theme.accent
-                            opacity: 0.25
-                        }
-
-                        // Section: Power Modes
-                        Item {
-                            id: modeTitle
-
-                            anchors.top: sep2.bottom
-                            anchors.topMargin: 6
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            height: 12
-
-                            Text {
-                                anchors.left: parent.left
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "Power Mode"
-                                color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                font.bold: true
-                                renderType: Text.NativeRendering
-                            }
-
-                            Text {
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "Override"
-                                color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 7
-                                font.bold: true
-                                opacity: 0.5
-                                renderType: Text.NativeRendering
-                            }
-                        }
-
-                        Row {
-                            id: modeRow
-
-                            anchors.top: modeTitle.bottom
-                            anchors.topMargin: 5
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            spacing: 5
-
-                            // Quiet Button
-                            Rectangle {
-                                width: 60
-                                height: 20
-                                color: "transparent"
-                                border.color: "transparent"
-                                radius: 0
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    color: (win.activeSection === 2 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                }
-
-                                Text {
-                                    id: quietText
-
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: (root.activeProfile === "Quiet" ? "* " : "  ") + "Quiet"
-                                    color: root.activeProfile === "Quiet" ? theme.accent : theme.accent
-                                    opacity: root.activeProfile === "Quiet" ? 1 : 0.7
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    renderType: Text.NativeRendering
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onEntered: {
-                                        if (root.activeProfile !== "Quiet") {
-                                            quietText.color = theme.accent;
-                                            quietText.opacity = 1;
-                                        }
-                                    }
-                                    onExited: {
-                                        if (root.activeProfile !== "Quiet") {
-                                            quietText.color = theme.accent;
-                                            quietText.opacity = 0.7;
-                                        }
-                                    }
-                                    onClicked: root.setProfile("Quiet")
-                                }
-                            }
-
-                            // Balanced Button
-                            Rectangle {
-                                width: 70
-                                height: 20
-                                color: "transparent"
-                                border.color: "transparent"
-                                radius: 0
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    color: (win.activeSection === 2 && win.activeSubIndex === 1) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                }
-
-                                Text {
-                                    id: balancedText
-
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: (root.activeProfile === "Balanced" ? "* " : "  ") + "Balanced"
-                                    color: root.activeProfile === "Balanced" ? theme.accent : theme.accent
-                                    opacity: root.activeProfile === "Balanced" ? 1 : 0.7
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    renderType: Text.NativeRendering
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onEntered: {
-                                        if (root.activeProfile !== "Balanced") {
-                                            balancedText.color = theme.accent;
-                                            balancedText.opacity = 1;
-                                        }
-                                    }
-                                    onExited: {
-                                        if (root.activeProfile !== "Balanced") {
-                                            balancedText.color = theme.accent;
-                                            balancedText.opacity = 0.7;
-                                        }
-                                    }
-                                    onClicked: root.setProfile("Balanced")
-                                }
-                            }
-
-                            // Performance Button
-                            Rectangle {
-                                width: 90
-                                height: 20
-                                color: "transparent"
-                                border.color: "transparent"
-                                radius: 0
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    color: (win.activeSection === 2 && win.activeSubIndex === 2) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                }
-
-                                Text {
-                                    id: perfText
-
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: (root.activeProfile === "Performance" ? "* " : "  ") + "Performance"
-                                    color: root.activeProfile === "Performance" ? theme.accent : theme.accent
-                                    opacity: root.activeProfile === "Performance" ? 1 : 0.7
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    renderType: Text.NativeRendering
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onEntered: {
-                                        if (root.activeProfile !== "Performance") {
-                                            perfText.color = theme.accent;
-                                            perfText.opacity = 1;
-                                        }
-                                    }
-                                    onExited: {
-                                        if (root.activeProfile !== "Performance") {
-                                            perfText.color = theme.accent;
-                                            perfText.opacity = 0.7;
-                                        }
-                                    }
-                                    onClicked: root.setProfile("Performance")
-                                }
-                            }
-                        }
-
-                        // Separator 3
-                        Rectangle {
-                            id: sep3
-
-                            anchors.top: modeRow.bottom
-                            anchors.topMargin: 6
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            height: 1
-                            color: theme.accent
-                            opacity: 0.25
-                        }
-
-                        // Section: Power Options
-                        Row {
-                            id: powerRow
-
-                            anchors.top: sep3.bottom
-                            anchors.topMargin: 6
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            spacing: 5
-
-                            // Logout Button
-                            Rectangle {
-                                width: 112
-                                height: 20
-                                color: "transparent"
-                                border.color: "transparent"
-                                radius: 0
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    color: (win.activeSection === 3 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                }
-
-                                Text {
-                                    id: logoutText
-
-                                    anchors.centerIn: parent
-                                    text: "󰍃 Exit"
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    renderType: Text.NativeRendering
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onEntered: {
-                                        logoutText.color = theme.accent;
-                                    }
-                                    onExited: {
-                                        logoutText.color = theme.accent;
-                                    }
-                                    onClicked: {
-                                        win.closePopup();
-                                        root.runCmd(["sh", "-c", "hyprctl dispatch 'hl.dsp.exit()' || pkill -x Hyprland"]);
-                                    }
-                                }
-                            }
-
-                            // Poweroff Button
-                            Rectangle {
-                                width: 113
-                                height: 20
-                                color: "transparent"
-                                border.color: "transparent"
-                                radius: 0
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    color: (win.activeSection === 3 && win.activeSubIndex === 1) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                }
-
-                                Text {
-                                    id: poweroffText
-
-                                    anchors.centerIn: parent
-                                    text: "󰐥 Off"
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    renderType: Text.NativeRendering
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onEntered: {
-                                        poweroffText.color = theme.accent;
-                                    }
-                                    onExited: {
-                                        poweroffText.color = theme.accent;
-                                    }
-                                    onClicked: {
-                                        win.closePopup();
-                                        root.runCmd(["systemctl", "poweroff"]);
+                                    LabelText {
+                                        visible: root.error !== ""
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.Wrap
+                                        text: root.error
+                                        font.bold: true
                                     }
                                 }
                             }
                         }
                     }
-                }
                 }
             }
         }

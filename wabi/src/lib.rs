@@ -1,8 +1,12 @@
 pub mod battery;
+pub mod battery_alerts;
+pub mod battery_charge;
+pub mod battery_history;
 pub mod command;
 pub mod external;
 pub mod media_db;
 pub mod paths;
+pub mod power_lid;
 pub mod settings;
 pub mod state_file;
 

@@ -1,40 +1,117 @@
 use std::env;
+use std::fs;
+use std::io;
+use std::path::Path;
 use std::process::Command;
 
-fn main() {
-    let args: Vec<String> = env::args().collect();
-    if args.len() < 2 {
-        eprintln!("Usage: wabi_power <lock|sleep|reboot|poweroff|logout>");
-        std::process::exit(1);
+fn run(program: &str, args: &[&str]) -> io::Result<()> {
+    let output = Command::new(program).args(args).output()?;
+    if output.status.success() {
+        return Ok(());
     }
+    let detail = String::from_utf8_lossy(&output.stderr);
+    Err(io::Error::other(if detail.trim().is_empty() {
+        format!("{program} failed ({})", output.status)
+    } else {
+        detail.trim().to_string()
+    }))
+}
 
-    let action = args[1].as_str();
-
-    let cmd = match action {
-        "lock" => "hyprlock -c ~/.config/hypr/hyprlock.conf",
-        "sleep" => "systemctl suspend",
-        "reboot" => "systemctl reboot",
-        "poweroff" => "systemctl poweroff",
-        "logout" => {
-            "if command -v uwsm >/dev/null 2>&1 && uwsm check is-active; then uwsm stop; else hyprctl dispatch exit || pkill -x Hyprland; fi"
-        }
-        _ => {
-            eprintln!("Unknown action: {}", action);
-            std::process::exit(1);
-        }
+fn encrypted_resume_ready() -> bool {
+    let Some(resume) = wabi::read_trimmed(Path::new("/proc/cmdline"))
+        .and_then(|cmdline| {
+            cmdline
+                .split_whitespace()
+                .find_map(|arg| arg.strip_prefix("resume=").map(str::to_owned))
+        })
+        .and_then(|device| fs::canonicalize(device).ok())
+    else {
+        return false;
     };
+    let Some(name) = resume.file_name() else {
+        return false;
+    };
+    let uuid = Path::new("/sys/class/block").join(name).join("dm/uuid");
+    if !wabi::read_trimmed(&uuid).is_some_and(|uuid| uuid.starts_with("CRYPT-LUKS")) {
+        return false;
+    }
+    let Ok(swaps) = fs::read_to_string("/proc/swaps") else {
+        return false;
+    };
+    swaps.lines().skip(1).any(|line| {
+        line.split_whitespace()
+            .next()
+            .and_then(|name| fs::canonicalize(name).ok())
+            .is_some_and(|device| device == resume)
+    })
+}
 
-    let status = Command::new("sh").args(["-c", cmd]).status();
+fn can_hibernate() -> bool {
+    encrypted_resume_ready()
+        && Command::new("busctl")
+            .args([
+                "--system",
+                "call",
+                "org.freedesktop.login1",
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+                "CanHibernate",
+            ])
+            .output()
+            .is_ok_and(|result| {
+                result.status.success()
+                    && matches!(
+                        String::from_utf8_lossy(&result.stdout).trim(),
+                        "s \"yes\"" | "s \"challenge\""
+                    )
+            })
+}
 
-    match status {
-        Ok(s) if s.success() => {}
-        Ok(s) => {
-            eprintln!("Command failed with exit status: {:?}", s);
-            std::process::exit(1);
+fn perform(action: &str) -> io::Result<()> {
+    match action {
+        "lock" => {
+            if !wabi::power_lid::lock_session() {
+                return Err(io::Error::other("Could not request a session lock"));
+            }
+            Ok(())
         }
-        Err(e) => {
-            eprintln!("Failed to execute command: {}", e);
-            std::process::exit(1);
+        "lid-changed" => wabi::power_lid::wake().or(Ok(())),
+        "sleep" => run("systemctl", &["suspend"]),
+        "hibernate" => {
+            if !can_hibernate() {
+                return Err(io::Error::other(
+                    "Encrypted hibernation is unavailable in the running NixOS generation",
+                ));
+            }
+            run("systemctl", &["hibernate"])
         }
+        "reboot" | "poweroff" => run("systemctl", &[action]),
+        "logout" => {
+            if Command::new("uwsm")
+                .args(["check", "is-active"])
+                .status()
+                .is_ok_and(|status| status.success())
+            {
+                run("uwsm", &["stop"])
+            } else {
+                run("hyprctl", &["dispatch", "hl.dsp.exit()"])
+            }
+        }
+        _ => Err(io::Error::other(
+            "Usage: wabi_power <lock|sleep|hibernate|reboot|poweroff|logout>",
+        )),
+    }
+}
+
+fn main() {
+    let action = env::args().nth(1).unwrap_or_default();
+    if action == "can-hibernate" {
+        println!("{}", can_hibernate());
+    } else if let Err(error) = perform(&action) {
+        eprintln!("{error}");
+        let _ = Command::new("notify-send")
+            .args(["Power action failed", &error.to_string()])
+            .status();
+        std::process::exit(1);
     }
 }

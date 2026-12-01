@@ -59,9 +59,47 @@
             };
           };
 
+          systemd.user.services.doty-hypridle = {
+            Unit = {
+              Description = "Manage Hyprland idle and pre-sleep locking";
+              PartOf = [ "graphical-session.target" ];
+            };
+            Service = {
+              ExecStart = "${pkgs.hypridle}/bin/hypridle";
+              Restart = "on-failure";
+              RestartSec = "3s";
+            };
+            Install.WantedBy = [ "graphical-session.target" ];
+          };
+
+          systemd.user.services.doty-caffeine = {
+            Unit = {
+              Description = "Keep the graphical session awake";
+              ConditionPathExists = "%h/.cache/caffeine-active";
+              PartOf = [ "graphical-session.target" ];
+            };
+            Service.ExecStart = "${pkgs.systemd}/bin/systemd-inhibit --what=idle:sleep --mode=block --who=Doty --why=Caffeine ${pkgs.coreutils}/bin/sleep infinity";
+            Install.WantedBy = [ "graphical-session.target" ];
+          };
+
+          systemd.user.services.doty-battery-automation = {
+            Unit = {
+              Description = "Manage ASUS charging and battery power presets";
+              PartOf = [ "graphical-session.target" ];
+            };
+            Service = {
+              Type = "exec";
+              ExecStart = "%h/.config/quickshell/battery_popup/battery_daemon";
+              Environment = [ "DOTY_BATTERY_LOW_SOUND=${pkgs.sound-theme-freedesktop}/share/sounds/freedesktop/stereo/dialog-warning.oga" ];
+              Restart = "on-failure";
+              RestartSec = "3s";
+            };
+            Install.WantedBy = [ "graphical-session.target" ];
+          };
+
           systemd.user.services.battery-logger = {
             Unit = {
-              Description = "Log battery discharge rate to history.json";
+              Description = "Record battery level and AC usage";
               After = [ "basic.target" ];
             };
             Service = {
@@ -72,7 +110,7 @@
 
           systemd.user.timers.battery-logger = {
             Unit = {
-              Description = "Log battery discharge rate timer";
+              Description = "Battery history sampling timer";
             };
             Timer = {
               OnBootSec = "1min";

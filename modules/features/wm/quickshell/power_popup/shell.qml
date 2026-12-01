@@ -9,6 +9,7 @@ Scope {
 
     property string homeDir: Quickshell.env("HOME")
     property int selectedIndex: 0
+    property bool hibernateAvailable: false
     readonly property var items: [
         {
             "icon": "󰌾",
@@ -19,6 +20,11 @@ Scope {
             "icon": "󰒲",
             "label": "sleep",
             "action": "sleep"
+        },
+        {
+            "icon": "󰋊",
+            "label": "hibernate",
+            "action": "hibernate"
         },
         {
             "icon": "󰑐",
@@ -35,7 +41,7 @@ Scope {
             "label": "logout",
             "action": "logout"
         }
-    ]
+    ].filter(item => item.action !== "hibernate" || root.hibernateAvailable)
     readonly property string fontName: "FiraCode Nerd Font"
 
     signal requestClose
@@ -47,6 +53,14 @@ Scope {
 
     Theme {
         id: theme
+    }
+
+    Process {
+        command: [root.homeDir + "/.config/quickshell/power_popup/wabi_power", "can-hibernate"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: root.hibernateAvailable = text.trim() === "true"
+        }
     }
 
     IpcHandler {

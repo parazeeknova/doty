@@ -14,6 +14,18 @@
         ]}
       '';
 
+      packages.doty-sleep = pkgs.rustPlatform.buildRustPackage {
+        pname = "doty-sleep";
+        version = "0.1.0";
+        src = ../../wabi;
+        cargoLock.lockFile = ../../wabi/Cargo.lock;
+        nativeBuildInputs = [ pkgs.pkg-config ];
+        buildInputs = [ pkgs.sqlite ];
+        cargoBuildFlags = [ "--bin" "doty-sleep" ];
+        cargoTestFlags = [ "--bin" "doty-sleep" ];
+        meta.mainProgram = "doty-sleep";
+      };
+
       devShells.default = pkgs.mkShell {
         name = "doty-dev";
 
