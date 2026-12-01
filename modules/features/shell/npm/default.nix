@@ -20,11 +20,18 @@
         "rea-agents"
       ];
 
+      lockNpmPrefix = ''
+        mkdir -p "$NPM_CONFIG_PREFIX"
+        exec 9>"$NPM_CONFIG_PREFIX/.doty-install.lock"
+        ${pkgs.util-linux}/bin/flock 9
+      '';
+
       # Helper script to update all declared global packages to their latest versions
       npmUpdateGlobals = pkgs.writeShellScriptBin "npm-update-globals" ''
         set -euo pipefail
         export PATH="${pkgs.nodejs}/bin:$PATH"
         export NPM_CONFIG_PREFIX="$HOME/.npm-global"
+        ${lockNpmPrefix}
 
         echo "Updating declarative npm global packages to latest..."
         packages=(
@@ -37,6 +44,7 @@
         set -euo pipefail
         export PATH="${pkgs.nodejs}/bin:$PATH"
         export NPM_CONFIG_PREFIX="$HOME/.npm-global"
+        ${lockNpmPrefix}
         mkdir -p "$HOME/.npm-global/bin" "$HOME/.npm-global/lib/node_modules"
 
         packages=(

@@ -7,23 +7,35 @@ use std::time::Instant;
 
 const LOCKFILE: &str = ".tack/pins.lock.json";
 const SYSTEM: &str = ".#nixosConfigurations.apostrophe.config.system.build.toplevel";
-const APP_UPDATERS: &[&str] = &[
-    "update_portless",
-    "update_herdr",
-    "update_terminal_browser",
-    "update_terminal_code",
-    "update_bun",
-    "update_cua",
-    "update_t3code",
+const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
+const GENERATIONS_TO_KEEP: usize = 12;
+const APP_UPDATERS: &[(&str, &[&str])] = &[
+    (
+        "modules/features/applications/portless/default.nix",
+        &["update_portless"],
+    ),
+    ("modules/features/llms/cua.nix", &["update_cua"]),
+    (
+        "modules/hosts/apostrophe/packages/dev.nix",
+        &[
+            "update_herdr",
+            "update_terminal_browser",
+            "update_terminal_code",
+            "update_bun",
+            "update_t3code",
+        ],
+    ),
 ];
 const HELP: &str = "Doty · Apostrophe
 
-  doty [update] [PIN ...]   Refresh Tack pins, build, and switch
+  doty                     Update the system, apps, and npm, then check and clean up
+  doty update [PIN ...]     Refresh Tack pins, build, and switch
   doty check [PIN ...]      Preview upstream changes with Tack
   doty build                Build the current checkout
   doty boot                 Build and stage for the next reboot
   doty switch               Build and activate the current checkout
   doty apps                 Refresh standalone applications
+  doty doctor               Report failed system and user services
 
 Update options:
   --build-only              Build without activating
@@ -41,12 +53,14 @@ type Result<T = ()> = std::result::Result<T, String>;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
+    Maintain,
     Update,
     Check,
     Build,
     Boot,
     Switch,
     Apps,
+    Doctor,
 }
 
 struct Options {
@@ -91,6 +105,7 @@ impl Options {
                         "boot" => Some(Action::Boot),
                         "switch" => Some(Action::Switch),
                         "apps" => Some(Action::Apps),
+                        "doctor" => Some(Action::Doctor),
                         _ if arg.starts_with('-') => return Err(format!("Unknown option {arg}")),
                         _ => {
                             pins.push(arg);
@@ -103,7 +118,13 @@ impl Options {
             }
         }
 
-        let action = action.unwrap_or(Action::Update);
+        let action = action.unwrap_or_else(|| {
+            if !commit || deploy.is_some() {
+                Action::Update
+            } else {
+                Action::Maintain
+            }
+        });
         if !pins.is_empty() && !matches!(action, Action::Update | Action::Check) {
             return Err("Pin names are accepted by update and check".into());
         }
@@ -309,134 +330,333 @@ fn activate(action: Action, system: &Path) -> Result {
             .args([action, "--elevate", "sudo", "--store-path"])
             .arg(system),
         "NixOS activation",
-    )
-}
-
-fn read_lock() -> Result<Option<Vec<u8>>> {
-    match fs::read(LOCKFILE) {
-        Ok(contents) => Ok(Some(contents)),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(format!("Could not read the Tack lockfile ({err})")),
+    )?;
+    if action == "switch"
+        && let (Ok(booted), Ok(updated)) = (
+            fs::canonicalize("/run/booted-system/kernel"),
+            fs::canonicalize(system.join("kernel")),
+        )
+        && booted != updated
+    {
+        step("Restart to run the new kernel");
     }
-}
-
-fn restore_lock(original: &[u8], candidate: &Option<Vec<u8>>, permissions: Permissions) -> Result {
-    if &read_lock()? != candidate {
-        return Err("The lockfile changed during the run and was left for review".into());
-    }
-    let temporary = PathBuf::from(format!(".tack/.doty-lock-{}", std::process::id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(|err| format!("Could not prepare lockfile restore ({err})"))?;
-    let result = (|| {
-        file.set_permissions(permissions)?;
-        file.write_all(original)?;
-        fs::rename(&temporary, LOCKFILE)
-    })();
-    if let Err(err) = result {
-        let _ = fs::remove_file(temporary);
-        return Err(format!("Could not restore the Tack lockfile ({err})"));
-    }
-    step("Restored the previous Tack lockfile");
     Ok(())
 }
 
-fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
-    git(&["ls-files", "--error-unmatch", "--", LOCKFILE])?;
-    if !git(&["status", "--porcelain=v1", "--", LOCKFILE])?.is_empty() {
-        return Err(
-            "The Tack lockfile has local changes. Review it or run doty build to validate it"
-                .into(),
-        );
+struct UpdateFile {
+    path: &'static str,
+    original: Vec<u8>,
+    permissions: Permissions,
+    candidate: Option<Vec<u8>>,
+}
+
+fn read_update_file(path: &str) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!("Could not read {path} ({err})")),
+    }
+}
+
+impl UpdateFile {
+    fn open(path: &'static str) -> Result<Option<Self>> {
+        git(&["ls-files", "--error-unmatch", "--", path])?;
+        if !git(&["status", "--porcelain=v1", "--", path])?.is_empty() {
+            return Ok(None);
+        }
+        let original = read_update_file(path)?.ok_or_else(|| format!("{path} is missing"))?;
+        let permissions = fs::metadata(path)
+            .map_err(|err| format!("Could not inspect {path} ({err})"))?
+            .permissions();
+        Ok(Some(Self {
+            path,
+            original,
+            permissions,
+            candidate: None,
+        }))
     }
 
-    let original = read_lock()?.ok_or("The tracked Tack lockfile is missing")?;
-    let permissions = fs::metadata(LOCKFILE)
-        .map_err(|err| format!("Could not inspect the Tack lockfile ({err})"))?
-        .permissions();
-    step("Refreshing Tack pins");
-    let updated = tack("update", &options.pins);
-    let candidate = read_lock()?;
-    let changed = candidate.as_deref() != Some(original.as_slice());
+    fn changed(&self) -> bool {
+        self.candidate.as_deref() != Some(self.original.as_slice())
+    }
 
-    let result = updated.and_then(|()| {
-        if candidate.is_none() {
-            return Err("Tack did not leave a lockfile".into());
+    fn verify(&self) -> Result {
+        if read_update_file(self.path)? != self.candidate {
+            return Err(format!(
+                "{} changed during the run and was left for review",
+                self.path
+            ));
+        }
+        Ok(())
+    }
+
+    fn restore(&self) -> Result {
+        self.verify()?;
+        let path = Path::new(self.path);
+        let temporary = path.with_file_name(format!(".doty-restore-{}", std::process::id()));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(|err| format!("Could not prepare restore of {} ({err})", self.path))?;
+        let result = (|| {
+            file.set_permissions(self.permissions.clone())?;
+            file.write_all(&self.original)?;
+            fs::rename(&temporary, path)
+        })();
+        if let Err(err) = result {
+            let _ = fs::remove_file(temporary);
+            return Err(format!("Could not restore {} ({err})", self.path));
+        }
+        step(&format!("Restored {}", self.path));
+        Ok(())
+    }
+}
+
+fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
+    let pins = UpdateFile::open(LOCKFILE)?
+        .ok_or("The Tack lockfile has local changes. Use doty build to validate them")?;
+    let mut files = vec![pins];
+    let mut app_updaters = Vec::new();
+    if options.action == Action::Maintain {
+        for &(path, updaters) in APP_UPDATERS {
+            if let Some(file) = UpdateFile::open(path)? {
+                files.push(file);
+                app_updaters.extend_from_slice(updaters);
+            } else {
+                step(&format!(
+                    "Kept local edits in {path}, skipping its automatic update"
+                ));
+            }
+        }
+    }
+
+    step("Refreshing Tack pins");
+    let refreshed = tack("update", &options.pins).and_then(|()| update_apps(&app_updaters));
+    for file in &mut files {
+        file.candidate = read_update_file(file.path)?;
+    }
+    let result = refreshed.and_then(|()| {
+        if let Some(file) = files.iter().find(|file| file.candidate.is_none()) {
+            return Err(format!("The updater removed {}", file.path));
         }
         build(options, git_dir)
     });
+    let changed: Vec<_> = files.iter().filter(|file| file.changed()).collect();
     let system = match result {
         Ok(system) => system,
-        Err(err) if changed => {
-            return match restore_lock(&original, &candidate, permissions) {
-                Ok(()) => Err(err),
-                Err(restore) => Err(format!("{err}\n{restore}")),
-            };
+        Err(mut err) => {
+            for file in changed {
+                if let Err(restore) = file.restore() {
+                    err.push_str(&format!("\n{restore}"));
+                }
+            }
+            return Err(err);
         }
-        Err(err) => return Err(err),
     };
 
-    if changed {
-        if read_lock()? != candidate {
-            return Err(
-                "The Tack lockfile changed during the build. Run doty build again to validate it"
-                    .into(),
-            );
-        }
-        if options.commit {
-            step("Committing validated Tack pins");
-            run(
-                Command::new("git").args([
+    for file in &changed {
+        file.verify()?;
+    }
+    if !changed.is_empty() && options.commit {
+        step("Committing validated updates");
+        run(
+            Command::new("git")
+                .args([
                     "commit",
                     "--no-gpg-sign",
                     "--only",
                     "-m",
-                    "chore[PINS]: update Tack inputs",
+                    "chore[UPDATE]: refresh validated dependency pins",
                     "--",
-                    LOCKFILE,
-                ]),
-                "Tack lockfile commit",
-            )?;
-        } else {
-            step("Validated Tack pins are ready for review");
-        }
+                ])
+                .args(changed.iter().map(|file| file.path)),
+            "Update commit",
+        )?;
+    } else if !changed.is_empty() {
+        step("Validated updates are ready for review");
     }
     Ok(system)
 }
 
-fn update_apps() -> Result {
-    step("Building standalone application updaters");
-    let mut command = Command::new("nix");
-    command.args([
-        "develop",
-        "--impure",
-        "--command",
-        "cargo",
-        "build",
-        "--release",
-        "--manifest-path",
-        "wabi/Cargo.toml",
-    ]);
-    for updater in APP_UPDATERS {
-        command.args(["--bin", updater]);
-    }
-    run(&mut command, "Application updater build")?;
+fn metadata_time(path: &Path) -> io::Result<std::time::SystemTime> {
+    fs::metadata(path)?.modified()
+}
 
+fn updaters_are_current(updaters: &[&str]) -> bool {
+    let oldest_binary = updaters
+        .iter()
+        .map(|name| metadata_time(&Path::new("wabi/target/release").join(name)))
+        .collect::<io::Result<Vec<_>>>()
+        .ok()
+        .and_then(|times| times.into_iter().min());
+    let Some(oldest_binary) = oldest_binary else {
+        return false;
+    };
+    let sources = updaters
+        .iter()
+        .map(|name| PathBuf::from(format!("wabi/src/bin/utils/{}.rs", name.replace('_', "-"))));
+    [
+        PathBuf::from("wabi/Cargo.toml"),
+        PathBuf::from("wabi/Cargo.lock"),
+    ]
+    .into_iter()
+    .chain(sources)
+    .all(|source| metadata_time(&source).is_ok_and(|time| time <= oldest_binary))
+}
+
+fn update_apps(updaters: &[&str]) -> Result {
+    if updaters.is_empty() {
+        return Ok(());
+    }
+    if !updaters_are_current(updaters) {
+        step("Building standalone app updaters");
+        let mut command = Command::new("nix");
+        command.args([
+            "develop",
+            "--impure",
+            "--command",
+            "cargo",
+            "build",
+            "--release",
+            "--manifest-path",
+            "wabi/Cargo.toml",
+            "--target-dir",
+            "wabi/target",
+        ]);
+        for updater in updaters {
+            command.args(["--bin", updater]);
+        }
+        run(&mut command, "Application updater build")?;
+    }
+
+    step("Refreshing standalone app releases");
     // Several updaters edit the same Nix file. Serialize those writes.
-    for updater in APP_UPDATERS {
+    for updater in updaters {
         let program = Path::new("wabi/target/release").join(updater);
         run(&mut Command::new(program), updater)?;
     }
-    if let Some(rea) = env::home_dir()
-        .map(|home| home.join(".npm-global/bin/rea"))
-        .filter(|path| path.is_file())
-    {
-        run(Command::new(rea).arg("update"), "REA update")?;
+    Ok(())
+}
+
+fn diagnose() -> Result {
+    step("Checking system and user services");
+    let mut healthy = true;
+    for (scope, label) in [("--system", "System"), ("--user", "User")] {
+        let output = Command::new("systemctl")
+            .args([scope, "--failed", "--no-legend", "--plain", "--no-pager"])
+            .output()
+            .map_err(|err| format!("{label} health check could not run ({err})"))?;
+        let failures = String::from_utf8_lossy(&output.stdout);
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            eprintln!("      {label} health check failed ({})", error.trim());
+            healthy = false;
+        } else if !failures.trim().is_empty() {
+            eprintln!("      {label} failed units:");
+            for line in failures.lines() {
+                eprintln!("        {line}");
+            }
+            healthy = false;
+        }
+    }
+    if !healthy {
+        return Err("Health check reported problems. Use journalctl -b -u UNIT for details".into());
+    }
+    step("No failed system or user units");
+    Ok(())
+}
+
+fn generation_number(path: &Path) -> Option<u64> {
+    path.file_name()?
+        .to_str()?
+        .strip_prefix("system-")?
+        .strip_suffix("-link")?
+        .parse()
+        .ok()
+}
+
+fn old_generations(profile: &Path, protected: &[PathBuf]) -> io::Result<Vec<String>> {
+    let current_link = fs::read_link(profile)?;
+    let current = generation_number(&current_link)
+        .ok_or_else(|| io::Error::other("unrecognized system profile target"))?;
+    let directory = profile
+        .parent()
+        .ok_or_else(|| io::Error::other("system profile has no parent"))?;
+    let mut generations = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
+        if let Some(number) = generation_number(&path)
+            && number <= current
+            && path.is_symlink()
+        {
+            generations.push((number, path));
+        }
+    }
+    generations.sort_unstable_by_key(|(number, _)| std::cmp::Reverse(*number));
+    let mut expired = Vec::new();
+    for (number, path) in generations.into_iter().skip(GENERATIONS_TO_KEEP) {
+        if !protected.contains(&fs::canonicalize(path)?) {
+            expired.push(number.to_string());
+        }
+    }
+    Ok(expired)
+}
+
+fn clean_up(system: &Path) -> Result {
+    let protected = ["/run/booted-system", "/run/current-system"]
+        .map(fs::canonicalize)
+        .into_iter()
+        .collect::<io::Result<Vec<_>>>()
+        .map_err(|err| format!("Could not identify the booted and active generations ({err})"))?;
+    let profile = Path::new(SYSTEM_PROFILE);
+    if protected[1] != system || fs::canonicalize(profile).ok().as_deref() != Some(system) {
+        return Err("The active or staged system changed. Skipping generation cleanup".into());
+    }
+    let expired = old_generations(profile, &protected)
+        .map_err(|err| format!("Could not list old system generations ({err})"))?;
+    if expired.is_empty() {
+        step("No old system generations to prune");
+        return Ok(());
     }
 
-    step("Standalone application updates are ready for review");
+    step(&format!("Pruning {} old system generations", expired.len()));
+    run(
+        Command::new("sudo")
+            .args([
+                "nix-env",
+                "--profile",
+                SYSTEM_PROFILE,
+                "--delete-generations",
+            ])
+            .args(expired),
+        "Generation cleanup",
+    )?;
+    // Regenerate the signed Limine menu before collecting pruned closures.
+    activate(Action::Boot, system)?;
+    step("Collecting unreferenced Nix store paths");
+    run(
+        Command::new("sudo").args(["systemctl", "start", "nix-gc.service"]),
+        "Nix garbage collection",
+    )
+}
+
+fn maintain(options: &Options, git_dir: &Path) -> Result {
+    let system = update(options, git_dir)?;
+    let activation = activate(Action::Switch, &system);
+    let npm = if activation.is_ok() {
+        step("Refreshing managed global npm packages");
+        run(
+            &mut Command::new(system.join("sw/bin/npm-update-globals")),
+            "Global npm update",
+        )
+    } else {
+        Ok(())
+    };
+    let health = diagnose();
+    activation.and(npm).and(health)?;
+    clean_up(&system)?;
+    println!("      {}", system.display());
     Ok(())
 }
 
@@ -453,7 +673,16 @@ fn execute(options: Options) -> Result {
             step("Checking Tack pins");
             tack("look", &options.pins)?;
         }
-        Action::Apps => update_apps()?,
+        Action::Maintain => maintain(&options, &git_dir)?,
+        Action::Apps => {
+            let updaters: Vec<_> = APP_UPDATERS
+                .iter()
+                .flat_map(|(_, names)| *names)
+                .copied()
+                .collect();
+            update_apps(&updaters)?;
+        }
+        Action::Doctor => diagnose()?,
         action => {
             let system = if action == Action::Update {
                 update(&options, &git_dir)?

@@ -153,16 +153,25 @@ fn get_latest_cua_versions() -> (Option<String>, Option<String>) {
     let mut latest_driver: Option<String> = None;
 
     for rel in releases_arr {
+        let has_asset = |name: String| {
+            rel["assets"].as_array().is_some_and(|assets| {
+                assets
+                    .iter()
+                    .any(|asset| asset["name"].as_str() == Some(name.as_str()))
+            })
+        };
         if let Some(tag) = rel.get("tag_name").and_then(|t| t.as_str()) {
             if latest_cli.is_none()
                 && let Some(ver) = tag.strip_prefix("cua-sdk-v")
                 && !ver.contains('-')
+                && has_asset(format!("cua-cli-{ver}-linux-x64.tar.gz"))
             {
                 latest_cli = Some(ver.to_string());
             }
             if latest_driver.is_none()
                 && let Some(ver) = tag.strip_prefix("cua-driver-rs-v")
                 && !ver.contains('-')
+                && has_asset(format!("cua-driver-rs-{ver}-linux-x86_64-binary.tar.gz"))
             {
                 latest_driver = Some(ver.to_string());
             }

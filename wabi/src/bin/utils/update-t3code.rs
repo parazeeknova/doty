@@ -162,7 +162,12 @@ fn get_latest_t3code_nightly_version() -> Option<String> {
 
     for rel in releases_arr {
         if let Some(tag) = rel.get("tag_name").and_then(|t| t.as_str())
-            && tag.contains("nightly")
+            && tag.contains("-nightly.")
+            && rel["assets"].as_array().is_some_and(|assets| {
+                assets
+                    .iter()
+                    .any(|asset| asset["name"] == "T3-Code-Nightly-x86_64.AppImage")
+            })
         {
             let ver = tag.strip_prefix('v').unwrap_or(tag);
             return Some(ver.to_string());

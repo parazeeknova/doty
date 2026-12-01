@@ -73,7 +73,7 @@
       # -- Automatic cleanup --
       nix.gc.automatic = true;
       nix.gc.dates = "daily";
-      nix.gc.options = "--delete-older-than 14d";
+      # Doty prunes system generations only after a healthy activation.
       nix.settings.auto-optimise-store = true;
 
       # -- Storage Optimization --

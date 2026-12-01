@@ -677,7 +677,46 @@ panel ::-moz-selection {
   background-color: color-mix(in srgb, var(--matugen-accent) 15%, var(--matugen-bg-dark) 85%) !important;
 }
 
-/* Tint Bitwarden's original icon so its lock state and badge stay readable. */
+/* Use the active Bitwarden image as a mask so the URL bar shows around it. */
+#urlbar .unified-extensions-item[data-extensionid="{446900e4-71c2-419f-a6a7-df9c091e268b}"] {
+  --uei-icon-size: 16px !important;
+  --bitwarden-badge-gutter: 6px;
+
+  & .toolbarbutton-badge-stack {
+    padding-block: 4px !important;
+    padding-inline-end: var(--bitwarden-badge-gutter) !important;
+
+    &::after {
+      inset-inline-end: var(--bitwarden-badge-gutter);
+    }
+  }
+
+  & .toolbarbutton-icon {
+    filter: grayscale(1) contrast(2.6);
+  }
+
+  & .toolbarbutton-badge {
+    position: absolute !important;
+    inset-block: 0 auto !important;
+    inset-inline: auto 1px !important;
+    margin: 0 !important;
+    transform: none !important;
+    translate: none !important;
+    box-sizing: border-box;
+    min-width: 10px !important;
+    max-width: none !important;
+    overflow: visible !important;
+    padding: 0 2px !important;
+    font: 700 8px / 9px system-ui !important;
+    text-align: center !important;
+    color: var(--matugen-bg-dark) !important;
+    background-color: var(--matugen-accent) !important;
+    border: 1px solid var(--matugen-bg-dark) !important;
+    border-radius: 2px !important;
+    box-shadow: none !important;
+  }
+}
+
 #navigator-toolbox .unified-extensions-item[data-extensionid="{446900e4-71c2-419f-a6a7-df9c091e268b}"] .toolbarbutton-badge-stack {
   position: relative;
   isolation: isolate;
@@ -689,8 +728,8 @@ panel ::-moz-selection {
     margin: auto;
     width: var(--uei-icon-size, 16px);
     height: var(--uei-icon-size, 16px);
-    border-radius: 3px;
     background-color: var(--matugen-accent);
+    mask: var(--webextension-toolbar-image, none) center / contain no-repeat;
     mix-blend-mode: color;
     pointer-events: none;
     z-index: 1;
