@@ -21,6 +21,7 @@
         inputs.sops-nix.nixosModules.sops
         self.nixosModules.apostrophePackages
         self.nixosModules.apostropheFans
+        self.nixosModules.apostropheAudio
       ]
       ++ (builtins.attrValues (
         lib.filterAttrs (
@@ -120,16 +121,6 @@
       security.pki.certificateFiles = [
         ../../../certs/portless-ca.pem
       ];
-
-      # -- Audio --
-      services.pulseaudio.enable = false;
-      security.rtkit.enable = true;
-      services.pipewire = {
-        enable = true;
-        alsa.enable = true;
-        alsa.support32Bit = true;
-        pulse.enable = true;
-      };
 
       # -- Services --
       services.cloudflare-warp.enable = true;
