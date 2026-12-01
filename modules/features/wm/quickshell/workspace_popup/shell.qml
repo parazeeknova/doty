@@ -352,7 +352,8 @@ Scope {
 
                 required property var modelData
                 property bool isClosing: false
-                property real animOffsetX: -550
+                property real animSlideX: -240
+                property real animSlideY: -360
                 property real animOpacity: 0
 
                 function closePopup() {
@@ -365,8 +366,8 @@ Scope {
 
                 screen: modelData
                 // Layer Shell Config
-                WlrLayershell.namespace: theme.floatingMode ? "quickshell-top" : "quickshell"
-                WlrLayershell.layer: WlrLayer.Overlay
+                WlrLayershell.namespace: theme.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
+                WlrLayershell.layer: WlrLayer.Top
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
                 exclusionMode: PanelWindow.ExclusionMode.Ignore
                 focusable: true
@@ -374,7 +375,11 @@ Scope {
                 // Dynamic dimensions based on layout contents
                 implicitWidth: 240
                 implicitHeight: Math.max(mainColumn.implicitHeight + 18, 0)
-                Component.onCompleted: introAnim.start()
+                Component.onCompleted: {
+                    win.animSlideX = -win.implicitWidth;
+                    win.animSlideY = -Math.max(120, win.implicitHeight);
+                    introAnim.start();
+                }
 
                 Connections {
                     function onRequestClose() {
@@ -384,15 +389,15 @@ Scope {
                     target: root
                 }
 
-                // Layout: Top Left Sidebar Popup with margins
+                // Layout: Top Left Sidebar Popup attached flush to bar
                 anchors {
                     top: true
                     left: true
                 }
 
                 margins {
-                    top: theme.floatingMode ? 28 : 0
-                    left: win.animOffsetX
+                    top: theme.floatingMode ? 20 : 2
+                    left: theme.floatingMode ? 2 : 24
                 }
 
                 // Slide-in + fade-in
@@ -401,10 +406,19 @@ Scope {
 
                     NumberAnimation {
                         target: win
-                        property: "animOffsetX"
-                        from: -550
-                        to: 19
-                        duration: 120
+                        property: "animSlideX"
+                        from: -win.implicitWidth
+                        to: 0
+                        duration: 180
+                        easing.type: Easing.OutCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animSlideY"
+                        from: -Math.max(120, win.implicitHeight)
+                        to: 0
+                        duration: 180
                         easing.type: Easing.OutCubic
                     }
 
@@ -413,7 +427,7 @@ Scope {
                         property: "animOpacity"
                         from: 0
                         to: 1
-                        duration: 120
+                        duration: 140
                         easing.type: Easing.OutCubic
                     }
                 }
@@ -426,11 +440,20 @@ Scope {
 
                     NumberAnimation {
                         target: win
-                        property: "animOffsetX"
-                        from: 19
-                        to: -550
-                        duration: 120
-                        easing.type: Easing.OutCubic
+                        property: "animSlideX"
+                        from: 0
+                        to: -win.implicitWidth
+                        duration: 130
+                        easing.type: Easing.InCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animSlideY"
+                        from: 0
+                        to: -Math.max(120, win.implicitHeight)
+                        duration: 130
+                        easing.type: Easing.InCubic
                     }
 
                     NumberAnimation {
@@ -439,7 +462,7 @@ Scope {
                         from: 1
                         to: 0
                         duration: 120
-                        easing.type: Easing.OutCubic
+                        easing.type: Easing.InCubic
                     }
                 }
 
@@ -450,11 +473,18 @@ Scope {
                     onCleared: win.closePopup()
                 }
 
+                Item {
+                    anchors.fill: parent
+                    clip: true
+
                 // Background container
                 Rectangle {
                     id: contentContainer
 
-                    anchors.fill: parent
+                    x: theme.floatingMode ? 0 : win.animSlideX
+                    y: theme.floatingMode ? win.animSlideY : 0
+                    width: parent.width
+                    height: parent.height
                     opacity: win.animOpacity
                     color: "transparent"
                     border.width: 0
@@ -800,6 +830,7 @@ Scope {
                             }
                         }
                     }
+                }
                 }
             }
         }

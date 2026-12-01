@@ -121,6 +121,12 @@ if hl.plugin.hyprglass then
 	hg.layer("quickshell-bar-top", {
 		preset = "clear",
 	})
+	hg.layer("quickshell-attached", {
+		preset = "clear",
+	})
+	hg.layer("quickshell-attached-top", {
+		preset = "clear",
+	})
 	hg.layer("quickshell", {
 		preset = "clear",
 	})

@@ -510,15 +510,12 @@ Scope {
         return list;
     }
 
-    function launchPopup(name) {
-        var cmd = "env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config " + name;
-        Quickshell.execDetached(["sh", "-c", cmd]);
-    }
-
-    function togglePopup(name, ipcMethod) {
+    function togglePopup(name, ipcMethod, extraEnv) {
         var method = ipcMethod || "close";
+        var envPrefix = extraEnv ? (extraEnv + " ") : "";
         var cmd = "quickshell -c " + name + " ipc call " + name + " " + method
-            + " || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config " + name;
+            + " || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) "
+            + envPrefix + "quickshell --config " + name;
         Quickshell.execDetached(["sh", "-c", cmd]);
     }
 
@@ -681,7 +678,7 @@ Scope {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.launchPopup("workspace_popup")
+                                    onClicked: root.togglePopup("workspace_popup", "close")
                                 }
                             }
                         }
@@ -776,7 +773,7 @@ Scope {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.togglePopup("notif_popup", "open")
+                                onClicked: root.togglePopup("notif_popup", "toggle")
                             }
                         }
 
@@ -833,7 +830,7 @@ Scope {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.launchPopup("sysmon_popup")
+                                onClicked: root.togglePopup("sysmon_popup", "close", "QS_CENTER_PIN=1")
                             }
                         }
 
@@ -901,7 +898,7 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.launchPopup("network_popup")
+                                    onClicked: root.togglePopup("network_popup", "close")
                                 }
 
                                 PopupWindow {
@@ -956,7 +953,7 @@ Scope {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.launchPopup("network_popup")
+                                    onClicked: root.togglePopup("network_popup", "close")
                                 }
                             }
 
@@ -981,7 +978,7 @@ Scope {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.launchPopup("volume_popup")
+                                    onClicked: root.togglePopup("volume_popup", "close")
                                     onWheel: wheel => {
                                         if (wheel.angleDelta.y > 0)
                                             Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", "up"]);
@@ -1013,7 +1010,7 @@ Scope {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.launchPopup("battery_popup")
+                                    onClicked: root.togglePopup("battery_popup", "close")
                                 }
                             }
 
@@ -1056,7 +1053,7 @@ Scope {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.launchPopup("sysmon_popup")
+                                    onClicked: root.togglePopup("sysmon_popup", "close")
                                 }
                             }
                         }
@@ -1219,7 +1216,7 @@ Scope {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.launchPopup("workspace_popup")
+                                    onClicked: root.togglePopup("workspace_popup", "close")
                                 }
                             }
                         }
@@ -1257,7 +1254,7 @@ Scope {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.togglePopup("notif_popup", "open")
+                                onClicked: root.togglePopup("notif_popup", "toggle")
                             }
                         }
 
@@ -1296,7 +1293,7 @@ Scope {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.launchPopup("sysmon_popup")
+                                onClicked: root.togglePopup("sysmon_popup", "close", "QS_CENTER_PIN=1")
                             }
                         }
 
@@ -1366,7 +1363,7 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.launchPopup("network_popup")
+                                    onClicked: root.togglePopup("network_popup", "close")
                                 }
 
                                 PopupWindow {
@@ -1420,7 +1417,7 @@ Scope {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.launchPopup("network_popup")
+                                    onClicked: root.togglePopup("network_popup", "close")
                                 }
                             }
 
@@ -1444,7 +1441,7 @@ Scope {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.launchPopup("volume_popup")
+                                    onClicked: root.togglePopup("volume_popup", "close")
                                     onWheel: wheel => {
                                         if (wheel.angleDelta.y > 0)
                                             Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", "up"]);
@@ -1475,7 +1472,7 @@ Scope {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.launchPopup("battery_popup")
+                                    onClicked: root.togglePopup("battery_popup", "close")
                                 }
                             }
 
@@ -1500,7 +1497,7 @@ Scope {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.launchPopup("sysmon_popup")
+                                    onClicked: root.togglePopup("sysmon_popup", "close")
                                 }
                             }
                         }

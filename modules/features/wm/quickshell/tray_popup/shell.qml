@@ -38,9 +38,10 @@ Scope {
 
                 required property var modelData
                 property bool isClosing: false
-                property real animLeftMargin: -260
-                property real animTop: -320
-                // settles flush under the 22px top bar
+                readonly property int endStub: 8
+                property real animSlideX: -260
+                property real animSlideY: -80
+                property real animProgress: 0
                 property real animOpacity: 0
                 property bool isMenuOpen: false
                 property var activeMenu: null
@@ -96,13 +97,15 @@ Scope {
                 screen: modelData
                 color: "transparent"
                 exclusionMode: PanelWindow.ExclusionMode.Ignore
-                WlrLayershell.namespace: theme.floatingMode ? "quickshell-top" : "quickshell"
-                WlrLayershell.layer: WlrLayer.Overlay
+                WlrLayershell.namespace: theme.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
+                WlrLayershell.layer: WlrLayer.Top
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
                 focusable: true
                 implicitWidth: 320
                 implicitHeight: Math.min(500, modelData.height - 200)
                 Component.onCompleted: {
+                    win.animSlideX = -Math.max(40, trayBar.width + 2);
+                    win.animSlideY = -Math.max(40, trayBar.height + 2);
                     introAnim.start();
                     root.openWindows.push(win);
                     keyHandler.forceActiveFocus();
@@ -122,17 +125,21 @@ Scope {
                 }
 
                 anchors {
-                    left: !theme.floatingMode
+                    left: true
+                    top: true
                     bottom: !theme.floatingMode
-                    top: theme.floatingMode
                     right: theme.floatingMode
                 }
 
                 margins {
-                    bottom: 172
-                    top: theme.floatingMode ? win.animTop : 0
-                    left: theme.floatingMode ? 0 : win.animLeftMargin
-                    right: theme.floatingMode ? 8 : 0
+                    bottom: theme.floatingMode ? 0 : 2
+                    top: theme.floatingMode ? 19 : 2
+                    left: theme.floatingMode ? 2 : 23
+                    right: theme.floatingMode ? 2 : 0
+                }
+
+                mask: Region {
+                    item: win.isMenuOpen ? trayClipViewport : trayBar
                 }
 
                 // Slide-in + fade-in
@@ -141,19 +148,28 @@ Scope {
 
                     NumberAnimation {
                         target: win
-                        property: "animLeftMargin"
-                        from: -260
-                        to: 32
-                        duration: 120
+                        property: "animSlideX"
+                        from: -Math.max(40, trayBar.width + 2)
+                        to: 0
+                        duration: 180
                         easing.type: Easing.OutCubic
                     }
 
                     NumberAnimation {
                         target: win
-                        property: "animTop"
-                        from: -320
-                        to: 22
-                        duration: 120
+                        property: "animSlideY"
+                        from: -Math.max(40, trayBar.height + 2)
+                        to: 0
+                        duration: 180
+                        easing.type: Easing.OutCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animProgress"
+                        from: 0
+                        to: 1
+                        duration: 220
                         easing.type: Easing.OutCubic
                     }
 
@@ -162,7 +178,7 @@ Scope {
                         property: "animOpacity"
                         from: 0
                         to: 1
-                        duration: 120
+                        duration: 140
                         easing.type: Easing.OutCubic
                     }
                 }
@@ -175,19 +191,28 @@ Scope {
 
                     NumberAnimation {
                         target: win
-                        property: "animLeftMargin"
-                        from: 32
-                        to: -260
-                        duration: 100
+                        property: "animSlideX"
+                        from: 0
+                        to: -Math.max(40, trayBar.width + 2)
+                        duration: 130
                         easing.type: Easing.InCubic
                     }
 
                     NumberAnimation {
                         target: win
-                        property: "animTop"
-                        from: 22
-                        to: -320
-                        duration: 100
+                        property: "animSlideY"
+                        from: 0
+                        to: -Math.max(40, trayBar.height + 2)
+                        duration: 130
+                        easing.type: Easing.InCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animProgress"
+                        from: 1
+                        to: 0
+                        duration: 150
                         easing.type: Easing.InCubic
                     }
 
@@ -196,7 +221,7 @@ Scope {
                         property: "animOpacity"
                         from: 1
                         to: 0
-                        duration: 100
+                        duration: 120
                         easing.type: Easing.InCubic
                     }
                 }
@@ -254,6 +279,49 @@ Scope {
                     }
                 }
 
+                // Full-bar seam lines extending from trayBar corners along the bar edge
+                Rectangle {
+                    readonly property real fullLen: Math.max(0, theme.floatingMode ? (trayClipViewport.x + trayBar.x + 1) : (trayClipViewport.height - trayBar.height + 1))
+                    readonly property real curLen: fullLen * win.animProgress
+
+                    x: theme.floatingMode ? (trayClipViewport.x + trayBar.x + 1 - curLen) : 0
+                    y: theme.floatingMode ? 0 : (trayClipViewport.height - trayBar.height + 1 - curLen)
+                    width: theme.floatingMode ? curLen : 1
+                    height: theme.floatingMode ? 1 : curLen
+                    color: theme.accent
+                    opacity: win.animOpacity
+                }
+
+                Rectangle {
+                    readonly property real startPos: theme.floatingMode ? (trayClipViewport.x + trayBar.x + trayBar.width - 1) : (trayClipViewport.height - 1)
+                    readonly property real fullLen: Math.max(0, (theme.floatingMode ? parent.width : parent.height) - startPos)
+                    readonly property real curLen: fullLen * win.animProgress
+
+                    x: theme.floatingMode ? startPos : 0
+                    y: theme.floatingMode ? 0 : startPos
+                    width: theme.floatingMode ? curLen : 1
+                    height: theme.floatingMode ? 1 : curLen
+                    color: theme.accent
+                    opacity: win.animOpacity
+                }
+
+                Item {
+                    id: trayClipViewport
+
+                    x: theme.floatingMode ? 0 : 1
+                    y: theme.floatingMode ? 1 : 0
+                    width: parent.width - (theme.floatingMode ? win.endStub : 1)
+                    height: parent.height - (theme.floatingMode ? 1 : 130)
+                    clip: true
+
+                Item {
+                    id: slideContainer
+
+                    x: theme.floatingMode ? 0 : win.animSlideX
+                    y: theme.floatingMode ? win.animSlideY : 0
+                    width: parent.width
+                    height: parent.height
+
                 Item {
                     id: keyHandler
 
@@ -304,7 +372,7 @@ Scope {
                                 var trayItem = SystemTray.items.values[win.selectedIconIndex];
                                 if (trayItem) {
                                     if (trayItem.hasMenu) {
-                                        var iconX = 8 + win.selectedIconIndex * 26;
+                                        var iconX = trayBar.x + 8 + win.selectedIconIndex * 26;
                                         win.openMenu(trayItem.menu, iconX);
                                     } else {
                                         trayItem.activate();
@@ -436,9 +504,12 @@ Scope {
 
                     anchors.bottom: theme.floatingMode ? undefined : parent.bottom
                     anchors.top: theme.floatingMode ? parent.top : undefined
-                    anchors.left: parent.left
-                    width: Math.max(34, mainLayout.implicitWidth + 16)
-                    height: Math.max(34, mainLayout.implicitHeight + 16)
+                    anchors.left: theme.floatingMode ? undefined : parent.left
+                    anchors.right: theme.floatingMode ? parent.right : undefined
+                    anchors.leftMargin: theme.floatingMode ? 0 : -1
+                    anchors.topMargin: theme.floatingMode ? -1 : 0
+                    width: Math.max(34, mainLayout.implicitWidth + 16) + (theme.floatingMode ? 0 : 1)
+                    height: Math.max(34, mainLayout.implicitHeight + 16) + (theme.floatingMode ? 1 : 0)
                     opacity: win.animOpacity
                     color: theme.popupBgColor
                     border.width: 1
@@ -452,9 +523,9 @@ Scope {
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
                         anchors.left: parent.left
-                        anchors.topMargin: 8
+                        anchors.topMargin: theme.floatingMode ? 9 : 8
                         anchors.bottomMargin: 8
-                        anchors.leftMargin: 8
+                        anchors.leftMargin: theme.floatingMode ? 8 : 9
                         spacing: 8
 
                         Repeater {
@@ -500,6 +571,8 @@ Scope {
                             }
                         }
                     }
+                }
+                }
                 }
             }
         }

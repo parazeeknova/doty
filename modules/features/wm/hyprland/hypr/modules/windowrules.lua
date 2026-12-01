@@ -79,6 +79,29 @@ hl.layer_rule({
 	ignore_alpha = 0.01,
 })
 
+-- Bar-attached popups sit flush at the bar's inner edge and animate out
+-- from a clipped container inside QML, so disable compositor slide-in
+-- (which would otherwise drag them over the bar).
+hl.layer_rule({
+	name = "quickshell-attached-blur",
+	match = {
+		namespace = "^quickshell-attached$",
+	},
+	no_anim = true,
+	blur = true,
+	ignore_alpha = 0.01,
+})
+
+hl.layer_rule({
+	name = "quickshell-attached-top-blur",
+	match = {
+		namespace = "^quickshell-attached-top$",
+	},
+	no_anim = true,
+	blur = true,
+	ignore_alpha = 0.01,
+})
+
 hl.layer_rule({
 	name = "github-graph-blur",
 	match = {
