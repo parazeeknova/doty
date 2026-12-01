@@ -22,10 +22,14 @@ Scope {
     readonly property string barFont: "FiraCode Nerd Font"
     readonly property real barFontPointSize: 7.2
 
-    // Active window title (seeded from hyprctl on startup, kept live via Hyprland IPC)
+    // Active window title & per-workspace window counts (for empty-workspace pin mode)
     property string activeWindowTitle: ""
+    property var workspaceWindowCounts: ({})
+    property bool wsCountsReady: false
+    property bool wsCountsPending: false
+    property bool barAnimEnabled: false
 
-    // Network status (polled via nmcli --rescan no + Quickshell.Networking fallback)
+    // Network status (polled via nmcli --rescan no + /proc/net/wireless dBm formula)
     property bool netWifiConnected: false
     property bool netWiredConnected: false
     property string netSsid: ""
@@ -55,6 +59,56 @@ Scope {
     Component.onCompleted: {
         SystemTray.isService = false;
         activeWindowInitProc.running = true;
+        wsCountsProc.running = true;
+    }
+
+    Timer {
+        id: animEnableTimer
+        interval: 60
+        repeat: false
+        onTriggered: root.barAnimEnabled = true
+    }
+
+    function requestWsCountsRefresh() {
+        if (wsCountsProc.running) {
+            root.wsCountsPending = true;
+        } else {
+            wsCountsProc.running = true;
+        }
+    }
+
+    Process {
+        id: wsCountsProc
+        command: ["hyprctl", "workspaces", "-j"]
+        running: false
+
+        onRunningChanged: {
+            if (!running && root.wsCountsPending) {
+                root.wsCountsPending = false;
+                running = true;
+            }
+        }
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    var list = JSON.parse(this.text);
+                    var counts = {};
+                    if (Array.isArray(list)) {
+                        for (var i = 0; i < list.length; i++) {
+                            var ws = list[i];
+                            if (ws && typeof ws.id === "number" && ws.id > 0)
+                                counts[ws.id] = ws.windows || 0;
+                        }
+                    }
+                    root.workspaceWindowCounts = counts;
+                    if (!root.wsCountsReady) {
+                        root.wsCountsReady = true;
+                        animEnableTimer.start();
+                    }
+                } catch (e) {}
+            }
+        }
     }
 
     // Seed active window title immediately at startup
@@ -94,6 +148,21 @@ Scope {
             } else if (event.name === "windowtitle" || event.name === "windowtitlev2" || event.name === "focusedmon" || event.name === "closewindow") {
                 activeWindowInitProc.running = false;
                 activeWindowInitProc.running = true;
+            }
+
+            if (event.name === "openwindow"
+                    || event.name === "closewindow"
+                    || event.name === "movewindow"
+                    || event.name === "movewindowv2"
+                    || event.name === "workspace"
+                    || event.name === "workspacev2"
+                    || event.name === "createworkspace"
+                    || event.name === "createworkspacev2"
+                    || event.name === "destroyworkspace"
+                    || event.name === "destroyworkspacev2"
+                    || event.name === "focusedmon"
+                    || event.name === "focusedmonv2") {
+                root.requestWsCountsRefresh();
             }
         }
     }
@@ -471,6 +540,8 @@ Scope {
                         return Hyprland.focusedWorkspace.id;
                     return 1;
                 }
+                readonly property bool isWorkspaceEmpty: root.wsCountsReady
+                    && ((root.workspaceWindowCounts[screenWrapper.activeWsId] || 0) === 0)
                 readonly property var workspacesList: root.sortedWorkspacesForMonitor(modelData)
                 readonly property color barBgColor: theme.glassEnabled
                     ? Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.75)
@@ -478,19 +549,23 @@ Scope {
                 readonly property color activeHighlightColor: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.6)
 
                 // =========================================================
-                // LEFT BAR (Tiling Mode)
+                // LEFT BAR (Tiling Mode) — shrinks to 22x44 center time pin
+                // when active workspace is empty, grows from center outward
                 // =========================================================
                 PanelWindow {
                     id: leftWin
 
                     screen: screenWrapper.modelData
                     visible: root.isVisible && !theme.floatingMode
-                    color: screenWrapper.barBgColor
+                    color: "transparent"
                     focusable: false
                     exclusionMode: PanelWindow.ExclusionMode.Auto
                     WlrLayershell.namespace: "quickshell-bar"
                     WlrLayershell.layer: WlrLayer.Top
                     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+                    mask: Region {
+                        item: leftBarBody
+                    }
 
                     anchors {
                         left: true
@@ -508,331 +583,213 @@ Scope {
 
                     implicitWidth: 22
 
-                    // Top section: Workspaces + Active Window Title
-                    Column {
-                        id: leftTopModules
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        spacing: 2
+                    Rectangle {
+                        id: leftBarBody
 
-                        // hyprland/workspaces (#workspaces { padding: 0 0 4px 0 })
-                        Column {
-                            width: parent.width
-                            bottomPadding: 4
-                            spacing: 0
-
-                            Repeater {
-                                model: screenWrapper.workspacesList
-
-                                delegate: Rectangle {
-                                    required property var modelData
-                                    readonly property bool isActive: modelData.id === screenWrapper.activeWsId
-
-                                    width: 22
-                                    height: 16
-                                    color: isActive ? screenWrapper.activeHighlightColor : "transparent"
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        anchors.verticalCenterOffset: 1
-                                        text: root.toRoman(modelData.id)
-                                        color: isActive ? theme.bg : theme.fg_light
-                                        font.family: root.barFont
-                                        font.pointSize: root.barFontPointSize
-                                        font.hintingPreference: Font.PreferVerticalHinting
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: Hyprland.dispatch("workspace " + modelData.id)
-                                    }
-                                }
-                            }
-                        }
-
-                        // hyprland/window (#window { padding: 4px 0 }, rotate 270)
-                        Item {
-                            id: leftWindowBox
-                            readonly property string titleStr: root.truncatedTitle(40)
-                            visible: titleStr.length > 0
-                            width: 22
-                            height: visible ? Math.min(440, Math.ceil(leftWindowText.implicitWidth) + 8) : 0
-                            clip: true
-
-                            Text {
-                                id: leftWindowText
-                                anchors.centerIn: parent
-                                rotation: 90
-                                text: leftWindowBox.titleStr
-                                color: theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.letterSpacing: 0.25
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.launchPopup("workspace_popup")
-                            }
-                        }
-                    }
-
-                    // Center section: custom/layout + clock#date
-                    Column {
-                        id: leftCenterModules
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        spacing: 2
+                        height: screenWrapper.isWorkspaceEmpty ? 44 : leftWin.height
+                        color: screenWrapper.barBgColor
+                        clip: true
 
-                        // custom/layout (padding: 4px 0, min-width: 22px -> 12 + 8 = 20px)
-                        Item {
-                            width: 22
-                            height: 20
-
-                            Text {
-                                anchors.centerIn: parent
-                                anchors.verticalCenterOffset: 1
-                                text: theme.floatingMode ? "F" : "T"
-                                color: theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"])
+                        Behavior on height {
+                            enabled: root.barAnimEnabled
+                            NumberAnimation {
+                                duration: 300
+                                easing.type: Easing.InOutCubic
                             }
                         }
 
-                        // clock#date (padding: 4px 0, 3 lines * 12px + 8px = 44px)
-                        Rectangle {
-                            width: 22
-                            height: 44
-                            color: screenWrapper.activeHighlightColor
+                        // Top section: Workspaces + Active Window Title
+                        Column {
+                            id: leftTopModules
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            spacing: 2
+                            opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
+                            visible: opacity > 0
 
+                            Behavior on opacity {
+                                enabled: root.barAnimEnabled
+                                NumberAnimation {
+                                    duration: 200
+                                    easing.type: Easing.InOutCubic
+                                }
+                            }
+
+                            // hyprland/workspaces (#workspaces { padding: 0 0 4px 0 })
                             Column {
-                                anchors.centerIn: parent
+                                width: parent.width
+                                bottomPadding: 4
                                 spacing: 0
 
                                 Repeater {
-                                    model: [
-                                        root.pad2(sysClock.date.getDate()),
-                                        root.pad2(sysClock.date.getMonth() + 1),
-                                        root.pad2(sysClock.date.getFullYear() % 100)
-                                    ]
+                                    model: screenWrapper.workspacesList
 
-                                    delegate: Item {
-                                        required property string modelData
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool isActive: modelData.id === screenWrapper.activeWsId
+
                                         width: 22
-                                        height: 12
+                                        height: 16
+                                        color: isActive ? screenWrapper.activeHighlightColor : "transparent"
 
                                         Text {
                                             anchors.centerIn: parent
                                             anchors.verticalCenterOffset: 1
-                                            text: modelData
-                                            color: theme.bg
+                                            text: root.toRoman(modelData.id)
+                                            color: isActive ? theme.bg : theme.fg_light
                                             font.family: root.barFont
                                             font.pointSize: root.barFontPointSize
                                             font.hintingPreference: Font.PreferVerticalHinting
                                             renderType: Text.NativeRendering
                                         }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: Hyprland.dispatch("workspace " + modelData.id)
+                                        }
                                     }
                                 }
                             }
 
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.togglePopup("notif_popup", "open")
-                            }
-                        }
-                    }
+                            // hyprland/window (#window { padding: 4px 0 }, rotate 270)
+                            Item {
+                                id: leftWindowBox
+                                readonly property string titleStr: root.truncatedTitle(40)
+                                visible: titleStr.length > 0
+                                width: 22
+                                height: visible ? Math.min(440, Math.ceil(leftWindowText.implicitWidth) + 8) : 0
+                                clip: true
 
-                    // Bottom section: tray_toggle, tailscale, network, pulseaudio, battery, clock
-                    Column {
-                        id: leftBottomModules
-                        anchors.bottom: parent.bottom
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        spacing: 2
+                                Text {
+                                    id: leftWindowText
+                                    anchors.centerIn: parent
+                                    rotation: 90
+                                    text: leftWindowBox.titleStr
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.letterSpacing: 0.25
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
 
-                        // custom/tray_toggle (upright, padding: 4px 0)
-                        Item {
-                            visible: root.trayCount > 0
-                            width: 22
-                            height: visible ? 19 : 0
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: String(root.trayCount)
-                                color: theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.togglePopup("tray_popup", "close")
-                            }
-                        }
-
-                        // custom/tailscale (rotate 270, padding: 4px 0)
-                        Item {
-                            id: leftTailscaleBox
-                            width: 22
-                            height: Math.ceil(leftTailscaleText.implicitWidth) + 8
-
-                            Text {
-                                id: leftTailscaleText
-                                anchors.centerIn: parent
-                                rotation: 90
-                                text: "T"
-                                color: theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                id: leftTailscaleMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.launchPopup("network_popup")
-                            }
-
-                            PopupWindow {
-                                anchor.item: leftTailscaleBox
-                                anchor.edges: Edges.Right
-                                anchor.gravity: Edges.Right
-                                anchor.margins.left: 4
-                                visible: leftTailscaleMouse.containsMouse && leftWin.visible
-                                color: "transparent"
-                                implicitWidth: leftTsTipText.implicitWidth + 12
-                                implicitHeight: leftTsTipText.implicitHeight + 8
-
-                                Rectangle {
+                                MouseArea {
                                     anchors.fill: parent
-                                    color: theme.bg
-                                    border.width: 1
-                                    border.color: theme.accent
-                                    radius: 0
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.launchPopup("workspace_popup")
+                                }
+                            }
+                        }
 
-                                    Text {
-                                        id: leftTsTipText
-                                        anchors.centerIn: parent
-                                        text: root.tailscaleTooltip
-                                        color: theme.accent
-                                        font.family: root.barFont
-                                        font.pointSize: root.barFontPointSize
-                                        font.hintingPreference: Font.PreferVerticalHinting
-                                        renderType: Text.NativeRendering
+                        // Center section (Full mode): custom/layout + clock#date
+                        Column {
+                            id: leftCenterModules
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            spacing: 2
+                            opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
+                            visible: opacity > 0
+
+                            Behavior on opacity {
+                                enabled: root.barAnimEnabled
+                                NumberAnimation {
+                                    duration: 180
+                                    easing.type: Easing.InOutCubic
+                                }
+                            }
+
+                            // custom/layout (padding: 4px 0, min-width: 22px -> 12 + 8 = 20px)
+                            Item {
+                                width: 22
+                                height: 20
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: 1
+                                    text: theme.floatingMode ? "F" : "T"
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"])
+                                }
+                            }
+
+                            // clock#date (padding: 4px 0, 3 lines * 12px + 8px = 44px)
+                            Rectangle {
+                                width: 22
+                                height: 44
+                                color: screenWrapper.activeHighlightColor
+
+                                Column {
+                                    anchors.centerIn: parent
+                                    spacing: 0
+
+                                    Repeater {
+                                        model: [
+                                            root.pad2(sysClock.date.getDate()),
+                                            root.pad2(sysClock.date.getMonth() + 1),
+                                            root.pad2(sysClock.date.getFullYear() % 100)
+                                        ]
+
+                                        delegate: Item {
+                                            required property string modelData
+                                            width: 22
+                                            height: 12
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                anchors.verticalCenterOffset: 1
+                                                text: modelData
+                                                color: theme.bg
+                                                font.family: root.barFont
+                                                font.pointSize: root.barFontPointSize
+                                                font.hintingPreference: Font.PreferVerticalHinting
+                                                renderType: Text.NativeRendering
+                                            }
+                                        }
                                     }
                                 }
-                            }
-                        }
 
-                        // network (rotate 270, padding: 4px 0)
-                        Item {
-                            id: leftNetworkBox
-                            width: 22
-                            height: Math.ceil(leftNetworkText.implicitWidth) + 7
-
-                            Text {
-                                id: leftNetworkText
-                                anchors.centerIn: parent
-                                rotation: 90
-                                text: root.networkText()
-                                color: theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.launchPopup("network_popup")
-                            }
-                        }
-
-                        // pulseaudio (rotate 270, padding: 4px 0)
-                        Item {
-                            id: leftAudioBox
-                            width: 22
-                            height: Math.ceil(leftAudioText.implicitWidth) + 7
-
-                            Text {
-                                id: leftAudioText
-                                anchors.centerIn: parent
-                                rotation: 90
-                                text: root.audioText()
-                                color: theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.launchPopup("volume_popup")
-                                onWheel: wheel => {
-                                    if (wheel.angleDelta.y > 0)
-                                        Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", "up"]);
-                                    else if (wheel.angleDelta.y < 0)
-                                        Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", "down"]);
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.togglePopup("notif_popup", "open")
                                 }
                             }
                         }
 
-                        // battery (rotate 270, padding: 4px 0, hidden when full/plugged)
-                        Item {
-                            id: leftBatteryBox
-                            visible: root.batteryVisible()
-                            width: 22
-                            height: visible ? Math.ceil(leftBatteryText.implicitWidth) + 7 : 0
-
-                            Text {
-                                id: leftBatteryText
-                                anchors.centerIn: parent
-                                rotation: 90
-                                text: root.batteryText()
-                                color: theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.launchPopup("battery_popup")
-                            }
-                        }
-
-                        // clock (padding: 4px 0, 3 lines * 12px + 8px = 44px)
+                        // Center pin (Empty workspace mode): time-only vertical pin (22x44)
                         Rectangle {
-                            width: 22
+                            id: leftCenterTimePin
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.right: parent.right
                             height: 44
                             color: screenWrapper.activeHighlightColor
+                            opacity: screenWrapper.isWorkspaceEmpty ? 1 : 0
+                            visible: opacity > 0
+                            z: 2
+
+                            Behavior on opacity {
+                                enabled: root.barAnimEnabled
+                                NumberAnimation {
+                                    duration: 200
+                                    easing.type: Easing.InOutCubic
+                                }
+                            }
 
                             Column {
                                 anchors.centerIn: parent
@@ -870,23 +827,251 @@ Scope {
                                 onClicked: root.launchPopup("sysmon_popup")
                             }
                         }
+
+                        // Bottom section: tray_toggle, tailscale, network, pulseaudio, battery, clock
+                        Column {
+                            id: leftBottomModules
+                            anchors.bottom: parent.bottom
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            spacing: 2
+                            opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
+                            visible: opacity > 0
+
+                            Behavior on opacity {
+                                enabled: root.barAnimEnabled
+                                NumberAnimation {
+                                    duration: 200
+                                    easing.type: Easing.InOutCubic
+                                }
+                            }
+
+                            // custom/tray_toggle (upright, padding: 4px 0)
+                            Item {
+                                visible: root.trayCount > 0
+                                width: 22
+                                height: visible ? 19 : 0
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: String(root.trayCount)
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.togglePopup("tray_popup", "close")
+                                }
+                            }
+
+                            // custom/tailscale (rotate 270, padding: 4px 0)
+                            Item {
+                                id: leftTailscaleBox
+                                width: 22
+                                height: Math.ceil(leftTailscaleText.implicitWidth) + 8
+
+                                Text {
+                                    id: leftTailscaleText
+                                    anchors.centerIn: parent
+                                    rotation: 90
+                                    text: "T"
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    id: leftTailscaleMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.launchPopup("network_popup")
+                                }
+
+                                PopupWindow {
+                                    anchor.item: leftTailscaleBox
+                                    anchor.edges: Edges.Right
+                                    anchor.gravity: Edges.Right
+                                    anchor.margins.left: 4
+                                    visible: leftTailscaleMouse.containsMouse && leftWin.visible && !screenWrapper.isWorkspaceEmpty
+                                    color: "transparent"
+                                    implicitWidth: leftTsTipText.implicitWidth + 12
+                                    implicitHeight: leftTsTipText.implicitHeight + 8
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        color: theme.bg
+                                        border.width: 1
+                                        border.color: theme.accent
+                                        radius: 0
+
+                                        Text {
+                                            id: leftTsTipText
+                                            anchors.centerIn: parent
+                                            text: root.tailscaleTooltip
+                                            color: theme.accent
+                                            font.family: root.barFont
+                                            font.pointSize: root.barFontPointSize
+                                            font.hintingPreference: Font.PreferVerticalHinting
+                                            renderType: Text.NativeRendering
+                                        }
+                                    }
+                                }
+                            }
+
+                            // network (rotate 270, padding: 4px 0)
+                            Item {
+                                id: leftNetworkBox
+                                width: 22
+                                height: Math.ceil(leftNetworkText.implicitWidth) + 7
+
+                                Text {
+                                    id: leftNetworkText
+                                    anchors.centerIn: parent
+                                    rotation: 90
+                                    text: root.networkText()
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.launchPopup("network_popup")
+                                }
+                            }
+
+                            // pulseaudio (rotate 270, padding: 4px 0)
+                            Item {
+                                id: leftAudioBox
+                                width: 22
+                                height: Math.ceil(leftAudioText.implicitWidth) + 7
+
+                                Text {
+                                    id: leftAudioText
+                                    anchors.centerIn: parent
+                                    rotation: 90
+                                    text: root.audioText()
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.launchPopup("volume_popup")
+                                    onWheel: wheel => {
+                                        if (wheel.angleDelta.y > 0)
+                                            Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", "up"]);
+                                        else if (wheel.angleDelta.y < 0)
+                                            Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", "down"]);
+                                    }
+                                }
+                            }
+
+                            // battery (rotate 270, padding: 4px 0, hidden when full/plugged)
+                            Item {
+                                id: leftBatteryBox
+                                visible: root.batteryVisible()
+                                width: 22
+                                height: visible ? Math.ceil(leftBatteryText.implicitWidth) + 7 : 0
+
+                                Text {
+                                    id: leftBatteryText
+                                    anchors.centerIn: parent
+                                    rotation: 90
+                                    text: root.batteryText()
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.launchPopup("battery_popup")
+                                }
+                            }
+
+                            // clock (padding: 4px 0, 3 lines * 12px + 8px = 44px)
+                            Rectangle {
+                                width: 22
+                                height: 44
+                                color: screenWrapper.activeHighlightColor
+
+                                Column {
+                                    anchors.centerIn: parent
+                                    spacing: 0
+
+                                    Repeater {
+                                        model: [
+                                            root.format12Hour(sysClock.date),
+                                            root.pad2(sysClock.date.getMinutes()),
+                                            root.formatAmPm(sysClock.date)
+                                        ]
+
+                                        delegate: Item {
+                                            required property string modelData
+                                            width: 22
+                                            height: 12
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                anchors.verticalCenterOffset: 1
+                                                text: modelData
+                                                color: theme.bg
+                                                font.family: root.barFont
+                                                font.pointSize: root.barFontPointSize
+                                                font.hintingPreference: Font.PreferVerticalHinting
+                                                renderType: Text.NativeRendering
+                                            }
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.launchPopup("sysmon_popup")
+                                }
+                            }
+                        }
                     }
                 }
 
                 // =========================================================
-                // TOP BAR (Floating Mode)
+                // TOP BAR (Floating Mode) — shrinks to top-center horizontal
+                // time pill when active workspace is empty, grows outward
                 // =========================================================
                 PanelWindow {
                     id: topWin
 
                     screen: screenWrapper.modelData
                     visible: root.isVisible && theme.floatingMode
-                    color: screenWrapper.barBgColor
+                    color: "transparent"
                     focusable: false
                     exclusionMode: PanelWindow.ExclusionMode.Auto
                     WlrLayershell.namespace: "quickshell-bar-top"
                     WlrLayershell.layer: WlrLayer.Top
                     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+                    mask: Region {
+                        item: topBarBody
+                    }
 
                     anchors {
                         top: true
@@ -904,285 +1089,156 @@ Scope {
 
                     implicitHeight: 20
 
-                    // Left section: Workspaces, Layout, Window Title
-                    Row {
-                        id: topLeftModules
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        spacing: 4
-
-                        // hyprland/workspaces (#workspaces button { min-width: 17px; padding: 0 1px })
-                        Row {
-                            height: 20
-                            spacing: 0
-
-                            Repeater {
-                                model: screenWrapper.workspacesList
-
-                                delegate: Rectangle {
-                                    required property var modelData
-                                    readonly property bool isActive: modelData.id === screenWrapper.activeWsId
-
-                                    width: Math.max(17, Math.ceil(topWsText.implicitWidth) + 2)
-                                    height: 20
-                                    color: isActive ? screenWrapper.activeHighlightColor : "transparent"
-
-                                    Text {
-                                        id: topWsText
-                                        anchors.centerIn: parent
-                                        anchors.verticalCenterOffset: 1
-                                        text: root.toRoman(modelData.id)
-                                        color: isActive ? theme.bg : theme.fg_light
-                                        font.family: root.barFont
-                                        font.pointSize: root.barFontPointSize
-                                        font.hintingPreference: Font.PreferVerticalHinting
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: Hyprland.dispatch("workspace " + modelData.id)
-                                    }
-                                }
-                            }
-                        }
-
-                        // custom/layout (padding: 0 4px)
-                        Item {
-                            width: Math.ceil(topLayoutText.implicitWidth) + 8
-                            height: 20
-
-                            Text {
-                                id: topLayoutText
-                                anchors.centerIn: parent
-                                anchors.verticalCenterOffset: 1
-                                text: theme.floatingMode ? "F" : "T"
-                                color: theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"])
-                            }
-                        }
-
-                        // hyprland/window (padding: 0 4px)
-                        Item {
-                            readonly property string titleStr: root.truncatedTitle(60)
-                            visible: titleStr.length > 0
-                            width: visible ? (Math.ceil(topWindowText.implicitWidth) + 8) : 0
-                            height: 20
-
-                            Text {
-                                id: topWindowText
-                                anchors.centerIn: parent
-                                anchors.verticalCenterOffset: 1
-                                text: parent.titleStr
-                                color: theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.launchPopup("workspace_popup")
-                            }
-                        }
-                    }
-
-                    // Center section: clock#date (padding: 0 6px)
                     Rectangle {
+                        id: topBarBody
+
+                        readonly property int pinWidth: Math.ceil(topPinClockText.implicitWidth) + 14
+
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        width: Math.ceil(topDateText.implicitWidth) + 14
-                        color: screenWrapper.activeHighlightColor
+                        width: screenWrapper.isWorkspaceEmpty ? pinWidth : topWin.width
+                        color: screenWrapper.barBgColor
+                        clip: true
 
-                        Text {
-                            id: topDateText
-                            anchors.centerIn: parent
-                            anchors.verticalCenterOffset: 1
-                            text: root.pad2(sysClock.date.getDate()) + "/" + root.pad2(sysClock.date.getMonth() + 1) + "/" + root.pad2(sysClock.date.getFullYear() % 100)
-                            color: theme.bg
-                            font.family: root.barFont
-                            font.pointSize: root.barFontPointSize
-                            font.hintingPreference: Font.PreferVerticalHinting
-                            renderType: Text.NativeRendering
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.togglePopup("notif_popup", "open")
-                        }
-                    }
-
-                    // Right section: tray_toggle, tailscale, network, pulseaudio, battery, clock
-                    Row {
-                        id: topRightModules
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        spacing: 4
-
-                        // custom/tray_toggle (padding: 0 4px)
-                        Item {
-                            visible: root.trayCount > 0
-                            width: visible ? (Math.ceil(topTrayText.implicitWidth) + 8) : 0
-                            height: 20
-
-                            Text {
-                                id: topTrayText
-                                anchors.centerIn: parent
-                                anchors.verticalCenterOffset: 1
-                                text: String(root.trayCount)
-                                color: theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.togglePopup("tray_popup", "close")
+                        Behavior on width {
+                            enabled: root.barAnimEnabled
+                            NumberAnimation {
+                                duration: 300
+                                easing.type: Easing.InOutCubic
                             }
                         }
 
-                        // custom/tailscale (padding: 0 4px)
-                        Item {
-                            id: topTailscaleBox
-                            width: Math.ceil(topTailscaleText.implicitWidth) + 8
-                            height: 20
+                        // Left section: Workspaces, Layout, Window Title
+                        Row {
+                            id: topLeftModules
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            spacing: 4
+                            opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
+                            visible: opacity > 0
 
-                            Text {
-                                id: topTailscaleText
-                                anchors.centerIn: parent
-                                anchors.verticalCenterOffset: 1
-                                text: "T"
-                                color: theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
+                            Behavior on opacity {
+                                enabled: root.barAnimEnabled
+                                NumberAnimation {
+                                    duration: 200
+                                    easing.type: Easing.InOutCubic
+                                }
                             }
 
-                            MouseArea {
-                                id: topTailscaleMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.launchPopup("network_popup")
-                            }
+                            // hyprland/workspaces (#workspaces button { min-width: 17px; padding: 0 1px })
+                            Row {
+                                height: 20
+                                spacing: 0
 
-                            PopupWindow {
-                                anchor.item: topTailscaleBox
-                                anchor.edges: Edges.Bottom
-                                anchor.gravity: Edges.Bottom
-                                anchor.margins.top: 4
-                                visible: topTailscaleMouse.containsMouse && topWin.visible
-                                color: "transparent"
-                                implicitWidth: topTsTipText.implicitWidth + 12
-                                implicitHeight: topTsTipText.implicitHeight + 8
+                                Repeater {
+                                    model: screenWrapper.workspacesList
 
-                                Rectangle {
-                                    anchors.fill: parent
-                                    color: theme.bg
-                                    border.width: 1
-                                    border.color: theme.accent
-                                    radius: 0
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool isActive: modelData.id === screenWrapper.activeWsId
 
-                                    Text {
-                                        id: topTsTipText
-                                        anchors.centerIn: parent
-                                        text: root.tailscaleTooltip
-                                        color: theme.accent
-                                        font.family: root.barFont
-                                        font.pointSize: root.barFontPointSize
-                                        font.hintingPreference: Font.PreferVerticalHinting
-                                        renderType: Text.NativeRendering
+                                        width: Math.max(17, Math.ceil(topWsText.implicitWidth) + 2)
+                                        height: 20
+                                        color: isActive ? screenWrapper.activeHighlightColor : "transparent"
+
+                                        Text {
+                                            id: topWsText
+                                            anchors.centerIn: parent
+                                            anchors.verticalCenterOffset: 1
+                                            text: root.toRoman(modelData.id)
+                                            color: isActive ? theme.bg : theme.fg_light
+                                            font.family: root.barFont
+                                            font.pointSize: root.barFontPointSize
+                                            font.hintingPreference: Font.PreferVerticalHinting
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: Hyprland.dispatch("workspace " + modelData.id)
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        // network (padding: 0 4px)
-                        Item {
-                            width: Math.ceil(topNetworkText.implicitWidth) + 8
-                            height: 20
+                            // custom/layout (padding: 0 4px)
+                            Item {
+                                width: Math.ceil(topLayoutText.implicitWidth) + 8
+                                height: 20
 
-                            Text {
-                                id: topNetworkText
-                                anchors.centerIn: parent
-                                anchors.verticalCenterOffset: 1
-                                text: root.networkText()
-                                color: theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
+                                Text {
+                                    id: topLayoutText
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: 1
+                                    text: theme.floatingMode ? "F" : "T"
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"])
+                                }
                             }
 
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.launchPopup("network_popup")
-                            }
-                        }
+                            // hyprland/window (padding: 0 4px)
+                            Item {
+                                readonly property string titleStr: root.truncatedTitle(60)
+                                visible: titleStr.length > 0
+                                width: visible ? (Math.ceil(topWindowText.implicitWidth) + 8) : 0
+                                height: 20
 
-                        // pulseaudio (padding: 0 4px)
-                        Item {
-                            width: Math.ceil(topAudioText.implicitWidth) + 8
-                            height: 20
+                                Text {
+                                    id: topWindowText
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: 1
+                                    text: parent.titleStr
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
 
-                            Text {
-                                id: topAudioText
-                                anchors.centerIn: parent
-                                anchors.verticalCenterOffset: 1
-                                text: root.audioText()
-                                color: theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.launchPopup("volume_popup")
-                                onWheel: wheel => {
-                                    if (wheel.angleDelta.y > 0)
-                                        Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", "up"]);
-                                    else if (wheel.angleDelta.y < 0)
-                                        Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", "down"]);
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.launchPopup("workspace_popup")
                                 }
                             }
                         }
 
-                        // battery (padding: 0 4px)
-                        Item {
-                            visible: root.batteryVisible()
-                            width: visible ? (Math.ceil(topBatteryText.implicitWidth) + 8) : 0
-                            height: 20
+                        // Center section (Full mode): clock#date (padding: 0 6px)
+                        Rectangle {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: Math.ceil(topDateText.implicitWidth) + 14
+                            color: screenWrapper.activeHighlightColor
+                            opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
+                            visible: opacity > 0
+
+                            Behavior on opacity {
+                                enabled: root.barAnimEnabled
+                                NumberAnimation {
+                                    duration: 180
+                                    easing.type: Easing.InOutCubic
+                                }
+                            }
 
                             Text {
-                                id: topBatteryText
+                                id: topDateText
                                 anchors.centerIn: parent
                                 anchors.verticalCenterOffset: 1
-                                text: root.batteryText()
-                                color: theme.accent
+                                text: root.pad2(sysClock.date.getDate()) + "/" + root.pad2(sysClock.date.getMonth() + 1) + "/" + root.pad2(sysClock.date.getFullYear() % 100)
+                                color: theme.bg
                                 font.family: root.barFont
                                 font.pointSize: root.barFontPointSize
                                 font.hintingPreference: Font.PreferVerticalHinting
@@ -1192,18 +1248,32 @@ Scope {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.launchPopup("battery_popup")
+                                onClicked: root.togglePopup("notif_popup", "open")
                             }
                         }
 
-                        // clock (padding: 0 6px)
+                        // Center pin (Empty workspace mode): time-only horizontal pill
                         Rectangle {
-                            width: Math.ceil(topClockText.implicitWidth) + 14
-                            height: 20
+                            id: topCenterTimePin
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: topBarBody.pinWidth
                             color: screenWrapper.activeHighlightColor
+                            opacity: screenWrapper.isWorkspaceEmpty ? 1 : 0
+                            visible: opacity > 0
+                            z: 2
+
+                            Behavior on opacity {
+                                enabled: root.barAnimEnabled
+                                NumberAnimation {
+                                    duration: 200
+                                    easing.type: Easing.InOutCubic
+                                }
+                            }
 
                             Text {
-                                id: topClockText
+                                id: topPinClockText
                                 anchors.centerIn: parent
                                 anchors.verticalCenterOffset: 1
                                 text: root.format12Hour(sysClock.date) + ":" + root.pad2(sysClock.date.getMinutes()) + " " + root.formatAmPm(sysClock.date)
@@ -1218,6 +1288,211 @@ Scope {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: root.launchPopup("sysmon_popup")
+                            }
+                        }
+
+                        // Right section: tray_toggle, tailscale, network, pulseaudio, battery, clock
+                        Row {
+                            id: topRightModules
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            spacing: 4
+                            opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
+                            visible: opacity > 0
+
+                            Behavior on opacity {
+                                enabled: root.barAnimEnabled
+                                NumberAnimation {
+                                    duration: 200
+                                    easing.type: Easing.InOutCubic
+                                }
+                            }
+
+                            // custom/tray_toggle (padding: 0 4px)
+                            Item {
+                                visible: root.trayCount > 0
+                                width: visible ? (Math.ceil(topTrayText.implicitWidth) + 8) : 0
+                                height: 20
+
+                                Text {
+                                    id: topTrayText
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: 1
+                                    text: String(root.trayCount)
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.togglePopup("tray_popup", "close")
+                                }
+                            }
+
+                            // custom/tailscale (padding: 0 4px)
+                            Item {
+                                id: topTailscaleBox
+                                width: Math.ceil(topTailscaleText.implicitWidth) + 8
+                                height: 20
+
+                                Text {
+                                    id: topTailscaleText
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: 1
+                                    text: "T"
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    id: topTailscaleMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.launchPopup("network_popup")
+                                }
+
+                                PopupWindow {
+                                    anchor.item: topTailscaleBox
+                                    anchor.edges: Edges.Bottom
+                                    anchor.gravity: Edges.Bottom
+                                    anchor.margins.top: 4
+                                    visible: topTailscaleMouse.containsMouse && topWin.visible && !screenWrapper.isWorkspaceEmpty
+                                    color: "transparent"
+                                    implicitWidth: topTsTipText.implicitWidth + 12
+                                    implicitHeight: topTsTipText.implicitHeight + 8
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        color: theme.bg
+                                        border.width: 1
+                                        border.color: theme.accent
+                                        radius: 0
+
+                                        Text {
+                                            id: topTsTipText
+                                            anchors.centerIn: parent
+                                            text: root.tailscaleTooltip
+                                            color: theme.accent
+                                            font.family: root.barFont
+                                            font.pointSize: root.barFontPointSize
+                                            font.hintingPreference: Font.PreferVerticalHinting
+                                            renderType: Text.NativeRendering
+                                        }
+                                    }
+                                }
+                            }
+
+                            // network (padding: 0 4px)
+                            Item {
+                                width: Math.ceil(topNetworkText.implicitWidth) + 8
+                                height: 20
+
+                                Text {
+                                    id: topNetworkText
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: 1
+                                    text: root.networkText()
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.launchPopup("network_popup")
+                                }
+                            }
+
+                            // pulseaudio (padding: 0 4px)
+                            Item {
+                                width: Math.ceil(topAudioText.implicitWidth) + 8
+                                height: 20
+
+                                Text {
+                                    id: topAudioText
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: 1
+                                    text: root.audioText()
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.launchPopup("volume_popup")
+                                    onWheel: wheel => {
+                                        if (wheel.angleDelta.y > 0)
+                                            Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", "up"]);
+                                        else if (wheel.angleDelta.y < 0)
+                                            Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", "down"]);
+                                    }
+                                }
+                            }
+
+                            // battery (padding: 0 4px)
+                            Item {
+                                visible: root.batteryVisible()
+                                width: visible ? (Math.ceil(topBatteryText.implicitWidth) + 8) : 0
+                                height: 20
+
+                                Text {
+                                    id: topBatteryText
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: 1
+                                    text: root.batteryText()
+                                    color: theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.launchPopup("battery_popup")
+                                }
+                            }
+
+                            // clock (padding: 0 6px)
+                            Rectangle {
+                                width: Math.ceil(topClockText.implicitWidth) + 14
+                                height: 20
+                                color: screenWrapper.activeHighlightColor
+
+                                Text {
+                                    id: topClockText
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: 1
+                                    text: root.format12Hour(sysClock.date) + ":" + root.pad2(sysClock.date.getMinutes()) + " " + root.formatAmPm(sysClock.date)
+                                    color: theme.bg
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.launchPopup("sysmon_popup")
+                                }
                             }
                         }
                     }
