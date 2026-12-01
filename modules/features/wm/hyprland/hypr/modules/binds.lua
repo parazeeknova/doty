@@ -567,12 +567,11 @@ hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd(osdctl .. " volume down"), {
 })
 hl.bind("XF86AudioMute", hl.dsp.exec_cmd(osdctl .. " volume mute"), {
 	locked = true,
-	repeating = true,
 })
 hl.bind("XF86AudioMicMute", hl.dsp.exec_cmd(osdctl .. " volume mic-mute"), {
 	locked = true,
-	repeating = true,
 })
+hl.bind(mainMod .. " + CTRL + O", hl.dsp.exec_cmd(osdctl .. " volume cycle-output"))
 hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd(osdctl .. " brightness up"), {
 	locked = true,
 	repeating = true,

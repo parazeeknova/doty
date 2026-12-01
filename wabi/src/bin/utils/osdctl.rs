@@ -1,7 +1,9 @@
 use serde::Serialize;
-use std::fs;
+use std::fs::{self, OpenOptions, TryLockError};
+use std::io::{self, Read, Seek, Write};
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 use wabi::{find_kbd_backlight_device, quickshell_dir, run_cmd};
 
 #[derive(Serialize)]
@@ -22,7 +24,7 @@ fn write_state_file(state: &State) {
         let _ = fs::create_dir_all(parent);
     }
     if let Ok(json_str) = serde_json::to_string(state) {
-        let tmp_path = path.with_extension("json.tmp");
+        let tmp_path = path.with_extension(format!("json.{}.tmp", std::process::id()));
         if fs::write(&tmp_path, json_str).is_ok() {
             let _ = fs::rename(&tmp_path, path);
         }
@@ -134,6 +136,69 @@ fn source_volume() -> (i64, bool) {
     ((val * 100.0).round() as i64, muted)
 }
 
+fn toggle_mute(microphone: bool) -> io::Result<()> {
+    let (key, node, label) = if microphone {
+        ("input", "@DEFAULT_AUDIO_SOURCE@", "mic")
+    } else {
+        ("output", "@DEFAULT_AUDIO_SINK@", "volume")
+    };
+    let directory = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(|runtime| PathBuf::from(runtime).join("doty"))
+        .unwrap_or_else(wabi::cache_dir);
+    fs::create_dir_all(&directory)?;
+    let mut state = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join(format!("mute-{key}")))?;
+    match state.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Ok(()),
+        Err(TryLockError::Error(error)) => return Err(error),
+    }
+
+    let mut previous = String::new();
+    state.read_to_string(&mut previous)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    if previous
+        .trim()
+        .parse::<u128>()
+        .ok()
+        .and_then(|last| now.checked_sub(last))
+        .is_some_and(|elapsed| elapsed < 250)
+    {
+        return Ok(());
+    }
+
+    let output = Command::new("wpctl")
+        .args(["set-mute", node, "toggle"])
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        ));
+    }
+    state.set_len(0)?;
+    state.rewind()?;
+    writeln!(state, "{now}")?;
+
+    let (percent, muted) = if microphone {
+        source_volume()
+    } else {
+        sink_volume()
+    };
+    if muted {
+        write_state(&format!("{label} muted"), "warn", 1200);
+    } else {
+        write_state(&format!("{label} {percent}%"), "info", 1200);
+    }
+    Ok(())
+}
+
 fn set_volume(action: &str) {
     match action {
         "up" => {
@@ -150,26 +215,17 @@ fn set_volume(action: &str) {
             let (percent, _) = sink_volume();
             write_state(&format!("volume {}%", percent), "info", 1200);
         }
-        "mute" => {
-            let _ = Command::new("wpctl")
-                .args(["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
-                .output();
-            let (percent, muted) = sink_volume();
-            if muted {
-                write_state("volume muted", "warn", 1200);
-            } else {
-                write_state(&format!("volume {}%", percent), "info", 1200);
+        "mute" | "mic-mute" => {
+            if let Err(error) = toggle_mute(action == "mic-mute") {
+                eprintln!("Mute toggle failed: {error}");
             }
         }
-        "mic-mute" => {
-            let _ = Command::new("wpctl")
-                .args(["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"])
-                .output();
-            let (percent, muted) = source_volume();
-            if muted {
-                write_state("mic muted", "warn", 1200);
+        "cycle-output" => {
+            let helper = quickshell_dir().join("volume_popup/get_audio_status");
+            if let Some(output) = run_cmd(&helper.to_string_lossy(), &["--cycle-output"]) {
+                write_state(&format!("output: {output}"), "info", 1500);
             } else {
-                write_state(&format!("mic {}%", percent), "info", 1200);
+                write_state("could not switch audio output", "warn", 1500);
             }
         }
         _ => {}

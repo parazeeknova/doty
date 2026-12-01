@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io;
 use std::path::PathBuf;
 use std::process::Command;
 use wabi::{parse_percent, print_json};
@@ -29,6 +30,7 @@ struct SinkInfo {
     description: String,
     volume: i64,
     muted: bool,
+    available: bool,
     is_bluetooth: bool,
     sample_rate: String,
     icon: String,
@@ -136,7 +138,143 @@ fn parse_volume(vol_obj: &serde_json::Value) -> i64 {
     0
 }
 
+fn audio_command(program: &str, args: &[&str], timeout: &str) -> io::Result<String> {
+    let output = Command::new("timeout")
+        .env("LC_ALL", "C")
+        .arg(timeout)
+        .arg(program)
+        .args(args)
+        .output()?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+    }
+    let error = String::from_utf8_lossy(&output.stderr);
+    if error.trim().is_empty() {
+        Err(io::Error::other(format!(
+            "{program} did not complete the audio action."
+        )))
+    } else {
+        Err(io::Error::other(error.trim().to_owned()))
+    }
+}
+
+fn sink_available(sink: &serde_json::Value) -> bool {
+    sink["ports"].as_array().is_none_or(|ports| {
+        ports.is_empty()
+            || ports
+                .iter()
+                .any(|port| port["availability"] != "not available")
+    })
+}
+
+fn select_output(requested: Option<&str>) -> io::Result<String> {
+    let directory = wabi::cache_dir();
+    fs::create_dir_all(&directory)?;
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join("audio-output.lock"))?;
+    lock.try_lock()
+        .map_err(|_| io::Error::other("An audio output switch is already in progress."))?;
+
+    let current = audio_command("pactl", &["get-default-sink"], "3s")?;
+    let raw = audio_command("pactl", &["-f", "json", "list", "sinks"], "3s")?;
+    let devices: Vec<serde_json::Value> = serde_json::from_str(&raw)?;
+    let available = devices
+        .iter()
+        .filter(|sink| sink_available(sink))
+        .filter_map(|sink| sink["name"].as_str())
+        .collect::<Vec<_>>();
+    let target = if let Some(name) = requested {
+        available.iter().copied().find(|sink| *sink == name)
+    } else if available.is_empty() {
+        None
+    } else {
+        let next = available
+            .iter()
+            .position(|sink| *sink == current)
+            .map_or(0, |index| (index + 1) % available.len());
+        Some(available[next])
+    }
+    .ok_or_else(|| io::Error::other("No available audio output."))?;
+    let description = devices
+        .iter()
+        .find(|sink| sink["name"] == target)
+        .and_then(|sink| sink["description"].as_str())
+        .filter(|description| !description.is_empty())
+        .unwrap_or(target)
+        .to_owned();
+    if target == current {
+        return Ok(description);
+    }
+
+    let old_index = devices
+        .iter()
+        .find(|sink| sink["name"] == current)
+        .and_then(|sink| sink["index"].as_u64());
+    let raw = audio_command("pactl", &["-f", "json", "list", "sink-inputs"], "3s")?;
+    let streams: Vec<serde_json::Value> = serde_json::from_str(&raw)?;
+    audio_command("pactl", &["set-default-sink", target], "3s")?;
+    let mut move_error = None;
+    for stream in streams {
+        let app = stream["properties"]["application.name"].as_str();
+        if old_index.is_some()
+            && stream["sink"].as_u64() == old_index
+            && app.is_some_and(|name| !name.is_empty() && name != "EasyEffects")
+            && let Some(index) = stream["index"].as_u64()
+            && let Err(error) = audio_command(
+                "pactl",
+                &["move-sink-input", &index.to_string(), target],
+                "3s",
+            )
+        {
+            move_error.get_or_insert(error);
+        }
+    }
+    if let Some(error) = move_error {
+        return Err(io::Error::other(format!(
+            "Output changed. Could not move a stream: {error}"
+        )));
+    }
+    Ok(description)
+}
+
+fn restart_audio() -> io::Result<()> {
+    audio_command(
+        "systemctl",
+        &[
+            "--user",
+            "restart",
+            "pipewire.service",
+            "pipewire-pulse.service",
+            "wireplumber.service",
+        ],
+        "25s",
+    )?;
+    audio_command("wpctl", &["status"], "5s").map(|_| ())
+}
+
 fn main() {
+    let args = std::env::args().collect::<Vec<_>>();
+    let action = match args.as_slice() {
+        [_, option] if option == "--cycle-output" => {
+            Some(select_output(None).map(|description| println!("{description}")))
+        }
+        [_, option, name] if option == "--set-output" => {
+            Some(select_output(Some(name)).map(|_| ()))
+        }
+        [_, option] if option == "--restart" => Some(restart_audio()),
+        _ => None,
+    };
+    if let Some(result) = action {
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let mut default_sink_name = String::new();
     let mut default_source_name = String::new();
     let mut pipewire_version = "Running".to_string();
@@ -231,6 +369,7 @@ fn main() {
                 description,
                 volume: vol,
                 muted,
+                available: sink_available(s),
                 is_bluetooth: is_bt,
                 sample_rate,
                 icon: icon.to_string(),

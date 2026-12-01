@@ -303,6 +303,8 @@ fn clean_description(desc: &str, cmd: &str) -> String {
             return "Mute Audio".to_string();
         } else if cmd.contains("osdctl volume mic-mute") {
             return "Mute Microphone".to_string();
+        } else if cmd.contains("osdctl volume cycle-output") {
+            return "Cycle Audio Output".to_string();
         } else if cmd.contains("osdctl brightness up") {
             return "Increase Screen Brightness".to_string();
         } else if cmd.contains("osdctl brightness down") {

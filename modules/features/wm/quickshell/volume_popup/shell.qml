@@ -1,13 +1,29 @@
 import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
+import "connectivity" as Panel
 
 Scope {
     id: root
 
     property string homeDir: Quickshell.env("HOME")
+    readonly property string audioHelper: homeDir + "/.config/quickshell/volume_popup/get_audio_status"
+    property bool confirmAudioRestart: false
+    property string audioActionStatus: ""
+    readonly property bool canCycleOutput: sinks.filter(sink => sink.available).length > 1
+    readonly property var headerActions: {
+        const actions = [];
+        if (canCycleOutput)
+            actions.push("output");
+        if (mediaSources.length > 1)
+            actions.push("media");
+        actions.push("restart");
+        return actions;
+    }
     // Audio state properties
     property var defaultSink: null
     property var defaultSource: null
@@ -37,6 +53,56 @@ Scope {
     property bool isKeyboardTriggered: Quickshell.env("QS_KEYBOARD") === "1"
 
     signal requestClose
+
+    function toggleMute(microphone) {
+        if (microphone ? !root.defaultSource : !root.defaultSink)
+            return;
+        Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", microphone ? "mic-mute" : "mute"]);
+    }
+
+    function runAudioAction(label, args) {
+        if (audioAction.running)
+            return;
+        confirmAudioRestart = false;
+        audioActionStatus = label;
+        audioAction.command = [audioHelper, ...args];
+        audioAction.running = true;
+    }
+
+    function triggerHeaderAction(action) {
+        if (audioAction.running)
+            return;
+        if (action === "output")
+            runAudioAction("Switching output…", ["--cycle-output"]);
+        else if (action === "media")
+            switchMediaSource();
+        else if (action === "restart") {
+            if (confirmAudioRestart)
+                runAudioAction("Restarting audio…", ["--restart"]);
+            else {
+                confirmAudioRestart = true;
+                restartConfirmation.restart();
+            }
+        }
+    }
+
+    component HeaderAction: Panel.Control {
+        id: button
+        required property string description
+        implicitWidth: 21
+        focusPolicy: Qt.NoFocus
+        Accessible.name: description
+
+        ToolTip {
+            visible: button.hovered
+            delay: 450
+            contentItem: Panel.Caption { text: button.description }
+            background: Rectangle {
+                color: Panel.Colors.popupBgColor
+                border.color: Panel.Colors.accent
+            }
+        }
+    }
 
     function formatTime(secs) {
         if (isNaN(secs) || secs < 0)
@@ -78,8 +144,6 @@ Scope {
         currentMediaWriteProc.running = true;
         // Refresh so media/cover reflect the new source
         root.mediaSwitchToken = root.mediaSwitchToken + 1;
-        checkStatusProc.running = false;
-        checkStatusProc.running = true;
     }
 
     function saveFocusState(sec, sub) {
@@ -175,7 +239,7 @@ Scope {
     Process {
         id: checkStatusProc
 
-        command: [root.homeDir + "/.config/quickshell/volume_popup/get_audio_status"]
+        command: [root.audioHelper]
         running: false
 
         stdout: StdioCollector {
@@ -198,11 +262,38 @@ Scope {
         }
     }
 
+    Process {
+        id: audioAction
+
+        stderr: StdioCollector { id: audioError }
+
+        onExited: (code, status) => {
+            root.audioActionStatus = code === 0 && status === 0 ? "" :
+                (audioError.text.trim() || "Could not complete the audio action.");
+            mediaRefreshTimer.restart();
+            if (!pactlSubscribe.running)
+                restartSubscription.restart();
+        }
+    }
+
+    Timer {
+        id: restartConfirmation
+        interval: 3000
+        onTriggered: root.confirmAudioRestart = false
+    }
+
+    Timer {
+        id: restartSubscription
+        interval: 500
+        onTriggered: pactlSubscribe.running = true
+    }
+
     // Process used to persist the user's current media-source selection
     Process {
         id: currentMediaWriteProc
 
         running: false
+        onExited: mediaRefreshTimer.restart()
     }
 
     // Elegant media-source switch animation. Fades the media widget out + slides
@@ -315,6 +406,10 @@ Scope {
 
         command: ["pactl", "subscribe"]
         running: true
+        onExited: {
+            if (!audioAction.running)
+                restartSubscription.restart();
+        }
 
         stdout: SplitParser {
             onRead: data => {
@@ -373,9 +468,6 @@ Scope {
                             return 0;
 
                         var count = 3;
-                        if (root.mediaSources.length > 1)
-                            count += 1;
-
                         if (root.media && root.media.length > 0)
                             count += 1;
 
@@ -399,15 +491,14 @@ Scope {
                         return count;
                     } else if (section === 4) {
                         return root.apps.length;
+                    } else if (section === 5 && !audioAction.running) {
+                        return root.headerActions.length;
                     }
                     return 0;
                 }
 
                 function getMediaItemIndex(sub) {
                     var items = ["prev", "play", "next"];
-                    if (root.mediaSources.length > 1)
-                        items.push("switch");
-
                     if (root.media && root.media.length > 0)
                         items.push("slider");
 
@@ -526,40 +617,27 @@ Scope {
                         } else if (item === "next") {
                             Quickshell.execDetached(["playerctl", "--player=" + root.media.player, "next"]);
                             mediaRefreshTimer.running = true;
-                        } else if (item === "switch") {
-                            root.switchMediaSource();
                         }
                     } else if (win.activeSection === 1) {
-                        if (win.activeSubIndex === 0 && root.defaultSink) {
-                            Quickshell.execDetached(["pactl", "set-sink-mute", String(root.defaultSink.index), "toggle"]);
-                            var muted = !root.defaultSink.muted;
-                            var text = muted ? "vol muted" : "vol " + root.defaultSink.volume + "%";
-                            var kind = muted ? "warn" : "info";
-                            Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "show", text, kind, "1200"]);
-                            checkStatusProc.running = true;
-                        }
+                        if (win.activeSubIndex === 0)
+                            root.toggleMute(false);
                     } else if (win.activeSection === 2) {
-                        if (win.activeSubIndex === 0 && root.defaultSource) {
-                            Quickshell.execDetached(["pactl", "set-source-mute", String(root.defaultSource.index), "toggle"]);
-                            var muted = !root.defaultSource.muted;
-                            var text = muted ? "mic muted" : "mic " + root.defaultSource.volume + "%";
-                            var kind = muted ? "warn" : "info";
-                            Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "show", text, kind, "1200"]);
-                            checkStatusProc.running = true;
-                        }
+                        if (win.activeSubIndex === 0)
+                            root.toggleMute(true);
                     } else if (win.activeSection === 3) {
                         var dev = getDeviceItem(win.activeSubIndex);
                         if (dev) {
                             if (dev.type === "header") {
                                 root.devicesDropdownOpen = !root.devicesDropdownOpen;
                             } else if (dev.type === "sink") {
-                                Quickshell.execDetached(["pactl", "set-default-sink", dev.data.name]);
-                                checkStatusProc.running = true;
+                                root.runAudioAction("Switching output…", ["--set-output", dev.data.name]);
                             } else if (dev.type === "source") {
                                 Quickshell.execDetached(["pactl", "set-default-source", dev.data.name]);
                                 checkStatusProc.running = true;
                             }
                         }
+                    } else if (win.activeSection === 5) {
+                        root.triggerHeaderAction(root.headerActions[win.activeSubIndex]);
                     }
                 }
 
@@ -764,11 +842,11 @@ Scope {
                             win.showFocusHighlight = true;
                             var attempts = 0;
                             var nextSec = win.activeSection;
-                            while (attempts < 5) {
+                            while (attempts < 6) {
                                 if ((event.modifiers & Qt.ShiftModifier) || (event.modifiers & Qt.ControlModifier))
-                                    nextSec = (nextSec + 4) % 5;
+                                    nextSec = (nextSec + 5) % 6;
                                 else
-                                    nextSec = (nextSec + 1) % 5;
+                                    nextSec = (nextSec + 1) % 6;
                                 if (win.getMaxItemsForSection(nextSec) > 0) {
                                     win.activeSection = nextSec;
                                     break;
@@ -791,7 +869,9 @@ Scope {
                             event.accepted = true;
                         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
                             win.showFocusHighlight = true;
-                            win.triggerActiveElement();
+                            const muteSelected = (win.activeSection === 1 || win.activeSection === 2) && win.activeSubIndex === 0;
+                            if (!event.isAutoRepeat || (win.activeSection !== 5 && !muteSelected))
+                                win.triggerActiveElement();
                             event.accepted = true;
                         }
                     }
@@ -808,6 +888,60 @@ Scope {
                         anchors.right: parent.right
                         anchors.margins: 10
                         spacing: 8
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: 4
+
+                            Panel.Caption {
+                                text: root.defaultSink?.muted ? "󰝟" : "󰕾"
+                                font.pixelSize: 12
+                            }
+
+                            Panel.Caption {
+                                Layout.fillWidth: true
+                                text: "Audio"
+                                font.pixelSize: 9
+                                font.bold: true
+                            }
+
+                            HeaderAction {
+                                text: "󰓃"
+                                description: "Cycle audio output"
+                                enabled: root.canCycleOutput && !audioAction.running
+                                selected: win.showFocusHighlight && win.activeSection === 5 && root.headerActions[win.activeSubIndex] === "output"
+                                onClicked: root.triggerHeaderAction("output")
+                            }
+
+                            HeaderAction {
+                                text: "󰑖"
+                                description: "Switch media player"
+                                enabled: root.mediaSources.length > 1 && !audioAction.running && !root.mediaSwitching
+                                selected: win.showFocusHighlight && win.activeSection === 5 && root.headerActions[win.activeSubIndex] === "media"
+                                onClicked: root.triggerHeaderAction("media")
+                            }
+
+                            HeaderAction {
+                                text: root.confirmAudioRestart ? "󰄬" : "󰑐"
+                                description: root.confirmAudioRestart ? "Confirm restart audio" : "Restart audio"
+                                enabled: !audioAction.running
+                                selected: root.confirmAudioRestart || (win.showFocusHighlight && win.activeSection === 5 && root.headerActions[win.activeSubIndex] === "restart")
+                                onClicked: root.triggerHeaderAction("restart")
+                            }
+                        }
+
+                        Panel.Caption {
+                            width: parent.width
+                            text: root.confirmAudioRestart ? "Press again to restart audio." : root.audioActionStatus
+                            visible: text !== ""
+                            wrapMode: Text.Wrap
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: Panel.Colors.line
+                        }
 
                         // --- SECTION 0: MEDIA PLAYER WIDGET ---
                         Column {
@@ -1012,34 +1146,7 @@ Scope {
                                             }
                                         }
 
-                                        // Media source switch button: cycles through available players
-                                        Text {
-                                            id: switchSrcBtn
 
-                                            text: "󰑖"
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 11
-                                            opacity: root.mediaSources.length > 1 ? 1 : 0.35
-                                            enabled: root.mediaSources.length > 1
-                                            renderType: Text.NativeRendering
-                                            visible: root.mediaSources.length > 1
-
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                color: (win.activeSection === 0 && win.getMediaItemIndex(win.activeSubIndex) === "switch") ? win.focusHighlightColor : "transparent"
-                                                radius: 0
-                                            }
-
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                enabled: parent.enabled
-                                                onEntered: switchSrcBtn.color = theme.accent
-                                                onExited: switchSrcBtn.color = theme.accent
-                                                onClicked: root.switchMediaSource()
-                                            }
-                                        }
                                     }
 
                                     // Duration Slider Row
@@ -1175,16 +1282,7 @@ Scope {
                                         hoverEnabled: true
                                         onEntered: muteText.color = theme.accent
                                         onExited: muteText.color = theme.accent
-                                        onClicked: {
-                                            if (root.defaultSink) {
-                                                Quickshell.execDetached(["pactl", "set-sink-mute", String(root.defaultSink.index), "toggle"]);
-                                                var muted = !root.defaultSink.muted;
-                                                var text = muted ? "vol muted" : "vol " + root.defaultSink.volume + "%";
-                                                var kind = muted ? "warn" : "info";
-                                                Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "show", text, kind, "1200"]);
-                                                checkStatusProc.running = true;
-                                            }
-                                        }
+                                        onClicked: root.toggleMute(false)
                                     }
                                 }
                             }
@@ -1297,16 +1395,7 @@ Scope {
                                         hoverEnabled: true
                                         onEntered: micMuteText.color = theme.accent
                                         onExited: micMuteText.color = theme.accent
-                                        onClicked: {
-                                            if (root.defaultSource) {
-                                                Quickshell.execDetached(["pactl", "set-source-mute", String(root.defaultSource.index), "toggle"]);
-                                                var muted = !root.defaultSource.muted;
-                                                var text = muted ? "mic muted" : "mic " + root.defaultSource.volume + "%";
-                                                var kind = muted ? "warn" : "info";
-                                                Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "show", text, kind, "1200"]);
-                                                checkStatusProc.running = true;
-                                            }
-                                        }
+                                        onClicked: root.toggleMute(true)
                                     }
                                 }
                             }
@@ -1654,8 +1743,7 @@ Scope {
                                                 }
                                             }
                                             onClicked: {
-                                                Quickshell.execDetached(["pactl", "set-default-sink", modelData.name]);
-                                                checkStatusProc.running = true;
+                                                root.runAudioAction("Switching output…", ["--set-output", modelData.name]);
                                             }
                                         }
                                     }
