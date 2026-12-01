@@ -100,7 +100,6 @@ Scope {
             "kitty": "kitty",
             "org.wezfurlong.wezterm": "org.wezfurlong.wezterm",
             "steam": "steam",
-            "thunar": "org.xfce.thunar",
             "vesktop": "vesktop",
             "wezterm": "org.wezfurlong.wezterm",
             "zen": "zen-browser"

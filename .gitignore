@@ -29,7 +29,6 @@ modules/features/applications/zen/profiles.ini
 ref/
 vm_password
 vm_guest_credentials
-thunar-pkg/
 build/
 
 # -- Global DB/runtime ignores --
