@@ -2,8 +2,8 @@ use std::env;
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
-use std::time::Instant;
+use std::process::{Command, ExitCode, Output};
+use std::time::{Duration, Instant};
 
 const LOCKFILE: &str = ".tack/pins.lock.json";
 const SYSTEM: &str = ".#nixosConfigurations.apostrophe.config.system.build.toplevel";
@@ -168,6 +168,44 @@ fn run(command: &mut Command, label: &str) -> Result {
     }
 }
 
+fn update_output(mut command: Command, label: &str) -> Result<Output> {
+    step(label);
+    let start = Instant::now();
+    let interactive = io::stdout().is_terminal()
+        && env::var_os("NO_COLOR").is_none()
+        && env::var("TERM").as_deref() != Ok("dumb");
+    let mut displayed = false;
+    let output = std::thread::scope(|scope| {
+        let (send, receive) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let _ = send.send(command.output());
+        });
+        loop {
+            match receive.recv_timeout(Duration::from_secs(2)) {
+                Ok(output) => break output,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if interactive {
+                        print!(
+                            "\r\x1b[2K      Still running · {:.0}s",
+                            start.elapsed().as_secs_f64()
+                        );
+                        let _ = io::stdout().flush();
+                        displayed = true;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    break Err(io::Error::other("update process disconnected"));
+                }
+            }
+        }
+    });
+    if displayed {
+        print!("\r\x1b[2K");
+        let _ = io::stdout().flush();
+    }
+    output.map_err(|err| format!("{label} could not run ({err})"))
+}
+
 fn git(args: &[&str]) -> Result<String> {
     let output = Command::new("git")
         .args(args)
@@ -261,9 +299,17 @@ fn tack(action: &str, pins: &[String], allow_api_fallback: bool) -> Result<bool>
     }
     // Tack's terminal progress draws one row per pin. Keep Doty's output to
     // the final pin changes and warnings, with the full output on failure.
-    let output = command
-        .output()
-        .map_err(|err| format!("Tack {action} could not run ({err})"))?;
+    let title = if action == "look" {
+        "Checking Tack pins"
+    } else {
+        "Refreshing Tack pins"
+    };
+    let title = if pins.is_empty() {
+        title.to_string()
+    } else {
+        format!("{title} · {}", pins.join(", "))
+    };
+    let output = update_output(command, &title)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
@@ -285,16 +331,21 @@ fn tack(action: &str, pins: &[String], allow_api_fallback: bool) -> Result<bool>
         return Err(format!("Tack {action} failed ({})", output.status));
     }
 
-    let mut has_changes = false;
-    for line in stdout.lines().filter(|line| !line.ends_with(": unchanged")) {
+    let mut unchanged = 0;
+    for line in stdout.lines() {
+        if line.ends_with(": unchanged") {
+            unchanged += 1;
+            if pins.is_empty() {
+                continue;
+            }
+        }
         println!("      {line}");
-        has_changes = true;
     }
     for line in stderr.lines() {
         eprintln!("      {line}");
     }
-    if !has_changes {
-        step("Tack pins are current");
+    if pins.is_empty() && unchanged > 0 {
+        println!("      {unchanged} unchanged");
     }
     Ok(true)
 }
@@ -457,7 +508,6 @@ fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
         }
     }
 
-    step("Refreshing Tack pins");
     let refreshed =
         tack("update", &options.pins, options.action == Action::Maintain).and_then(|ready| {
             if !ready {
@@ -569,11 +619,41 @@ fn update_apps(updaters: &[&str]) -> Result {
         run(&mut command, "Application updater build")?;
     }
 
-    step("Refreshing standalone app releases");
+    step("Checking standalone releases");
     // Several updaters edit the same Nix file. Serialize those writes.
-    for updater in updaters {
+    for (index, updater) in updaters.iter().enumerate() {
         let program = Path::new("wabi/target/release").join(updater);
-        run(&mut Command::new(program), updater)?;
+        let name = match *updater {
+            "update_portless" => "Portless",
+            "update_cua" => "CUA",
+            "update_herdr" => "Herdr",
+            "update_terminal_browser" => "Terminal Browser",
+            "update_terminal_code" => "Terminal Code",
+            "update_bun" => "Bun",
+            "update_t3code" => "T3 Code",
+            _ => updater,
+        };
+        let output = update_output(
+            Command::new(program),
+            &format!("{}/{} · {name}", index + 1, updaters.len()),
+        )?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() {
+            eprint!("{stdout}{stderr}");
+            return Err(format!("{name} update failed ({})", output.status));
+        }
+        for line in stdout.lines().filter(|line| {
+            line.contains("is already up to date")
+                || line.contains("are already up to date")
+                || line.starts_with("Successfully updated")
+                || line.starts_with("Updated ")
+        }) {
+            println!("      {line}");
+        }
+        for line in stderr.lines() {
+            eprintln!("      {line}");
+        }
     }
     Ok(())
 }
@@ -595,12 +675,16 @@ fn diagnose() -> Result {
             eprintln!("      {label} failed units:");
             for line in failures.lines() {
                 eprintln!("        {line}");
+                if let Some(unit) = line.split_whitespace().next() {
+                    let user = if scope == "--user" { " --user" } else { "" };
+                    eprintln!("          journalctl{user} -b -u {unit}");
+                }
             }
             healthy = false;
         }
     }
     if !healthy {
-        return Err("Health check reported problems. Use journalctl -b -u UNIT for details".into());
+        return Err("Health check reported problems".into());
     }
     step("No failed system or user units");
     Ok(())
@@ -709,7 +793,6 @@ fn execute(options: Options) -> Result {
 
     match options.action {
         Action::Check => {
-            step("Checking Tack pins");
             tack("look", &options.pins, false)?;
         }
         Action::Maintain => maintain(&options, &git_dir)?,
