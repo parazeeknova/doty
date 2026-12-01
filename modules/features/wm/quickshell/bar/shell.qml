@@ -30,7 +30,6 @@ Scope {
     property bool wsCountsPending: false
     property bool barAnimEnabled: false
     property bool wallpaperSwitcherOpen: false
-    property bool trayExpanded: false
     property bool sysTrayExpanded: false
 
     // Network status (polled via nmcli --rescan no + /proc/net/wireless dBm formula)
@@ -60,13 +59,6 @@ Scope {
     readonly property var networkIcons: ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"]
     readonly property var batteryDefaultIcons: ["󰂎", "󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"]
     readonly property var batteryChargingIcons: ["󰢟", "󰢜", "󰂆", "󰂇", "󰂈", "󰢝", "󰂉", "󰢞", "󰂊", "󰂋", "󰂅"]
-    readonly property var trayDrawerItems: [
-        { popup: "bluetooth_popup", icon: "󰂯", label: "Bluetooth", shortcut: "SUPER+SHIFT+F" },
-        { popup: "brightness_popup", icon: "󰃠", label: "Brightness", shortcut: "SUPER+SHIFT+B" },
-        { popup: "colorscheme_popup", icon: "", label: "Colorscheme", shortcut: "SUPER+ALT+C" },
-        { popup: "emoji_popup", icon: "󰙃", label: "Emoji Picker", shortcut: "SUPER+," },
-        { popup: "media_popup", icon: "", label: "Media & OCR", shortcut: "SUPER+G" }
-    ]
 
     signal closeAllTooltips()
 
@@ -270,8 +262,8 @@ Scope {
         }
 
         function trayClose(): void {
-            root.trayExpanded = false;
             root.sysTrayExpanded = false;
+            root.closeAllTooltips();
             trayOptionsPopup.closePopup();
         }
 
@@ -279,9 +271,7 @@ Scope {
             if (root.trayCount === 0)
                 return;
             root.sysTrayExpanded = !root.sysTrayExpanded;
-            if (root.sysTrayExpanded)
-                root.trayExpanded = false;
-            else
+            if (!root.sysTrayExpanded)
                 trayOptionsPopup.closePopup();
         }
 
@@ -290,7 +280,6 @@ Scope {
             if (idx < 0 || idx >= items.length)
                 return;
             root.sysTrayExpanded = true;
-            root.trayExpanded = false;
             var itemObj = items[idx];
             var screenObj = Quickshell.screens.length > 0 ? Quickshell.screens[0] : null;
             if (!screenObj)
@@ -307,6 +296,36 @@ Scope {
         id: trayOptionsPopup
         themeObj: theme
         barFont: root.barFont
+        onIsOpenChanged: root.refreshDrawerAutoCollapse()
+    }
+
+    property int hoveredDrawerCount: 0
+
+    onSysTrayExpandedChanged: refreshDrawerAutoCollapse()
+
+    Timer {
+        id: drawerAutoCollapseTimer
+        interval: 4500
+        repeat: false
+        onTriggered: {
+            if (root.hoveredDrawerCount > 0 || trayOptionsPopup.isOpen) {
+                drawerAutoCollapseTimer.restart();
+                return;
+            }
+            root.sysTrayExpanded = false;
+            root.closeAllTooltips();
+        }
+    }
+
+    function refreshDrawerAutoCollapse() {
+        if (!root.sysTrayExpanded) {
+            drawerAutoCollapseTimer.stop();
+            return;
+        }
+        if (root.hoveredDrawerCount > 0 || trayOptionsPopup.isOpen)
+            drawerAutoCollapseTimer.stop();
+        else
+            drawerAutoCollapseTimer.restart();
     }
 
     // Track active PipeWire sink so volume & mute properties stay reactive
@@ -614,15 +633,6 @@ Scope {
         Quickshell.execDetached(["sh", "-c", cmd]);
     }
 
-    function launchFromTrayDrawer(name) {
-        root.closeAllTooltips();
-        trayOptionsPopup.closePopup();
-        root.trayExpanded = false;
-        var cmd = "quickshell -c " + name + " ipc call " + name + " close || "
-            + "env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config " + name;
-        Quickshell.execDetached(["sh", "-c", cmd]);
-    }
-
     function handleSysTrayClick(screenObj, itemObj, mouseButton, anchorPosInBar) {
         root.closeAllTooltips();
         if (!itemObj)
@@ -668,7 +678,7 @@ Scope {
                     : ((root.workspaceTiledCounts[screenWrapper.activeWsId] || 0) === 0))
                 readonly property bool isBarHovered: theme.floatingMode ? topBarHover.hovered : leftBarHover.hovered
                 readonly property bool isWorkspaceEmpty: root.wallpaperSwitcherOpen
-                    || (screenWrapper.isWorkspacePill && !screenWrapper.isBarHovered && !root.trayExpanded && !root.sysTrayExpanded && !trayOptionsPopup.isOpen)
+                    || (screenWrapper.isWorkspacePill && !screenWrapper.isBarHovered && !root.sysTrayExpanded && !trayOptionsPopup.isOpen)
                 onIsWorkspaceEmptyChanged: {
                     leftTooltip.clearNow();
                     topTooltip.clearNow();
@@ -1056,102 +1066,16 @@ Scope {
                                 }
                             }
 
-                            // Expandable quick-popup icons toggled with more-arrow button
-                            Column {
-                                id: leftTrayDrawer
-
-                                width: 22
-                                spacing: 2
-                                height: root.trayExpanded ? implicitHeight : 0
-                                opacity: root.trayExpanded ? 1 : 0
-                                visible: height > 0
-                                clip: true
-
-                                Behavior on height {
-                                    enabled: root.barAnimEnabled
-                                    NumberAnimation {
-                                        duration: 200
-                                        easing.type: Easing.InOutCubic
-                                    }
-                                }
-
-                                Behavior on opacity {
-                                    enabled: root.barAnimEnabled
-                                    NumberAnimation {
-                                        duration: 160
-                                        easing.type: Easing.InOutCubic
-                                    }
-                                }
-
-                                Repeater {
-                                    model: root.trayDrawerItems
-
-                                    delegate: Item {
-                                        id: leftTrayIconItem
-                                        required property var modelData
-                                        width: 22
-                                        height: 18
-
-                                        Text {
-                                            Behavior on color { ColorAnimation { duration: 110 } }
-                                            anchors.centerIn: parent
-                                            text: modelData.icon
-                                            color: leftTrayIconMouse.containsMouse ? theme.fg : theme.accent
-                                            font.family: root.barFont
-                                            font.pixelSize: 10
-                                            renderType: Text.NativeRendering
-                                        }
-
-                                        MouseArea {
-                                            id: leftTrayIconMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onEntered: leftTooltip.showFor(leftTrayIconItem, modelData.label, modelData.shortcut)
-                                            onExited: leftTooltip.hideFor(leftTrayIconItem)
-                                            onClicked: root.launchFromTrayDrawer(modelData.popup)
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Separate more-arrow toggle (expands quick-popup drawer only)
-                            Item {
-                                id: leftArrowItem
-                                width: 22
-                                height: 18
-
-                                Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
-                                    anchors.centerIn: parent
-                                    text: root.trayExpanded ? "" : ""
-                                    color: leftArrowMouse.containsMouse ? theme.fg : theme.accent
-                                    font.family: root.barFont
-                                    font.pixelSize: 10
-                                    renderType: Text.NativeRendering
-                                }
-
-                                MouseArea {
-                                    id: leftArrowMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onEntered: leftTooltip.showFor(leftArrowItem, root.trayExpanded ? "Less Tools" : "More Tools", "")
-                                    onExited: leftTooltip.hideFor(leftArrowItem)
-                                    onClicked: {
-                                        root.trayExpanded = !root.trayExpanded;
-                                        if (root.trayExpanded) {
-                                            root.sysTrayExpanded = false;
-                                            trayOptionsPopup.closePopup();
-                                        }
-                                        leftTooltip.showFor(leftArrowItem, root.trayExpanded ? "Less Tools" : "More Tools", "");
-                                    }
-                                }
-                            }
-
                             // Expandable system tray icons inside bar (above tray count toggle)
                             Column {
                                 id: leftSysTrayDrawer
+
+                                HoverHandler {
+                                    onHoveredChanged: {
+                                        root.hoveredDrawerCount = Math.max(0, root.hoveredDrawerCount + (hovered ? 1 : -1));
+                                        root.refreshDrawerAutoCollapse();
+                                    }
+                                }
 
                                 width: 22
                                 spacing: 2
@@ -1220,7 +1144,7 @@ Scope {
                                             }
                                             onExited: leftTooltip.hideFor(leftSysTrayItem)
                                             onClicked: mouse => {
-                                                var posY = leftSysTrayItem.mapToItem(leftBarBody, 0, leftSysTrayItem.height / 2).y;
+                                                var posY = Math.round(leftSysTrayItem.mapToItem(leftBarBody, 0, leftSysTrayItem.height / 2).y);
                                                 root.handleSysTrayClick(screenWrapper.modelData, modelData, mouse.button, posY);
                                             }
                                         }
@@ -1255,9 +1179,7 @@ Scope {
                                     onExited: leftTooltip.hideFor(leftTrayCountItem)
                                     onClicked: {
                                         root.sysTrayExpanded = !root.sysTrayExpanded;
-                                        if (root.sysTrayExpanded)
-                                            root.trayExpanded = false;
-                                        else
+                                        if (!root.sysTrayExpanded)
                                             trayOptionsPopup.closePopup();
                                         leftTooltip.showFor(leftTrayCountItem, root.sysTrayExpanded ? "Hide System Tray" : ("System Tray (" + root.trayCount + ")"), "");
                                     }
@@ -1737,102 +1659,16 @@ Scope {
                                 }
                             }
 
-                            // Expandable quick-popup icons toggled with more-arrow button
-                            Row {
-                                id: topTrayDrawer
-
-                                height: 20
-                                spacing: 2
-                                width: root.trayExpanded ? implicitWidth : 0
-                                opacity: root.trayExpanded ? 1 : 0
-                                visible: width > 0
-                                clip: true
-
-                                Behavior on width {
-                                    enabled: root.barAnimEnabled
-                                    NumberAnimation {
-                                        duration: 200
-                                        easing.type: Easing.InOutCubic
-                                    }
-                                }
-
-                                Behavior on opacity {
-                                    enabled: root.barAnimEnabled
-                                    NumberAnimation {
-                                        duration: 160
-                                        easing.type: Easing.InOutCubic
-                                    }
-                                }
-
-                                Repeater {
-                                    model: root.trayDrawerItems
-
-                                    delegate: Item {
-                                        id: topTrayIconItem
-                                        required property var modelData
-                                        width: 18
-                                        height: 20
-
-                                        Text {
-                                            Behavior on color { ColorAnimation { duration: 110 } }
-                                            anchors.centerIn: parent
-                                            text: modelData.icon
-                                            color: topTrayIconMouse.containsMouse ? theme.fg : theme.accent
-                                            font.family: root.barFont
-                                            font.pixelSize: 10
-                                            renderType: Text.NativeRendering
-                                        }
-
-                                        MouseArea {
-                                            id: topTrayIconMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onEntered: topTooltip.showFor(topTrayIconItem, modelData.label, modelData.shortcut)
-                                            onExited: topTooltip.hideFor(topTrayIconItem)
-                                            onClicked: root.launchFromTrayDrawer(modelData.popup)
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Separate more-arrow toggle (expands quick-popup drawer only)
-                            Item {
-                                id: topArrowItem
-                                width: 18
-                                height: 20
-
-                                Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
-                                    anchors.centerIn: parent
-                                    text: root.trayExpanded ? "" : ""
-                                    color: topArrowMouse.containsMouse ? theme.fg : theme.accent
-                                    font.family: root.barFont
-                                    font.pixelSize: 10
-                                    renderType: Text.NativeRendering
-                                }
-
-                                MouseArea {
-                                    id: topArrowMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onEntered: topTooltip.showFor(topArrowItem, root.trayExpanded ? "Less Tools" : "More Tools", "")
-                                    onExited: topTooltip.hideFor(topArrowItem)
-                                    onClicked: {
-                                        root.trayExpanded = !root.trayExpanded;
-                                        if (root.trayExpanded) {
-                                            root.sysTrayExpanded = false;
-                                            trayOptionsPopup.closePopup();
-                                        }
-                                        topTooltip.showFor(topArrowItem, root.trayExpanded ? "Less Tools" : "More Tools", "");
-                                    }
-                                }
-                            }
-
                             // Expandable system tray icons inside bar (beside tray count toggle)
                             Row {
                                 id: topSysTrayDrawer
+
+                                HoverHandler {
+                                    onHoveredChanged: {
+                                        root.hoveredDrawerCount = Math.max(0, root.hoveredDrawerCount + (hovered ? 1 : -1));
+                                        root.refreshDrawerAutoCollapse();
+                                    }
+                                }
 
                                 height: 20
                                 spacing: 2
@@ -1901,7 +1737,7 @@ Scope {
                                             }
                                             onExited: topTooltip.hideFor(topSysTrayItem)
                                             onClicked: mouse => {
-                                                var posX = topSysTrayItem.mapToItem(topBarBody, topSysTrayItem.width / 2, 0).x;
+                                                var posX = Math.round(topSysTrayItem.mapToItem(topBarBody, topSysTrayItem.width / 2, 0).x);
                                                 root.handleSysTrayClick(screenWrapper.modelData, modelData, mouse.button, posX);
                                             }
                                         }
@@ -1938,9 +1774,7 @@ Scope {
                                     onExited: topTooltip.hideFor(topTrayCountItem)
                                     onClicked: {
                                         root.sysTrayExpanded = !root.sysTrayExpanded;
-                                        if (root.sysTrayExpanded)
-                                            root.trayExpanded = false;
-                                        else
+                                        if (!root.sysTrayExpanded)
                                             trayOptionsPopup.closePopup();
                                         topTooltip.showFor(topTrayCountItem, root.sysTrayExpanded ? "Hide System Tray" : ("System Tray (" + root.trayCount + ")"), "");
                                     }

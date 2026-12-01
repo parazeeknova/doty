@@ -16,7 +16,9 @@ PanelWindow {
 
     readonly property int endStub: 8
     readonly property int cardWidth: 214
-    readonly property int cardHeight: Math.min(420, Math.max(54, contentCol.implicitHeight + 12))
+    readonly property int maxPopupHeight: Math.max(240, Math.floor(popup.targetScreen ? popup.targetScreen.height : 1080) - (themeObj.floatingMode ? 48 : 64))
+    readonly property int menuChromeHeight: 40 + (popup.menuStack.length > 0 ? 22 : 0)
+    readonly property int cardHeight: Math.min(maxPopupHeight, Math.max(54, Math.ceil(contentCol.implicitHeight) + 12))
 
     property real animSlideX: -cardWidth - 4
     property real animSlideY: -cardHeight - 4
@@ -237,11 +239,11 @@ PanelWindow {
     Item {
         id: clipViewport
 
-        readonly property real maxX: Math.max(8, popup.width - width - popup.endStub)
-        readonly property real maxY: Math.max(8, popup.height - height - popup.endStub)
+        readonly property int maxX: Math.max(8, Math.floor(popup.width - width - popup.endStub))
+        readonly property int maxY: Math.max(8, Math.floor(popup.height - height - popup.endStub))
 
-        x: themeObj.floatingMode ? Math.max(8, Math.min(maxX, popup.anchorPosInBar - width / 2)) : 0
-        y: themeObj.floatingMode ? 0 : Math.max(8, Math.min(maxY, popup.anchorPosInBar - height / 2))
+        x: themeObj.floatingMode ? Math.round(Math.max(8, Math.min(maxX, popup.anchorPosInBar - width / 2))) : 0
+        y: themeObj.floatingMode ? 0 : Math.round(Math.max(8, Math.min(maxY, popup.anchorPosInBar - height / 2)))
         width: popup.cardWidth + (themeObj.floatingMode ? 0 : 1)
         height: popup.cardHeight + (themeObj.floatingMode ? 1 : 0)
         clip: true
@@ -417,21 +419,34 @@ PanelWindow {
                     }
                 }
 
-                Flickable {
-                    id: menuFlick
+                Item {
                     width: parent.width
-                    height: Math.min(360, menuListCol.implicitHeight)
-                    contentWidth: width
-                    contentHeight: menuListCol.implicitHeight
+                    height: Math.ceil(Math.min(Math.max(120, popup.maxPopupHeight - popup.menuChromeHeight), menuListCol.implicitHeight))
                     clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    flickableDirection: Flickable.VerticalFlick
-                    interactive: contentHeight > height
 
-                    Column {
-                        id: menuListCol
-                        width: parent.width
-                        spacing: 1
+                    Flickable {
+                        id: menuFlick
+                        anchors.fill: parent
+                        contentWidth: width
+                        contentHeight: menuListCol.implicitHeight
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        flickableDirection: Flickable.VerticalFlick
+                        interactive: contentHeight > height
+
+                        WheelHandler {
+                            enabled: menuFlick.contentHeight > menuFlick.height + 1
+                            onWheel: event => {
+                                var maxY = Math.max(0, menuFlick.contentHeight - menuFlick.height);
+                                menuFlick.contentY = Math.max(0, Math.min(maxY, menuFlick.contentY - event.angleDelta.y * 0.6));
+                                event.accepted = true;
+                            }
+                        }
+
+                        Column {
+                            id: menuListCol
+                            width: menuFlick.contentHeight > menuFlick.height + 1 ? (parent.width - 6) : parent.width
+                            spacing: 1
 
                         Repeater {
                             model: menuOpener.children
@@ -520,6 +535,17 @@ PanelWindow {
                                 }
                             }
                         }
+                    }
+                    }
+
+                    Rectangle {
+                        visible: menuFlick.contentHeight > menuFlick.height + 1
+                        anchors.right: parent.right
+                        width: 2
+                        y: menuFlick.visibleArea.yPosition * parent.height
+                        height: Math.max(18, menuFlick.visibleArea.heightRatio * parent.height)
+                        color: themeObj.accent
+                        opacity: 0.45
                     }
                 }
             }
