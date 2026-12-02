@@ -15,22 +15,25 @@ const FREQUENCIES: [f64; 20] = [
 const OPTIMIZER: [i16; 20] = [
     0, 0, 0, 50, 19, 72, 72, 75, 29, 112, 29, 43, 0, 69, 118, 50, 62, 115, 115, 118,
 ];
+const CINEMA: [i16; 20] = [
+    0, 69, 134, 141, 147, 141, 72, 75, 29, 91, 29, 43, 0, 69, 102, 50, 138, 158, 171, 171,
+];
+const VOICE: [i16; 20] = [
+    -139, -102, -93, -10, 19, 72, 72, 75, 29, 112, 29, 43, 0, 69, 118, 19, -66, -90, -77, -83,
+];
+// Default generic headphone size. Both channels have the same correction.
+const HEADPHONES: [i16; 20] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 4, 6, 8, 10, 12, 12, 14, 16,
+];
 const BALANCED_IEQ: [i16; 20] = [
     157, 167, 218, 218, 203, 188, 192, 192, 205, 213, 218, 209, 193, 159, 134, 97, 71, 22, -90,
     -283,
 ];
 
-fn log_magnitude(music: bool) -> Vec<f64> {
+fn log_magnitude(curve: &[i16; 20], ieq: f64) -> Vec<f64> {
     let frequencies = FREQUENCIES.map(f64::ln);
     let gains = std::array::from_fn::<_, 20, _>(|band| {
-        let correction = f64::from(OPTIMIZER[band]);
-        // The Music profile uses 10% of the Balanced IEQ target.
-        let ieq = if music {
-            0.1 * f64::from(BALANCED_IEQ[band])
-        } else {
-            0.0
-        };
-        (correction + ieq) / 16.0
+        (f64::from(curve[band]) + ieq * f64::from(BALANCED_IEQ[band])) / 16.0
     });
     let peak = gains.iter().copied().fold(f64::NEG_INFINITY, f64::max);
 
@@ -53,8 +56,8 @@ fn log_magnitude(music: bool) -> Vec<f64> {
         .collect()
 }
 
-fn minimum_phase_ir(music: bool) -> Vec<f64> {
-    let magnitude = log_magnitude(music);
+fn minimum_phase_ir(curve: &[i16; 20], ieq: f64) -> Vec<f64> {
+    let magnitude = log_magnitude(curve, ieq);
     let half = LENGTH / 2;
     // The real cepstrum is even. Folding its negative-time side into the
     // positive-time side gives the phase of the causal minimum-phase filter.
@@ -121,13 +124,30 @@ fn write_wave(path: &Path, impulse: &[f64]) -> io::Result<()> {
 
 fn main() -> io::Result<()> {
     let mut args = env::args_os().skip(1);
-    match (args.next(), args.next(), args.next()) {
-        (Some(profile), Some(path), None) if profile == "oem" || profile == "music" => {
-            write_wave(Path::new(&path), &minimum_phase_ir(profile == "music"))
-        }
-        _ => Err(io::Error::new(
+    let usage = || {
+        io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: fx707zm-speaker-ir <oem|music> <output.wav>",
-        )),
+            "usage: fx707zm-speaker-ir <speaker|cinema|voice|headphones> <IEQ percent> <output.wav>",
+        )
+    };
+    let curve = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("speaker") => &OPTIMIZER,
+        Some("cinema") => &CINEMA,
+        Some("voice") => &VOICE,
+        Some("headphones") => &HEADPHONES,
+        _ => return Err(usage()),
+    };
+    let ieq = args
+        .next()
+        .and_then(|value| value.to_str()?.parse::<u8>().ok())
+        .filter(|percent| *percent <= 100)
+        .ok_or_else(usage)?;
+    let path = args.next().ok_or_else(usage)?;
+    if args.next().is_some() {
+        return Err(usage());
     }
+    write_wave(
+        Path::new(&path),
+        &minimum_phase_ir(curve, f64::from(ieq) / 100.0),
+    )
 }

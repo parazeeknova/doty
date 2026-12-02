@@ -35,23 +35,33 @@
       '';
 
       audio = config.apostrophe.audio;
-      speakerDsp = pkgs.runCommand "fx707zm-speaker-dsp" {
-        nativeBuildInputs = [
-          pkgs.rustc
-          pkgs.stdenv.cc
-        ];
-      } ''
-        rustc --edition 2024 -D warnings -O ${./fx707zm_speaker_ir.rs} -o speaker-ir
-        mkdir -p "$out/share/fx707zm"
-        speaker_ir="$out/share/fx707zm"
-        ./speaker-ir oem "$speaker_ir/oem.wav"
-        ./speaker-ir music "$speaker_ir/music.wav"
+      speakerDsp =
+        pkgs.runCommand "fx707zm-speaker-dsp"
+          {
+            nativeBuildInputs = [
+              pkgs.rustc
+              pkgs.stdenv.cc
+            ];
+          }
+          ''
+            rustc --edition 2024 -D warnings -O ${./fx707zm_speaker_ir.rs} -o speaker-ir
+            mkdir -p "$out/share/fx707zm"
+            speaker_ir="$out/share/fx707zm"
+            ./speaker-ir speaker 0 "$speaker_ir/speaker-0.wav"
+            ./speaker-ir speaker 10 "$speaker_ir/speaker-10.wav"
+            ./speaker-ir cinema 0 "$speaker_ir/cinema-0.wav"
+            ./speaker-ir voice 0 "$speaker_ir/voice-0.wav"
+            ./speaker-ir headphones 0 "$speaker_ir/headphones-0.wav"
+            ./speaker-ir headphones 8 "$speaker_ir/headphones-8.wav"
+            ./speaker-ir headphones 10 "$speaker_ir/headphones-10.wav"
 
-        bundle="$out/lib/lv2/fx707zm-rms.lv2"
-        mkdir -p "$bundle"
-        rustc --edition 2024 -D warnings -O --crate-type cdylib ${./fx707zm_rms.rs} -o "$bundle/fx707zm_rms.so"
-        cp ${./fx707zm_rms.ttl} "$bundle/manifest.ttl"
-      '';
+            bundle="$out/lib/lv2/fx707zm-rms.lv2"
+            mkdir -p "$bundle"
+            cp ${./fx707zm_rms.rs} fx707zm_rms.rs
+            cp ${./fx707zm_content.rs} fx707zm_content.rs
+            rustc --edition 2024 -D warnings -O --crate-type cdylib fx707zm_rms.rs -o "$bundle/fx707zm_rms.so"
+            cp ${./fx707zm_rms.ttl} "$bundle/manifest.ttl"
+          '';
 
       biquad = name: label: control: {
         type = "builtin";
@@ -125,21 +135,28 @@
         release = 100;
         ratio = 20;
       };
-      speakerRegulator = multiband "regulator" [
-        { }
-        (regulatorBand 81 0.185674)
-        (regulatorBand 182 0.050119)
-        (regulatorBand 277 0.026039)
-        (regulatorBand 555 0.025119)
-        (regulatorBand 744 0.029427)
-        (regulatorBand 933 0.082937)
-        { from = 1163; }
-      ];
+      speakerRegulator =
+        movie:
+        multiband "regulator" [
+          { }
+          (regulatorBand 81 0.185674)
+          (regulatorBand 182 (if movie then 0.060430 else 0.050119))
+          (regulatorBand 277 (if movie then 0.032081 else 0.026039))
+          (regulatorBand 555 (if movie then 0.030505 else 0.025119))
+          (regulatorBand 744 (if movie then 0.040679 else 0.029427))
+          (regulatorBand 933 0.082937)
+          { from = 1163; }
+        ];
 
       # Music VLLDP band groups. Crossover, threshold, ratio and makeup
       # come from the XML. Detector timing uses a 256-frame block estimate.
       musicBand = from: threshold: ratio: makeup: {
-        inherit from threshold ratio makeup;
+        inherit
+          from
+          threshold
+          ratio
+          makeup
+          ;
         detector = 1;
         window = 10;
         attack = 14.43;
@@ -156,36 +173,137 @@
         Q = 0.7071;
       };
 
-      speakerCorrection = {
-        nodes = [
-          highpass
+      correction = speakers: curve: ieq: gain: {
+        nodes = lib.optional speakers highpass ++ [
           {
             type = "builtin";
             name = "correction";
             label = "convolver";
-            config.filename = "${speakerDsp}/share/fx707zm/${audio.speakerProfile}.wav";
+            config = {
+              inherit gain;
+              filename = "${speakerDsp}/share/fx707zm/${curve}-${toString ieq}.wav";
+            };
           }
         ];
-        links = [
+        links = lib.optionals speakers [
           {
             output = "highpass:Out";
             input = "correction:In";
           }
         ];
       };
-      # Sink graphs run from highest index to lowest. PipeWire duplicates
-      # the mono correction for both channels before the stereo dynamics.
-      oemGraphs =
-        [
-          peakLimiter
-          rmsLimiter
-        ]
-        # The regulator's proprietary detector calibration is unknown. A
-        # direct threshold mapping can substantially attenuate the lower mids.
-        ++ lib.optionals audio.dolbyDynamics (
-          [ speakerRegulator ] ++ lib.optional (audio.speakerProfile == "music") musicCompressor
-        )
-        ++ [ speakerCorrection ];
+      # Scene switches and correction curves come from the 6205 and generic
+      # headphone XMLs. Content amounts below are bounded stereo approximations.
+      profiles = {
+        dynamic = {
+          label = "Dynamic";
+          dialogue = 5;
+          headphoneIeq = 10;
+          headphoneLevel = 4;
+          headphoneSpatial = 0.12;
+        };
+        movie = {
+          label = "Movies";
+          curve = "cinema";
+          dialogue = 5;
+          level = 6;
+          headphoneLevel = 4;
+          headphoneSpatial = 0.20;
+          gain = 1.323960;
+        };
+        music = {
+          label = "Music";
+          ieq = 10;
+          headphoneIeq = 8;
+        };
+        game = {
+          label = "Gaming";
+          curve = "cinema";
+          headphoneSpatial = 0.10;
+          gain = 1.295687;
+        };
+        voice = {
+          label = "Voice";
+          curve = "voice";
+          dialogue = 8;
+          headphoneDialogue = 10;
+        };
+        course = {
+          label = "Online course";
+          dialogue = 5;
+          gain = 1.188502;
+        };
+        custom1 = {
+          label = "Custom 1";
+          dialogue = 10;
+          headphoneLevel = 2;
+          headphoneSpatial = 0.08;
+          gain = 1.323960;
+        };
+        custom2 = {
+          label = "Custom 2";
+          dialogue = 10;
+          level = 6;
+          headphoneLevel = 2;
+          headphoneSpatial = 0.08;
+          gain = 1.323960;
+        };
+        custom3 = {
+          label = "Custom 3";
+          dialogue = 10;
+          level = 6;
+          headphoneLevel = 2;
+          headphoneSpatial = 0.14;
+          gain = 1.323960;
+        };
+        off.label = "Off";
+      };
+      profileOrder = [
+        "dynamic"
+        "movie"
+        "music"
+        "game"
+        "voice"
+        "course"
+        "custom1"
+        "custom2"
+        "custom3"
+        "off"
+      ];
+      profileGraphs =
+        endpoint: id: profile:
+        let
+          speakers = endpoint == "speaker";
+          dialogue =
+            if speakers then profile.dialogue or 0 else profile.headphoneDialogue or (profile.dialogue or 0);
+          leveling = if speakers then profile.level or 0 else profile.headphoneLevel or 0;
+          spatial = if speakers then 0 else profile.headphoneSpatial or 0;
+          content = stereoLv2 "content" "urn:doty:fx707zm:content" {
+            dialogue = dialogue * 0.05;
+            leveling = leveling * 0.1;
+            inherit spatial;
+          };
+          curve = if speakers then profile.curve or "speaker" else "headphones";
+          ieq = if speakers then profile.ieq or 0 else profile.headphoneIeq or 0;
+          # Preserve the relative Volmax settings with bounded makeup gain.
+          gain = if speakers then profile.gain or 1.412538 else 1.188502;
+        in
+        # Sink graphs run from highest to lowest index. Speaker protection
+        # stays active on Off, like the C-Media endpoint in Windows.
+        if id == "off" then
+          lib.optionals speakers [
+            peakLimiter
+            rmsLimiter
+            { nodes = [ highpass ]; }
+          ]
+        else
+          [ peakLimiter ]
+          ++ lib.optional speakers rmsLimiter
+          ++ lib.optionals (speakers && audio.dolbyDynamics) (
+            [ (speakerRegulator (id == "movie")) ] ++ lib.optional (id == "music") musicCompressor
+          )
+          ++ [ (correction speakers curve ieq gain) ]
+          ++ lib.optional (dialogue > 0 || leveling > 0 || spatial > 0) content;
       legacyGraphs = [
         peakLimiter
         {
@@ -246,6 +364,15 @@
 
       options.apostrophe.audio.dolbyDynamics = lib.mkEnableOption "the experimental Dolby-derived speaker regulator and Music compressor";
 
+      options.apostrophe.audio.analogFallback = lib.mkOption {
+        type = lib.types.enum [
+          "speaker"
+          "aux"
+        ];
+        default = "speaker";
+        description = "Onboard playback tuning when the codec exposes a shared analog route without jack detection.";
+      };
+
       config = {
         services.pulseaudio.enable = false;
         security.rtkit.enable = true;
@@ -256,8 +383,8 @@
           alsa.support32Bit = true;
           pulse.enable = true;
           # The ALSA sink's converter runs inside the PipeWire daemon.
-          extraLv2Packages = lib.optional audio.speakerTuning pkgs.lsp-plugins
-            ++ lib.optional (audio.speakerTuning && audio.speakerProfile != "legacy") speakerDsp;
+          extraLv2Packages =
+            lib.optional audio.speakerTuning pkgs.lsp-plugins ++ lib.optional audio.speakerTuning speakerDsp;
 
           extraConfig = {
             client."50-doty-rtkit" = directRtkit;
@@ -265,6 +392,9 @@
           };
 
           wireplumber = {
+            extraScripts."doty-audio-profiles.lua" = lib.mkIf audio.speakerTuning (
+              builtins.readFile ./fx707zm_profiles.lua
+            );
             extraConfig = {
               "50-doty-audio" = {
                 # Scope software playback volume to the onboard codec.
@@ -291,20 +421,27 @@
                 ];
               };
               "60-doty-fx707zm-speakers" = lib.mkIf audio.speakerTuning {
-                # WirePlumber 0.5.19 attaches this directly to the existing ALSA
-                # sink, so routing and volume retain the original node name.
-                "node.filter-graph.rules" = [
+                "wireplumber.components" = [
                   {
-                    matches = [
-                      {
-                        "node.name" = cmediaAnalog;
-                        "media.class" = "Audio/Sink";
-                        "alsa.components" = "USB0b05:6205";
-                      }
-                    ];
-                    actions.create-filter-graph = if audio.speakerProfile == "legacy" then legacyGraphs else oemGraphs;
+                    name = "doty-audio-profiles.lua";
+                    type = "script/lua";
+                    provides = "custom.doty-audio-profiles";
                   }
                 ];
+                "wireplumber.profiles".main."custom.doty-audio-profiles" = "required";
+                "doty.audio.config" = {
+                  onboard = cmediaAnalog;
+                  fallback = audio.analogFallback;
+                  default = if audio.speakerProfile == "oem" then "dynamic" else audio.speakerProfile;
+                  choices = map (id: {
+                    inherit id;
+                    inherit (profiles.${id}) label;
+                  }) profileOrder;
+                };
+                "doty.audio.speaker" = lib.mapAttrs (profileGraphs "speaker") profiles // {
+                  legacy = legacyGraphs;
+                };
+                "doty.audio.headphone" = lib.mapAttrs (profileGraphs "headphone") profiles;
               };
             };
           };

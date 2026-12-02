@@ -26,6 +26,16 @@ Scope {
     }
     // Audio state properties
     property var defaultSink: null
+    property var outputProfiles: ({})
+    property var profileChoices: []
+    property bool profilesOpen: false
+    readonly property var outputProfile: defaultSink ? outputProfiles[defaultSink.name] || null : null
+    readonly property string activeProfileLabel: {
+        if (!outputProfile)
+            return "";
+        const choice = profileChoices.find(item => item.id === outputProfile.profile);
+        return choice ? choice.label : (outputProfile.profile === "legacy" ? "Legacy" : "");
+    }
     property var defaultSource: null
     property var sinks: []
     property var sources: []
@@ -58,6 +68,25 @@ Scope {
         if (microphone ? !root.defaultSource : !root.defaultSink)
             return;
         Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", microphone ? "mic-mute" : "mute"]);
+    }
+
+    function selectSoundProfile(profile) {
+        if (!outputProfile || outputProfile.profile === profile)
+            return;
+        sendDspRequest("profile", outputProfile.route + ":" + profile);
+    }
+
+    function toggleAnalogTuning() {
+        if (outputProfile && outputProfile.shared)
+            sendDspRequest("route", outputProfile.route === "aux" ? "speaker" : "aux");
+    }
+
+    function sendDspRequest(kind, value) {
+        if (!defaultSink || dspWrite.running)
+            return;
+        root.audioActionStatus = "";
+        dspWrite.command = ["pw-metadata", "-n", "doty-audio", "0", "request-" + kind + "." + defaultSink.name, value, "Spa:String"];
+        dspWrite.running = true;
     }
 
     function runAudioAction(label, args) {
@@ -258,11 +287,57 @@ Scope {
                     root.media = data.media || null;
                     root.mediaSources = data.media_sources || [];
                     root.currentMediaSource = data.current_media_source || "";
+                    if (!dspRead.running)
+                        dspRead.running = true;
                 } catch (e) {
                     console.log("Failed to parse: " + e);
                 }
             }
         }
+    }
+
+    Process {
+        id: dspRead
+        command: ["pw-metadata", "-n", "doty-audio"]
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const profiles = {};
+                let choices = [];
+                for (const line of this.text.split("\n")) {
+                    const entry = line.match(/key:'(choices|active\.[^']+)' value:'(.*)' type:'Spa:String:JSON'/);
+                    if (!entry)
+                        continue;
+                    try {
+                        const value = JSON.parse(entry[2]);
+                        if (entry[1] === "choices")
+                            choices = value;
+                        else
+                            profiles[entry[1].slice(7)] = value;
+                    } catch (error) {
+                        console.warn("Could not read audio profile: " + error);
+                    }
+                }
+                root.profileChoices = choices;
+                root.outputProfiles = profiles;
+            }
+        }
+    }
+
+    Process {
+        id: dspWrite
+        onExited: (code, status) => {
+            if (code !== 0 || status !== 0)
+                root.audioActionStatus = "Could not change the sound profile.";
+            profileRefresh.restart();
+        }
+    }
+
+    Timer {
+        id: profileRefresh
+        interval: 150
+        onTriggered: if (!dspRead.running)
+            dspRead.running = true
     }
 
     Process {
@@ -497,6 +572,8 @@ Scope {
                         return root.apps.length;
                     } else if (section === 5 && !audioAction.running) {
                         return root.headerActions.length;
+                    } else if (section === 6 && root.outputProfile) {
+                        return 1 + (root.profilesOpen ? root.profileChoices.length + (root.outputProfile.shared ? 1 : 0) : 0);
                     }
                     return 0;
                 }
@@ -642,6 +719,17 @@ Scope {
                         }
                     } else if (win.activeSection === 5) {
                         root.triggerHeaderAction(root.headerActions[win.activeSubIndex]);
+                    } else if (win.activeSection === 6 && root.outputProfile) {
+                        if (!root.profilesOpen || win.activeSubIndex === 0) {
+                            root.profilesOpen = !root.profilesOpen;
+                            win.activeSubIndex = 0;
+                        } else {
+                            const choice = root.profileChoices[win.activeSubIndex - 1];
+                            if (choice)
+                                root.selectSoundProfile(choice.id);
+                            else
+                                root.toggleAnalogTuning();
+                        }
                     }
                 }
 
@@ -846,11 +934,11 @@ Scope {
                                 win.showFocusHighlight = true;
                                 var attempts = 0;
                                 var nextSec = win.activeSection;
-                                while (attempts < 6) {
+                                while (attempts < 7) {
                                     if ((event.modifiers & Qt.ShiftModifier) || (event.modifiers & Qt.ControlModifier))
-                                        nextSec = (nextSec + 5) % 6;
+                                        nextSec = (nextSec + 6) % 7;
                                     else
-                                        nextSec = (nextSec + 1) % 6;
+                                        nextSec = (nextSec + 1) % 7;
                                     if (win.getMaxItemsForSection(nextSec) > 0) {
                                         win.activeSection = nextSec;
                                         break;
@@ -1816,6 +1904,95 @@ Scope {
                                                 }
                                             }
                                         }
+                                    }
+                                }
+                            }
+
+                            Column {
+                                width: parent.width
+                                spacing: 3
+                                visible: root.outputProfile !== null && root.profileChoices.length > 0
+
+                                Rectangle {
+                                    width: parent.width
+                                    height: 17
+                                    color: win.activeSection === 6 && win.activeSubIndex === 0 ? win.focusHighlightColor : "transparent"
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: (root.outputProfile && root.outputProfile.route === "aux" ? "AUX profile" : "Sound profile") + " · " + root.activeProfileLabel + (root.profilesOpen ? " 󰅀" : " 󰅂")
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        font.bold: true
+                                        renderType: Text.NativeRendering
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: {
+                                            root.profilesOpen = !root.profilesOpen;
+                                            if (win.activeSection === 6)
+                                                win.activeSubIndex = 0;
+                                        }
+                                    }
+                                }
+
+                                Grid {
+                                    width: parent.width
+                                    columns: 2
+                                    spacing: 3
+                                    visible: root.profilesOpen
+
+                                    Repeater {
+                                        model: root.profileChoices
+                                        delegate: Rectangle {
+                                            required property int index
+                                            required property var modelData
+                                            readonly property bool selected: root.outputProfile && root.outputProfile.profile === modelData.id
+                                            width: (parent.width - parent.spacing) / 2
+                                            height: 17
+                                            color: (win.activeSection === 6 && win.activeSubIndex === index + 1) || profileMouse.containsMouse ? win.focusHighlightColor : "transparent"
+                                            border.width: selected ? 1 : 0
+                                            border.color: theme.accent
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: modelData.label
+                                                color: theme.accent
+                                                opacity: selected ? 1 : 0.7
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 9
+                                                renderType: Text.NativeRendering
+                                            }
+                                            MouseArea {
+                                                id: profileMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                enabled: !dspWrite.running
+                                                onClicked: root.selectSoundProfile(modelData.id)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: parent.width
+                                    height: 17
+                                    visible: root.profilesOpen && root.outputProfile && root.outputProfile.shared
+                                    color: win.activeSection === 6 && win.activeSubIndex === root.profileChoices.length + 1 ? win.focusHighlightColor : "transparent"
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: root.outputProfile && root.outputProfile.route === "aux" ? "Use speaker tuning" : "Use AUX tuning"
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        renderType: Text.NativeRendering
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        enabled: !dspWrite.running
+                                        onClicked: root.toggleAnalogTuning()
                                     }
                                 }
                             }
