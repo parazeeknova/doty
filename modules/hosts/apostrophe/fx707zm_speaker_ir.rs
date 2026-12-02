@@ -42,6 +42,10 @@ const HEADPHONES_SMALL: [i16; 20] = [
 const HEADPHONES_MEDIUM: [i16; 20] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 4, 6, 8, 12, 12, 12, 14, 0,
 ];
+// Louder Windows AUX Dynamic probes, with Balanced IEQ active.
+const AUX_DYNAMIC: [i16; 20] = [
+    154, 159, 149, 134, 122, 117, 109, 99, 109, 111, 91, 83, 102, 86, 68, 43, 71, 106, 102, 61,
+];
 const BALANCED_IEQ: [i16; 20] = [
     157, 167, 218, 218, 203, 188, 192, 192, 205, 213, 218, 209, 193, 159, 134, 97, 71, 22, -90,
     -283,
@@ -148,7 +152,7 @@ fn main() -> io::Result<()> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: fx707zm-speaker-ir <speaker|gaming|movies|music|voice|headphones|headphones-small|headphones-medium> <balanced|detailed|warm> <IEQ percent> <output.wav>",
+            "usage: fx707zm-speaker-ir PRESET <balanced|detailed|warm> <IEQ percent> <output.wav>",
         )
     };
     let preset = args.next().ok_or_else(usage)?;
@@ -161,6 +165,7 @@ fn main() -> io::Result<()> {
         Some("headphones") => &HEADPHONES,
         Some("headphones-small") => &HEADPHONES_SMALL,
         Some("headphones-medium") => &HEADPHONES_MEDIUM,
+        Some("aux-dynamic") => &AUX_DYNAMIC,
         _ => return Err(usage()),
     };
     let target = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {

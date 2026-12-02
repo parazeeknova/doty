@@ -4,7 +4,7 @@ use std::ffi::{c_char, c_void};
 use std::ptr;
 
 mod fx707zm_content;
-use fx707zm_content::{Content, Controls, SpeakerProfile};
+use fx707zm_content::{Content, Controls, PlaybackCalibration};
 
 // CMEffectAPO_6549.dll's CVrmsLimiterLib scales the Windows Level and
 // PreGain values by 1/100. The live FX707ZM endpoint uses 64 and 100.
@@ -159,11 +159,12 @@ unsafe extern "C" fn run(instance: *mut Instance, frames: u32) {
         dialogue: control(dialogue, 0.6),
         leveling: control(leveling, 1.0),
         spatial: control(spatial, 0.3),
-        speaker_profile: match control(dynamic_level, 3.0).round() as u8 {
-            1 => SpeakerProfile::Dynamic,
-            2 => SpeakerProfile::Movies,
-            3 => SpeakerProfile::Gaming,
-            _ => SpeakerProfile::Uncalibrated,
+        calibration: match control(dynamic_level, 4.0).round() as u8 {
+            1 => PlaybackCalibration::Dynamic,
+            2 => PlaybackCalibration::Movies,
+            3 => PlaybackCalibration::Gaming,
+            4 => PlaybackCalibration::AuxDynamic,
+            _ => PlaybackCalibration::Uncalibrated,
         },
     };
     for frame in 0..frames as usize {

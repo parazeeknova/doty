@@ -5,16 +5,17 @@ pub struct Controls {
     pub dialogue: f32,
     pub leveling: f32,
     pub spatial: f32,
-    pub speaker_profile: SpeakerProfile,
+    pub calibration: PlaybackCalibration,
 }
 
 #[derive(Clone, Copy, Default)]
-pub enum SpeakerProfile {
+pub enum PlaybackCalibration {
     #[default]
     Uncalibrated,
     Dynamic,
     Movies,
     Gaming,
+    AuxDynamic,
 }
 
 // Windows C-Media speaker loopback, Dynamic vs. raw, using the same
@@ -58,6 +59,20 @@ const SPEAKER_GAMING_CURVE: [(f32, f32); 8] = [
     (-29.53, 0.0),
     (-15.0, -8.0),
     (-6.0, -11.0),
+];
+
+// Windows Dynamic loopback with a 3.5 mm headphone plugged into the shared codec.
+const AUX_DYNAMIC_CURVE: [(f32, f32); 10] = [
+    (-90.0, 0.0),
+    (-69.17, 17.52),
+    (-63.15, 18.19),
+    (-57.13, 15.40),
+    (-51.11, 10.72),
+    (-45.09, 6.15),
+    (-39.07, 1.69),
+    (-35.55, 0.09),
+    (-29.53, 0.0),
+    (-16.0, 0.0),
 ];
 
 const SPECTRAL_CORNERS: [f64; 4] = [140.0, 700.0, 3000.0, 10_500.0];
@@ -194,7 +209,7 @@ impl SpeakerSpectralEq {
     }
 }
 
-struct SpeakerCalibration {
+struct PlaybackGain {
     energy: f32,
     block_energy: f32,
     attack: f32,
@@ -207,7 +222,7 @@ struct SpeakerCalibration {
     equalizer: SpeakerSpectralEq,
 }
 
-impl SpeakerCalibration {
+impl PlaybackGain {
     fn new(rate: f64) -> Self {
         let update_interval = (rate * 0.005).round().max(1.0) as u32;
         let update_rate = rate / f64::from(update_interval);
@@ -229,17 +244,18 @@ impl SpeakerCalibration {
         &mut self,
         input: [f32; 2],
         original: [f32; 2],
-        profile: SpeakerProfile,
+        profile: PlaybackCalibration,
     ) -> [f32; 2] {
         let (curve, corrected, detector): (&[(f32, f32)], [f32; 2], [f32; 2]) = match profile {
-            SpeakerProfile::Uncalibrated => return input,
-            SpeakerProfile::Dynamic => (
+            PlaybackCalibration::Uncalibrated => return input,
+            PlaybackCalibration::Dynamic => (
                 &SPEAKER_DYNAMIC_CURVE,
                 self.equalizer.process(input, self.gain_rate),
                 input,
             ),
-            SpeakerProfile::Movies => (&SPEAKER_MOVIES_CURVE, input, original),
-            SpeakerProfile::Gaming => (&SPEAKER_GAMING_CURVE, input, original),
+            PlaybackCalibration::Movies => (&SPEAKER_MOVIES_CURVE, input, original),
+            PlaybackCalibration::Gaming => (&SPEAKER_GAMING_CURVE, input, original),
+            PlaybackCalibration::AuxDynamic => (&AUX_DYNAMIC_CURVE, input, original),
         };
         let [left, right] = detector;
         let energy = 0.5 * (left * left + right * right);
@@ -254,7 +270,7 @@ impl SpeakerCalibration {
             };
             self.energy += speed * (average - self.energy);
             let db = 10.0 * self.energy.max(1.0e-12).log10();
-            if matches!(profile, SpeakerProfile::Dynamic) {
+            if matches!(profile, PlaybackCalibration::Dynamic) {
                 self.equalizer.update(db, self.frames);
             }
             let next = curve.partition_point(|&(level, _)| level < db);
@@ -289,7 +305,7 @@ pub struct Content {
     side_energy: f32,
     total_energy: f32,
     loudness_gain: f32,
-    speaker_calibration: SpeakerCalibration,
+    playback_gain: PlaybackGain,
     cross: [f32; 2],
     delay: [[f32; 2]; 256],
     delay_frames: usize,
@@ -315,7 +331,7 @@ impl Content {
             side_energy: 0.0,
             total_energy: 0.0,
             loudness_gain: 1.0,
-            speaker_calibration: SpeakerCalibration::new(rate),
+            playback_gain: PlaybackGain::new(rate),
             cross: [0.0; 2],
             delay: [[0.0; 2]; 256],
             delay_frames: ((rate * 0.00028).round() as usize).clamp(1, 256),
@@ -353,8 +369,8 @@ impl Content {
             signal = signal.map(|sample| sample * gain);
         }
         signal = self
-            .speaker_calibration
-            .process(signal, [left, right], controls.speaker_profile);
+            .playback_gain
+            .process(signal, [left, right], controls.calibration);
         if controls.spatial > 0.0 {
             // Delayed low-frequency crossfeed for stereo headphones.
             let [cross_left, cross_right] = self.delay[self.cursor];
@@ -386,7 +402,7 @@ mod tests {
     #[test]
     fn speaker_dynamic_level_tracks_the_measurements_and_preserves_stereo() {
         let controls = Controls {
-            speaker_profile: SpeakerProfile::Dynamic,
+            calibration: PlaybackCalibration::Dynamic,
             ..Controls::default()
         };
         for rate in [44_100.0, 48_000.0, 96_000.0] {
@@ -399,7 +415,7 @@ mod tests {
                     content.process(left, right, &controls);
                 }
                 let [out_left, out_right] = content.process(left, right, &controls);
-                let gain_db = 20.0 * content.speaker_calibration.gain.log10();
+                let gain_db = 20.0 * content.playback_gain.gain.log10();
                 assert!((gain_db - expected).abs() < 0.05, "{rate} Hz: {gain_db} dB");
                 assert_eq!(out_right, -0.5 * out_left);
             }
@@ -412,7 +428,7 @@ mod tests {
         // Targets are the change at 13,875 Hz relative to 234 Hz.
         for rate in [44_100.0, 48_000.0, 96_000.0] {
             for (tilt, expected) in [(-0.19, 0.97), (0.19, -0.97), (0.0, 0.0)] {
-                let mut dynamic = SpeakerCalibration::new(rate);
+                let mut dynamic = PlaybackGain::new(rate);
                 let powers = PROBE_FREQUENCIES.map(|hz| (f64::from(hz) / 1100.0).powf(tilt));
                 let square_sum: f64 = powers.iter().map(|power| power * power).sum();
                 let scale = 0.000_44 * (20.0 / square_sum).sqrt();
@@ -433,7 +449,7 @@ mod tests {
                     let [left, right] = dynamic.process(
                         [sample as f32, -sample as f32],
                         [0.0; 2],
-                        SpeakerProfile::Dynamic,
+                        PlaybackCalibration::Dynamic,
                     );
                     assert_eq!(left, -right);
                     if frame >= rate as usize * 2 {

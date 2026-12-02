@@ -1,4 +1,5 @@
 local utils = require ("common-utils")
+local linking = require ("linking-utils")
 local config = Conf.get_section_as_json ("doty.audio.config", Json.Object {}):parse ()
 local function load_graphs (route)
   return Conf.get_section_as_json ("doty.audio." .. route, Json.Object {}):parse (1)
@@ -21,6 +22,42 @@ local surround = {}
 local log = Log.open_topic ("doty-audio")
 local first_slot = 64 -- Leave low graph orders available to WirePlumber's standard rules.
 local slots = 6
+
+-- The calibrated AUX stereo transfer already includes the response of the
+-- Windows headphone processing. Keep multichannel inputs on the binaural sink.
+SimpleEventHook {
+  name = "linking/doty-aux-stereo",
+  after = "linking/get-filter-from-target",
+  before = "linking/prepare-link",
+  interests = { EventInterest { Constraint { "event.type", "=", "select-target" } } },
+  execute = function (event)
+    local _, om, stream, props, flags, target = linking:unwrap_select_target_event (event)
+    if not target or props["media.class"] ~= "Stream/Output/Audio" then return end
+    local filter = target:get_associated_proxy ("node")
+    local name = filter and filter.properties["doty.surround.target"]
+    local active = name and applied[name]
+    if not active or active.route ~= "aux" or active.profile ~= "dynamic" or
+        not config.calibratedAuxDynamic then return end
+    local node = stream:get_associated_proxy ("node")
+    if not node then return end
+    local stereo = false
+    for pod in node:iterate_params ("EnumFormat") do
+      local format = pod:parse ().properties
+      local channels = tonumber (format.channels)
+      if format.mediaSubtype ~= "raw" or (channels ~= 1 and channels ~= 2) then return end
+      stereo = true
+    end
+    if not stereo then return end
+    local physical = om:lookup {
+      type = "SiLinkable",
+      Constraint { "node.name", "=", name },
+    }
+    if physical and linking.canLink (props, physical) then
+      flags.can_passthrough = false
+      event:set_data ("target", physical)
+    end
+  end,
+}:register ()
 
 local nodes = ObjectManager {
   Interest {

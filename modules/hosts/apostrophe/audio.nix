@@ -92,6 +92,7 @@
         .${size}
       ) audio.headphoneSize;
       activeHeadphoneCurves = lib.unique (lib.attrValues headphoneCurves);
+      calibratedAuxDynamic = headphoneCurves.aux == "headphones";
       speakerDsp =
         pkgs.runCommand "fx707zm-speaker-dsp"
           {
@@ -116,6 +117,7 @@
                 ./speaker-ir "$curve" "$target" 10 "$speaker_ir/$curve-$target-10.wav"
               done
             done
+            ./speaker-ir aux-dynamic balanced 0 "$speaker_ir/aux-dynamic-0.wav"
 
             bundle="$out/lib/lv2/fx707zm-rms.lv2"
             mkdir -p "$bundle"
@@ -378,19 +380,37 @@
             if speakers then profile.dialogue or 0 else profile.headphoneDialogue or (profile.dialogue or 0);
           leveling = if speakers then profile.level or 0 else profile.headphoneLevel or 0;
           spatial = if speakers || virtual then 0 else profile.headphoneSpatial or 0;
-          speakerCalibration = if speakers then profile.speakerCalibration or 0 else 0;
+          measuredAux = endpoint == "aux" && id == "dynamic" && calibratedAuxDynamic;
+          calibration =
+            if measuredAux then
+              4
+            else if speakers then
+              profile.speakerCalibration or 0
+            else
+              0;
           content = stereoLv2 "content" "urn:doty:fx707zm:content" {
             dialogue = dialogue * 0.05;
-            leveling = leveling * 0.1;
-            inherit spatial;
-            dynamic_level = speakerCalibration;
+            leveling = if measuredAux then 0 else leveling * 0.1;
+            spatial = if measuredAux then 0 else spatial;
+            dynamic_level = calibration;
           };
           curve = if speakers then profile.curve or "speaker" else headphoneCurves.${endpoint};
           ieq = if speakers then profile.ieq or 0 else profile.headphoneIeq or 0;
           impulse =
-            if target == "off" || ieq == 0 then "${curve}-0" else "${curve}-${target}-${toString ieq}";
+            if measuredAux then
+              "aux-dynamic-0"
+            else if target == "off" || ieq == 0 then
+              "${curve}-0"
+            else
+              "${curve}-${target}-${toString ieq}";
           # Preserve the relative Volmax settings with bounded makeup gain.
-          gain = if speakers then profile.gain or 1.412538 else 1.188502;
+          gain =
+            if measuredAux then
+              3.139605
+            else if speakers then
+              profile.gain or 1.412538
+            else
+              1.188502;
         in
         # Sink graphs run from highest to lowest index. Speaker protection
         # stays active on Off, like the C-Media endpoint in Windows.
@@ -408,7 +428,7 @@
           )
           ++ [ (correction speakers impulse gain) ]
           ++ lib.optional (
-            !(customProfiles ? ${id}) && (dialogue > 0 || leveling > 0 || spatial > 0 || speakerCalibration > 0)
+            !(customProfiles ? ${id}) && (dialogue > 0 || leveling > 0 || spatial > 0 || calibration > 0)
           ) content;
       endpointGraphs =
         endpoint: virtual:
@@ -753,6 +773,7 @@
                 ];
                 "wireplumber.profiles".main."custom.doty-audio-profiles" = "required";
                 "doty.audio.config" = {
+                  inherit calibratedAuxDynamic;
                   onboardUsb = cmediaUsb;
                   fallback = audio.analogFallback;
                   default = if audio.speakerProfile == "oem" then "dynamic" else audio.speakerProfile;
