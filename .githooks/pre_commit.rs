@@ -476,7 +476,7 @@ fn run() -> Result<i32> {
     if entries.contains_key(Path::new("wabi/Cargo.toml"))
         && changed.iter().any(|path| {
             path.starts_with("wabi/src")
-                || path.starts_with("wabi/notification_helpers")
+                || path.starts_with("wabi/notifications/helpers")
                 || path == Path::new("wabi/Cargo.toml")
                 || path == Path::new("wabi/Cargo.lock")
         })

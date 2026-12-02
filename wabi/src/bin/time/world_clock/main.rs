@@ -1,8 +1,5 @@
-#[path = "world_clock/daylight.rs"]
 mod daylight;
-#[path = "world_clock/globe.rs"]
 mod globe;
-#[path = "world_clock/weather.rs"]
 mod weather;
 
 use serde::{Deserialize, Serialize};

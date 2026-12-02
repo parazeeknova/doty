@@ -61,7 +61,7 @@
         dontWrapQtApps = true;
         postBuild = ''
           archive=$(find target -name libwabi_notification_helpers.a -print -quit)
-          cmake -S notification_qml -B qt-build \
+          cmake -S notifications/qml -B qt-build \
             -DCMAKE_BUILD_TYPE=Release \
             -DWABI_STATIC_LIB="$(realpath "$archive")" \
             -DQML_INSTALL_DIR=${pkgs.qt6.qtbase.qtQmlPrefix}

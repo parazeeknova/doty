@@ -626,12 +626,13 @@ fn updaters_are_current(updaters: &[&str]) -> bool {
     };
     let sources = updaters
         .iter()
-        .map(|name| PathBuf::from(format!("wabi/src/bin/utils/{name}.rs")));
+        .map(|name| PathBuf::from(format!("wabi/src/bin/updates/{name}.rs")));
     [
         "wabi/Cargo.toml",
         "wabi/Cargo.lock",
         "wabi/src/lib.rs",
-        "wabi/src/command.rs",
+        "wabi/src/system/mod.rs",
+        "wabi/src/system/command.rs",
     ]
     .into_iter()
     .map(PathBuf::from)

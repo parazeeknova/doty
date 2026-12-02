@@ -146,7 +146,7 @@ pub fn rule_for(path: &Path, text: &str) -> Option<Rule> {
         ".tack/pins.lock.json"
             | "modules/features/shell/nvim/config/lazy-lock.json"
             | "modules/features/wm/quickshell/emoji_popup/emojis.json"
-            | "wabi/src/bin/status/world_clock/coastlines.json"
+            | "wabi/src/bin/time/world_clock/coastlines.json"
     ) {
         return Some(Rule::Json);
     }

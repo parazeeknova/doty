@@ -1,16 +1,11 @@
-pub mod battery;
-pub mod battery_alerts;
-pub mod battery_charge;
-pub mod battery_history;
-pub mod command;
-pub mod external;
-pub mod media_db;
-pub mod notif_store;
-pub mod paths;
-pub mod power_lid;
-pub mod settings;
-pub mod state_file;
+mod power;
+mod storage;
+mod system;
 pub mod wallpaper;
+
+pub use power::{battery, battery_alerts, battery_charge, battery_history, power_lid};
+pub use storage::{media_db, notif_store, settings, state_file};
+pub use system::{command, external, paths};
 
 pub use battery::{BatterySnapshot, battery_snapshot, find_battery_dir};
 pub use command::{run_cmd, run_cmd_with_stderr};

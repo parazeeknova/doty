@@ -1,6 +1,5 @@
 mod capture;
 mod clipboard;
-#[path = "../status/media.rs"]
 mod media_status;
 mod menu;
 mod record;

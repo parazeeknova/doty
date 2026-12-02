@@ -16,10 +16,10 @@ build:
 
 notification-plugin:
 	cargo build --release --locked -p wabi_notification_helpers
-	cmake -S notification_qml -B target/notification_qml \
+	cmake -S notifications/qml -B target/notifications/qml \
 		-DCMAKE_BUILD_TYPE=Release -DWABI_STATIC_LIB="$(CURDIR)/target/release/libwabi_notification_helpers.a"
-	cmake --build target/notification_qml
-	cmake --install target/notification_qml --prefix "$(CURDIR)/target/notification_plugin"
+	cmake --build target/notifications/qml
+	cmake --install target/notifications/qml --prefix "$(CURDIR)/target/notification_plugin"
 
 install: build
 	@echo "==> Stopping running daemons before install..."
