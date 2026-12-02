@@ -207,18 +207,28 @@ local function apply (node)
   local name = node.properties["node.name"]
   local previous = applied[name]
   local kind = route == "speaker" and "speaker" or "headphone"
+  local equalizer = config.equalizerDefaults[profile]
+  local graph_id = profile
+  if equalizer then
+    local preset = saved["ieq." .. state_key .. "." .. profile]
+    if preset and graphs[profile .. ":" .. preset] then
+      equalizer = preset
+      graph_id = profile .. ":" .. preset
+    end
+  end
   local factory = config.custom[kind][profile]
   local stored = factory and saved["custom." .. state_key .. "." .. profile]
   local custom = decode_json (stored)
   local is_customized = valid_custom (custom)
   if factory and not is_customized then custom = custom_default (factory) end
-  local changed = not previous or previous.route ~= route or previous.profile ~= profile or previous.stored ~= stored
+  local changed = not previous or previous.route ~= route or previous.profile ~= profile or
+      previous.stored ~= stored or previous.equalizer ~= equalizer
   if changed then
     local binaural = configure_surround (name, kind, profile, custom) and kind == "headphone"
     if binaural then
       graphs = virtual_headphone
     end
-    local graph_list = Json.Raw (graphs[profile]):parse (1)
+    local graph_list = Json.Raw (graphs[graph_id]):parse (1)
     if factory then append_custom (graph_list, factory, custom, binaural, kind) end
     -- PipeWire keeps the replaced graph until the current Props update ends.
     -- Send one slot per update so a WirePlumber-only restart can reapply all
@@ -234,11 +244,12 @@ local function apply (node)
         })
       end
     end
-    applied[name] = { route = route, profile = profile, graphs = graph_list, stored = stored }
+    applied[name] = { route = route, profile = profile, graphs = graph_list, stored = stored, equalizer = equalizer }
   end
   if changed or previous.shared ~= shared then
     applied[name].shared = shared
     local status = { route = route, profile = profile, shared = shared, surround = surround[name] ~= nil }
+    status.equalizer = equalizer
     if factory then
       status.custom = custom_json (custom)
       status.customized = is_customized
@@ -250,7 +261,7 @@ end
 metadata:connect ("changed", function (_, subject, key, _, value)
   if subject ~= 0 or not key or not value then return end
   local kind, name = key:match ("^request%-(%w+)%.(.+)$")
-  if not name or (kind ~= "profile" and kind ~= "route" and kind ~= "custom") then return end
+  if not name or (kind ~= "profile" and kind ~= "route" and kind ~= "custom" and kind ~= "ieq") then return end
   local node = nodes:lookup { Constraint { "node.name", "=", name } }
   local requested_route, requested_profile = value:match ("^(%w+):(%w+)$")
   if node then
@@ -263,6 +274,16 @@ metadata:connect ("changed", function (_, subject, key, _, value)
       saved.shared_analog = value
       state:save_after_timeout (saved)
       apply (node)
+    elseif kind == "ieq" and route then
+      local request = decode_json (value)
+      local default = config.equalizerDefaults[profile]
+      if default and request and request.route == route and request.profile == profile and
+          type (request.preset) == "string" and graphs[profile .. ":" .. request.preset] then
+        local setting = "ieq." .. state_key .. "." .. profile
+        saved[setting] = request.preset ~= default and request.preset or nil
+        state:save_after_timeout (saved)
+        apply (node)
+      end
     elseif kind == "custom" and route then
       local request = decode_json (value)
       local output = route == "speaker" and "speaker" or "headphone"
@@ -316,6 +337,11 @@ metadata:activate (Features.ALL, function (_, error)
     choices[#choices + 1] = Json.Object (choice)
   end
   metadata:set (0, "choices", "Spa:String:JSON", Json.Array (choices):to_string ())
+  local equalizers = {}
+  for _, choice in ipairs (config.equalizerChoices) do
+    equalizers[#equalizers + 1] = Json.Object (choice)
+  end
+  metadata:set (0, "equalizer-choices", "Spa:String:JSON", Json.Array (equalizers):to_string ())
   metadata:set (0, "equalizer-frequencies", "Spa:String:JSON", Json.Array (config.equalizerFrequencies):to_string ())
   devices:activate ()
   nodes:activate ()

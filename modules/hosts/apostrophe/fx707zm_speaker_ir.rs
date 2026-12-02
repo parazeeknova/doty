@@ -29,11 +29,18 @@ const BALANCED_IEQ: [i16; 20] = [
     157, 167, 218, 218, 203, 188, 192, 192, 205, 213, 218, 209, 193, 159, 134, 97, 71, 22, -90,
     -283,
 ];
+const DETAILED_IEQ: [i16; 20] = [
+    150, 142, 188, 216, 189, 195, 202, 199, 210, 225, 230, 236, 235, 235, 214, 165, 112, 49, -24,
+    -217,
+];
+const WARM_IEQ: [i16; 20] = [
+    114, 146, 183, 169, 170, 128, 103, 90, 98, 126, 127, 140, 96, 85, 80, 66, 38, -32, -132, -275,
+];
 
-fn log_magnitude(curve: &[i16; 20], ieq: f64) -> Vec<f64> {
+fn log_magnitude(curve: &[i16; 20], target: &[i16; 20], ieq: f64) -> Vec<f64> {
     let frequencies = FREQUENCIES.map(f64::ln);
     let gains = std::array::from_fn::<_, 20, _>(|band| {
-        (f64::from(curve[band]) + ieq * f64::from(BALANCED_IEQ[band])) / 16.0
+        (f64::from(curve[band]) + ieq * f64::from(target[band])) / 16.0
     });
     let peak = gains.iter().copied().fold(f64::NEG_INFINITY, f64::max);
 
@@ -56,8 +63,8 @@ fn log_magnitude(curve: &[i16; 20], ieq: f64) -> Vec<f64> {
         .collect()
 }
 
-fn minimum_phase_ir(curve: &[i16; 20], ieq: f64) -> Vec<f64> {
-    let magnitude = log_magnitude(curve, ieq);
+fn minimum_phase_ir(curve: &[i16; 20], target: &[i16; 20], ieq: f64) -> Vec<f64> {
+    let magnitude = log_magnitude(curve, target, ieq);
     let half = LENGTH / 2;
     // The real cepstrum is even. Folding its negative-time side into the
     // positive-time side gives the phase of the causal minimum-phase filter.
@@ -127,7 +134,7 @@ fn main() -> io::Result<()> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: fx707zm-speaker-ir <speaker|cinema|voice|headphones> <IEQ percent> <output.wav>",
+            "usage: fx707zm-speaker-ir <speaker|cinema|voice|headphones> <balanced|detailed|warm> <IEQ percent> <output.wav>",
         )
     };
     let curve = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
@@ -135,6 +142,12 @@ fn main() -> io::Result<()> {
         Some("cinema") => &CINEMA,
         Some("voice") => &VOICE,
         Some("headphones") => &HEADPHONES,
+        _ => return Err(usage()),
+    };
+    let target = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("balanced") => &BALANCED_IEQ,
+        Some("detailed") => &DETAILED_IEQ,
+        Some("warm") => &WARM_IEQ,
         _ => return Err(usage()),
     };
     let ieq = args
@@ -148,6 +161,6 @@ fn main() -> io::Result<()> {
     }
     write_wave(
         Path::new(&path),
-        &minimum_phase_ir(curve, f64::from(ieq) / 100.0),
+        &minimum_phase_ir(curve, target, f64::from(ieq) / 100.0),
     )
 }

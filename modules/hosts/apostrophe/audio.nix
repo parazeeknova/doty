@@ -35,6 +35,32 @@
       '';
 
       audio = config.apostrophe.audio;
+      equalizerChoices = [
+        {
+          id = "detailed";
+          label = "Detailed";
+        }
+        {
+          id = "balanced";
+          label = "Balanced";
+        }
+        {
+          id = "warm";
+          label = "Warm";
+        }
+        {
+          id = "off";
+          label = "Off";
+        }
+      ];
+      equalizerDefaults = {
+        game = "off";
+        movie = "off";
+        music = "balanced";
+      };
+      tunedEqualizers = map (choice: choice.id) (
+        lib.filter (choice: choice.id != "off") equalizerChoices
+      );
       speakerDsp =
         pkgs.runCommand "fx707zm-speaker-dsp"
           {
@@ -47,13 +73,15 @@
             rustc --edition 2024 -D warnings -O ${./fx707zm_speaker_ir.rs} -o speaker-ir
             mkdir -p "$out/share/fx707zm"
             speaker_ir="$out/share/fx707zm"
-            ./speaker-ir speaker 0 "$speaker_ir/speaker-0.wav"
-            ./speaker-ir speaker 10 "$speaker_ir/speaker-10.wav"
-            ./speaker-ir cinema 0 "$speaker_ir/cinema-0.wav"
-            ./speaker-ir voice 0 "$speaker_ir/voice-0.wav"
-            ./speaker-ir headphones 0 "$speaker_ir/headphones-0.wav"
-            ./speaker-ir headphones 8 "$speaker_ir/headphones-8.wav"
-            ./speaker-ir headphones 10 "$speaker_ir/headphones-10.wav"
+            for curve in speaker cinema voice headphones; do
+              ./speaker-ir "$curve" balanced 0 "$speaker_ir/$curve-0.wav"
+            done
+            for target in ${lib.escapeShellArgs tunedEqualizers}; do
+              ./speaker-ir speaker "$target" 10 "$speaker_ir/speaker-$target-10.wav"
+              ./speaker-ir cinema "$target" 10 "$speaker_ir/cinema-$target-10.wav"
+              ./speaker-ir headphones "$target" 8 "$speaker_ir/headphones-$target-8.wav"
+              ./speaker-ir headphones "$target" 10 "$speaker_ir/headphones-$target-10.wav"
+            done
 
             bundle="$out/lib/lv2/fx707zm-rms.lv2"
             mkdir -p "$bundle"
@@ -173,7 +201,7 @@
         Q = 0.7071;
       };
 
-      correction = speakers: curve: ieq: gain: {
+      correction = speakers: impulse: gain: {
         nodes = lib.optional speakers highpass ++ [
           {
             type = "builtin";
@@ -181,7 +209,7 @@
             label = "convolver";
             config = {
               inherit gain;
-              filename = "${speakerDsp}/share/fx707zm/${curve}-${toString ieq}.wav";
+              filename = "${speakerDsp}/share/fx707zm/${impulse}.wav";
             };
           }
         ];
@@ -207,6 +235,8 @@
           label = "Movies";
           speakerSurround = true;
           curve = "cinema";
+          ieq = 10;
+          headphoneIeq = 10;
           dialogue = 5;
           level = 6;
           headphoneLevel = 4;
@@ -222,6 +252,8 @@
           label = "Gaming";
           speakerSurround = true;
           curve = "cinema";
+          ieq = 10;
+          headphoneIeq = 10;
           headphoneSpatial = 0.10;
           gain = 1.295687;
         };
@@ -296,7 +328,7 @@
           crossfeed = if spatial > 0 then spatial else 0.1;
         };
       profileGraphs =
-        endpoint: id: profile:
+        endpoint: id: profile: target:
         let
           speakers = endpoint == "speaker";
           dialogue =
@@ -310,6 +342,8 @@
           };
           curve = if speakers then profile.curve or "speaker" else "headphones";
           ieq = if speakers then profile.ieq or 0 else profile.headphoneIeq or 0;
+          impulse =
+            if target == "off" || ieq == 0 then "${curve}-0" else "${curve}-${target}-${toString ieq}";
           # Preserve the relative Volmax settings with bounded makeup gain.
           gain = if speakers then profile.gain or 1.412538 else 1.188502;
         in
@@ -327,10 +361,26 @@
           ++ lib.optionals (speakers && audio.dolbyDynamics) (
             [ (speakerRegulator (id == "movie")) ] ++ lib.optional (id == "music") musicCompressor
           )
-          ++ [ (correction speakers curve ieq gain) ]
+          ++ [ (correction speakers impulse gain) ]
           ++ lib.optional (
             !(customProfiles ? ${id}) && (dialogue > 0 || leveling > 0 || spatial > 0)
           ) content;
+      endpointGraphs =
+        endpoint:
+        lib.mapAttrs (
+          id: profile: profileGraphs endpoint id profile (equalizerDefaults.${id} or "balanced")
+        ) profiles
+        // lib.mergeAttrsList (
+          lib.mapAttrsToList (
+            id: _:
+            lib.listToAttrs (
+              map (choice: {
+                name = "${id}:${choice.id}";
+                value = profileGraphs endpoint id profiles.${id} choice.id;
+              }) equalizerChoices
+            )
+          ) equalizerDefaults
+        );
 
       bedChannels = [
         {
@@ -655,6 +705,7 @@
                     headphone = lib.filter (id: (profiles.${id}.headphoneSpatial or 0) > 0) profileOrder;
                   };
                   surroundChannels = map (channel: channel.name) surroundChannels;
+                  inherit equalizerChoices equalizerDefaults;
                   equalizerFrequencies = [
                     32
                     64
@@ -672,12 +723,12 @@
                     headphone = lib.mapAttrs (_: customControls false) customProfiles;
                   };
                 };
-                "doty.audio.speaker" = lib.mapAttrs (profileGraphs "speaker") profiles // {
+                "doty.audio.speaker" = endpointGraphs "speaker" // {
                   legacy = legacyGraphs;
                 };
-                "doty.audio.headphone" = lib.mapAttrs (profileGraphs "headphone") profiles;
+                "doty.audio.headphone" = endpointGraphs "headphone";
                 "doty.audio.headphone-virtual" = lib.optionalAttrs audio.surroundPlayback (
-                  lib.mapAttrs (profileGraphs "headphone-virtual") profiles
+                  endpointGraphs "headphone-virtual"
                 );
                 "doty.audio.surround" = lib.optionalAttrs audio.surroundPlayback {
                   speaker = surroundGraph false;

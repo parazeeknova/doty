@@ -28,9 +28,11 @@ Scope {
     property var defaultSink: null
     property var outputProfiles: ({})
     property var profileChoices: []
+    property var equalizerChoices: []
     property var equalizerFrequencies: []
     property bool profilesOpen: false
     readonly property var outputProfile: defaultSink ? outputProfiles[defaultSink.name] || null : null
+    readonly property var activeEqualizers: outputProfile?.equalizer ? equalizerChoices : []
     readonly property bool canEditSoundProfile: !!outputProfile?.custom && equalizerFrequencies.length > 0
     readonly property string soundProfileContext: canEditSoundProfile ? JSON.stringify([defaultSink.name, outputProfile.route, outputProfile.profile]) : ""
     readonly property string activeProfileLabel: {
@@ -82,6 +84,16 @@ Scope {
     function toggleAnalogTuning() {
         if (outputProfile && outputProfile.shared)
             sendDspRequest("route", outputProfile.route === "aux" ? "speaker" : "aux");
+    }
+
+    function selectIntelligentEqualizer(preset) {
+        if (!outputProfile?.equalizer || outputProfile.equalizer === preset)
+            return;
+        sendDspRequest("ieq", JSON.stringify({
+            route: outputProfile.route,
+            profile: outputProfile.profile,
+            preset: preset
+        }));
     }
 
     function sendDspRequest(kind, value) {
@@ -319,15 +331,18 @@ Scope {
             onStreamFinished: {
                 const profiles = {};
                 let choices = [];
+                let equalizers = [];
                 let frequencies = [];
                 for (const line of this.text.split("\n")) {
-                    const entry = line.match(/key:'(choices|equalizer-frequencies|active\.[^']+)' value:'(.*)' type:'Spa:String:JSON'/);
+                    const entry = line.match(/key:'(choices|equalizer-choices|equalizer-frequencies|active\.[^']+)' value:'(.*)' type:'Spa:String:JSON'/);
                     if (!entry)
                         continue;
                     try {
                         const value = JSON.parse(entry[2]);
                         if (entry[1] === "choices")
                             choices = value;
+                        else if (entry[1] === "equalizer-choices")
+                            equalizers = value;
                         else if (entry[1] === "equalizer-frequencies")
                             frequencies = value;
                         else
@@ -337,6 +352,7 @@ Scope {
                     }
                 }
                 root.profileChoices = choices;
+                root.equalizerChoices = equalizers;
                 root.equalizerFrequencies = frequencies;
                 root.outputProfiles = profiles;
             }
@@ -558,7 +574,8 @@ Scope {
                 property int activeSubIndex: root.lastActiveSubIndex
                 property string editingProfileContext: ""
                 readonly property bool editingProfile: editingProfileContext !== "" && editingProfileContext === root.soundProfileContext
-                readonly property int profileEditIndex: root.profileChoices.length + (root.outputProfile && root.outputProfile.shared ? 2 : 1)
+                readonly property int analogTuningIndex: root.profileChoices.length + 1
+                readonly property int profileOptionsIndex: analogTuningIndex + (root.outputProfile?.shared ? 1 : 0)
                 property bool isLoaded: false
                 property bool showFocusHighlight: root.isKeyboardTriggered
                 property string focusHighlightColor: showFocusHighlight ? "#30d5c4a1" : "transparent"
@@ -595,7 +612,7 @@ Scope {
                     } else if (section === 5 && !audioAction.running) {
                         return root.headerActions.length;
                     } else if (section === 6 && root.outputProfile) {
-                        return root.profilesOpen ? win.profileEditIndex + (root.canEditSoundProfile ? 1 : 0) : 1;
+                        return root.profilesOpen ? win.profileOptionsIndex + root.activeEqualizers.length + (root.canEditSoundProfile ? 1 : 0) : 1;
                     }
                     return 0;
                 }
@@ -747,11 +764,14 @@ Scope {
                             win.activeSubIndex = 0;
                         } else {
                             const choice = root.profileChoices[win.activeSubIndex - 1];
+                            const equalizer = root.activeEqualizers[win.activeSubIndex - win.profileOptionsIndex];
                             if (choice)
                                 root.selectSoundProfile(choice.id);
-                            else if (root.canEditSoundProfile && win.activeSubIndex === win.profileEditIndex)
+                            else if (equalizer)
+                                root.selectIntelligentEqualizer(equalizer.id);
+                            else if (root.canEditSoundProfile && win.activeSubIndex === win.profileOptionsIndex)
                                 win.editSoundProfile();
-                            else
+                            else if (root.outputProfile.shared && win.activeSubIndex === win.analogTuningIndex)
                                 root.toggleAnalogTuning();
                         }
                     }
@@ -2023,7 +2043,7 @@ Scope {
                                     width: parent.width
                                     height: 17
                                     visible: root.profilesOpen && !win.editingProfile && root.outputProfile && root.outputProfile.shared
-                                    color: win.activeSection === 6 && win.activeSubIndex === root.profileChoices.length + 1 ? win.focusHighlightColor : "transparent"
+                                    color: win.activeSection === 6 && win.activeSubIndex === win.analogTuningIndex ? win.focusHighlightColor : "transparent"
 
                                     Text {
                                         anchors.verticalCenter: parent.verticalCenter
@@ -2040,11 +2060,62 @@ Scope {
                                     }
                                 }
 
+                                Column {
+                                    width: parent.width
+                                    spacing: 3
+                                    visible: root.profilesOpen && root.activeEqualizers.length > 0
+
+                                    Text {
+                                        text: "Intelligent EQ"
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    Grid {
+                                        width: parent.width
+                                        columns: 2
+                                        spacing: 3
+
+                                        Repeater {
+                                            model: root.activeEqualizers
+                                            delegate: Rectangle {
+                                                required property int index
+                                                required property var modelData
+                                                readonly property bool selected: root.outputProfile?.equalizer === modelData.id
+                                                width: (parent.width - parent.spacing) / 2
+                                                height: 17
+                                                color: (win.activeSection === 6 && win.activeSubIndex === win.profileOptionsIndex + index) || equalizerMouse.containsMouse ? win.focusHighlightColor : "transparent"
+                                                border.width: selected ? 1 : 0
+                                                border.color: theme.accent
+
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: modelData.label
+                                                    color: theme.accent
+                                                    opacity: selected ? 1 : 0.7
+                                                    font.family: "FiraCode Nerd Font"
+                                                    font.pixelSize: 9
+                                                    renderType: Text.NativeRendering
+                                                }
+                                                MouseArea {
+                                                    id: equalizerMouse
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    enabled: !dspWrite.running
+                                                    onClicked: root.selectIntelligentEqualizer(modelData.id)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 Rectangle {
                                     width: parent.width
                                     height: 17
                                     visible: root.profilesOpen && !win.editingProfile && root.canEditSoundProfile
-                                    color: win.activeSection === 6 && win.activeSubIndex === win.profileEditIndex ? win.focusHighlightColor : "transparent"
+                                    color: win.activeSection === 6 && win.activeSubIndex === win.profileOptionsIndex ? win.focusHighlightColor : "transparent"
 
                                     Text {
                                         anchors.verticalCenter: parent.verticalCenter
