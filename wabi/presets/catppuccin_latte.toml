@@ -1,6 +1,8 @@
 # Catppuccin Latte — light variant
 # Source palette: https://github.com/catppuccin/catppuccin
 
+id = "catppuccin-latte"
+
 [colors]
 surface = "#eff1f5"
 surface_container = "#e6e9ef"

@@ -1,6 +1,8 @@
 # One Dark — Atom's iconic dark theme
 # Source: https://github.com/atom/atom/tree/master/packages/one-dark-syntax
 
+id = "one-dark"
+
 [colors]
 surface = "#282c34"
 surface_container = "#21252b"

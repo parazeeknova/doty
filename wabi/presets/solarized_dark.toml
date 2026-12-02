@@ -1,6 +1,8 @@
 # Solarized Dark
 # Source: https://ethanschoonover.com/solarized
 
+id = "solarized-dark"
+
 [colors]
 surface = "#002b36"
 surface_container = "#073642"

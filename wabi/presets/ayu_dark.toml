@@ -1,6 +1,8 @@
 # Ayu Dark — Mirage variant
 # Source: https://github.com/ayu-theme/ayu-colors
 
+id = "ayu-dark"
+
 [colors]
 surface = "#1f2430"
 surface_container = "#232834"

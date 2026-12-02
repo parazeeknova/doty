@@ -1,6 +1,8 @@
 # Gruvbox Material Hard — high contrast dark (orange as primary)
 # Source: https://github.com/sainnhe/gruvbox-material
 
+id = "gruvbox-material-hard"
+
 [colors]
 surface = "#1d2021"
 surface_container = "#282828"

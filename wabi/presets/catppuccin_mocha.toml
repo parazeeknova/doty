@@ -1,6 +1,8 @@
 # Catppuccin Mocha — dark variant
 # Source palette: https://github.com/catppuccin/catppuccin
 
+id = "catppuccin-mocha"
+
 [colors]
 surface = "#1e1e2e"
 surface_container = "#181825"

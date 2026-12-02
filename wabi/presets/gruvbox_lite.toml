@@ -1,6 +1,8 @@
 # Gruvbox Light — light variant
 # Source: https://github.com/morhetz/gruvbox
 
+id = "gruvbox-lite"
+
 [colors]
 surface = "#fbf1c7"
 surface_container = "#f9f5d7"

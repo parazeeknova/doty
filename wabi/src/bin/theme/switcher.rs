@@ -175,11 +175,16 @@ fn default_palette() -> HashMap<String, String> {
 }
 
 fn load_preset_palette(name: &str) -> Option<HashMap<String, String>> {
-    let path = home_dir()
-        .join("doty/wabi/presets")
-        .join(format!("{}.toml", name));
-
-    let content = fs::read_to_string(&path).ok()?;
+    let directory = home_dir().join("doty/wabi/presets");
+    let content = fs::read_to_string(directory.join(format!("{name}.toml")))
+        .or_else(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound && name.contains('-') {
+                fs::read_to_string(directory.join(format!("{}.toml", name.replace('-', "_"))))
+            } else {
+                Err(err)
+            }
+        })
+        .ok()?;
     let value: toml::Value = toml::from_str(&content).ok()?;
     let colors_table = value.get("colors")?.as_table()?;
     let mut palette = HashMap::new();
@@ -628,8 +633,8 @@ fn main() {
     let palette = match mode.as_str() {
         "preset" => load_preset_palette(&value).unwrap_or_else(|| {
             eprintln!(
-                "Unknown preset '{}': no file at ~/doty/wabi/presets/{}.toml",
-                value, value
+                "Unknown preset '{}': no matching file in ~/doty/wabi/presets",
+                value
             );
             std::process::exit(1);
         }),
@@ -721,7 +726,7 @@ fn main() {
             "modules/features/shell/opencode/themes/matugen.json",
         ),
         (
-            "modules/features/wm/quickshell/Theme.qml.template",
+            "modules/features/wm/quickshell/theme.qml.template",
             "modules/features/wm/quickshell/Theme.qml",
         ),
         (
