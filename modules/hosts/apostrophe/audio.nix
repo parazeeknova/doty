@@ -35,66 +35,157 @@
       '';
 
       audio = config.apostrophe.audio;
-      speakerIr =
-        pkgs.runCommand "fx707zm-speaker-correction.wav"
-          {
-            nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.numpy ])) ];
-          }
-          ''python ${./fx707zm_speaker_ir.py} "$out"'';
+      speakerDsp = pkgs.runCommand "fx707zm-speaker-dsp" {
+        nativeBuildInputs = [
+          pkgs.rustc
+          pkgs.stdenv.cc
+        ];
+      } ''
+        rustc --edition 2024 -D warnings -O ${./fx707zm_speaker_ir.rs} -o speaker-ir
+        mkdir -p "$out/share/fx707zm"
+        speaker_ir="$out/share/fx707zm"
+        ./speaker-ir oem "$speaker_ir/oem.wav"
+        ./speaker-ir music "$speaker_ir/music.wav"
+
+        bundle="$out/lib/lv2/fx707zm-rms.lv2"
+        mkdir -p "$bundle"
+        rustc --edition 2024 -D warnings -O --crate-type cdylib ${./fx707zm_rms.rs} -o "$bundle/fx707zm_rms.so"
+        cp ${./fx707zm_rms.ttl} "$bundle/manifest.ttl"
+      '';
 
       biquad = name: label: control: {
         type = "builtin";
         inherit name label control;
       };
-      peakLimiter = {
+      stereoLv2 = name: plugin: control: {
         nodes = [
           {
             type = "lv2";
-            name = "limiter";
-            plugin = "http://lsp-plug.in/plugins/lv2/limiter_stereo";
-            control = {
-              alr = 0;
-              boost = 0;
-              th = 0.794328; # −2 dBFS
-            };
+            inherit name plugin control;
           }
         ];
         inputs = [
-          "limiter:in_l"
-          "limiter:in_r"
+          "${name}:in_l"
+          "${name}:in_r"
         ];
         outputs = [
-          "limiter:out_l"
-          "limiter:out_r"
+          "${name}:out_l"
+          "${name}:out_r"
         ];
       };
+      peakLimiter = stereoLv2 "limiter" "http://lsp-plug.in/plugins/lv2/limiter_stereo" {
+        alr = 0;
+        boost = 0;
+        th = 0.794328; # −2 dBFS
+      };
+      rmsLimiter = stereoLv2 "rms" "urn:doty:fx707zm:rms" { };
+
+      multiband =
+        name: bands:
+        stereoLv2 name "http://lsp-plug.in/plugins/lv2/mb_compressor_stereo" (
+          lib.listToAttrs (
+            lib.concatLists (
+              lib.genList (
+                index:
+                let
+                  band = lib.elemAt bands index;
+                  port = key: value: lib.nameValuePair "${key}_${toString index}" value;
+                in
+                lib.optionals (index > 0) (
+                  [ (port "cbe" (if index < lib.length bands then 1 else 0)) ]
+                  ++ lib.optional (index < lib.length bands) (port "sf" band.from)
+                )
+                ++ lib.optionals (index < lib.length bands) (
+                  [ (port "ce" (if band ? threshold then 1 else 0)) ]
+                  ++ lib.optionals (band ? threshold) [
+                    (port "scs" 5) # Link stereo using the louder channel.
+                    (port "scm" band.detector)
+                    (port "scr" band.window)
+                    (port "al" band.threshold)
+                    (port "at" band.attack)
+                    (port "rt" band.release)
+                    (port "cr" band.ratio)
+                    (port "kn" 1)
+                    (port "mk" (band.makeup or 1))
+                  ]
+                )
+              ) 8
+            )
+          )
+        );
+
+      # Dynamic and Music share the VLLDP regulator thresholds. Use geometric
+      # midpoints between the 48 kHz centers for crossover frequencies, and
+      # merge 328/469 Hz at the lower threshold to fit the eight-band plugin.
+      regulatorBand = from: threshold: {
+        inherit from threshold;
+        detector = 0;
+        window = 0;
+        attack = 20;
+        release = 100;
+        ratio = 20;
+      };
+      speakerRegulator = multiband "regulator" [
+        { }
+        (regulatorBand 81 0.185674)
+        (regulatorBand 182 0.050119)
+        (regulatorBand 277 0.026039)
+        (regulatorBand 555 0.025119)
+        (regulatorBand 744 0.029427)
+        (regulatorBand 933 0.082937)
+        { from = 1163; }
+      ];
+
+      # Music VLLDP band groups. Crossover, threshold, ratio and makeup
+      # come from the XML. Detector timing uses a 256-frame block estimate.
+      musicBand = from: threshold: ratio: makeup: {
+        inherit from threshold ratio makeup;
+        detector = 1;
+        window = 10;
+        attack = 14.43;
+        release = 28.85;
+      };
+      musicCompressor = multiband "music" [
+        (musicBand 0 0.106690 1.2504 1.258925)
+        (musicBand 234 0.082343 1.6670 1.122018)
+        (musicBand 469 0.105925 1.2501 1.333521)
+        { from = 1688; }
+      ];
       highpass = biquad "highpass" "bq_highpass" {
         Freq = 105.0;
         Q = 0.7071;
       };
 
+      speakerCorrection = {
+        nodes = [
+          highpass
+          {
+            type = "builtin";
+            name = "correction";
+            label = "convolver";
+            config.filename = "${speakerDsp}/share/fx707zm/${audio.speakerProfile}.wav";
+          }
+        ];
+        links = [
+          {
+            output = "highpass:Out";
+            input = "correction:In";
+          }
+        ];
+      };
       # Sink graphs run from highest index to lowest. PipeWire duplicates
-      # mono graphs for both channels before the stereo limiter at index zero.
-      oemGraphs = [
-        peakLimiter
-        {
-          nodes = [
-            highpass
-            {
-              type = "builtin";
-              name = "correction";
-              label = "convolver";
-              config.filename = "${speakerIr}";
-            }
-          ];
-          links = [
-            {
-              output = "highpass:Out";
-              input = "correction:In";
-            }
-          ];
-        }
-      ];
+      # the mono correction for both channels before the stereo dynamics.
+      oemGraphs =
+        [
+          peakLimiter
+          rmsLimiter
+        ]
+        # The regulator's proprietary detector calibration is unknown. A
+        # direct threshold mapping can substantially attenuate the lower mids.
+        ++ lib.optionals audio.dolbyDynamics (
+          [ speakerRegulator ] ++ lib.optional (audio.speakerProfile == "music") musicCompressor
+        )
+        ++ [ speakerCorrection ];
       legacyGraphs = [
         peakLimiter
         {
@@ -146,11 +237,14 @@
       options.apostrophe.audio.speakerProfile = lib.mkOption {
         type = lib.types.enum [
           "oem"
+          "music"
           "legacy"
         ];
         default = "oem";
-        description = "Select the OEM-derived speaker correction or the previous FX707ZM equalizer.";
+        description = "Select Dynamic-derived tuning, Music-derived tuning, or the previous equalizer.";
       };
+
+      options.apostrophe.audio.dolbyDynamics = lib.mkEnableOption "the experimental Dolby-derived speaker regulator and Music compressor";
 
       config = {
         services.pulseaudio.enable = false;
@@ -162,7 +256,8 @@
           alsa.support32Bit = true;
           pulse.enable = true;
           # The ALSA sink's converter runs inside the PipeWire daemon.
-          extraLv2Packages = lib.optional audio.speakerTuning pkgs.lsp-plugins;
+          extraLv2Packages = lib.optional audio.speakerTuning pkgs.lsp-plugins
+            ++ lib.optional (audio.speakerTuning && audio.speakerProfile != "legacy") speakerDsp;
 
           extraConfig = {
             client."50-doty-rtkit" = directRtkit;
@@ -207,7 +302,7 @@
                         "alsa.components" = "USB0b05:6205";
                       }
                     ];
-                    actions.create-filter-graph = if audio.speakerProfile == "oem" then oemGraphs else legacyGraphs;
+                    actions.create-filter-graph = if audio.speakerProfile == "legacy" then legacyGraphs else oemGraphs;
                   }
                 ];
               };
