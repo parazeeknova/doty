@@ -6,11 +6,7 @@ import Quickshell.Io
 import Quickshell.Services.Notifications
 import Quickshell.Wayland
 
-import "Security.js" as Security
-import "Layout.js" as Layout
-import "Markup.js" as Markup
-import "Detect.js" as Detect
-import "Delivery.js" as Delivery
+import Wabi.Notifications
 
 Scope {
     id: service
@@ -54,7 +50,9 @@ Scope {
 
     // Deck / Display state
     property string deckDisplayName: ""
-    readonly property var displayNames: Quickshell.screens.map(function (s) { return s.name; })
+    readonly property var displayNames: Quickshell.screens.map(function (s) {
+        return s.name;
+    })
     readonly property string focusedDisplayName: {
         var name = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : "";
         return displayNames.indexOf(name) >= 0 ? name : (displayNames[0] || "");
@@ -259,7 +257,7 @@ Scope {
             return;
         if (snap.quiet && initialLoad)
             service.doNotDisturb = snap.quiet.dnd === true;
-        if (Array.isArray(snap.history))
+        if (Array.isArray(snap.history) && (initialLoad || !pendingSaveHistory))
             service.historyList = snap.history.slice(0, service.maxHistory);
         if (Array.isArray(snap.live)) {
             var liveRows = [];
@@ -327,7 +325,9 @@ Scope {
             if (!rec || !rec.key || seen[rec.key])
                 continue;
             seen[rec.key] = true;
-            out.push(Object.assign({}, rec, { toastExpired: true }));
+            out.push(Object.assign({}, rec, {
+                toastExpired: true
+            }));
         }
         return out;
     }
@@ -350,7 +350,9 @@ Scope {
         }
         if (pendingSaveQuiet) {
             pendingSaveQuiet = false;
-            payload.quiet = { dnd: service.doNotDisturb };
+            payload.quiet = {
+                dnd: service.doNotDisturb
+            };
         }
         service.storeOpMode = "write";
         service.storeStdinLine = JSON.stringify(payload);
@@ -399,46 +401,40 @@ Scope {
     }
 
     readonly property var rowShape: ({
-        key: "",
-        originalId: 0,
-        senderPid: 0,
-        execArgv: "",
-        execActions: "",
-        actionsJson: "",
-        glyph: "",
-        transient: false,
-        sticky: false,
-        hasInlineReply: false,
-        inlineReplyPlaceholder: "Reply...",
-        progress: -1,
-        app: "",
-        appIcon: "",
-        summary: "",
-        body: "",
-        bodyRich: "",
-        bodyLine: "",
-        rawBody: "",
-        source: "",
-        groupKey: "",
-        image: "",
-        code: "",
-        codes: "",
-        link: "",
-        urgency: 1,
-        expireTimeout: 0,
-        duration: 0,
-        ts: 0,
-        restored_ts: 0,
-        restored: false
-    })
+            key: "",
+            originalId: 0,
+            senderPid: 0,
+            execArgv: "",
+            execActions: "",
+            actionsJson: "",
+            glyph: "",
+            transient: false,
+            sticky: false,
+            hasInlineReply: false,
+            inlineReplyPlaceholder: "Reply...",
+            progress: -1,
+            app: "",
+            appIcon: "",
+            summary: "",
+            body: "",
+            bodyRich: "",
+            bodyLine: "",
+            rawBody: "",
+            source: "",
+            groupKey: "",
+            image: "",
+            code: "",
+            codes: "",
+            link: "",
+            urgency: 1,
+            expireTimeout: 0,
+            duration: 0,
+            ts: 0,
+            restored_ts: 0,
+            restored: false
+        })
 
-    readonly property var rowRoles: [
-        "originalId", "senderPid", "execArgv", "execActions", "actionsJson", "glyph",
-        "transient", "sticky", "hasInlineReply", "inlineReplyPlaceholder", "progress",
-        "app", "appIcon", "summary", "body", "rawBody", "bodyRich", "bodyLine",
-        "source", "groupKey", "image", "urgency", "expireTimeout", "duration", "ts",
-        "restored_ts", "code", "codes", "link"
-    ]
+    readonly property var rowRoles: ["originalId", "senderPid", "execArgv", "execActions", "actionsJson", "glyph", "transient", "sticky", "hasInlineReply", "inlineReplyPlaceholder", "progress", "app", "appIcon", "summary", "body", "rawBody", "bodyRich", "bodyLine", "source", "groupKey", "image", "urgency", "expireTimeout", "duration", "ts", "restored_ts", "code", "codes", "link"]
 
     function normaliseRow(row) {
         var qsImg = /^image:\/\/qsimage\/[0-9]+\/[0-9]+$/;
@@ -446,28 +442,28 @@ Scope {
         for (var k in rowShape) {
             var value = row ? row[k] : undefined;
             if (typeof rowShape[k] === "string")
-                out[k] = Security.bounded(value, Security.MAX_BODY);
+                out[k] = NotificationHelpers.invoke("bounded", [value, NotificationHelpers.limits.body]);
             else if (typeof rowShape[k] === "number")
                 out[k] = typeof value === "number" && isFinite(value) ? value : rowShape[k];
             else
                 out[k] = value === true;
         }
-        out.app = out.app.slice(0, Security.MAX_APP_NAME);
-        out.summary = out.summary.slice(0, Security.MAX_SUMMARY);
-        out.source = out.source.slice(0, Security.MAX_SOURCE);
+        out.app = out.app.slice(0, NotificationHelpers.limits.appName);
+        out.summary = out.summary.slice(0, NotificationHelpers.limits.summary);
+        out.source = out.source.slice(0, NotificationHelpers.limits.source);
         out.appIcon = /^[a-zA-Z0-9_.-]{1,256}$/.test(out.appIcon) ? out.appIcon : "";
-        out.link = Security.safeHttpUrl(out.link);
-        out.glyph = Security.safeGlyph(out.glyph);
-        var argv = Security.parseExecArgv(out.execArgv);
+        out.link = NotificationHelpers.invoke("httpUrl", [out.link]);
+        out.glyph = NotificationHelpers.invoke("glyph", [out.glyph]);
+        var argv = NotificationHelpers.invoke("execArgv", [out.execArgv]);
         out.execArgv = argv ? JSON.stringify(argv) : "";
-        var actions = Security.parseExecActions(out.execActions);
+        var actions = NotificationHelpers.invoke("execActions", [out.execActions]);
         out.execActions = actions ? JSON.stringify(actions) : "";
         out.progress = out.progress < 0 ? -1 : (out.progress > 100 ? 100 : out.progress);
-        out.codes = out.codes ? out.codes.split(" ").slice(0, Security.MAX_CODES).join(" ") : "";
-        out.image = qsImg.test(out.image) ? out.image : Security.localImagePath(out.image);
-        out.bodyRich = Markup.render(out.body);
-        out.bodyLine = Markup.oneLine(out.body);
-        out.groupKey = Markup.regroup(out);
+        out.codes = out.codes ? out.codes.split(" ").slice(0, NotificationHelpers.limits.codes).join(" ") : "";
+        out.image = qsImg.test(out.image) ? out.image : NotificationHelpers.invoke("imagePath", [out.image]);
+        out.bodyRich = NotificationHelpers.invoke("render", [out.body]);
+        out.bodyLine = NotificationHelpers.invoke("oneLine", [out.body]);
+        out.groupKey = NotificationHelpers.invoke("regroup", [out.app, out.source, out.key]);
         return out;
     }
 
@@ -477,43 +473,45 @@ Scope {
         if (!isFinite(expire) || expire < 0)
             expire = 0;
 
-        var img = Security.bounded(n.image, 256);
+        var img = NotificationHelpers.invoke("bounded", [n.image, 256]);
         var named = "";
         if (img.indexOf("image://icon/") === 0 && !/^image:\/\/icon\/(?:\/|file:)/i.test(img)) {
             named = img.substring("image://icon/".length);
             img = "";
         } else if (!qsImg.test(img)) {
-            img = Security.localImagePath(n.image);
+            img = NotificationHelpers.invoke("imagePath", [n.image]);
         }
 
         var hints = n.hints || {};
         var raw = {
-            app: Security.bounded(n.appName, Security.MAX_APP_NAME),
-            summary: Security.bounded(n.summary, Security.MAX_SUMMARY),
-            body: Security.bounded(n.body, Security.MAX_BODY)
+            app: NotificationHelpers.invoke("bounded", [n.appName, NotificationHelpers.limits.appName]),
+            summary: NotificationHelpers.invoke("bounded", [n.summary, NotificationHelpers.limits.summary]),
+            body: NotificationHelpers.invoke("bounded", [n.body, NotificationHelpers.limits.body])
         };
-        var id = Markup.identify(raw);
-        var found = Detect.scan(id.summary, id.body);
+        var id = NotificationHelpers.invoke("identify", [raw.app, raw.summary, raw.body]);
+        var found = NotificationHelpers.invoke("scan", [id.summary, id.body]);
 
-        var argv = Security.parseExecArgv(hints["doty-exec-argv"] !== undefined ? hints["doty-exec-argv"] : hints["omarchy-exec-argv"]);
-        var execActions = Security.parseExecActions(hints["doty-actions"] !== undefined ? hints["doty-actions"] : hints["omarchy-actions"]);
+        var argv = NotificationHelpers.invoke("execArgv", [hints["doty-exec-argv"] !== undefined ? hints["doty-exec-argv"] : hints["omarchy-exec-argv"]]);
+        var execActions = NotificationHelpers.invoke("execActions", [hints["doty-actions"] !== undefined ? hints["doty-actions"] : hints["omarchy-actions"]]);
         var glyph = hints["doty-glyph"] !== undefined ? hints["doty-glyph"] : hints["omarchy-glyph"];
         var sticky = hints["doty-sticky"] === true || hints["doty-sticky"] === 1 || hints["omarchy-sticky"] === true || hints["omarchy-sticky"] === 1;
         var rawProg = hints["value"] !== undefined ? hints["value"] : hints["progress"];
-        var prog = (rawProg === undefined || rawProg === null || rawProg === "" || !isFinite(Number(rawProg)))
-            ? -1 : Math.max(0, Math.min(100, Math.round(Number(rawProg))));
+        var prog = (rawProg === undefined || rawProg === null || rawProg === "" || !isFinite(Number(rawProg))) ? -1 : Math.max(0, Math.min(100, Math.round(Number(rawProg))));
 
         var senderActions = [];
         var list = n.actions || [];
-        for (var i = 0; i < list.length && senderActions.length < Security.MAX_ACTIONS; i++) {
+        for (var i = 0; i < list.length && senderActions.length < NotificationHelpers.limits.actions; i++) {
             var a = list[i];
             if (!a)
                 continue;
-            var aid = String(a.identifier || a.id || "").slice(0, Security.MAX_ACTION_ID);
-            var atext = String(a.text || "").slice(0, Security.MAX_ACTION_LABEL);
+            var aid = String(a.identifier || a.id || "").slice(0, NotificationHelpers.limits.actionId);
+            var atext = String(a.text || "").slice(0, NotificationHelpers.limits.actionLabel);
             if (!aid || aid === "default" || aid === "settings" || !atext.trim())
                 continue;
-            senderActions.push({ id: aid, text: atext });
+            senderActions.push({
+                id: aid,
+                text: atext
+            });
         }
 
         return normaliseRow({
@@ -527,10 +525,10 @@ Scope {
             transient: hints["transient"] === true || hints["transient"] === 1,
             sticky: sticky,
             hasInlineReply: n.hasInlineReply === true,
-            inlineReplyPlaceholder: Security.bounded(n.inlineReplyPlaceholder || "Reply...", 128),
+            inlineReplyPlaceholder: NotificationHelpers.invoke("bounded", [n.inlineReplyPlaceholder || "Reply...", 128]),
             progress: prog,
             app: raw.app,
-            appIcon: Security.bounded(n.appIcon || named || n.desktopEntry, 256),
+            appIcon: NotificationHelpers.invoke("bounded", [n.appIcon || named || n.desktopEntry, 256]),
             summary: id.summary,
             body: id.body,
             rawBody: raw.body,
@@ -719,7 +717,15 @@ Scope {
         return true;
     }
 
-    property bool clearingAll: false
+    property var clearAllKeys: new Set()
+    readonly property bool clearingAll: {
+        if (!clearAllKeys.size || !toasts.count)
+            return false;
+        for (var i = 0; i < toasts.count; i++)
+            if (!clearAllKeys.has(String(toasts.get(i).key)))
+                return false;
+        return true;
+    }
     property string clearAllReason: "dismissed"
 
     Timer {
@@ -728,12 +734,12 @@ Scope {
         onTriggered: service.finishClearAll()
     }
 
-    function drainRecentToHistory(reason) {
-        if (recentList.length === 0)
+    function drainRecentToHistory(reason, keys) {
+        var list = recentList.filter(entry => keys.has(String(entry.key)));
+        if (list.length === 0)
             return;
         var nowSec = Date.now() / 1000;
-        var list = recentList.slice();
-        recentList = [];
+        recentList = recentList.filter(entry => !keys.has(String(entry.key)));
         for (var i = list.length - 1; i >= 0; i--)
             appendHistoryEntry(list[i], reason || "dismissed", nowSec);
         saveSoon("live");
@@ -741,32 +747,40 @@ Scope {
 
     function finishClearAll() {
         clearAllTimer.stop();
-        service.clearingAll = false;
+        var keys = service.clearAllKeys;
+        service.clearAllKeys = new Set();
         var reason = service.clearAllReason || "dismissed";
-        var keys = [];
-        for (var i = 0; i < toasts.count; i++)
-            keys.push(String(toasts.get(i).key));
-        for (var j = 0; j < keys.length; j++)
-            closeToast(keys[j], reason, true);
-        drainRecentToHistory(reason);
+        for (var key of keys)
+            closeToast(key, reason, true);
+        drainRecentToHistory(reason, keys);
     }
 
     function clearAll(reason, immediate) {
-        var finalReason = reason || "dismissed";
-        if (toasts.count === 0) {
-            drainRecentToHistory(finalReason);
-            return;
-        }
-        service.clearAllReason = finalReason;
-        if (immediate) {
+        var keys = recentList.map(entry => String(entry.key));
+        for (var i = 0; i < toasts.count; i++)
+            keys.push(String(toasts.get(i).key));
+        clearBatch(keys, reason, immediate);
+    }
+
+    function clearBatch(keys, reason, immediate) {
+        var pending = new Set(service.clearAllKeys);
+        for (var key of keys)
+            pending.add(key);
+        service.clearAllReason = reason || "dismissed";
+        var changed = pending.size !== service.clearAllKeys.size;
+        service.clearAllKeys = pending;
+        var lastToast = -1;
+        for (var i = 0; i < toasts.count; i++)
+            if (pending.has(String(toasts.get(i).key)))
+                lastToast = i;
+        if (immediate || lastToast < 0) {
             finishClearAll();
             return;
         }
-        if (service.clearingAll)
-            return;
-        service.clearingAll = true;
-        clearAllTimer.interval = 180 + Math.min(4, Math.max(0, toasts.count - 1)) * 35;
-        clearAllTimer.restart();
+        if (changed || !clearAllTimer.running) {
+            clearAllTimer.interval = 180 + Math.min(4, lastToast) * 35;
+            clearAllTimer.restart();
+        }
     }
 
     function enforceMaxLive() {
@@ -800,7 +814,7 @@ Scope {
             if (!entry || !entry.key)
                 continue;
             var row = normaliseRow(entry);
-            var found = Detect.scan(row.summary, row.body);
+            var found = NotificationHelpers.invoke("scan", [row.summary, row.body]);
             row.link = found.link;
             row = normaliseRow(row);
             row.duration = row.urgency === 2 || row.sticky ? 0 : service.restoreGraceMs;
@@ -811,7 +825,7 @@ Scope {
                 if (!isReplay)
                     continue;
                 row.key = nextKey();
-                row.groupKey = Markup.regroup(row);
+                row.groupKey = NotificationHelpers.invoke("regroup", [row.app, row.source, row.key]);
             }
             showRow(row);
         }
@@ -905,8 +919,6 @@ Scope {
     function handleNotification(n) {
         if (!n)
             return;
-        if (service.clearingAll)
-            finishClearAll();
         var existingKey = keyByNotification(n);
         if (existingKey) {
             queueUpdate(existingKey);
@@ -949,17 +961,21 @@ Scope {
             row.key = dupKey;
             applyRow(dupIdx, row);
             if (oldDupRef && oldDupRef !== n) {
-                try { oldDupRef.close(); } catch (e) {}
+                try {
+                    oldDupRef.close();
+                } catch (e) {}
             }
             saveSoon("live");
             return;
         }
 
-        var quiet = Delivery.quietReason(row, doNotDisturb, fullscreenOn(targetDisplayName));
+        var quiet = NotificationHelpers.invoke("quietReason", [row.app, Number(row.urgency), row.code, doNotDisturb, fullscreenOn(targetDisplayName)]);
         if (quiet !== "") {
-            if (!Delivery.isEphemeral(row))
+            if (!NotificationHelpers.invoke("isEphemeral", [row.app, row.transient]))
                 addToRecent(row);
-            try { n.dismiss(); } catch (e) {}
+            try {
+                n.dismiss();
+            } catch (e) {}
             return;
         }
 
@@ -983,11 +999,7 @@ Scope {
                 }
             }
         }
-        var candidates = [
-            String(row.appIcon || "").toLowerCase(),
-            String(row.app || "").toLowerCase(),
-            String(row.source || "").toLowerCase()
-        ];
+        var candidates = [String(row.appIcon || "").toLowerCase(), String(row.app || "").toLowerCase(), String(row.source || "").toLowerCase()];
         for (var c = 0; c < candidates.length; c++) {
             var needle = candidates[c];
             if (!needle)
@@ -1012,7 +1024,7 @@ Scope {
         if (idx < 0)
             return false;
         var row = toasts.get(idx);
-        var argv = Security.parseExecArgv(row.execArgv);
+        var argv = NotificationHelpers.invoke("execArgv", [row.execArgv]);
         if (argv) {
             Quickshell.execDetached(argv);
             closeToast(key, "activated", true);
@@ -1033,7 +1045,7 @@ Scope {
             return true;
         }
         if (row.link) {
-            Security.openExternalUrl(row.link);
+            NotificationHelpers.openExternalUrl(row.link);
             closeToast(key, "activated", true);
             return true;
         }
@@ -1060,7 +1072,7 @@ Scope {
         if (idx < 0)
             return false;
         var row = toasts.get(idx);
-        var list = Security.parseExecActions(row.execActions) || [];
+        var list = NotificationHelpers.invoke("execActions", [row.execActions]) || [];
         if (index >= 0 && index < list.length) {
             Quickshell.execDetached(list[index].argv);
             closeToast(key, "action", true);
@@ -1199,6 +1211,19 @@ Scope {
             return "ok";
         }
 
+        function dismissKeys(encoded: string): string {
+            var keys;
+            try {
+                keys = JSON.parse(decodeURIComponent(encoded));
+            } catch (error) {
+                return "invalid keys";
+            }
+            if (!Array.isArray(keys) || keys.some(key => typeof key !== "string" || !key))
+                return "invalid keys";
+            service.clearBatch(keys, "dismissed");
+            return "ok";
+        }
+
         function restoreLast(): string {
             return service.restoreLastFromHistory() ? "ok" : "none";
         }
@@ -1232,11 +1257,11 @@ Scope {
             var rec = service.removeFromRecentAt(recIdx);
             if (!rec)
                 return "none";
-            var argv = Security.parseExecArgv(rec.execArgv);
+            var argv = NotificationHelpers.invoke("execArgv", [rec.execArgv]);
             if (argv)
                 Quickshell.execDetached(argv);
             else if (!service.focusAppOrWindow(rec) && rec.link)
-                Security.openExternalUrl(rec.link);
+                NotificationHelpers.openExternalUrl(rec.link);
             service.appendHistoryEntry(rec, "activated", Date.now() / 1000);
             return "ok";
         }
@@ -1247,8 +1272,10 @@ Scope {
             var row = toasts.get(0);
             var key = String(row.key);
             var acts = [];
-            try { acts = JSON.parse(String(row.actionsJson || "[]")); } catch (e) {}
-            var list = Delivery.deeds(row, acts);
+            try {
+                acts = JSON.parse(String(row.actionsJson || "[]"));
+            } catch (e) {}
+            var list = NotificationHelpers.invoke("deeds", [row.codes || row.code, row.execActions, acts]);
             var idx = n - 1;
             if (idx < 0 || idx >= list.length)
                 return "none";
@@ -1288,7 +1315,7 @@ Scope {
                 return "ok";
             }
             if (kindOrId.indexOf("exec:") === 0) {
-                var list = Security.parseExecActions(rec.execActions) || [];
+                var list = NotificationHelpers.invoke("execActions", [rec.execActions]) || [];
                 var execIdx = Number(kindOrId.slice(5));
                 if (execIdx >= 0 && execIdx < list.length) {
                     Quickshell.execDetached(list[execIdx].argv);
@@ -1377,16 +1404,19 @@ Scope {
             readonly property var layoutData: {
                 var _rev = surface.layoutRevision;
                 var rows = [];
-                for (var i = 0; i < toasts.count; i++)
-                    rows.push(toasts.get(i));
-                return Layout.compute(rows, {
-                    expanded: service.expanded || service.keyboardMode,
-                    openDeck: service.keyboardMode ? undefined : (service.openDeck || undefined),
-                    gap: 6,
-                    deckGap: 10,
-                    heightOf: function (k) { return surface.cardHeights[k] || 56; },
-                    widthOf: function (k) { return surface.cardWidths[k] || 280; }
-                });
+                for (var i = 0; i < toasts.count; i++) {
+                    var row = toasts.get(i);
+                    rows.push({
+                        key: row.key,
+                        group: row.groupKey || "",
+                        source: row.source || "",
+                        app: row.app || "",
+                        height: surface.cardHeights[row.key] || 56,
+                        width: surface.cardWidths[row.key] || 280
+                    });
+                }
+                var openDeck = service.keyboardMode ? null : (service.openDeck || null);
+                return NotificationHelpers.invoke("layout", [rows, service.expanded || service.keyboardMode, openDeck]);
             }
 
             readonly property real headerHeight: (showingNotifications && (toasts.count > 1 || service.expanded || service.keyboardMode)) ? 22 : 0
@@ -1400,9 +1430,7 @@ Scope {
             focusable: service.keyboardMode || (showingNotifications && hasInlineReplyVisible)
             WlrLayershell.namespace: "notifications"
             WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.keyboardFocus: service.keyboardMode
-                ? WlrKeyboardFocus.Exclusive
-                : (focusable && deckHover.hovered ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
+            WlrLayershell.keyboardFocus: service.keyboardMode ? WlrKeyboardFocus.Exclusive : (focusable && deckHover.hovered ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
 
             readonly property bool hasInlineReplyVisible: {
                 for (var i = 0; i < toasts.count; i++) {
@@ -1549,9 +1577,7 @@ Scope {
                         Rectangle {
                             height: 20
                             width: 20
-                            color: service.doNotDisturb || dndMouse.containsMouse
-                                ? theme.accent
-                                : (theme.glassEnabled ? Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.85) : theme.bg)
+                            color: service.doNotDisturb || dndMouse.containsMouse ? theme.accent : (theme.glassEnabled ? Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.85) : theme.bg)
                             border.width: 1
                             border.color: theme.accent
                             radius: 0
@@ -1578,9 +1604,7 @@ Scope {
                         Rectangle {
                             height: 20
                             width: 20
-                            color: clearMouse.containsMouse
-                                ? theme.accent
-                                : (theme.glassEnabled ? Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.85) : theme.bg)
+                            color: clearMouse.containsMouse ? theme.accent : (theme.glassEnabled ? Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.85) : theme.bg)
                             border.width: 1
                             border.color: theme.accent
                             radius: 0
@@ -1629,7 +1653,14 @@ Scope {
                             themeObj: theme
                             row: modelData
                             scene: service
-                            place: surface.layoutData.placements[itemKey] || ({ y: 0, scale: 1, opacity: 1, z: 1, front: true, hidden: false })
+                            place: surface.layoutData.placements[itemKey] || ({
+                                    y: 0,
+                                    scale: 1,
+                                    opacity: 1,
+                                    z: 1,
+                                    front: true,
+                                    hidden: false
+                                })
                             actions: {
                                 var refObj = service.refs[itemKey];
                                 if (refObj && refObj.actions) {
@@ -1637,7 +1668,10 @@ Scope {
                                     for (var i = 0; i < refObj.actions.length; i++) {
                                         var a = refObj.actions[i];
                                         if (a && a.identifier !== "default" && a.identifier !== "settings")
-                                            out.push({ id: a.identifier, text: a.text });
+                                            out.push({
+                                                id: a.identifier,
+                                                text: a.text
+                                            });
                                     }
                                     return out;
                                 }
@@ -1647,7 +1681,7 @@ Scope {
                             sole: toasts.count === 1
                             paused: deckHover.hovered || hovered || service.expanded || service.keyboardMode
                             selected: service.keyboardMode && service.keyboardKey === itemKey
-                            leaving: service.clearingAll
+                            leaving: service.clearAllKeys.has(itemKey)
                             exitDelayMs: Math.max(0, Math.min(4, index)) * 35
                             now: service.nowTick
 

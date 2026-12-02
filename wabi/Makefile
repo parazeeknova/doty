@@ -1,4 +1,4 @@
-.PHONY: all update lint format build install
+.PHONY: all update lint format build install notification-plugin
 
 all: build install
 
@@ -13,6 +13,13 @@ format:
 
 build:
 	cargo build --release
+
+notification-plugin:
+	cargo build --release --locked -p wabi_notification_helpers
+	cmake -S notification_qml -B target/notification_qml \
+		-DCMAKE_BUILD_TYPE=Release -DWABI_STATIC_LIB="$(CURDIR)/target/release/libwabi_notification_helpers.a"
+	cmake --build target/notification_qml
+	cmake --install target/notification_qml --prefix "$(CURDIR)/target/notification_plugin"
 
 install: build
 	@echo "==> Stopping running daemons before install..."

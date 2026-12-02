@@ -1,0 +1,2 @@
+module Wabi.Notifications
+plugin wabi_notification_qml

@@ -40,6 +40,40 @@
         meta.mainProgram = "doty-sleep";
       };
 
+      packages.wabi-notification-qml = pkgs.rustPlatform.buildRustPackage {
+        pname = "wabi-notification-qml";
+        version = "0.1.0";
+        src = ../../wabi;
+        cargoLock.lockFile = ../../wabi/Cargo.lock;
+        cargoBuildFlags = [
+          "-p"
+          "wabi_notification_helpers"
+          "--lib"
+        ];
+        cargoTestFlags = [
+          "-p"
+          "wabi_notification_helpers"
+          "--lib"
+        ];
+        nativeBuildInputs = [ pkgs.cmake ];
+        buildInputs = [ pkgs.qt6.qtdeclarative ];
+        dontUseCmakeConfigure = true;
+        dontWrapQtApps = true;
+        postBuild = ''
+          archive=$(find target -name libwabi_notification_helpers.a -print -quit)
+          cmake -S notification_qml -B qt-build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DWABI_STATIC_LIB="$(realpath "$archive")" \
+            -DQML_INSTALL_DIR=${pkgs.qt6.qtbase.qtQmlPrefix}
+          cmake --build qt-build --parallel "$NIX_BUILD_CORES"
+        '';
+        installPhase = ''
+          runHook preInstall
+          cmake --install qt-build --prefix "$out"
+          runHook postInstall
+        '';
+      };
+
       packages.wabi-desktop = pkgs.rustPlatform.buildRustPackage {
         pname = "wabi-desktop";
         version = "0.1.0";

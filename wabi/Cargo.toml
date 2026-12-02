@@ -3,6 +3,10 @@ name = "wabi"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = ["notification_helpers"]
+resolver = "3"
+
 [dependencies]
 libc = "0.2"
 serde = { version = "1.0.228", features = ["derive"] }

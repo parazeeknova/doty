@@ -2,15 +2,21 @@ import QtQuick
 import QtQuick.Effects
 import Quickshell
 
-import "Security.js" as Security
-import "Delivery.js" as Delivery
+import Wabi.Notifications
 
 Item {
     id: card
 
     required property var themeObj
     property var row: ({})
-    property var place: ({ y: 0, scale: 1, opacity: 1, z: 1, front: true, hidden: false })
+    property var place: ({
+            y: 0,
+            scale: 1,
+            opacity: 1,
+            z: 1,
+            front: true,
+            hidden: false
+        })
     property var scene: null
     property bool expanded: false
     property bool sole: false
@@ -32,21 +38,20 @@ Item {
     readonly property real localHoverX: cardHover.hovered ? hoverPos.x : -1
     readonly property real localHoverY: cardHover.hovered ? hoverPos.y : -1
 
-    signal expired()
-    signal activated()
-    signal dismissed()
+    signal expired
+    signal activated
+    signal dismissed
     signal codeCopied(string code)
     signal actionInvoked(string identifier)
     signal execInvoked(int index)
-    signal linkOpened()
+    signal linkOpened
     signal inlineReplySent(string text)
 
     function pointerOver(item) {
         if (!hovered || !item)
             return false;
         var origin = item.mapToItem(card, 0, 0);
-        return localHoverX >= origin.x && localHoverX <= origin.x + item.width
-            && localHoverY >= origin.y && localHoverY <= origin.y + item.height;
+        return localHoverX >= origin.x && localHoverX <= origin.x + item.width && localHoverY >= origin.y && localHoverY <= origin.y + item.height;
     }
 
     function ago() {
@@ -76,7 +81,7 @@ Item {
     readonly property bool hasReply: row.hasInlineReply === true
     readonly property string ageText: ago()
     readonly property bool anonymous: row.app === "doty-notify" || row.app === "omarchy-action" || row.app === "notify-send"
-    readonly property bool glyphLed: Delivery.summaryStartsWithGlyph(row.summary)
+    readonly property bool glyphLed: NotificationHelpers.invoke("summaryStartsWithGlyph", [row.summary])
     readonly property real contentPaddingY: hasBody || hasProgress ? 9 : 7
 
     property real contentOpacity: expanded || place.front ? 1 : 0
@@ -105,7 +110,7 @@ Item {
         return [];
     }
 
-    readonly property var deedList: Delivery.deeds(row, parsedActions)
+    readonly property var deedList: NotificationHelpers.invoke("deeds", [row.codes || row.code, row.execActions, parsedActions])
     readonly property bool deedsOpen: (expanded || place.front || hovered || selected) && deedList.length > 0
     readonly property bool showDeedBar: deedList.length > 0 && (expanded || place.front)
     readonly property int deedCols: deedList.length <= 1 ? 1 : (deedList.length === 2 ? 2 : (deedList.length === 4 ? 2 : 3))
@@ -131,7 +136,7 @@ Item {
             return "";
         if (img.indexOf("image://qsimage/") === 0)
             return img;
-        return Security.localImageUrl(img);
+        return NotificationHelpers.invoke("imageUrl", [img]);
     }
 
     readonly property bool hasThumb: rawThumbUrl !== "" || resolvedIconUrl !== ""
@@ -239,20 +244,27 @@ Item {
 
     Behavior on y {
         enabled: !(card.scene && card.scene.jumping)
-        NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+        NumberAnimation {
+            duration: 220
+            easing.type: Easing.OutCubic
+        }
     }
     Behavior on scale {
         enabled: !(card.scene && card.scene.jumping)
-        NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+        NumberAnimation {
+            duration: 220
+            easing.type: Easing.OutCubic
+        }
     }
     Behavior on opacity {
         enabled: !(card.scene && card.scene.jumping)
-        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        NumberAnimation {
+            duration: 180
+            easing.type: Easing.OutCubic
+        }
     }
 
-    readonly property color cardBgColor: card.themeObj.glassEnabled
-        ? Qt.rgba(card.themeObj.bg.r, card.themeObj.bg.g, card.themeObj.bg.b, 0.85)
-        : card.themeObj.bg
+    readonly property color cardBgColor: card.themeObj.glassEnabled ? Qt.rgba(card.themeObj.bg.r, card.themeObj.bg.g, card.themeObj.bg.b, 0.85) : card.themeObj.bg
 
     onLeavingChanged: {
         if (leaving) {
@@ -318,7 +330,9 @@ Item {
         }
 
         Behavior on border.color {
-            ColorAnimation { duration: 140 }
+            ColorAnimation {
+                duration: 140
+            }
         }
 
         // Whole-card click / right-click MouseArea (underneath action buttons & links)
@@ -445,9 +459,7 @@ Item {
 
                                     Rectangle {
                                         anchors.fill: parent
-                                        color: closeMouse.containsMouse
-                                            ? Qt.rgba(card.themeObj.error.r, card.themeObj.error.g, card.themeObj.error.b, 0.25)
-                                            : "transparent"
+                                        color: closeMouse.containsMouse ? Qt.rgba(card.themeObj.error.r, card.themeObj.error.g, card.themeObj.error.b, 0.25) : "transparent"
                                         border.width: closeMouse.containsMouse ? 1 : 0
                                         border.color: card.themeObj.error
                                         radius: 0
@@ -528,7 +540,7 @@ Item {
                             font.pixelSize: 9
                             renderType: Text.NativeRendering
                             onLinkActivated: url => {
-                                if (Security.openExternalUrl(url))
+                                if (NotificationHelpers.openExternalUrl(url))
                                     card.linkOpened();
                             }
                         }
@@ -709,9 +721,7 @@ Item {
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     width: Math.round(parent.width * card.countdownFrac)
-                    color: card.paused
-                        ? Qt.rgba(card.themeObj.accent.r, card.themeObj.accent.g, card.themeObj.accent.b, 0.5)
-                        : card.themeObj.accent
+                    color: card.paused ? Qt.rgba(card.themeObj.accent.r, card.themeObj.accent.g, card.themeObj.accent.b, 0.5) : card.themeObj.accent
                 }
             }
         }

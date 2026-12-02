@@ -5,12 +5,10 @@ Rectangle {
     id: card
 
     required property var itemData
-    property int cardIndex: 0
     property bool isHistory: false
     required property var themeObj
     property var expandedMap: ({})
     property bool keyboardFocused: false
-    property color focusBgColor: "transparent"
 
     signal toggleExpand(string expandKey)
     signal dismissClicked(string notifKey)
@@ -43,38 +41,23 @@ Rectangle {
         var s = sourceName.trim();
         return s ? s.charAt(0).toUpperCase() : "N";
     }
-    readonly property bool hovered: cardHover.hovered || bodyMouse.containsMouse || (!isHistory && closeMouse.containsMouse)
+    readonly property bool hovered: enabled && cardHover.hovered
+    readonly property bool showDismiss: !isHistory && (hovered || keyboardFocused)
+    readonly property color accent: critical ? themeObj.error : themeObj.accent
 
     width: parent ? parent.width : 220
-    height: boxCol.implicitHeight + 14
-    radius: 0
-    antialiasing: false
-    color: {
-        var alpha = isHistory ? 0.72 : (themeObj.glassEnabled ? 0.88 : 1.0);
-        return Qt.rgba(themeObj.bg_dark.r, themeObj.bg_dark.g, themeObj.bg_dark.b, alpha);
-    }
-    border.width: 1
-    border.color: {
-        if (critical)
-            return themeObj.error;
-        if (hovered || keyboardFocused || sticky)
-            return themeObj.accent;
-        return Qt.rgba(themeObj.accent.r, themeObj.accent.g, themeObj.accent.b, isHistory ? 0.28 : 0.55);
-    }
+    height: boxCol.implicitHeight + 16
+    color: Qt.alpha(accent, keyboardFocused ? 0.16 : hovered ? 0.105 : critical || sticky ? 0.075 : isHistory ? 0.024 : 0.043)
 
-    Behavior on border.color {
-        ColorAnimation { duration: 120 }
+    Behavior on color {
+        ColorAnimation {
+            duration: 155
+            easing.type: Easing.OutCubic
+        }
     }
 
     HoverHandler {
         id: cardHover
-    }
-
-    // Focus highlight overlay if selected via keyboard
-    Rectangle {
-        anchors.fill: parent
-        color: card.keyboardFocused ? card.focusBgColor : "transparent"
-        radius: 0
     }
 
     // Whole-card click / right-click for Active notifications (matches Toast.qml)
@@ -100,9 +83,21 @@ Rectangle {
             top: parent.top
             left: parent.left
             right: parent.right
-            margins: 7
+            topMargin: 8
+            leftMargin: 8
+            rightMargin: 10
         }
-        spacing: 5
+        spacing: 4
+
+        transform: Translate {
+            x: card.hovered ? 2 : 0
+            Behavior on x {
+                NumberAnimation {
+                    duration: 155
+                    easing.type: Easing.OutCubic
+                }
+            }
+        }
 
         Row {
             width: parent.width
@@ -115,10 +110,12 @@ Rectangle {
                 width: (card.hasBody || card.hasImage) ? 24 : 18
                 height: width
                 anchors.top: parent.top
-                color: card.hasImage ? "transparent" : card.themeObj.bg
-                border.width: card.hasImage ? 0 : 1
-                border.color: Qt.rgba(card.themeObj.accent.r, card.themeObj.accent.g, card.themeObj.accent.b, 0.25)
-                radius: 0
+                color: card.hasImage ? "transparent" : Qt.alpha(card.accent, card.hovered ? 0.15 : 0.08)
+                Behavior on color {
+                    ColorAnimation {
+                        duration: 155
+                    }
+                }
 
                 Image {
                     id: iconImg
@@ -161,37 +158,50 @@ Rectangle {
                     width: parent.width
                     height: Math.max(13, titleCol.implicitHeight, topRightMeta.implicitHeight)
 
-                    Row {
+                    Item {
                         id: topRightMeta
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        spacing: 4
+                        width: Math.max(card.isHistory ? 0 : 16, ageLabel.implicitWidth)
+                        height: Math.max(15, ageLabel.implicitHeight)
 
                         Text {
                             id: ageLabel
-                            visible: (!card.hovered || card.isHistory) && String((card.itemData && card.itemData.age_text) || "") !== ""
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
                             text: String((card.itemData && card.itemData.age_text) || "")
-                            color: card.themeObj.fg
-                            opacity: 0.55
+                            color: card.themeObj.secondary
+                            opacity: card.showDismiss ? 0 : 0.76
                             font.family: "FiraCode Nerd Font"
                             font.pixelSize: 7
                             renderType: Text.NativeRendering
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: 120
+                                }
+                            }
                         }
 
-                        Item {
+                        Rectangle {
                             id: closeBtn
-                            width: 14
-                            height: 14
-                            visible: !card.isHistory && (card.hovered || card.keyboardFocused)
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 16
+                            height: 15
+                            opacity: card.showDismiss ? 1 : 0
+                            enabled: card.showDismiss
+                            visible: opacity > 0
+                            color: closeMouse.containsMouse ? Qt.alpha(card.themeObj.error, 0.16) : "transparent"
 
-                            Rectangle {
-                                anchors.fill: parent
-                                color: closeMouse.containsMouse
-                                    ? Qt.rgba(card.themeObj.error.r, card.themeObj.error.g, card.themeObj.error.b, 0.25)
-                                    : "transparent"
-                                border.width: closeMouse.containsMouse ? 1 : 0
-                                border.color: card.themeObj.error
-                                radius: 0
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: 120
+                                }
+                            }
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: 125
+                                }
                             }
 
                             Text {
@@ -199,7 +209,7 @@ Rectangle {
                                 text: "✕"
                                 color: closeMouse.containsMouse ? card.themeObj.error : card.themeObj.fg_light
                                 font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 8
+                                font.pixelSize: 10
                                 renderType: Text.NativeRendering
                             }
 
@@ -279,15 +289,22 @@ Rectangle {
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         text: card.isExpanded ? "show less" : "show more"
-                        color: card.themeObj.accent
+                        color: moreMouse.containsMouse ? card.themeObj.fg : card.themeObj.accent
                         opacity: 0.85
                         font.family: "FiraCode Nerd Font"
                         font.pixelSize: 7
                         font.bold: true
                         renderType: Text.NativeRendering
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: 125
+                            }
+                        }
 
                         MouseArea {
+                            id: moreMouse
                             anchors.fill: parent
+                            hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: card.toggleExpand(card.expandKey)
                         }
@@ -306,22 +323,31 @@ Rectangle {
                         delegate: Rectangle {
                             id: actChip
                             required property var modelData
-                            height: 16
-                            width: actLbl.implicitWidth + 10
-                            color: actMouse.containsMouse ? card.themeObj.accent : card.themeObj.bg
-                            border.width: 1
-                            border.color: card.themeObj.accent
-                            radius: 0
+                            height: 18
+                            width: Math.min(parent.width, actLbl.implicitWidth + 12)
+                            color: Qt.alpha(card.themeObj.accent, actMouse.containsMouse ? 0.16 : 0.07)
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: 125
+                                }
+                            }
 
                             Text {
                                 id: actLbl
                                 anchors.centerIn: parent
+                                width: Math.min(implicitWidth, parent.width - 12)
+                                elide: Text.ElideRight
                                 text: String(actChip.modelData.label || "")
-                                color: actMouse.containsMouse ? card.themeObj.bg : card.themeObj.accent
+                                color: actMouse.containsMouse ? card.themeObj.fg : card.themeObj.accent
                                 font.family: "FiraCode Nerd Font"
                                 font.pixelSize: 7
                                 font.bold: true
                                 renderType: Text.NativeRendering
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: 125
+                                    }
+                                }
                             }
 
                             MouseArea {
