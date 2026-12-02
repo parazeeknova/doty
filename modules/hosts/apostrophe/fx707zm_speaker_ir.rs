@@ -18,6 +18,11 @@ const OPTIMIZER: [i16; 20] = [
 const CINEMA: [i16; 20] = [
     0, 69, 134, 141, 147, 141, 72, 75, 29, 91, 29, 43, 0, 69, 102, 50, 138, 158, 171, 171,
 ];
+// Louder Windows Movies probe, compensated for the Linux high-pass and
+// dialogue stage. Keep the correction bounded in the lowest bands.
+const MOVIES: [i16; 20] = [
+    0, 128, 128, 142, 117, 97, 91, 87, 85, 81, 74, 71, 74, 81, 81, 78, 67, 57, 58, 68,
+];
 const VOICE: [i16; 20] = [
     -139, -102, -93, -10, 19, 72, 72, 75, 29, 112, 29, 43, 0, 69, 118, 19, -66, -90, -77, -83,
 ];
@@ -140,12 +145,13 @@ fn main() -> io::Result<()> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: fx707zm-speaker-ir <speaker|cinema|voice|headphones|headphones-small|headphones-medium> <balanced|detailed|warm> <IEQ percent> <output.wav>",
+            "usage: fx707zm-speaker-ir <speaker|cinema|movies|voice|headphones|headphones-small|headphones-medium> <balanced|detailed|warm> <IEQ percent> <output.wav>",
         )
     };
     let curve = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("speaker") => &OPTIMIZER,
         Some("cinema") => &CINEMA,
+        Some("movies") => &MOVIES,
         Some("voice") => &VOICE,
         Some("headphones") => &HEADPHONES,
         Some("headphones-small") => &HEADPHONES_SMALL,

@@ -5,7 +5,15 @@ pub struct Controls {
     pub dialogue: f32,
     pub leveling: f32,
     pub spatial: f32,
-    pub speaker_dynamic_level: bool,
+    pub speaker_profile: SpeakerProfile,
+}
+
+#[derive(Clone, Copy, Default)]
+pub enum SpeakerProfile {
+    #[default]
+    Uncalibrated,
+    Dynamic,
+    Movies,
 }
 
 // Windows C-Media speaker loopback, Dynamic vs. raw, using the same
@@ -20,6 +28,21 @@ const SPEAKER_DYNAMIC_CURVE: [(f32, f32); 9] = [
     (-39.07, 1.39),
     (-35.55, 1.18),
     (-29.53, 1.05),
+    (-16.0, 0.0),
+];
+
+// Windows Movies loopback, relative to the louder part of the gain curve.
+// At very low levels, taper back to unity so silence does not keep the
+// speaker leveler at its maximum gain.
+const SPEAKER_MOVIES_CURVE: [(f32, f32); 9] = [
+    (-90.0, 0.0),
+    (-69.17, 15.65),
+    (-63.15, 17.38),
+    (-57.13, 18.35),
+    (-51.11, 14.64),
+    (-45.09, 5.87),
+    (-35.55, 0.20),
+    (-29.53, 0.0),
     (-16.0, 0.0),
 ];
 
@@ -157,7 +180,7 @@ impl SpeakerSpectralEq {
     }
 }
 
-struct SpeakerDynamic {
+struct SpeakerCalibration {
     energy: f32,
     block_energy: f32,
     attack: f32,
@@ -170,7 +193,7 @@ struct SpeakerDynamic {
     equalizer: SpeakerSpectralEq,
 }
 
-impl SpeakerDynamic {
+impl SpeakerCalibration {
     fn new(rate: f64) -> Self {
         let update_interval = (rate * 0.005).round().max(1.0) as u32;
         let update_rate = rate / f64::from(update_interval);
@@ -188,9 +211,27 @@ impl SpeakerDynamic {
         }
     }
 
-    fn process(&mut self, input: [f32; 2]) -> [f32; 2] {
-        let corrected = self.equalizer.process(input, self.gain_rate);
-        let energy = 0.5 * (input[0] * input[0] + input[1] * input[1]);
+    fn process(
+        &mut self,
+        input: [f32; 2],
+        original: [f32; 2],
+        profile: SpeakerProfile,
+    ) -> [f32; 2] {
+        let (curve, corrected) = match profile {
+            SpeakerProfile::Uncalibrated => return input,
+            SpeakerProfile::Dynamic => (
+                &SPEAKER_DYNAMIC_CURVE,
+                self.equalizer.process(input, self.gain_rate),
+            ),
+            SpeakerProfile::Movies => (&SPEAKER_MOVIES_CURVE, input),
+        };
+        // The Movies gain curve is referenced to the signal before dialogue enhancement.
+        let [left, right] = if matches!(profile, SpeakerProfile::Movies) {
+            original
+        } else {
+            input
+        };
+        let energy = 0.5 * (left * left + right * right);
         self.block_energy += energy;
         self.frames += 1;
         if self.frames == self.update_interval {
@@ -202,15 +243,17 @@ impl SpeakerDynamic {
             };
             self.energy += speed * (average - self.energy);
             let db = 10.0 * self.energy.max(1.0e-12).log10();
-            self.equalizer.update(db, self.frames);
-            let next = SPEAKER_DYNAMIC_CURVE.partition_point(|&(level, _)| level < db);
+            if matches!(profile, SpeakerProfile::Dynamic) {
+                self.equalizer.update(db, self.frames);
+            }
+            let next = curve.partition_point(|&(level, _)| level < db);
             let gain_db = if next == 0 {
-                SPEAKER_DYNAMIC_CURVE[0].1
-            } else if next == SPEAKER_DYNAMIC_CURVE.len() {
+                curve[0].1
+            } else if next == curve.len() {
                 0.0
             } else {
-                let (low, low_gain) = SPEAKER_DYNAMIC_CURVE[next - 1];
-                let (high, high_gain) = SPEAKER_DYNAMIC_CURVE[next];
+                let (low, low_gain) = curve[next - 1];
+                let (high, high_gain) = curve[next];
                 low_gain + (high_gain - low_gain) * (db - low) / (high - low)
             };
             self.target = 10.0_f32.powf(gain_db * 0.05);
@@ -235,7 +278,7 @@ pub struct Content {
     side_energy: f32,
     total_energy: f32,
     loudness_gain: f32,
-    speaker_dynamic: SpeakerDynamic,
+    speaker_calibration: SpeakerCalibration,
     cross: [f32; 2],
     delay: [[f32; 2]; 256],
     delay_frames: usize,
@@ -261,7 +304,7 @@ impl Content {
             side_energy: 0.0,
             total_energy: 0.0,
             loudness_gain: 1.0,
-            speaker_dynamic: SpeakerDynamic::new(rate),
+            speaker_calibration: SpeakerCalibration::new(rate),
             cross: [0.0; 2],
             delay: [[0.0; 2]; 256],
             delay_frames: ((rate * 0.00028).round() as usize).clamp(1, 256),
@@ -298,9 +341,9 @@ impl Content {
             let gain = 1.0 + controls.leveling * (self.loudness_gain - 1.0);
             signal = signal.map(|sample| sample * gain);
         }
-        if controls.speaker_dynamic_level {
-            signal = self.speaker_dynamic.process(signal);
-        }
+        signal = self
+            .speaker_calibration
+            .process(signal, [left, right], controls.speaker_profile);
         if controls.spatial > 0.0 {
             // Delayed low-frequency crossfeed for stereo headphones.
             let [cross_left, cross_right] = self.delay[self.cursor];
@@ -332,7 +375,7 @@ mod tests {
     #[test]
     fn speaker_dynamic_level_tracks_the_measurements_and_preserves_stereo() {
         let controls = Controls {
-            speaker_dynamic_level: true,
+            speaker_profile: SpeakerProfile::Dynamic,
             ..Controls::default()
         };
         for rate in [44_100.0, 48_000.0, 96_000.0] {
@@ -345,7 +388,7 @@ mod tests {
                     content.process(left, right, &controls);
                 }
                 let [out_left, out_right] = content.process(left, right, &controls);
-                let gain_db = 20.0 * content.speaker_dynamic.gain.log10();
+                let gain_db = 20.0 * content.speaker_calibration.gain.log10();
                 assert!((gain_db - expected).abs() < 0.05, "{rate} Hz: {gain_db} dB");
                 assert_eq!(out_right, -0.5 * out_left);
             }
@@ -358,7 +401,7 @@ mod tests {
         // Targets are the change at 13,875 Hz relative to 234 Hz.
         for rate in [44_100.0, 48_000.0, 96_000.0] {
             for (tilt, expected) in [(-0.19, 0.97), (0.19, -0.97), (0.0, 0.0)] {
-                let mut dynamic = SpeakerDynamic::new(rate);
+                let mut dynamic = SpeakerCalibration::new(rate);
                 let powers = PROBE_FREQUENCIES.map(|hz| (f64::from(hz) / 1100.0).powf(tilt));
                 let square_sum: f64 = powers.iter().map(|power| power * power).sum();
                 let scale = 0.000_44 * (20.0 / square_sum).sqrt();
@@ -376,7 +419,11 @@ mod tests {
                         })
                         .sum::<f64>()
                         * scale;
-                    let [left, right] = dynamic.process([sample as f32, -sample as f32]);
+                    let [left, right] = dynamic.process(
+                        [sample as f32, -sample as f32],
+                        [0.0; 2],
+                        SpeakerProfile::Dynamic,
+                    );
                     assert_eq!(left, -right);
                     if frame >= rate as usize * 2 {
                         for (i, hz) in tones.into_iter().enumerate() {
