@@ -60,6 +60,10 @@ name = "get_sysmon_status"
 path = "src/bin/status/sysmon.rs"
 
 [[bin]]
+name = "world_clock"
+path = "src/bin/status/world_clock.rs"
+
+[[bin]]
 name = "get_vm_status"
 path = "src/bin/status/vm.rs"
 

@@ -37,6 +37,8 @@ install: build
 	cp --remove-destination target/release/get_notif_status ../modules/features/wm/quickshell/notif_popup/get_notif_status
 	cp --remove-destination target/release/notif_store ../modules/features/wm/quickshell/notifications/notif_store
 	cp --remove-destination target/release/get_sysmon_status ../modules/features/wm/quickshell/sysmon_popup/get_sysmon_status
+	mkdir -p ../modules/features/wm/quickshell/world_clock_popup
+	cp --remove-destination target/release/world_clock ../modules/features/wm/quickshell/world_clock_popup/world_clock
 
 	cp --remove-destination target/release/get_podman_status ../modules/features/wm/quickshell/podman_popup/get_podman_status
 	cp --remove-destination target/release/get_vm_status ../modules/features/wm/quickshell/vm_popup/get_vm_status
