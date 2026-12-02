@@ -6,75 +6,75 @@
   ui = auto
 
 [color "diff"]
-  meta = "#cdc6b4 bold"
-  frag = "#dcc66e"
-  func = "#d2c6a1"
-  context = "#e9e2d4"
-  whitespace = "#aad0b2 reverse"
+  meta = "#d1c5b4 bold"
+  frag = "#edc06c"
+  func = "#dac3a0"
+  context = "#ece1d4"
+  whitespace = "#b3cea6 reverse"
   old = "#ffb4ab"
-  new = "#dcc66e"
-  commit = "#aad0b2"
+  new = "#edc06c"
+  commit = "#b3cea6"
 
 [color "diff-highlight"]
   oldNormal = "#ffb4ab"
   oldHighlight = "#ffb4ab reverse"
-  newNormal = "#dcc66e"
-  newHighlight = "#dcc66e reverse"
+  newNormal = "#edc06c"
+  newHighlight = "#edc06c reverse"
 
 [color "branch"]
-  current = "#dcc66e bold"
-  local = "#e9e2d4"
-  remote = "#aad0b2"
-  upstream = "#d2c6a1"
-  plain = "#cdc6b4"
+  current = "#edc06c bold"
+  local = "#ece1d4"
+  remote = "#b3cea6"
+  upstream = "#dac3a0"
+  plain = "#d1c5b4"
 
 [color "decorate"]
   HEAD = "#ffb4ab bold"
-  branch = "#dcc66e"
-  tag = "#aad0b2"
-  remoteBranch = "#d2c6a1"
-  stash = "#cdc6b4"
+  branch = "#edc06c"
+  tag = "#b3cea6"
+  remoteBranch = "#dac3a0"
+  stash = "#d1c5b4"
 
 [color "status"]
-  header = "#cdc6b4"
-  added = "#dcc66e"
-  updated = "#aad0b2"
-  changed = "#d2c6a1"
+  header = "#d1c5b4"
+  added = "#edc06c"
+  updated = "#b3cea6"
+  changed = "#dac3a0"
   untracked = "#ffb4ab"
-  branch = "#dcc66e bold"
+  branch = "#edc06c bold"
   nobranch = "#ffb4ab"
-  localBranch = "#dcc66e"
-  remoteBranch = "#d2c6a1"
+  localBranch = "#edc06c"
+  remoteBranch = "#dac3a0"
   unmerged = "#ffb4ab bold"
 
 [color "interactive"]
-  prompt = "#dcc66e bold"
-  header = "#cdc6b4"
-  help = "#d2c6a1"
+  prompt = "#edc06c bold"
+  header = "#d1c5b4"
+  help = "#dac3a0"
   error = "#ffb4ab bold"
 
 [color "grep"]
-  context = "#e9e2d4"
-  filename = "#dcc66e"
-  function = "#d2c6a1"
-  linenumber = "#aad0b2"
-  match = "#aad0b2 bold"
-  matchContext = "#aad0b2"
-  matchSelected = "#dcc66e reverse"
-  selected = "#e9e2d4"
-  separator = "#4b4739"
+  context = "#ece1d4"
+  filename = "#edc06c"
+  function = "#dac3a0"
+  linenumber = "#b3cea6"
+  match = "#b3cea6 bold"
+  matchContext = "#b3cea6"
+  matchSelected = "#edc06c reverse"
+  selected = "#ece1d4"
+  separator = "#4e4639"
 
 [color "push"]
   error = "#ffb4ab bold"
 
 [color "remote"]
-  hint = "#cdc6b4"
-  warning = "#aad0b2"
-  success = "#dcc66e"
+  hint = "#d1c5b4"
+  warning = "#b3cea6"
+  success = "#edc06c"
   error = "#ffb4ab bold"
 
 [color "blame"]
-  highlightRecent = "#cdc6b4,14 days ago,#d2c6a1,3 months ago,#dcc66e,1 year ago,#aad0b2"
+  highlightRecent = "#d1c5b4,14 days ago,#dac3a0,3 months ago,#edc06c,1 year ago,#b3cea6"
 
 [color "advice"]
-  hint = "#d2c6a1"
+  hint = "#dac3a0"

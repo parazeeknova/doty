@@ -1,32 +1,32 @@
 { ... }: {
   console.colors = [
-    "16130b"
+    "17130b"
     "ffb4ab"
-    "dcc66e"
-    "aad0b2"
-    "d2c6a1"
-    "aad0b2"
-    "d2c6a1"
-    "e9e2d4"
-    "4b4739"
+    "edc06c"
+    "b3cea6"
+    "dac3a0"
+    "b3cea6"
+    "dac3a0"
+    "ece1d4"
+    "4e4639"
     "ffb4ab"
-    "dcc66e"
-    "aad0b2"
-    "d2c6a1"
-    "aad0b2"
-    "d2c6a1"
-    "cdc6b4"
+    "edc06c"
+    "b3cea6"
+    "dac3a0"
+    "b3cea6"
+    "dac3a0"
+    "d1c5b4"
   ];
 
   boot.loader.limine.extraConfig = ''
     interface_branding: btw i use nix
-    interface_branding_colour: dcc66e
+    interface_branding_colour: edc06c
     interface_help_hidden: yes
     wallpaper_style: centered
-    backdrop: 16130b
+    backdrop: 17130b
     term_margin: 350
     term_margin_gradient: 0
-    term_background: 0016130b
-    term_foreground: e9e2d4
+    term_background: 0017130b
+    term_foreground: ece1d4
   '';
 }

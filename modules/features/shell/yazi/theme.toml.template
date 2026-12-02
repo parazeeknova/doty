@@ -127,11 +127,10 @@ title   = { fg = "{{fg}}" }
 hovered = { fg = "{{secondary}}", bold = true }
 
 [help]
-on      = { fg = "{{secondary}}" }
-run     = { fg = "{{accent}}" }
-desc    = { fg = "{{fg}}" }
+border  = { fg = "{{accent}}" }
+chord   = { fg = "{{secondary}}" }
+action  = { fg = "{{fg}}" }
 hovered = { fg = "{{bg}}", bg = "{{accent}}", bold = true }
-footer  = { fg = "{{bg}}", bg = "{{accent}}" }
 
 [filetype]
 rules = [

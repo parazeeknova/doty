@@ -1,3 +1,5 @@
+/* biome-ignore-all lint/correctness/noUnknownTypeSelector: GTK CSS nodes. */
+/* biome-ignore-all lint/correctness/noUnknownPseudoClass: GTK selector states. */
 * {
   all: unset;
   font-family: "FiraCode Nerd Font", monospace;
