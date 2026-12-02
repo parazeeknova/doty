@@ -1082,6 +1082,7 @@ Scope {
                             vertical: true
                             floatingMode: theme.floatingMode
                             caffeineActive: root.caffeineActive
+                            showCaffeine: !screenWrapper.isWorkspaceEmpty
                             worldClockActive: root.worldClockScreen === screenWrapper.modelData.name
                             dateHovered: leftDateMouse.containsMouse || leftPinMouse.containsMouse
                             fontFamily: root.barFont
@@ -1706,6 +1707,7 @@ Scope {
                             vertical: false
                             floatingMode: theme.floatingMode
                             caffeineActive: root.caffeineActive
+                            showCaffeine: !screenWrapper.isWorkspaceEmpty
                             worldClockActive: root.worldClockScreen === screenWrapper.modelData.name
                             dateHovered: topDateMouse.containsMouse || topPinMouse.containsMouse
                             fontFamily: root.barFont

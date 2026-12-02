@@ -14,13 +14,15 @@ Item {
     required property color accent
     required property color hoverColor
     required property var tooltip
+    property bool showCaffeine: true
     signal activated(string indicator, Item button)
 
     readonly property int slot: 20
     readonly property var order: ["layout", "world", "caffeine"]
     property var activeOrder: []
-    readonly property var inactiveOrder: order.filter(indicator => !activeOrder.includes(indicator))
-    readonly property int activeExtent: activeOrder.length * slot
+    readonly property var shownActiveOrder: activeOrder.filter(indicator => showCaffeine || indicator !== "caffeine")
+    readonly property var inactiveOrder: order.filter(indicator => (showCaffeine || indicator !== "caffeine") && !activeOrder.includes(indicator))
+    readonly property int activeExtent: shownActiveOrder.length * slot
     readonly property real shownExtent: activeExtent + inactiveBlock.extent
     property bool revealHeld: false
 
@@ -107,7 +109,7 @@ Item {
     }
 
     Repeater {
-        model: group.activeOrder
+        model: group.shownActiveOrder
 
         IndicatorButton {
             required property string modelData
