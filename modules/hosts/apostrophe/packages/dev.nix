@@ -25,11 +25,11 @@
       };
       terminal-browser = pkgs.stdenv.mkDerivation rec {
         pname = "terminal-browser";
-        version = "0.16.4";
+        version = "0.16.6";
 
         src = pkgs.fetchurl {
           url = "https://github.com/zenbu-labs/terminal-browser/releases/download/v${version}/terminal-browser-linux-x64.tar.gz";
-          sha256 = "15iv854ymzzknq5yiiwmmfgngpmfqjzv64l71kgggjc9wcc6cbla";
+          sha256 = "1mfhv3m6prr1zcmgnc88xr21a9d8d8769f40lsb175p0bidisj14";
         };
 
         nativeBuildInputs = with pkgs; [
@@ -165,11 +165,11 @@
       });
       t3code = pkgs.appimageTools.wrapType2 rec {
         pname = "t3code";
-        version = "0.1.14-nightly.20261201.5530";
+        version = "0.1.14-nightly.20261202.5624";
 
         src = pkgs.fetchurl {
           url = "https://github.com/pingdotgg/t3code/releases/download/v${version}/T3-Code-Nightly-x86_64.AppImage";
-          hash = "sha512-Yf1aaH0yv8tifQUwjADq40oKabS+30GYjs2kmU5fxfHQG+thiYwzmWSVtXlhch3WbGmkvhas2HlNYMOjjy6BSQ==";
+          hash = "sha512-CnPeHrm5l9O8+51Dz0x+M9HEb9Qe/DhEB+v4684s8mZx8K9QBDXK4wOq8+7WDXqFORoOCjTzfGiuWOxr7Mf46g==";
         };
 
         extraPkgs =
