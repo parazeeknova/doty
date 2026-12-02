@@ -226,7 +226,9 @@
         dynamic = {
           label = "Dynamic";
           speakerSurround = true;
-          dialogue = 5;
+          # Restore the optimizer's measured +7.375 dB peak after IR normalization.
+          gain = 2.337491;
+          headphoneDialogue = 5;
           headphoneIeq = 10;
           headphoneLevel = 4;
           headphoneSpatial = 0.12;
@@ -335,10 +337,12 @@
             if speakers then profile.dialogue or 0 else profile.headphoneDialogue or (profile.dialogue or 0);
           leveling = if speakers then profile.level or 0 else profile.headphoneLevel or 0;
           spatial = if endpoint == "headphone" then profile.headphoneSpatial or 0 else 0;
+          dynamicSpeaker = speakers && id == "dynamic";
           content = stereoLv2 "content" "urn:doty:fx707zm:content" {
             dialogue = dialogue * 0.05;
             leveling = leveling * 0.1;
             inherit spatial;
+            dynamic_level = if dynamicSpeaker then 1 else 0;
           };
           curve = if speakers then profile.curve or "speaker" else "headphones";
           ieq = if speakers then profile.ieq or 0 else profile.headphoneIeq or 0;
@@ -363,7 +367,7 @@
           )
           ++ [ (correction speakers impulse gain) ]
           ++ lib.optional (
-            !(customProfiles ? ${id}) && (dialogue > 0 || leveling > 0 || spatial > 0)
+            !(customProfiles ? ${id}) && (dialogue > 0 || leveling > 0 || spatial > 0 || dynamicSpeaker)
           ) content;
       endpointGraphs =
         endpoint:

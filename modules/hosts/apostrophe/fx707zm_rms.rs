@@ -70,7 +70,7 @@ enum Effect {
 }
 
 struct Instance {
-    ports: [*mut f32; 7],
+    ports: [*mut f32; 8],
     effect: Effect,
 }
 
@@ -103,7 +103,7 @@ extern "C" fn instantiate(
         Effect::Limiter(Limiter::new(rate))
     };
     Box::into_raw(Box::new(Instance {
-        ports: [ptr::null_mut(); 7],
+        ports: [ptr::null_mut(); 8],
         effect,
     }))
 }
@@ -140,6 +140,7 @@ unsafe extern "C" fn run(instance: *mut Instance, frames: u32) {
         dialogue,
         leveling,
         spatial,
+        dynamic_level,
     ] = instance.ports;
     if [left, right, out_left, out_right]
         .iter()
@@ -158,6 +159,7 @@ unsafe extern "C" fn run(instance: *mut Instance, frames: u32) {
         dialogue: control(dialogue, 0.6),
         leveling: control(leveling, 1.0),
         spatial: control(spatial, 0.3),
+        speaker_dynamic_level: control(dynamic_level, 1.0) >= 0.5,
     };
     for frame in 0..frames as usize {
         // Read both inputs before writing so in-place processing works.
