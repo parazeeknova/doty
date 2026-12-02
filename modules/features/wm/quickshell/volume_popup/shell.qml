@@ -28,8 +28,11 @@ Scope {
     property var defaultSink: null
     property var outputProfiles: ({})
     property var profileChoices: []
+    property var equalizerFrequencies: []
     property bool profilesOpen: false
     readonly property var outputProfile: defaultSink ? outputProfiles[defaultSink.name] || null : null
+    readonly property bool canEditSoundProfile: !!outputProfile?.custom && equalizerFrequencies.length > 0
+    readonly property string soundProfileContext: canEditSoundProfile ? JSON.stringify([defaultSink.name, outputProfile.route, outputProfile.profile]) : ""
     readonly property string activeProfileLabel: {
         if (!outputProfile)
             return "";
@@ -83,10 +86,22 @@ Scope {
 
     function sendDspRequest(kind, value) {
         if (!defaultSink || dspWrite.running)
-            return;
+            return false;
         root.audioActionStatus = "";
         dspWrite.command = ["pw-metadata", "-n", "doty-audio", "0", "request-" + kind + "." + defaultSink.name, value, "Spa:String"];
         dspWrite.running = true;
+        return true;
+    }
+
+    function saveCustomSoundProfile(context, settings, reset) {
+        if (!canEditSoundProfile || context !== soundProfileContext)
+            return false;
+        return sendDspRequest("custom", JSON.stringify({
+            route: outputProfile.route,
+            profile: outputProfile.profile,
+            settings: settings,
+            reset: reset
+        }));
     }
 
     function runAudioAction(label, args) {
@@ -304,14 +319,17 @@ Scope {
             onStreamFinished: {
                 const profiles = {};
                 let choices = [];
+                let frequencies = [];
                 for (const line of this.text.split("\n")) {
-                    const entry = line.match(/key:'(choices|active\.[^']+)' value:'(.*)' type:'Spa:String:JSON'/);
+                    const entry = line.match(/key:'(choices|equalizer-frequencies|active\.[^']+)' value:'(.*)' type:'Spa:String:JSON'/);
                     if (!entry)
                         continue;
                     try {
                         const value = JSON.parse(entry[2]);
                         if (entry[1] === "choices")
                             choices = value;
+                        else if (entry[1] === "equalizer-frequencies")
+                            frequencies = value;
                         else
                             profiles[entry[1].slice(7)] = value;
                     } catch (error) {
@@ -319,6 +337,7 @@ Scope {
                     }
                 }
                 root.profileChoices = choices;
+                root.equalizerFrequencies = frequencies;
                 root.outputProfiles = profiles;
             }
         }
@@ -537,6 +556,9 @@ Scope {
                 property real animOpacity: 0
                 property int activeSection: root.lastActiveSection
                 property int activeSubIndex: root.lastActiveSubIndex
+                property string editingProfileContext: ""
+                readonly property bool editingProfile: editingProfileContext !== "" && editingProfileContext === root.soundProfileContext
+                readonly property int profileEditIndex: root.profileChoices.length + (root.outputProfile && root.outputProfile.shared ? 2 : 1)
                 property bool isLoaded: false
                 property bool showFocusHighlight: root.isKeyboardTriggered
                 property string focusHighlightColor: showFocusHighlight ? "#30d5c4a1" : "transparent"
@@ -573,7 +595,7 @@ Scope {
                     } else if (section === 5 && !audioAction.running) {
                         return root.headerActions.length;
                     } else if (section === 6 && root.outputProfile) {
-                        return 1 + (root.profilesOpen ? root.profileChoices.length + (root.outputProfile.shared ? 1 : 0) : 0);
+                        return root.profilesOpen ? win.profileEditIndex + (root.canEditSoundProfile ? 1 : 0) : 1;
                     }
                     return 0;
                 }
@@ -727,10 +749,29 @@ Scope {
                             const choice = root.profileChoices[win.activeSubIndex - 1];
                             if (choice)
                                 root.selectSoundProfile(choice.id);
+                            else if (root.canEditSoundProfile && win.activeSubIndex === win.profileEditIndex)
+                                win.editSoundProfile();
                             else
                                 root.toggleAnalogTuning();
                         }
                     }
+                }
+
+                function editSoundProfile() {
+                    if (!root.canEditSoundProfile || dspWrite.running)
+                        return;
+                    win.editingProfileContext = root.soundProfileContext;
+                    customSoundProfile.begin(root.outputProfile.custom, win.showFocusHighlight);
+                }
+
+                function closeSoundProfileEditor() {
+                    win.editingProfileContext = "";
+                    audioCard.forceActiveFocus();
+                }
+
+                onEditingProfileChanged: {
+                    if (!editingProfile && editingProfileContext !== "")
+                        closeSoundProfileEditor();
                 }
 
                 function closePopup() {
@@ -915,6 +956,7 @@ Scope {
 
                     Rectangle {
                         // Adjusted slider
+                        id: audioCard
                         x: theme.floatingMode ? 0 : (win.animSlideX - 1)
                         y: theme.floatingMode ? (win.animSlideY - 1) : 0
                         width: parent.width + (theme.floatingMode ? 0 : 1)
@@ -1930,6 +1972,8 @@ Scope {
                                     MouseArea {
                                         anchors.fill: parent
                                         onClicked: {
+                                            if (win.editingProfile)
+                                                win.closeSoundProfileEditor();
                                             root.profilesOpen = !root.profilesOpen;
                                             if (win.activeSection === 6)
                                                 win.activeSubIndex = 0;
@@ -1941,7 +1985,7 @@ Scope {
                                     width: parent.width
                                     columns: 2
                                     spacing: 3
-                                    visible: root.profilesOpen
+                                    visible: root.profilesOpen && !win.editingProfile
 
                                     Repeater {
                                         model: root.profileChoices
@@ -1978,7 +2022,7 @@ Scope {
                                 Rectangle {
                                     width: parent.width
                                     height: 17
-                                    visible: root.profilesOpen && root.outputProfile && root.outputProfile.shared
+                                    visible: root.profilesOpen && !win.editingProfile && root.outputProfile && root.outputProfile.shared
                                     color: win.activeSection === 6 && win.activeSubIndex === root.profileChoices.length + 1 ? win.focusHighlightColor : "transparent"
 
                                     Text {
@@ -1993,6 +2037,46 @@ Scope {
                                         anchors.fill: parent
                                         enabled: !dspWrite.running
                                         onClicked: root.toggleAnalogTuning()
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: parent.width
+                                    height: 17
+                                    visible: root.profilesOpen && !win.editingProfile && root.canEditSoundProfile
+                                    color: win.activeSection === 6 && win.activeSubIndex === win.profileEditIndex ? win.focusHighlightColor : "transparent"
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "Edit " + root.activeProfileLabel
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        renderType: Text.NativeRendering
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        enabled: !dspWrite.running
+                                        onClicked: win.editSoundProfile()
+                                    }
+                                }
+
+                                CustomSoundProfile {
+                                    id: customSoundProfile
+                                    width: parent.width
+                                    height: implicitHeight
+                                    visible: root.profilesOpen && win.editingProfile
+                                    profileTheme: theme
+                                    frequencies: root.equalizerFrequencies
+                                    customized: !!root.outputProfile?.customized
+                                    onCanceled: win.closeSoundProfileEditor()
+                                    onApplyRequested: settings => {
+                                        if (root.saveCustomSoundProfile(win.editingProfileContext, settings, false))
+                                            win.closeSoundProfileEditor();
+                                    }
+                                    onResetRequested: {
+                                        if (root.saveCustomSoundProfile(win.editingProfileContext, null, true))
+                                            win.closeSoundProfileEditor();
                                     }
                                 }
                             }

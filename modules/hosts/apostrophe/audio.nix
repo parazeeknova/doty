@@ -275,6 +275,26 @@
         "custom3"
         "off"
       ];
+      customProfiles = lib.filterAttrs (id: _: lib.hasPrefix "custom" id) profiles;
+      customControls =
+        speakers: profile:
+        let
+          level = if speakers then profile.level or 0 else profile.headphoneLevel or 0;
+          spatial = if speakers then 0 else profile.headphoneSpatial or 0;
+        in
+        {
+          surround = if speakers then profile.speakerSurround or false else spatial > 0;
+          leveler = level > 0;
+          dialogue = profile.dialogue * 0.05;
+          leveling =
+            if level > 0 then
+              level * 0.1
+            else if speakers then
+              0.6
+            else
+              0.2;
+          crossfeed = if spatial > 0 then spatial else 0.1;
+        };
       profileGraphs =
         endpoint: id: profile:
         let
@@ -308,7 +328,9 @@
             [ (speakerRegulator (id == "movie")) ] ++ lib.optional (id == "music") musicCompressor
           )
           ++ [ (correction speakers curve ieq gain) ]
-          ++ lib.optional (dialogue > 0 || leveling > 0 || spatial > 0) content;
+          ++ lib.optional (
+            !(customProfiles ? ${id}) && (dialogue > 0 || leveling > 0 || spatial > 0)
+          ) content;
 
       bedChannels = [
         {
@@ -633,6 +655,22 @@
                     headphone = lib.filter (id: (profiles.${id}.headphoneSpatial or 0) > 0) profileOrder;
                   };
                   surroundChannels = map (channel: channel.name) surroundChannels;
+                  equalizerFrequencies = [
+                    32
+                    64
+                    125
+                    250
+                    500
+                    1000
+                    2000
+                    4000
+                    8000
+                    16000
+                  ];
+                  custom = {
+                    speaker = lib.mapAttrs (_: customControls true) customProfiles;
+                    headphone = lib.mapAttrs (_: customControls false) customProfiles;
+                  };
                 };
                 "doty.audio.speaker" = lib.mapAttrs (profileGraphs "speaker") profiles // {
                   legacy = legacyGraphs;

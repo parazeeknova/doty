@@ -73,12 +73,14 @@ local function unload_surround (name)
   end
 end
 
-local function configure_surround (name, kind, profile)
-  local enabled = false
-  for _, id in ipairs (config.surroundProfiles[kind] or {}) do
-    if id == profile then
-      enabled = true
-      break
+local function configure_surround (name, kind, profile, custom)
+  local enabled = custom and custom.surround
+  if not custom then
+    for _, id in ipairs (config.surroundProfiles[kind] or {}) do
+      if id == profile then
+        enabled = true
+        break
+      end
     end
   end
   if not enabled or not surround_graphs[kind] then
@@ -121,44 +123,138 @@ local function configure_surround (name, kind, profile)
   return true
 end
 
+local function decode_json (value)
+  if not value or #value > 1024 then return nil end
+  local ok, parsed = pcall (function () return Json.Raw (value):parse () end)
+  return ok and type (parsed) == "table" and parsed or nil
+end
+
+local function valid_custom (settings)
+  if type (settings) ~= "table" or type (settings.gains) ~= "table" or
+      #settings.gains ~= #config.equalizerFrequencies or
+      type (settings.surround) ~= "boolean" or type (settings.leveler) ~= "boolean" then
+    return false
+  end
+  for index = 1, #config.equalizerFrequencies do
+    local gain = settings.gains[index]
+    if type (gain) ~= "number" or gain ~= math.floor (gain) or gain < -12 or gain > 12 then
+      return false
+    end
+  end
+  return true
+end
+
+local function custom_default (factory)
+  local gains = {}
+  for index = 1, #config.equalizerFrequencies do gains[index] = 0 end
+  return { gains = gains, leveler = factory.leveler, surround = factory.surround }
+end
+
+local function custom_json (settings)
+  return Json.Object {
+    gains = Json.Array (settings.gains),
+    leveler = settings.leveler,
+    surround = settings.surround,
+  }
+end
+
+local function append_custom (graphs, factory, custom, headphone_binaural, kind)
+  graphs[#graphs + 1] = Json.Object {
+    nodes = Json.Array { Json.Object {
+      type = "lv2", name = "content", plugin = "urn:doty:fx707zm:content",
+      control = Json.Object {
+        dialogue = factory.dialogue,
+        leveling = custom.leveler and factory.leveling or 0,
+        spatial = kind == "headphone" and custom.surround and not headphone_binaural and factory.crossfeed or 0,
+      },
+    } },
+    inputs = Json.Array { "content:in_l", "content:in_r" },
+    outputs = Json.Array { "content:out_l", "content:out_r" },
+  }:to_string ()
+
+  local filters, boost = {}, 0
+  for index, frequency in ipairs (config.equalizerFrequencies) do
+    local gain = custom.gains[index]
+    if gain ~= 0 then
+      boost = math.max (boost, gain)
+      filters[#filters + 1] = Json.Object { type = "bq_peaking", freq = frequency, q = 1.4142, gain = gain }
+    end
+  end
+  if #filters == 0 then return end
+
+  -- Restore headroom before the user's boosts. The output limiter still
+  -- catches overlapping bands and peaks after the factory correction.
+  local preamp = 10 ^ (-boost / 20)
+  graphs[#graphs + 1] = Json.Object {
+    nodes = Json.Array {
+      Json.Object { type = "builtin", name = "left", label = "linear", control = Json.Object { Mult = preamp } },
+      Json.Object { type = "builtin", name = "right", label = "linear", control = Json.Object { Mult = preamp } },
+      Json.Object { type = "builtin", name = "eq", label = "param_eq",
+        config = Json.Object { filters = Json.Array (filters) } },
+    },
+    links = Json.Array {
+      Json.Object { output = "left:Out", input = "eq:In 1" },
+      Json.Object { output = "right:Out", input = "eq:In 2" },
+    },
+    inputs = Json.Array { "left:In", "right:In" },
+    outputs = Json.Array { "eq:Out 1", "eq:Out 2" },
+  }:to_string ()
+end
+
 local function apply (node)
-  local route, _, profile, graphs, shared = selection (node)
+  local route, state_key, profile, graphs, shared = selection (node)
   if not route then return end
   local name = node.properties["node.name"]
   local previous = applied[name]
-  local changed = not previous or previous.route ~= route or previous.profile ~= profile
+  local kind = route == "speaker" and "speaker" or "headphone"
+  local factory = config.custom[kind][profile]
+  local stored = factory and saved["custom." .. state_key .. "." .. profile]
+  local custom = decode_json (stored)
+  local is_customized = valid_custom (custom)
+  if factory and not is_customized then custom = custom_default (factory) end
+  local changed = not previous or previous.route ~= route or previous.profile ~= profile or previous.stored ~= stored
   if changed then
-    local kind = route == "speaker" and "speaker" or "headphone"
-    if configure_surround (name, kind, profile) and kind == "headphone" then
+    local binaural = configure_surround (name, kind, profile, custom) and kind == "headphone"
+    if binaural then
       graphs = virtual_headphone
     end
     local graph_list = Json.Raw (graphs[profile]):parse (1)
-    local params = {}
-    for index = 1, math.max (#graph_list, previous and previous.count or slots) do
-      params[#params + 1] = "audioconvert.filter-graph." .. (first_slot + index - 1)
-      params[#params + 1] = graph_list[index] or Pod.None ()
+    if factory then append_custom (graph_list, factory, custom, binaural, kind) end
+    -- PipeWire keeps the replaced graph until the current Props update ends.
+    -- Send one slot per update so a WirePlumber-only restart can reapply all
+    -- stages even when the existing graphs still occupy the adapter's pool.
+    for index = 1, math.max (#graph_list, previous and #previous.graphs or slots) do
+      if not previous or previous.graphs[index] ~= graph_list[index] then
+        node:set_params ("Props", Pod.Object {
+          "Spa:Pod:Object:Param:Props", "Props",
+          params = Pod.Struct {
+            "audioconvert.filter-graph." .. (first_slot + index - 1),
+            graph_list[index] or Pod.None (),
+          },
+        })
+      end
     end
-    node:set_params ("Props", Pod.Object {
-      "Spa:Pod:Object:Param:Props", "Props",
-      params = Pod.Struct (params),
-    })
-    applied[name] = { route = route, profile = profile, count = #graph_list }
+    applied[name] = { route = route, profile = profile, graphs = graph_list, stored = stored }
   end
   if changed or previous.shared ~= shared then
     applied[name].shared = shared
-    metadata:set (0, "active." .. name, "Spa:String:JSON",
-      Json.Object { route = route, profile = profile, shared = shared, surround = surround[name] ~= nil }:to_string ())
+    local status = { route = route, profile = profile, shared = shared, surround = surround[name] ~= nil }
+    if factory then
+      status.custom = custom_json (custom)
+      status.customized = is_customized
+    end
+    metadata:set (0, "active." .. name, "Spa:String:JSON", Json.Object (status):to_string ())
   end
 end
 
 metadata:connect ("changed", function (_, subject, key, _, value)
   if subject ~= 0 or not key or not value then return end
   local kind, name = key:match ("^request%-(%w+)%.(.+)$")
-  if not name or (kind ~= "profile" and kind ~= "route") then return end
+  if not name or (kind ~= "profile" and kind ~= "route" and kind ~= "custom") then return end
   local node = nodes:lookup { Constraint { "node.name", "=", name } }
   local requested_route, requested_profile = value:match ("^(%w+):(%w+)$")
   if node then
-    local route, state_key, _, graphs, shared = selection (node)
+    local route, state_key, profile, graphs, shared = selection (node)
     if kind == "profile" and route and route == requested_route and requested_profile and graphs[requested_profile] then
       saved[state_key] = requested_profile
       state:save_after_timeout (saved)
@@ -167,6 +263,20 @@ metadata:connect ("changed", function (_, subject, key, _, value)
       saved.shared_analog = value
       state:save_after_timeout (saved)
       apply (node)
+    elseif kind == "custom" and route then
+      local request = decode_json (value)
+      local output = route == "speaker" and "speaker" or "headphone"
+      if request and request.route == route and request.profile == profile and config.custom[output][profile] and
+          (request.reset == true or valid_custom (request.settings)) then
+        local setting = "custom." .. state_key .. "." .. profile
+        if request.reset == true then
+          saved[setting] = nil
+        else
+          saved[setting] = custom_json (request.settings):to_string ()
+        end
+        state:save_after_timeout (saved)
+        apply (node)
+      end
     end
   end
   -- A repeated request (including one after a route change) must generate a signal.
@@ -206,6 +316,7 @@ metadata:activate (Features.ALL, function (_, error)
     choices[#choices + 1] = Json.Object (choice)
   end
   metadata:set (0, "choices", "Spa:String:JSON", Json.Array (choices):to_string ())
+  metadata:set (0, "equalizer-frequencies", "Spa:String:JSON", Json.Array (config.equalizerFrequencies):to_string ())
   devices:activate ()
   nodes:activate ()
   Script:finish_activation ()
