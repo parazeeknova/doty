@@ -1,4 +1,5 @@
--- luacheck: globals Conf Json State ImplMetadata Log ObjectManager Interest Constraint SimpleEventHook EventInterest LocalModule Pod Script Features Core
+-- luacheck: globals Conf Json State ImplMetadata Log ObjectManager Interest Constraint
+-- luacheck: globals SimpleEventHook EventInterest LocalModule Pod Script Features Core
 
 local utils = require("common-utils")
 local linking = require("linking-utils")
@@ -12,6 +13,8 @@ end
 
 local speaker_graphs = load_graphs("doty.audio.speaker")
 local headphone_graphs = load_graphs("doty.audio.headphone")
+local enhancer_graphs = load_graphs("doty.audio.enhancers")
+local mic_graphs = load_graphs("doty.audio.mic")
 local route_graphs = {
 	speaker = speaker_graphs,
 	aux = headphone_graphs,
@@ -23,13 +26,17 @@ local saved = state:load()
 local metadata = ImplMetadata("doty-audio")
 local applied = {}
 local surround = {}
+local mic_aec_mod
+local mic_studio_mod
+local current_mic_aec = false
+local current_mic_studio_key
 local jack_route
 local jack_override
 local onboard_sink_name
 local startup_ready = false
 local log = Log.open_topic("doty-audio")
 local first_slot = 64
-local clear_slots = 6
+local clear_slots = 10
 
 local default_metadata_om = ObjectManager({
 	Interest({
@@ -50,17 +57,13 @@ local nodes = ObjectManager({
 		type = "node",
 		Constraint({ "media.class", "=", "Audio/Sink" }),
 		Constraint({ "library.name", "=", "audioconvert/libspa-audioconvert", type = "pw" }),
-		Constraint({ "node.name", "#", "alsa_output.*" }),
 	}),
 })
 
 local devices = ObjectManager({ Interest({ type = "device" }) })
 
 local function find_default_metadata()
-	for md in default_metadata_om:iterate() do
-		return md
-	end
-	return nil
+	return default_metadata_om:lookup()
 end
 
 local function current_default_sink()
@@ -107,7 +110,7 @@ local function is_external_sink(node)
 	if not name or name == "" then
 		return false
 	end
-	if name == onboard_sink_name or name:match("^doty%.surround%.") then
+	if name == onboard_sink_name or name:match("^doty%.") then
 		return false
 	end
 	if props["node.virtual"] == "true" then
@@ -128,8 +131,7 @@ local function is_external_sink(node)
 	return false
 end
 
--- Bypass doty.surround.* for mono/stereo streams so 2ch audio plays straight
--- through the active endpoint DSP without HRTF insertion loss or latency.
+-- Bypass doty.surround.* for mono/stereo streams unless Always/Upmix surround is enabled.
 SimpleEventHook({
 	name = "linking/doty-stereo-bypass",
 	after = "linking/get-filter-from-target",
@@ -143,6 +145,9 @@ SimpleEventHook({
 		local filter = target:get_associated_proxy("node")
 		local name = filter and filter.properties["doty.surround.target"]
 		if not name or not applied[name] then
+			return
+		end
+		if surround[name] and surround[name].upmix then
 			return
 		end
 		local node = stream:get_associated_proxy("node")
@@ -174,6 +179,17 @@ SimpleEventHook({
 
 local function endpoint(node)
 	local props = node.properties
+	local nname = props["node.name"] or ""
+	if nname:match("^doty%.") then
+		return
+	end
+	if nname:match("^bluez_output%.") then
+		return "bluetooth"
+	end
+	if not nname:match("^alsa_output%.") then
+		return
+	end
+
 	local id = tonumber(props["device.id"])
 	local device = id and devices:lookup({ Constraint({ "bound-id", "=", id, type = "gobject" }) })
 	-- Wait for the parent device when the sink arrives first.
@@ -188,7 +204,7 @@ local function endpoint(node)
 			if bus ~= "usb" then
 				return
 			end
-		elseif not props["node.name"]:match("^alsa_output%.usb%-") then
+		elseif not nname:match("^alsa_output%.usb%-") then
 			return
 		end
 		local channels = tonumber(props["audio.channels"])
@@ -203,13 +219,12 @@ local function endpoint(node)
 			end
 			return
 		end
-		return props["node.name"]:match("%.analog%-stereo$") and "usb" or nil
+		return nname:match("%.analog%-stereo$") and "usb" or nil
 	end
 
-	local name = props["node.name"]
-	if name and onboard_sink_name ~= name then
-		onboard_sink_name = name
-		metadata:set(0, "onboard-sink", "Spa:String", name)
+	if nname ~= "" and onboard_sink_name ~= nname then
+		onboard_sink_name = nname
+		metadata:set(0, "onboard-sink", "Spa:String", nname)
 	end
 
 	local pcm = tonumber(props["card.profile.device"])
@@ -238,11 +253,47 @@ local function selection(node)
 		return
 	end
 	local name = node.properties["node.name"]
-	local key = route == "usb" and "usb." .. name or route
+	local key = route == "bluetooth" and ("bt." .. name) or (route == "usb" and ("usb." .. name) or route)
+	if route == "bluetooth" then
+		return route, key, "flat", nil, false
+	end
 	local graphs = route_graphs[route]
 	local default = config.default or "dynamic"
 	local profile = graphs[saved[key]] and saved[key] or default
 	return route, key, profile, graphs, shared == true
+end
+
+local function valid_overdrive(value)
+	return value == "off" or value == "25" or value == "50"
+end
+
+local function valid_autoeq(value)
+	if value == "off" then
+		return true
+	end
+	if value == "harman" or value == "iem" or value == "clarity" then
+		return true
+	end
+	return value == "custom" and enhancer_graphs["autoeq_custom"] ~= nil
+end
+
+local function valid_loudness(value)
+	return value == "off" or value == "contour" or value == "night"
+end
+
+local function valid_surround_mode(value)
+	return value == "auto" or value == "on" or value == "off"
+end
+
+local function valid_surround_stage(value)
+	if value == "studio" or value == "cinema" then
+		return true
+	end
+	return value == "hesuvi" and surround_graphs.hesuvi ~= nil
+end
+
+local function valid_mic_denoise(value)
+	return value == "off" or value == "deepfilter" or value == "rnnoise"
 end
 
 local function unload_surround(name)
@@ -253,14 +304,26 @@ local function unload_surround(name)
 	end
 end
 
-local function configure_surround(name, kind, profile)
-	local wants_surround = profile == "dynamic" or profile == "movie" or profile == "game"
-	if not wants_surround or not surround_graphs[kind] then
+local function configure_surround(name, route, profile, mode, stage)
+	local wants_by_profile = profile == "dynamic" or profile == "movie" or profile == "game"
+	local active = mode == "on" or (mode == "auto" and wants_by_profile)
+	if not active then
 		unload_surround(name)
 		return false
 	end
+
+	local graph_key = route == "speaker" and "speaker"
+		or (stage == "hesuvi" and surround_graphs.hesuvi and "hesuvi")
+		or (stage == "cinema" and surround_graphs.headphone_cinema and "headphone_cinema")
+		or "headphone"
+	if not surround_graphs[graph_key] then
+		unload_surround(name)
+		return false
+	end
+
+	local upmix = mode == "on"
 	local loaded = surround[name]
-	if loaded and loaded.kind == kind then
+	if loaded and loaded.graph_key == graph_key and loaded.upmix == upmix then
 		return true
 	end
 	unload_surround(name)
@@ -268,13 +331,13 @@ local function configure_surround(name, kind, profile)
 	local filter_name = "doty.surround." .. name
 	local arguments = Json.Object({
 		["node.description"] = "Surround playback",
-		["filter.graph"] = Json.Raw(surround_graphs[kind]),
+		["filter.graph"] = Json.Raw(surround_graphs[graph_key]),
 		["capture.props"] = Json.Object({
 			["node.name"] = filter_name,
 			["media.class"] = "Audio/Sink",
 			["doty.surround.target"] = name,
 			["audio.position"] = Json.Array(config.surroundChannels),
-			["channelmix.upmix"] = false,
+			["channelmix.upmix"] = upmix,
 			["filter.smart"] = true,
 			["filter.smart.name"] = filter_name,
 			["filter.smart.target"] = Json.Object({ ["node.name"] = name }),
@@ -294,12 +357,20 @@ local function configure_surround(name, kind, profile)
 		log:warning("Could not load surround playback for " .. name .. ": " .. tostring(module))
 		return false
 	end
-	surround[name] = { kind = kind, module = module }
+	surround[name] = { graph_key = graph_key, upmix = upmix, module = module }
 	return true
 end
 
-local function valid_overdrive(value)
-	return value == "off" or value == "25" or value == "50"
+local function graphs_equal(a, b)
+	if not a or not b or #a ~= #b then
+		return false
+	end
+	for i = 1, #a do
+		if a[i] ~= b[i] then
+			return false
+		end
+	end
+	return true
 end
 
 local function apply(node)
@@ -309,22 +380,63 @@ local function apply(node)
 	end
 	local name = node.properties["node.name"]
 	local previous = applied[name]
-	local kind = route == "speaker" and "speaker" or "headphone"
+
 	local overdrive_key = "overdrive." .. state_key
 	local overdrive = valid_overdrive(saved[overdrive_key]) and saved[overdrive_key] or "off"
-	local graph_key = overdrive ~= "off" and graphs[profile .. ":" .. overdrive] and (profile .. ":" .. overdrive)
-		or profile
-	local graph_list = graphs[graph_key]
-	if type(graph_list) ~= "table" then
-		return
+
+	local headphone_like = route ~= "speaker"
+	local crossfeed = headphone_like and saved["crossfeed." .. state_key] == "on"
+	local raw_autoeq = saved["autoeq." .. state_key]
+	local autoeq = headphone_like and valid_autoeq(raw_autoeq) and raw_autoeq or "off"
+	local raw_loud = saved["loudness." .. state_key]
+	local loudness = valid_loudness(raw_loud) and raw_loud or "off"
+	local raw_surr = saved["surround." .. state_key]
+	local surround_mode = valid_surround_mode(raw_surr) and raw_surr or "auto"
+	local raw_stage = saved.surround_stage
+	local surround_stage = valid_surround_stage(raw_stage) and raw_stage or "studio"
+
+	local graph_list = {}
+	if route == "bluetooth" then
+		local bt_base = enhancer_graphs["bt_" .. overdrive] or enhancer_graphs["bt_off"]
+		if not bt_base then
+			return
+		end
+		graph_list[1] = bt_base
+	else
+		local graph_key = overdrive ~= "off" and graphs[profile .. ":" .. overdrive] and (profile .. ":" .. overdrive)
+			or profile
+		local base = graphs[graph_key]
+		if type(base) ~= "table" then
+			return
+		end
+		for i = 1, #base do
+			graph_list[#graph_list + 1] = base[i]
+		end
 	end
 
-	local changed = not previous
+	-- Higher slot numbers run first (before slot 64's Dolby EQ + safety limiter).
+	if autoeq ~= "off" and enhancer_graphs["autoeq_" .. autoeq] then
+		graph_list[#graph_list + 1] = enhancer_graphs["autoeq_" .. autoeq]
+	end
+	if crossfeed and enhancer_graphs["crossfeed"] then
+		graph_list[#graph_list + 1] = enhancer_graphs["crossfeed"]
+	end
+	if loudness ~= "off" and enhancer_graphs["loudness_" .. loudness] then
+		graph_list[#graph_list + 1] = enhancer_graphs["loudness_" .. loudness]
+	end
+
+	local surr_changed = not previous
 		or previous.route ~= route
 		or previous.profile ~= profile
-		or previous.overdrive ~= overdrive
-	if changed then
-		configure_surround(name, kind, profile)
+		or previous.surround_mode ~= surround_mode
+		or previous.surround_stage ~= surround_stage
+	local graphs_changed = not previous or not graphs_equal(previous.graphs, graph_list)
+
+	if surr_changed then
+		configure_surround(name, route, profile, surround_mode, surround_stage)
+	end
+
+	if graphs_changed then
 		for index = 1, math.max(#graph_list, previous and #previous.graphs or clear_slots) do
 			if not previous or previous.graphs[index] ~= graph_list[index] then
 				node:set_params(
@@ -340,10 +452,27 @@ local function apply(node)
 				)
 			end
 		end
-		applied[name] = { route = route, profile = profile, overdrive = overdrive, graphs = graph_list }
 	end
+
+	local changed = graphs_changed
+		or surr_changed
+		or previous.overdrive ~= overdrive
+		or previous.crossfeed ~= crossfeed
+		or previous.autoeq ~= autoeq
+		or previous.loudness ~= loudness
 	if changed or previous.shared ~= shared then
-		applied[name].shared = shared
+		applied[name] = {
+			route = route,
+			profile = profile,
+			overdrive = overdrive,
+			crossfeed = crossfeed,
+			autoeq = autoeq,
+			loudness = loudness,
+			surround_mode = surround_mode,
+			surround_stage = surround_stage,
+			graphs = graph_list,
+			shared = shared,
+		}
 		metadata:set(
 			0,
 			"active." .. name,
@@ -352,11 +481,141 @@ local function apply(node)
 				route = route,
 				profile = profile,
 				overdrive = overdrive,
+				crossfeed = crossfeed,
+				autoeq = autoeq,
+				loudness = loudness,
+				surround_mode = surround_mode,
+				surround_stage = surround_stage,
 				shared = shared,
 				surround = surround[name] ~= nil,
 			}):to_string()
 		)
 	end
+end
+
+local function unload_mic_modules()
+	if mic_studio_mod then
+		mic_studio_mod:unload()
+		mic_studio_mod = nil
+	end
+	if mic_aec_mod then
+		mic_aec_mod:unload()
+		mic_aec_mod = nil
+	end
+	current_mic_aec = false
+	current_mic_studio_key = nil
+end
+
+local function publish_mic_metadata(denoise, voice, aec)
+	metadata:set(
+		0,
+		"mic",
+		"Spa:String:JSON",
+		Json.Object({
+			denoise = denoise,
+			voice = voice,
+			aec = aec,
+		}):to_string()
+	)
+end
+
+local function apply_mic_dsp()
+	local denoise = valid_mic_denoise(saved.mic_denoise) and saved.mic_denoise or "off"
+	local voice = saved.mic_voice == "on"
+	local aec = saved.mic_aec == "on"
+
+	local studio_key
+	if denoise ~= "off" and voice then
+		studio_key = denoise .. "_voice"
+	elseif denoise ~= "off" then
+		studio_key = denoise
+	elseif voice then
+		studio_key = "voice"
+	end
+
+	if current_mic_aec == aec and current_mic_studio_key == studio_key then
+		publish_mic_metadata(denoise, voice, aec)
+		return
+	end
+
+	unload_mic_modules()
+
+	local active_aec = false
+	if aec then
+		local aec_args = Json.Object({
+			["library.name"] = "aec/libspa-aec-webrtc",
+			["aec.args"] = Json.Object({
+				["webrtc.gain_control"] = false,
+				["webrtc.noise_suppression"] = (denoise == "off"),
+				["webrtc.high_pass_filter"] = (studio_key == nil),
+				["webrtc.mobile_mode"] = false,
+			}),
+			["source.props"] = Json.Object({
+				["node.name"] = "doty.mic.aec",
+				["node.description"] = "Echo Cancelled Microphone",
+				["node.passive"] = true,
+				["filter.smart"] = true,
+				["filter.smart.name"] = "doty-aec-mic",
+			}),
+			["sink.props"] = Json.Object({
+				["node.name"] = "doty.aec.sink",
+				["node.description"] = "Echo Reference",
+				["node.passive"] = true,
+				["filter.smart"] = true,
+				["filter.smart.name"] = "doty-aec-ref",
+			}),
+			["capture.props"] = Json.Object({
+				["node.passive"] = true,
+			}),
+			["playback.props"] = Json.Object({
+				["node.passive"] = true,
+			}),
+		})
+		local ok, mod = pcall(LocalModule, "libpipewire-module-echo-cancel", aec_args:to_string(), {})
+		if ok and mod then
+			mic_aec_mod = mod
+			active_aec = true
+		else
+			log:warning("Could not load WebRTC AEC module: " .. tostring(mod))
+		end
+	end
+
+	local active_studio_key
+	if studio_key and mic_graphs[studio_key] then
+		local playback_props = {
+			["node.name"] = "doty.mic.studio",
+			["node.description"] = "Studio Microphone",
+			["media.class"] = "Audio/Source",
+			["filter.smart"] = true,
+			["filter.smart.name"] = "doty-studio-mic",
+		}
+		if active_aec then
+			playback_props["filter.smart.after"] = Json.Array({ "doty-aec-mic" })
+		end
+		local studio_args = Json.Object({
+			["node.description"] = "Studio Microphone",
+			["filter.graph"] = Json.Raw(mic_graphs[studio_key]),
+			["audio.rate"] = 48000,
+			["audio.channels"] = 1,
+			["audio.position"] = Json.Array({ "MONO" }),
+			["capture.props"] = Json.Object({
+				["node.name"] = "doty.mic.studio.capture",
+				["node.passive"] = true,
+			}),
+			["playback.props"] = Json.Object(playback_props),
+		})
+		local ok, mod = pcall(LocalModule, "libpipewire-module-filter-chain", studio_args:to_string(), {})
+		if ok and mod then
+			mic_studio_mod = mod
+			active_studio_key = studio_key
+		else
+			log:warning("Could not load Studio Mic filter-chain (" .. studio_key .. "): " .. tostring(mod))
+		end
+	end
+
+	current_mic_aec = active_aec
+	current_mic_studio_key = active_studio_key
+	publish_mic_metadata(active_studio_key and denoise or "off", active_studio_key and voice or false, active_aec)
 end
 
 metadata:connect("changed", function(_, subject, key, _, value)
@@ -380,13 +639,35 @@ metadata:connect("changed", function(_, subject, key, _, value)
 	end
 
 	local kind, name = key:match("^request%-(%w+)%.(.+)$")
-	if not name or (kind ~= "profile" and kind ~= "route" and kind ~= "overdrive") then
+	if not name then
+		return
+	end
+	if kind == "mic" then
+		local mkind, mval = value:match("^([^:]+):(.+)$")
+		if mkind == "denoise" and valid_mic_denoise(mval) then
+			saved.mic_denoise = mval ~= "off" and mval or nil
+			state:save_after_timeout(saved)
+			apply_mic_dsp()
+		elseif mkind == "voice" and (mval == "on" or mval == "off") then
+			saved.mic_voice = mval == "on" and "on" or nil
+			state:save_after_timeout(saved)
+			apply_mic_dsp()
+		elseif mkind == "aec" and (mval == "on" or mval == "off") then
+			saved.mic_aec = mval == "on" and "on" or nil
+			state:save_after_timeout(saved)
+			apply_mic_dsp()
+		end
+		metadata:set(0, key, nil, nil)
+		return
+	end
+
+	if kind ~= "profile" and kind ~= "route" and kind ~= "overdrive" and kind ~= "enhancer" then
 		return
 	end
 	local node = nodes:lookup({ Constraint({ "node.name", "=", name }) })
 	if node then
 		local route, state_key, _, graphs, shared = selection(node)
-		if kind == "profile" and route then
+		if kind == "profile" and route and graphs then
 			local requested_route, requested_profile = value:match("^(%w+):(%w+)$")
 			if route == requested_route and requested_profile and graphs[requested_profile] then
 				saved[state_key] = requested_profile
@@ -403,6 +684,21 @@ metadata:connect("changed", function(_, subject, key, _, value)
 			set_default_sink(name)
 		elseif kind == "overdrive" and route and valid_overdrive(value) then
 			saved["overdrive." .. state_key] = value ~= "off" and value or nil
+			state:save_after_timeout(saved)
+			apply(node)
+		elseif kind == "enhancer" and route then
+			local ekind, eval = value:match("^([^:]+):(.+)$")
+			if ekind == "crossfeed" and (eval == "on" or eval == "off") then
+				saved["crossfeed." .. state_key] = eval == "on" and "on" or nil
+			elseif ekind == "autoeq" and valid_autoeq(eval) then
+				saved["autoeq." .. state_key] = eval ~= "off" and eval or nil
+			elseif ekind == "loudness" and valid_loudness(eval) then
+				saved["loudness." .. state_key] = eval ~= "off" and eval or nil
+			elseif ekind == "surround" and valid_surround_mode(eval) then
+				saved["surround." .. state_key] = eval ~= "auto" and eval or nil
+			elseif ekind == "stage" and valid_surround_stage(eval) then
+				saved.surround_stage = eval ~= "studio" and eval or nil
+			end
 			state:save_after_timeout(saved)
 			apply(node)
 		end
@@ -479,10 +775,46 @@ metadata:activate(Features.ALL, function(_, error)
 		choices[#choices + 1] = Json.Object(choice)
 	end
 	metadata:set(0, "choices", "Spa:String:JSON", Json.Array(choices):to_string())
+
+	local autoeq_list = {
+		{ id = "off", label = "Off" },
+		{ id = "harman", label = "Harman" },
+		{ id = "iem", label = "IEM" },
+		{ id = "clarity", label = "Clarity" },
+	}
+	if config.hasCustomAutoEq then
+		autoeq_list[#autoeq_list + 1] = { id = "custom", label = "Custom" }
+	end
+	local stage_list = {
+		{ id = "studio", label = "Studio" },
+		{ id = "cinema", label = "Cinema" },
+	}
+	if config.hasHesuvi then
+		stage_list[#stage_list + 1] = { id = "hesuvi", label = "HeSuVi" }
+	end
+	local eq_objs = {}
+	for _, item in ipairs(autoeq_list) do
+		eq_objs[#eq_objs + 1] = Json.Object(item)
+	end
+	local st_objs = {}
+	for _, item in ipairs(stage_list) do
+		st_objs[#st_objs + 1] = Json.Object(item)
+	end
+	metadata:set(
+		0,
+		"enhancer-choices",
+		"Spa:String:JSON",
+		Json.Object({
+			autoeq = Json.Array(eq_objs),
+			stage = Json.Array(st_objs),
+		}):to_string()
+	)
+
 	default_metadata_om:activate()
 	devices:activate()
 	nodes:activate()
 	all_sinks:activate()
+	apply_mic_dsp()
 	Core.timeout_add(1500, function()
 		startup_ready = true
 		return false

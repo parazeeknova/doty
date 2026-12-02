@@ -50,7 +50,91 @@ Scope {
         }
     ]
     property bool profilesOpen: true
+    property bool enhancersOpen: true
+    property bool uiStateLoaded: false
+    onDevicesDropdownOpenChanged: saveUiState()
+    onProfilesOpenChanged: saveUiState()
+    onEnhancersOpenChanged: saveUiState()
+    property var micDsp: ({
+            "denoise": "off",
+            "voice": false,
+            "aec": false
+        })
+    property var enhancerChoices: ({
+            "autoeq": [
+                {
+                    "id": "off",
+                    "label": "Off"
+                },
+                {
+                    "id": "harman",
+                    "label": "Harman"
+                },
+                {
+                    "id": "iem",
+                    "label": "IEM"
+                },
+                {
+                    "id": "clarity",
+                    "label": "Clarity"
+                }
+            ],
+            "stage": [
+                {
+                    "id": "studio",
+                    "label": "Studio"
+                },
+                {
+                    "id": "cinema",
+                    "label": "Cinema"
+                }
+            ]
+        })
+    readonly property var micDenoiseChoices: [
+        {
+            id: "off",
+            label: "Off"
+        },
+        {
+            id: "rnnoise",
+            label: "RNN"
+        },
+        {
+            id: "deepfilter",
+            label: "Deep"
+        }
+    ]
+    readonly property var loudnessChoices: [
+        {
+            id: "off",
+            label: "Off"
+        },
+        {
+            id: "contour",
+            label: "Contour"
+        },
+        {
+            id: "night",
+            label: "Night"
+        }
+    ]
+    readonly property var surroundModeChoices: [
+        {
+            id: "auto",
+            label: "Auto"
+        },
+        {
+            id: "on",
+            label: "Always"
+        },
+        {
+            id: "off",
+            label: "Off"
+        }
+    ]
     readonly property var outputProfile: defaultSink ? outputProfiles[defaultSink.name] || null : null
+    readonly property bool isBluetoothOutput: outputProfile?.route === "bluetooth"
+    readonly property bool isSpeakerOutput: outputProfile?.route === "speaker"
     readonly property string activeOverdrive: outputProfile?.overdrive || "off"
     readonly property var overdriveChoices: [
         {
@@ -95,6 +179,8 @@ Scope {
     readonly property string activeRouteLabel: {
         if (!outputProfile)
             return "";
+        if (outputProfile.route === "bluetooth")
+            return "󰂰 Bluetooth";
         if (outputProfile.route === "aux")
             return "󰋋 3.5mm AUX";
         if (outputProfile.route === "usb")
@@ -105,7 +191,9 @@ Scope {
         if (!outputProfile)
             return "";
         let base = "";
-        if (outputProfile.route === "speaker") {
+        if (outputProfile.route === "bluetooth") {
+            base = "Bluetooth Hi-Res · Peak limiter";
+        } else if (outputProfile.route === "speaker") {
             if (outputProfile.profile === "voice")
                 base = "Dolby DAX3 · Dialog + 7-band limiter";
             else if (outputProfile.profile === "movie" || outputProfile.profile === "game")
@@ -120,7 +208,16 @@ Scope {
             else
                 base = "Dolby DAX3 · Autogain +4dB";
         }
-        return outputProfile.surround ? base + " · Surround" : base;
+        const fx = [];
+        if (outputProfile.crossfeed)
+            fx.push("BS2B");
+        if (outputProfile.autoeq && outputProfile.autoeq !== "off")
+            fx.push(outputProfile.autoeq);
+        if (outputProfile.loudness && outputProfile.loudness !== "off")
+            fx.push(outputProfile.loudness);
+        if (outputProfile.surround)
+            fx.push(outputProfile.surround_mode === "on" ? "Surround+" : "Surround");
+        return fx.length > 0 ? base + " · " + fx.join(" · ") : base;
     }
     readonly property string activeProfileLabel: {
         if (!outputProfile)
@@ -181,6 +278,55 @@ Scope {
         dspWrite.command = ["pw-metadata", "-n", "doty-audio", "0", "request-" + kind + "." + defaultSink.name, value, "Spa:String"];
         dspWrite.running = true;
         return true;
+    }
+
+    function sendEnhancerRequest(kind, value) {
+        return sendDspRequest("enhancer", kind + ":" + value);
+    }
+
+    function sendMicRequest(kind, value) {
+        if (dspWrite.running)
+            return false;
+        root.audioActionStatus = "";
+        dspWrite.command = ["pw-metadata", "-n", "doty-audio", "0", "request-mic.global", kind + ":" + value, "Spa:String"];
+        dspWrite.running = true;
+        return true;
+    }
+
+    component OptionChip: Rectangle {
+        id: chip
+        required property string label
+        required property bool selected
+        property bool focused: false
+        property int chipWidth: 36
+        signal clicked
+
+        implicitWidth: Math.max(chipWidth, chipLabel.implicitWidth + 10)
+        implicitHeight: 16
+        radius: 0
+        color: focused ? "#30d5c4a1" : (selected ? Panel.Colors.highlight : (chipMouse.containsMouse ? Panel.Colors.line : "transparent"))
+        border.width: 1
+        border.color: selected ? theme.accent : Panel.Colors.line
+
+        Text {
+            id: chipLabel
+            anchors.centerIn: parent
+            text: chip.label
+            color: theme.accent
+            opacity: chip.selected ? 1 : 0.72
+            font.family: "FiraCode Nerd Font"
+            font.pixelSize: 8
+            font.bold: chip.selected
+            renderType: Text.NativeRendering
+        }
+
+        MouseArea {
+            id: chipMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            enabled: !dspWrite.running
+            onClicked: chip.clicked()
+        }
     }
 
     function runAudioAction(label, args) {
@@ -273,12 +419,23 @@ Scope {
     }
 
     function saveFocusState(sec, sub) {
+        lastActiveSection = sec;
+        lastActiveSubIndex = sub;
+        saveUiState();
+    }
+
+    function saveUiState() {
+        if (!uiStateLoaded)
+            return;
         var state = {
-            "activeSection": sec,
-            "activeSubIndex": sub
+            "activeSection": root.lastActiveSection,
+            "activeSubIndex": root.lastActiveSubIndex,
+            "devicesDropdownOpen": root.devicesDropdownOpen,
+            "profilesOpen": root.profilesOpen,
+            "enhancersOpen": root.enhancersOpen
         };
         var stateStr = JSON.stringify(state);
-        saveFocusProc.command = ["sh", "-c", "mkdir -p " + root.homeDir + "/.cache && echo '" + stateStr + "' > " + root.homeDir + "/.cache/quickshell_volume_focus.json"];
+        saveFocusProc.command = ["sh", "-c", "mkdir -p " + root.homeDir + "/.cache && printf '%s\\n' '" + stateStr + "' > " + root.homeDir + "/.cache/quickshell_volume_focus.json"];
         saveFocusProc.running = false;
         saveFocusProc.running = true;
     }
@@ -299,21 +456,31 @@ Scope {
 
         path: "file://" + root.homeDir + "/.cache/quickshell_volume_focus.json"
         watchChanges: false
+        onLoadFailed: root.uiStateLoaded = true
         onLoaded: {
             try {
                 var raw = focusStateFile.text().trim();
-                if (raw === "")
-                    return;
+                if (raw !== "") {
+                    var parsed = JSON.parse(raw);
+                    if (parsed.activeSection !== undefined)
+                        root.lastActiveSection = parsed.activeSection;
 
-                var parsed = JSON.parse(raw);
-                if (parsed.activeSection !== undefined)
-                    root.lastActiveSection = parsed.activeSection;
+                    if (parsed.activeSubIndex !== undefined)
+                        root.lastActiveSubIndex = parsed.activeSubIndex;
 
-                if (parsed.activeSubIndex !== undefined)
-                    root.lastActiveSubIndex = parsed.activeSubIndex;
+                    if (typeof parsed.devicesDropdownOpen === "boolean")
+                        root.devicesDropdownOpen = parsed.devicesDropdownOpen;
+
+                    if (typeof parsed.profilesOpen === "boolean")
+                        root.profilesOpen = parsed.profilesOpen;
+
+                    if (typeof parsed.enhancersOpen === "boolean")
+                        root.enhancersOpen = parsed.enhancersOpen;
+                }
             } catch (e) {
                 console.log("Failed to parse volume focus state: " + e);
             }
+            root.uiStateLoaded = true;
         }
     }
 
@@ -403,14 +570,20 @@ Scope {
                     dspSubscribe.running = false;
                 const profiles = {};
                 let choices = [];
+                let enhancers = null;
+                let mic = null;
                 for (const line of this.text.split("\n")) {
-                    const entry = line.match(/key:'(choices|active\.[^']+)' value:'(.*)' type:'Spa:String:JSON'/);
+                    const entry = line.match(/key:'(choices|enhancer-choices|mic|active\.[^']+)' value:'(.*)' type:'Spa:String:JSON'/);
                     if (!entry)
                         continue;
                     try {
                         const value = JSON.parse(entry[2]);
                         if (entry[1] === "choices")
                             choices = value;
+                        else if (entry[1] === "enhancer-choices")
+                            enhancers = value;
+                        else if (entry[1] === "mic")
+                            mic = value;
                         else
                             profiles[entry[1].slice(7)] = value;
                     } catch (error) {
@@ -419,6 +592,10 @@ Scope {
                 }
                 if (choices.length > 0)
                     root.profileChoices = choices;
+                if (enhancers)
+                    root.enhancerChoices = enhancers;
+                if (mic)
+                    root.micDsp = mic;
                 root.outputProfiles = profiles;
             }
         }
@@ -449,7 +626,7 @@ Scope {
                 const bound = line.match(/^Found "doty-audio" metadata (\d+)$/);
                 if (bound)
                     dspSubscribe.boundMetadataId = bound[1];
-                if (/key:'(choices|active\.[^']+)'/.test(line))
+                if (/key:'(choices|enhancer-choices|mic|active\.[^']+)'/.test(line))
                     profileRefresh.restart();
             }
         }
@@ -705,7 +882,9 @@ Scope {
                     } else if (section === 5 && !audioAction.running) {
                         return root.headerActions.length;
                     } else if (section === 6 && root.outputProfile) {
-                        return root.profilesOpen ? 1 + root.profileChoices.length : 1;
+                        if (!root.profilesOpen)
+                            return 1;
+                        return root.isBluetoothOutput ? 1 : (1 + root.profileChoices.length);
                     }
                     return 0;
                 }
@@ -1743,6 +1922,65 @@ Scope {
                                         }
                                     }
                                 }
+
+                                // Mic Denoise (Off / RNNoise / DeepFilterNet)
+                                RowLayout {
+                                    width: parent.width
+                                    spacing: 4
+                                    visible: root.defaultSource && !root.defaultSource.muted
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "󱑽 Denoise"
+                                        color: (root.micDsp.denoise || "off") !== "off" ? theme.accent : Panel.Colors.muted
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 8
+                                        font.bold: (root.micDsp.denoise || "off") !== "off"
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    Repeater {
+                                        model: root.micDenoiseChoices
+                                        delegate: OptionChip {
+                                            required property var modelData
+                                            label: modelData.label
+                                            chipWidth: 32
+                                            selected: (root.micDsp.denoise || "off") === modelData.id
+                                            onClicked: root.sendMicRequest("denoise", modelData.id)
+                                        }
+                                    }
+                                }
+
+                                // Mic Polish (Broadcast Voice Chain + WebRTC Echo Cancel)
+                                RowLayout {
+                                    width: parent.width
+                                    spacing: 4
+                                    visible: root.defaultSource && !root.defaultSource.muted
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "󰍬 Mic FX"
+                                        color: (root.micDsp.voice || root.micDsp.aec) ? theme.accent : Panel.Colors.muted
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 8
+                                        font.bold: Boolean(root.micDsp.voice || root.micDsp.aec)
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    OptionChip {
+                                        label: "Voice FX"
+                                        chipWidth: 50
+                                        selected: Boolean(root.micDsp.voice)
+                                        onClicked: root.sendMicRequest("voice", root.micDsp.voice ? "off" : "on")
+                                    }
+
+                                    OptionChip {
+                                        label: "Echo AEC"
+                                        chipWidth: 50
+                                        selected: Boolean(root.micDsp.aec)
+                                        onClicked: root.sendMicRequest("aec", root.micDsp.aec ? "off" : "on")
+                                    }
+                                }
                             }
 
                             // --- SECTION 5: APP VOLUMES ---
@@ -2193,7 +2431,7 @@ Scope {
                                         })
                                     readonly property bool selected: root.outputProfile && root.outputProfile.profile === choice.id
                                     readonly property bool focused: win.activeSection === 6 && win.activeSubIndex === 1
-                                    visible: root.profilesOpen && root.profileChoices.length > 0
+                                    visible: root.profilesOpen && !root.isBluetoothOutput && root.profileChoices.length > 0
                                     width: parent.width
                                     height: 28
                                     radius: 0
@@ -2271,7 +2509,7 @@ Scope {
                                     width: parent.width
                                     columns: 2
                                     spacing: 4
-                                    visible: root.profilesOpen && root.profileChoices.length > 1
+                                    visible: root.profilesOpen && !root.isBluetoothOutput && root.profileChoices.length > 1
 
                                     Repeater {
                                         model: root.profileChoices.slice(1)
@@ -2365,6 +2603,184 @@ Scope {
                                     font.pixelSize: 8
                                     elide: Text.ElideRight
                                     renderType: Text.NativeRendering
+                                }
+
+                                // Output DSP Enhancers (Crossfeed / AutoEQ / Loudness / Surround Stage)
+                                Rectangle {
+                                    visible: root.profilesOpen
+                                    width: parent.width
+                                    height: 16
+                                    color: "transparent"
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        spacing: 4
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: "Audio FX " + (root.enhancersOpen ? "󰅀" : "󰅂")
+                                            color: theme.accent
+                                            opacity: 0.85
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 8
+                                            font.bold: true
+                                            renderType: Text.NativeRendering
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: root.enhancersOpen = !root.enhancersOpen
+                                    }
+                                }
+
+                                Column {
+                                    visible: root.profilesOpen && root.enhancersOpen && root.outputProfile !== null
+                                    width: parent.width
+                                    spacing: 4
+
+                                    // Loudness EQ (Off / ISO-226 Contour / EBU R128 Night)
+                                    RowLayout {
+                                        width: parent.width
+                                        spacing: 4
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: "󰖀 Loud"
+                                            color: (root.outputProfile?.loudness || "off") !== "off" ? theme.accent : Panel.Colors.muted
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 8
+                                            font.bold: (root.outputProfile?.loudness || "off") !== "off"
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        Repeater {
+                                            model: root.loudnessChoices
+                                            delegate: OptionChip {
+                                                required property var modelData
+                                                label: modelData.label
+                                                chipWidth: 34
+                                                selected: (root.outputProfile?.loudness || "off") === modelData.id
+                                                onClicked: root.sendEnhancerRequest("loudness", modelData.id)
+                                            }
+                                        }
+                                    }
+
+                                    // BS2B Crossfeed (Headphones / USB / Bluetooth only)
+                                    RowLayout {
+                                        width: parent.width
+                                        spacing: 4
+                                        visible: !root.isSpeakerOutput
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: "󰋎 Crossfeed"
+                                            color: root.outputProfile?.crossfeed ? theme.accent : Panel.Colors.muted
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 8
+                                            font.bold: Boolean(root.outputProfile?.crossfeed)
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        OptionChip {
+                                            label: "Off"
+                                            chipWidth: 34
+                                            selected: !root.outputProfile?.crossfeed
+                                            onClicked: root.sendEnhancerRequest("crossfeed", "off")
+                                        }
+
+                                        OptionChip {
+                                            label: "BS2B"
+                                            chipWidth: 40
+                                            selected: Boolean(root.outputProfile?.crossfeed)
+                                            onClicked: root.sendEnhancerRequest("crossfeed", "on")
+                                        }
+                                    }
+
+                                    // Surround Upmix & Stage Preset
+                                    RowLayout {
+                                        width: parent.width
+                                        spacing: 4
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: "󰕾 Surround"
+                                            color: root.outputProfile?.surround ? theme.accent : Panel.Colors.muted
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 8
+                                            font.bold: Boolean(root.outputProfile?.surround)
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        Repeater {
+                                            model: root.surroundModeChoices
+                                            delegate: OptionChip {
+                                                required property var modelData
+                                                label: modelData.label
+                                                chipWidth: 32
+                                                selected: (root.outputProfile?.surround_mode || "auto") === modelData.id
+                                                onClicked: root.sendEnhancerRequest("surround", modelData.id)
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        width: parent.width
+                                        spacing: 4
+                                        visible: !root.isSpeakerOutput && Boolean(root.outputProfile?.surround)
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: "󰐿 Stage"
+                                            color: theme.accent
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 8
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        Repeater {
+                                            model: root.enhancerChoices.stage || []
+                                            delegate: OptionChip {
+                                                required property var modelData
+                                                label: modelData.label
+                                                chipWidth: 40
+                                                selected: (root.outputProfile?.surround_stage || "studio") === modelData.id
+                                                onClicked: root.sendEnhancerRequest("stage", modelData.id)
+                                            }
+                                        }
+                                    }
+
+                                    // Headphone AutoEQ Target Curve (Headphones / USB / Bluetooth only)
+                                    Column {
+                                        width: parent.width
+                                        spacing: 3
+                                        visible: !root.isSpeakerOutput
+
+                                        Text {
+                                            text: "󰓃 AutoEQ Target"
+                                            color: (root.outputProfile?.autoeq || "off") !== "off" ? theme.accent : Panel.Colors.muted
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 8
+                                            font.bold: (root.outputProfile?.autoeq || "off") !== "off"
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        Flow {
+                                            width: parent.width
+                                            spacing: 4
+
+                                            Repeater {
+                                                model: root.enhancerChoices.autoeq || []
+                                                delegate: OptionChip {
+                                                    required property var modelData
+                                                    label: modelData.label
+                                                    chipWidth: 36
+                                                    selected: (root.outputProfile?.autoeq || "off") === modelData.id
+                                                    onClicked: root.sendEnhancerRequest("autoeq", modelData.id)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 

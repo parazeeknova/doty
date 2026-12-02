@@ -190,6 +190,18 @@ fn surround_target(node: &serde_json::Value) -> Option<&str> {
     node["properties"]["doty.surround.target"].as_str()
 }
 
+fn is_internal_filter_node(node: &serde_json::Value) -> bool {
+    if surround_target(node).is_some() {
+        return true;
+    }
+    let name = node["name"].as_str().unwrap_or("");
+    name.starts_with("doty.")
+        || name.starts_with("effect_")
+        || node["properties"]["filter.smart"]
+            .as_str()
+            .is_some_and(|v| v == "true")
+}
+
 fn physical_output<'a>(sinks: &'a [serde_json::Value], name: &'a str) -> &'a str {
     sinks
         .iter()
@@ -391,7 +403,7 @@ fn select_output(requested: Option<&str>) -> io::Result<String> {
     let meta = query_doty_metadata();
     let available = devices
         .iter()
-        .filter(|sink| surround_target(sink).is_none())
+        .filter(|sink| !is_internal_filter_node(sink))
         .filter(|sink| sink_available(sink))
         .flat_map(|sink| build_sink_entries(sink, current, &meta))
         .collect::<Vec<_>>();
@@ -460,7 +472,11 @@ fn select_output(requested: Option<&str>) -> io::Result<String> {
 
 fn build_source_entry(s: &serde_json::Value, default_source_name: &str) -> Option<SourceInfo> {
     let name = s.get("name").and_then(|v| v.as_str()).unwrap_or("");
-    if name.is_empty() || s.get("monitor_of_sink").is_some() || name.contains(".monitor") {
+    if name.is_empty()
+        || s.get("monitor_of_sink").is_some()
+        || name.contains(".monitor")
+        || is_internal_filter_node(s)
+    {
         return None;
     }
 
@@ -607,7 +623,7 @@ fn main() {
     if let Some(sinks_arr) = sinks_raw.as_array() {
         let default_sink_name = physical_output(sinks_arr, &default_sink_name);
         for s in sinks_arr {
-            if surround_target(s).is_some() {
+            if is_internal_filter_node(s) {
                 continue;
             }
             for sink_info in build_sink_entries(s, default_sink_name, &doty_meta) {
@@ -641,7 +657,7 @@ fn main() {
 
     if let Some(apps_arr) = apps_raw.as_array() {
         for a in apps_arr {
-            if surround_target(a).is_some() || a["properties"]["media.name"] == "pulsesink probe" {
+            if is_internal_filter_node(a) || a["properties"]["media.name"] == "pulsesink probe" {
                 continue;
             }
             let vol = parse_volume(a.get("volume").unwrap_or(&serde_json::Value::Null));

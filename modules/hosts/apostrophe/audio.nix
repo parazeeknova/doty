@@ -115,6 +115,8 @@
             rustc --edition 2024 -D warnings -O ${./packages/dolby_graphs.rs} -o "$out/bin/dolby-graphs"
           '';
 
+      autoEqArg = if audio.autoEqFile != null then toString audio.autoEqFile else "none";
+
       dolbyGraphs =
         pkgs.runCommand "doty-fx707zm-dolby-graphs"
           {
@@ -131,6 +133,7 @@
               ${./tuning/USB_VID_0B05_PID_6205.xml} \
               ${./tuning/Headphone_Default_Generic_Default_Atmos3.5.xml} \
               ${pkgs.libmysofa}/share/libmysofa/MIT_KEMAR_normal_pinna.sofa \
+              ${lib.escapeShellArg autoEqArg} \
               "$out"
           '';
 
@@ -269,12 +272,24 @@
       ];
       surroundChannels = bedChannels ++ heightChannels;
       surroundGraph =
-        headphones:
+        {
+          headphones,
+          radius ? 1.4,
+          spreadScale ? 1.0,
+        }:
         let
           biquad = name: label: control: {
             inherit name label control;
             type = "builtin";
           };
+          spreadAzimuth =
+            az:
+            if az == 0 then
+              0
+            else if az < 180 then
+              lib.min 170 (builtins.floor (az * spreadScale + 0.5))
+            else
+              lib.max 190 (builtins.floor (360 - (360 - az) * spreadScale + 0.5));
           channelNodes = map (
             channel:
             if channel.name == "LFE" then
@@ -290,9 +305,9 @@
                 # MIT KEMAR measurements by Bill Gardner and Keith Martin.
                 config.filename = "${pkgs.libmysofa}/share/libmysofa/MIT_KEMAR_normal_pinna.sofa";
                 control = {
-                  Azimuth = channel.azimuth;
+                  Azimuth = spreadAzimuth channel.azimuth;
                   Elevation = channel.elevation or 0;
-                  Radius = 1.4;
+                  Radius = radius;
                 };
               }
             else
@@ -359,6 +374,152 @@
             "right:Out"
           ];
         };
+      hesuviSurroundGraph =
+        wavPath:
+        let
+          hrirMap = [
+            {
+              ch = "FL";
+              l = 0;
+              r = 1;
+              w = 0.75;
+            }
+            {
+              ch = "FR";
+              l = 8;
+              r = 7;
+              w = 0.75;
+            }
+            {
+              ch = "FC";
+              l = 6;
+              r = 13;
+              w = 0.53;
+            }
+            {
+              ch = "LFE";
+              l = 6;
+              r = 13;
+              w = 0.25;
+            }
+            {
+              ch = "RL";
+              l = 4;
+              r = 5;
+              w = 0.46;
+            }
+            {
+              ch = "RR";
+              l = 12;
+              r = 11;
+              w = 0.46;
+            }
+            {
+              ch = "SL";
+              l = 2;
+              r = 3;
+              w = 0.53;
+            }
+            {
+              ch = "SR";
+              l = 10;
+              r = 9;
+              w = 0.53;
+            }
+            {
+              ch = "TFL";
+              l = 0;
+              r = 1;
+              w = 0.36;
+            }
+            {
+              ch = "TFR";
+              l = 8;
+              r = 7;
+              w = 0.36;
+            }
+            {
+              ch = "TRL";
+              l = 4;
+              r = 5;
+              w = 0.36;
+            }
+            {
+              ch = "TRR";
+              l = 12;
+              r = 11;
+              w = 0.36;
+            }
+          ];
+          copies = map (m: {
+            name = "cp_${m.ch}";
+            type = "builtin";
+            label = "copy";
+          }) hrirMap;
+          convs = lib.concatMap (m: [
+            {
+              name = "cv_${m.ch}_L";
+              type = "builtin";
+              label = "convolver";
+              config = {
+                filename = toString wavPath;
+                channel = m.l;
+              };
+            }
+            {
+              name = "cv_${m.ch}_R";
+              type = "builtin";
+              label = "convolver";
+              config = {
+                filename = toString wavPath;
+                channel = m.r;
+              };
+            }
+          ]) hrirMap;
+          mkMixer = ear: {
+            name = "mix_${ear}";
+            type = "builtin";
+            label = "mixer";
+            control = lib.listToAttrs (lib.imap1 (i: m: lib.nameValuePair "Gain ${toString i}" m.w) hrirMap);
+          };
+          inLinks = lib.concatMap (m: [
+            {
+              output = "cp_${m.ch}:Out";
+              input = "cv_${m.ch}_L:In";
+            }
+            {
+              output = "cp_${m.ch}:Out";
+              input = "cv_${m.ch}_R:In";
+            }
+          ]) hrirMap;
+          outLinks = lib.concatLists (
+            lib.imap1 (i: m: [
+              {
+                output = "cv_${m.ch}_L:Out";
+                input = "mix_L:In ${toString i}";
+              }
+              {
+                output = "cv_${m.ch}_R:Out";
+                input = "mix_R:In ${toString i}";
+              }
+            ]) hrirMap
+          );
+        in
+        {
+          nodes =
+            copies
+            ++ convs
+            ++ [
+              (mkMixer "L")
+              (mkMixer "R")
+            ];
+          links = inLinks ++ outLinks;
+          inputs = map (m: "cp_${m.ch}:In") hrirMap;
+          outputs = [
+            "mix_L:Out"
+            "mix_R:Out"
+          ];
+        };
       directRtkit."module.rt.args"."rtportal.enabled" = false;
     in
     {
@@ -387,6 +548,18 @@
         type = lib.types.bool;
         default = true;
         description = "Switch the shared FX707ZM C-Media output on observed AUX jack events.";
+      };
+
+      options.apostrophe.audio.autoEqFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        description = "Optional EqualizerAPO / AutoEQ ParametricEQ.txt file for custom headphone compensation.";
+      };
+
+      options.apostrophe.audio.hrirWav = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        description = "Optional 14-channel HeSuVi HRIR WAV file for custom binaural virtual surround.";
       };
 
       config = {
@@ -429,6 +602,13 @@
           })
         ];
 
+        hardware.bluetooth.settings.General = {
+          Enable = "Source,Sink,Media,Socket";
+          ControllerMode = "dual";
+          Experimental = true;
+          FastConnectable = true;
+        };
+
         services.pulseaudio.enable = false;
         security.rtkit.enable = true;
         systemd.user.services.wireplumber.environment.ACP_PATHS_DIR = "${cmediaMixer}/paths";
@@ -441,11 +621,33 @@
           extraLv2Packages = lib.optionals audio.speakerTuning [
             pkgs.lsp-plugins
             pkgs.calf
+            pkgs.bs2b-lv2
+          ];
+          extraLadspaPackages = lib.optionals audio.speakerTuning [
+            pkgs.deepfilternet
+            pkgs.rnnoise-plugin.ladspa
           ];
 
           extraConfig = {
             client."50-doty-rtkit" = directRtkit;
             jack."50-doty-rtkit" = directRtkit;
+            pipewire."55-doty-audio-quality" = {
+              "context.properties" = {
+                "default.clock.rate" = 48000;
+                "default.clock.allowed-rates" = [
+                  44100
+                  48000
+                  96000
+                ];
+                "default.clock.quantum" = 1024;
+                "default.clock.min-quantum" = 64;
+                "default.clock.max-quantum" = 2048;
+              };
+              "stream.properties" = {
+                "resample.quality" = 10;
+                "channelmix.normalize" = true;
+              };
+            };
           };
 
           wireplumber = {
@@ -461,9 +663,35 @@
                     actions.update-props = {
                       "device.profile-set" = "${cmediaMixer}/profile.conf";
                       "priority.session" = 800;
+                      "session.suspend-timeout-seconds" = 3;
                     };
                   }
                 ];
+                "monitor.bluez.properties" = {
+                  "bluez5.enable-sbc-xq" = true;
+                  "bluez5.enable-msbc" = true;
+                  "bluez5.enable-hw-volume" = true;
+                  "bluez5.roles" = [
+                    "a2dp_sink"
+                    "a2dp_source"
+                    "bap_sink"
+                    "bap_source"
+                    "hfp_hf"
+                    "hfp_ag"
+                    "hsp_hs"
+                    "hsp_ag"
+                  ];
+                  "bluez5.codecs" = [
+                    "ldac"
+                    "aptx_hd"
+                    "aptx"
+                    "aac"
+                    "sbc_xq"
+                    "sbc"
+                    "lc3"
+                  ];
+                  "bluez5.a2dp.ldac.quality" = "auto";
+                };
                 "monitor.bluez.rules" = [
                   {
                     matches = [ { "device.name" = "~bluez_card.*"; } ];
@@ -473,6 +701,9 @@
                     ];
                   }
                 ];
+                "wireplumber.settings" = {
+                  "bluetooth.autoswitch-to-headset-profile" = false;
+                };
               };
               "60-doty-fx707zm-speakers" = lib.mkIf audio.speakerTuning {
                 "wireplumber.components" = [
@@ -490,11 +721,27 @@
                   default = "dynamic";
                   choices = profileChoices;
                   surroundChannels = map (channel: channel.name) surroundChannels;
+                  hasCustomAutoEq = audio.autoEqFile != null;
+                  hasHesuvi = audio.hrirWav != null;
                 };
-                "doty.audio.surround" = lib.optionalAttrs audio.surroundPlayback {
-                  speaker = surroundGraph false;
-                  headphone = surroundGraph true;
-                };
+                "doty.audio.surround" = lib.optionalAttrs audio.surroundPlayback (
+                  {
+                    speaker = surroundGraph { headphones = false; };
+                    headphone = surroundGraph {
+                      headphones = true;
+                      radius = 1.4;
+                      spreadScale = 1.0;
+                    };
+                    headphone_cinema = surroundGraph {
+                      headphones = true;
+                      radius = 2.4;
+                      spreadScale = 1.15;
+                    };
+                  }
+                  // lib.optionalAttrs (audio.hrirWav != null) {
+                    hesuvi = hesuviSurroundGraph audio.hrirWav;
+                  }
+                );
               };
             };
           };
