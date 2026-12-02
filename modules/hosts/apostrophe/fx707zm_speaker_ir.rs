@@ -15,13 +15,19 @@ const FREQUENCIES: [f64; 20] = [
 const OPTIMIZER: [i16; 20] = [
     0, 0, 0, 50, 19, 72, 72, 75, 29, 112, 29, 43, 0, 69, 118, 50, 62, 115, 115, 118,
 ];
-const CINEMA: [i16; 20] = [
-    0, 69, 134, 141, 147, 141, 72, 75, 29, 91, 29, 43, 0, 69, 102, 50, 138, 158, 171, 171,
-];
 // Louder Windows Movies probe, compensated for the Linux high-pass and
 // dialogue stage. Keep the correction bounded in the lowest bands.
 const MOVIES: [i16; 20] = [
     0, 128, 128, 142, 117, 97, 91, 87, 85, 81, 74, 71, 74, 81, 81, 78, 67, 57, 58, 68,
+];
+// Windows Music with Balanced IEQ, averaged at -45 and -36 dBFS.
+const MUSIC_BALANCED: [i16; 20] = [
+    0, 128, 128, 144, 101, 133, 126, 120, 73, 134, 43, 43, 2, 65, 109, 48, 37, 82, 88, 104,
+];
+// Windows Gaming at -30 dBFS. Keep the high-pass and bound bass compensation.
+const GAMING: [i16; 20] = [
+    0, 128, 128, 192, 254, 250, 206, 190, 148, 201, 142, 156, 117, 179, 212, 171, 249, 270, 283,
+    284,
 ];
 const VOICE: [i16; 20] = [
     -139, -102, -93, -10, 19, 72, 72, 75, 29, 112, 29, 43, 0, 69, 118, 19, -66, -90, -77, -83,
@@ -48,11 +54,8 @@ const WARM_IEQ: [i16; 20] = [
     114, 146, 183, 169, 170, 128, 103, 90, 98, 126, 127, 140, 96, 85, 80, 66, 38, -32, -132, -275,
 ];
 
-fn log_magnitude(curve: &[i16; 20], target: &[i16; 20], ieq: f64) -> Vec<f64> {
+fn log_magnitude(gains: &[f64; 20]) -> Vec<f64> {
     let frequencies = FREQUENCIES.map(f64::ln);
-    let gains = std::array::from_fn::<_, 20, _>(|band| {
-        (f64::from(curve[band]) + ieq * f64::from(target[band])) / 16.0
-    });
     let peak = gains.iter().copied().fold(f64::NEG_INFINITY, f64::max);
 
     (0..=LENGTH / 2)
@@ -74,8 +77,8 @@ fn log_magnitude(curve: &[i16; 20], target: &[i16; 20], ieq: f64) -> Vec<f64> {
         .collect()
 }
 
-fn minimum_phase_ir(curve: &[i16; 20], target: &[i16; 20], ieq: f64) -> Vec<f64> {
-    let magnitude = log_magnitude(curve, target, ieq);
+fn minimum_phase_ir(gains: &[f64; 20]) -> Vec<f64> {
+    let magnitude = log_magnitude(gains);
     let half = LENGTH / 2;
     // The real cepstrum is even. Folding its negative-time side into the
     // positive-time side gives the phase of the causal minimum-phase filter.
@@ -145,13 +148,15 @@ fn main() -> io::Result<()> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: fx707zm-speaker-ir <speaker|cinema|movies|voice|headphones|headphones-small|headphones-medium> <balanced|detailed|warm> <IEQ percent> <output.wav>",
+            "usage: fx707zm-speaker-ir <speaker|gaming|movies|music|voice|headphones|headphones-small|headphones-medium> <balanced|detailed|warm> <IEQ percent> <output.wav>",
         )
     };
-    let curve = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+    let preset = args.next().ok_or_else(usage)?;
+    let curve = match preset.to_str() {
         Some("speaker") => &OPTIMIZER,
-        Some("cinema") => &CINEMA,
+        Some("gaming") => &GAMING,
         Some("movies") => &MOVIES,
+        Some("music") => &MUSIC_BALANCED,
         Some("voice") => &VOICE,
         Some("headphones") => &HEADPHONES,
         Some("headphones-small") => &HEADPHONES_SMALL,
@@ -173,8 +178,14 @@ fn main() -> io::Result<()> {
     if args.next().is_some() {
         return Err(usage());
     }
-    write_wave(
-        Path::new(&path),
-        &minimum_phase_ir(curve, target, f64::from(ieq) / 100.0),
-    )
+    // Music already contains the measured 10% Balanced voicing. Subtract it
+    // before applying the requested target, including the Off setting.
+    let baseline = if preset == "music" { 0.10 } else { 0.0 };
+    let ieq = f64::from(ieq) / 100.0;
+    let gains = std::array::from_fn(|band| {
+        (f64::from(curve[band]) - baseline * f64::from(BALANCED_IEQ[band])
+            + ieq * f64::from(target[band]))
+            / 16.0
+    });
+    write_wave(Path::new(&path), &minimum_phase_ir(&gains))
 }

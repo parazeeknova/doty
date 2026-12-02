@@ -104,13 +104,13 @@
             rustc --edition 2024 -D warnings -O ${./fx707zm_speaker_ir.rs} -o speaker-ir
             mkdir -p "$out/share/fx707zm"
             speaker_ir="$out/share/fx707zm"
-            for curve in speaker cinema movies voice ${lib.escapeShellArgs activeHeadphoneCurves}; do
+            for curve in speaker gaming movies music voice ${lib.escapeShellArgs activeHeadphoneCurves}; do
               ./speaker-ir "$curve" balanced 0 "$speaker_ir/$curve-0.wav"
             done
             for target in ${lib.escapeShellArgs tunedEqualizers}; do
-              ./speaker-ir speaker "$target" 10 "$speaker_ir/speaker-$target-10.wav"
-              ./speaker-ir cinema "$target" 10 "$speaker_ir/cinema-$target-10.wav"
-              ./speaker-ir movies "$target" 10 "$speaker_ir/movies-$target-10.wav"
+              for curve in gaming movies music; do
+                ./speaker-ir "$curve" "$target" 10 "$speaker_ir/$curve-$target-10.wav"
+              done
               for curve in ${lib.escapeShellArgs activeHeadphoneCurves}; do
                 ./speaker-ir "$curve" "$target" 8 "$speaker_ir/$curve-$target-8.wav"
                 ./speaker-ir "$curve" "$target" 10 "$speaker_ir/$curve-$target-10.wav"
@@ -259,6 +259,7 @@
       profiles = {
         dynamic = {
           label = "Dynamic";
+          speakerCalibration = 1;
           speakerSurround = true;
           # Restore the optimizer's measured +7.375 dB peak after IR normalization.
           gain = 2.337491;
@@ -269,6 +270,7 @@
         };
         movie = {
           label = "Movies";
+          speakerCalibration = 2;
           speakerSurround = true;
           curve = "movies";
           ieq = 10;
@@ -281,17 +283,22 @@
         };
         music = {
           label = "Music";
+          curve = "music";
           ieq = 10;
           headphoneIeq = 8;
+          # Restore the measured Balanced curve's +9 dB peak.
+          gain = 2.818383;
         };
         game = {
           label = "Gaming";
+          speakerCalibration = 3;
           speakerSurround = true;
-          curve = "cinema";
+          curve = "gaming";
           ieq = 10;
           headphoneIeq = 10;
           headphoneSpatial = 0.10;
-          gain = 1.295687;
+          # Restore the measured baseline's +17.75 dB peak.
+          gain = 7.717915;
         };
         voice = {
           label = "Voice";
@@ -371,15 +378,7 @@
             if speakers then profile.dialogue or 0 else profile.headphoneDialogue or (profile.dialogue or 0);
           leveling = if speakers then profile.level or 0 else profile.headphoneLevel or 0;
           spatial = if speakers || virtual then 0 else profile.headphoneSpatial or 0;
-          speakerCalibration =
-            if !speakers then
-              0
-            else if id == "dynamic" then
-              1
-            else if id == "movie" then
-              2
-            else
-              0;
+          speakerCalibration = if speakers then profile.speakerCalibration or 0 else 0;
           content = stereoLv2 "content" "urn:doty:fx707zm:content" {
             dialogue = dialogue * 0.05;
             leveling = leveling * 0.1;

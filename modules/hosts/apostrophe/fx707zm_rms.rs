@@ -159,9 +159,10 @@ unsafe extern "C" fn run(instance: *mut Instance, frames: u32) {
         dialogue: control(dialogue, 0.6),
         leveling: control(leveling, 1.0),
         spatial: control(spatial, 0.3),
-        speaker_profile: match control(dynamic_level, 2.0).round() as u8 {
+        speaker_profile: match control(dynamic_level, 3.0).round() as u8 {
             1 => SpeakerProfile::Dynamic,
             2 => SpeakerProfile::Movies,
+            3 => SpeakerProfile::Gaming,
             _ => SpeakerProfile::Uncalibrated,
         },
     };

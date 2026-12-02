@@ -14,6 +14,7 @@ pub enum SpeakerProfile {
     Uncalibrated,
     Dynamic,
     Movies,
+    Gaming,
 }
 
 // Windows C-Media speaker loopback, Dynamic vs. raw, using the same
@@ -44,6 +45,19 @@ const SPEAKER_MOVIES_CURVE: [(f32, f32); 9] = [
     (-35.55, 0.20),
     (-29.53, 0.0),
     (-16.0, 0.0),
+];
+
+// Windows Gaming broadband gain relative to the -29.53 dBFS probe.
+// Above the measured range, taper the fixed EQ gain for loud game audio.
+const SPEAKER_GAMING_CURVE: [(f32, f32); 8] = [
+    (-90.0, 0.0),
+    (-57.13, 14.25),
+    (-51.11, 10.69),
+    (-45.09, 5.95),
+    (-35.55, 0.31),
+    (-29.53, 0.0),
+    (-15.0, -8.0),
+    (-6.0, -11.0),
 ];
 
 const SPECTRAL_CORNERS: [f64; 4] = [140.0, 700.0, 3000.0, 10_500.0];
@@ -217,20 +231,17 @@ impl SpeakerCalibration {
         original: [f32; 2],
         profile: SpeakerProfile,
     ) -> [f32; 2] {
-        let (curve, corrected) = match profile {
+        let (curve, corrected, detector): (&[(f32, f32)], [f32; 2], [f32; 2]) = match profile {
             SpeakerProfile::Uncalibrated => return input,
             SpeakerProfile::Dynamic => (
                 &SPEAKER_DYNAMIC_CURVE,
                 self.equalizer.process(input, self.gain_rate),
+                input,
             ),
-            SpeakerProfile::Movies => (&SPEAKER_MOVIES_CURVE, input),
+            SpeakerProfile::Movies => (&SPEAKER_MOVIES_CURVE, input, original),
+            SpeakerProfile::Gaming => (&SPEAKER_GAMING_CURVE, input, original),
         };
-        // The Movies gain curve is referenced to the signal before dialogue enhancement.
-        let [left, right] = if matches!(profile, SpeakerProfile::Movies) {
-            original
-        } else {
-            input
-        };
+        let [left, right] = detector;
         let energy = 0.5 * (left * left + right * right);
         self.block_energy += energy;
         self.frames += 1;
@@ -250,7 +261,7 @@ impl SpeakerCalibration {
             let gain_db = if next == 0 {
                 curve[0].1
             } else if next == curve.len() {
-                0.0
+                curve[next - 1].1
             } else {
                 let (low, low_gain) = curve[next - 1];
                 let (high, high_gain) = curve[next];
