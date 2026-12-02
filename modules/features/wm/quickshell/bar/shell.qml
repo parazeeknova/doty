@@ -31,6 +31,8 @@ Scope {
     property bool barAnimEnabled: false
     property bool wallpaperSwitcherOpen: false
     property bool sysTrayExpanded: false
+    property bool caffeineActive: false
+    property string worldClockScreen: ""
 
     // Network status (polled via nmcli --rescan no + /proc/net/wireless dBm formula)
     property bool netWifiConnected: false
@@ -60,7 +62,7 @@ Scope {
     readonly property var batteryDefaultIcons: ["󰂎", "󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"]
     readonly property var batteryChargingIcons: ["󰢟", "󰢜", "󰂆", "󰂇", "󰂈", "󰢝", "󰂉", "󰢞", "󰂊", "󰂋", "󰂅"]
 
-    signal closeAllTooltips()
+    signal closeAllTooltips
 
     Theme {
         id: theme
@@ -69,6 +71,15 @@ Scope {
     SystemClock {
         id: sysClock
         precision: SystemClock.Minutes
+    }
+
+    FileView {
+        path: root.homeDir + "/.cache/caffeine-active"
+        watchChanges: true
+        printErrors: false
+        onLoaded: root.caffeineActive = true
+        onLoadFailed: root.caffeineActive = false
+        onFileChanged: reload()
     }
 
     Component.onCompleted: {
@@ -173,19 +184,7 @@ Scope {
                 activeWindowInitProc.running = true;
             }
 
-            if (event.name === "openwindow"
-                    || event.name === "closewindow"
-                    || event.name === "movewindow"
-                    || event.name === "movewindowv2"
-                    || event.name === "changefloatingmode"
-                    || event.name === "workspace"
-                    || event.name === "workspacev2"
-                    || event.name === "createworkspace"
-                    || event.name === "createworkspacev2"
-                    || event.name === "destroyworkspace"
-                    || event.name === "destroyworkspacev2"
-                    || event.name === "focusedmon"
-                    || event.name === "focusedmonv2") {
+            if (event.name === "openwindow" || event.name === "closewindow" || event.name === "movewindow" || event.name === "movewindowv2" || event.name === "changefloatingmode" || event.name === "workspace" || event.name === "workspacev2" || event.name === "createworkspace" || event.name === "createworkspacev2" || event.name === "destroyworkspace" || event.name === "destroyworkspacev2" || event.name === "focusedmon" || event.name === "focusedmonv2") {
                 root.requestWsCountsRefresh();
             }
         }
@@ -259,6 +258,15 @@ Scope {
 
         function wallpaperClose(): void {
             root.wallpaperSwitcherOpen = false;
+        }
+
+        function worldClockOpen(screen: string): void {
+            root.worldClockScreen = screen;
+        }
+
+        function worldClockClose(screen: string): void {
+            if (root.worldClockScreen === screen)
+                root.worldClockScreen = "";
         }
 
         function trayClose(): void {
@@ -627,10 +635,25 @@ Scope {
         trayOptionsPopup.closePopup();
         var method = ipcMethod || "close";
         var envPrefix = extraEnv ? (extraEnv + " ") : "";
-        var cmd = "quickshell -c " + name + " ipc call " + name + " " + method
-            + " || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) "
-            + envPrefix + "quickshell --config " + name;
+        var cmd = "quickshell -c " + name + " ipc call " + name + " " + method + " || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) " + envPrefix + "quickshell --config " + name;
         Quickshell.execDetached(["sh", "-c", cmd]);
+    }
+
+    function toggleWorldClock(screen, anchor) {
+        root.closeAllTooltips();
+        trayOptionsPopup.closePopup();
+        Quickshell.execDetached(["sh", "-c", 'quickshell -c world_clock_popup ipc call world_clock_popup close || exec env QS_WORLD_SCREEN="$1" QS_WORLD_ANCHOR="$2" QS_LAYOUT_MODE="$3" quickshell -c world_clock_popup', "world-clock", screen.name, String(Math.round(anchor)), theme.floatingMode ? "floating" : "tiling"]);
+    }
+
+    function activateCenterIndicator(indicator, button, screen, window, vertical) {
+        if (indicator === "layout") {
+            Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"]);
+        } else if (indicator === "caffeine") {
+            Quickshell.execDetached([root.homeDir + "/.config/quickshell/brightness_popup/caffeine"]);
+        } else {
+            const position = button.mapToItem(window.contentItem, button.width / 2, button.height / 2);
+            root.toggleWorldClock(screen, (vertical ? position.y : position.x) + 2);
+        }
     }
 
     function handleSysTrayClick(screenObj, itemObj, mouseButton, anchorPosInBar) {
@@ -673,12 +696,9 @@ Scope {
                         return Hyprland.focusedWorkspace.id;
                     return 1;
                 }
-                readonly property bool isWorkspacePill: root.wsCountsReady && (theme.floatingMode
-                    ? ((root.workspaceWindowCounts[screenWrapper.activeWsId] || 0) === 0)
-                    : ((root.workspaceTiledCounts[screenWrapper.activeWsId] || 0) === 0))
+                readonly property bool isWorkspacePill: root.wsCountsReady && (theme.floatingMode ? ((root.workspaceWindowCounts[screenWrapper.activeWsId] || 0) === 0) : ((root.workspaceTiledCounts[screenWrapper.activeWsId] || 0) === 0))
                 readonly property bool isBarHovered: theme.floatingMode ? topBarHover.hovered : leftBarHover.hovered
-                readonly property bool isWorkspaceEmpty: root.wallpaperSwitcherOpen
-                    || (screenWrapper.isWorkspacePill && !screenWrapper.isBarHovered && !root.sysTrayExpanded && !trayOptionsPopup.isOpen)
+                readonly property bool isWorkspaceEmpty: root.wallpaperSwitcherOpen || (screenWrapper.isWorkspacePill && !screenWrapper.isBarHovered && !root.sysTrayExpanded && !trayOptionsPopup.isOpen)
                 onIsWorkspaceEmptyChanged: {
                     leftTooltip.clearNow();
                     topTooltip.clearNow();
@@ -693,9 +713,7 @@ Scope {
                     target: root
                 }
                 readonly property var workspacesList: root.sortedWorkspacesForMonitor(modelData)
-                readonly property color barBgColor: theme.glassEnabled
-                    ? Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.75)
-                    : theme.bg
+                readonly property color barBgColor: theme.glassEnabled ? Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.75) : theme.bg
                 readonly property color activeHighlightColor: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.6)
                 readonly property color activeHoverTextColor: Qt.tint(theme.bg, Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18))
 
@@ -759,10 +777,12 @@ Scope {
                     Rectangle {
                         id: leftBarBody
 
+                        readonly property int pinIndicatorsExtent: root.wallpaperSwitcherOpen ? 0 : leftCenterIndicators.activeExtent
+
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        height: screenWrapper.isWorkspaceEmpty ? 44 : leftWin.height
+                        height: screenWrapper.isWorkspaceEmpty ? 44 + pinIndicatorsExtent : leftWin.height
                         color: screenWrapper.barBgColor
                         clip: true
 
@@ -815,13 +835,15 @@ Scope {
                                         color: isActive ? screenWrapper.activeHighlightColor : "transparent"
 
                                         Text {
-                                            Behavior on color { ColorAnimation { duration: 110 } }
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 110
+                                                }
+                                            }
                                             anchors.centerIn: parent
                                             anchors.verticalCenterOffset: 1
                                             text: root.toRoman(modelData.id)
-                                            color: isActive
-                                                ? (leftWsMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg)
-                                                : (leftWsMouse.containsMouse ? theme.accent : theme.fg_light)
+                                            color: isActive ? (leftWsMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg) : (leftWsMouse.containsMouse ? theme.accent : theme.fg_light)
                                             font.family: root.barFont
                                             font.pointSize: root.barFontPointSize
                                             font.hintingPreference: Font.PreferVerticalHinting
@@ -854,8 +876,12 @@ Scope {
                                 clip: true
 
                                 Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: leftWindowText
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 110
+                                        }
+                                    }
                                     anchors.centerIn: parent
                                     rotation: 90
                                     text: leftWindowBox.titleStr
@@ -875,52 +901,6 @@ Scope {
                                     onEntered: leftTooltip.showFor(leftWindowBox, "Workspaces", "SUPER+SPACE")
                                     onExited: leftTooltip.hideFor(leftWindowBox)
                                     onClicked: root.togglePopup("workspace_popup", "close")
-                                }
-                            }
-                        }
-
-                        // Center section (Full mode): clock#date pinned to exact vertical center,
-                        // with custom/layout anchored 2px above it so T/F never shifts date off-center
-                        Item {
-                            id: leftCenterLayoutBtn
-                            anchors.bottom: leftCenterDate.top
-                            anchors.bottomMargin: 2
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            height: 20
-                            opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
-                            visible: opacity > 0
-
-                            Behavior on opacity {
-                                enabled: root.barAnimEnabled
-                                NumberAnimation {
-                                    duration: 180
-                                    easing.type: Easing.InOutCubic
-                                }
-                            }
-
-                            Text {
-                                Behavior on color { ColorAnimation { duration: 110 } }
-                                anchors.centerIn: parent
-                                anchors.verticalCenterOffset: 1
-                                text: theme.floatingMode ? "F" : "T"
-                                color: leftLayoutMouse.containsMouse ? theme.fg : theme.accent
-                                font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
-                                font.hintingPreference: Font.PreferVerticalHinting
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                id: leftLayoutMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onEntered: leftTooltip.showFor(leftCenterLayoutBtn, theme.floatingMode ? "Floating Layout" : "Tiling Layout", "SUPER+D")
-                                onExited: leftTooltip.hideFor(leftCenterLayoutBtn)
-                                onClicked: {
-                                    leftTooltip.clearNow();
-                                    Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"]);
                                 }
                             }
                         }
@@ -949,11 +929,7 @@ Scope {
                                 spacing: 0
 
                                 Repeater {
-                                    model: [
-                                        root.pad2(sysClock.date.getDate()),
-                                        root.pad2(sysClock.date.getMonth() + 1),
-                                        root.pad2(sysClock.date.getFullYear() % 100)
-                                    ]
+                                    model: [root.pad2(sysClock.date.getDate()), root.pad2(sysClock.date.getMonth() + 1), root.pad2(sysClock.date.getFullYear() % 100)]
 
                                     delegate: Item {
                                         required property string modelData
@@ -961,7 +937,11 @@ Scope {
                                         height: 12
 
                                         Text {
-                                            Behavior on color { ColorAnimation { duration: 110 } }
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 110
+                                                }
+                                            }
                                             anchors.centerIn: parent
                                             anchors.verticalCenterOffset: 1
                                             text: modelData
@@ -986,10 +966,28 @@ Scope {
                             }
                         }
 
+                        CenterIndicators {
+                            id: leftCenterIndicators
+                            anchors.bottom: screenWrapper.isWorkspaceEmpty ? leftCenterTimePin.top : leftCenterDate.top
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            visible: !root.wallpaperSwitcherOpen
+                            vertical: true
+                            floatingMode: theme.floatingMode
+                            caffeineActive: root.caffeineActive
+                            worldClockActive: root.worldClockScreen === screenWrapper.modelData.name
+                            dateHovered: leftDateMouse.containsMouse || leftPinMouse.containsMouse
+                            fontFamily: root.barFont
+                            accent: theme.accent
+                            hoverColor: theme.fg
+                            tooltip: leftTooltip
+                            onActivated: (indicator, button) => root.activateCenterIndicator(indicator, button, screenWrapper.modelData, leftWin, true)
+                        }
+
                         // Center pin (Empty workspace mode): time-only vertical pin (22x44)
                         Rectangle {
                             id: leftCenterTimePin
                             anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenterOffset: leftBarBody.pinIndicatorsExtent / 2
                             anchors.left: parent.left
                             anchors.right: parent.right
                             height: 44
@@ -1011,11 +1009,7 @@ Scope {
                                 spacing: 0
 
                                 Repeater {
-                                    model: [
-                                        root.format12Hour(sysClock.date),
-                                        root.pad2(sysClock.date.getMinutes()),
-                                        root.formatAmPm(sysClock.date)
-                                    ]
+                                    model: [root.format12Hour(sysClock.date), root.pad2(sysClock.date.getMinutes()), root.formatAmPm(sysClock.date)]
 
                                     delegate: Item {
                                         required property string modelData
@@ -1023,7 +1017,11 @@ Scope {
                                         height: 12
 
                                         Text {
-                                            Behavior on color { ColorAnimation { duration: 110 } }
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 110
+                                                }
+                                            }
                                             anchors.centerIn: parent
                                             anchors.verticalCenterOffset: 1
                                             text: modelData
@@ -1128,7 +1126,11 @@ Scope {
                                             smooth: true
                                             opacity: (leftSysTrayMouse.containsMouse || leftSysTrayItem.isMenuActive) ? 1.0 : 0.85
 
-                                            Behavior on opacity { NumberAnimation { duration: 110 } }
+                                            Behavior on opacity {
+                                                NumberAnimation {
+                                                    duration: 110
+                                                }
+                                            }
                                         }
 
                                         MouseArea {
@@ -1159,15 +1161,12 @@ Scope {
                                 width: 22
                                 height: visible ? 19 : 0
 
-                                Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
+                                TrayArrow {
                                     anchors.centerIn: parent
-                                    text: String(root.trayCount)
-                                    color: (leftTrayCountMouse.containsMouse || root.sysTrayExpanded) ? theme.fg : theme.accent
-                                    font.family: root.barFont
-                                    font.pointSize: root.barFontPointSize
-                                    font.hintingPreference: Font.PreferVerticalHinting
-                                    renderType: Text.NativeRendering
+                                    expanded: root.sysTrayExpanded
+                                    vertical: true
+                                    animEnabled: root.barAnimEnabled
+                                    ink: (leftTrayCountMouse.containsMouse || root.sysTrayExpanded) ? theme.fg : theme.accent
                                 }
 
                                 MouseArea {
@@ -1217,8 +1216,12 @@ Scope {
                                 height: Math.ceil(leftNetworkText.implicitWidth) + 7
 
                                 Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: leftNetworkText
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 110
+                                        }
+                                    }
                                     anchors.centerIn: parent
                                     rotation: 90
                                     text: root.networkText()
@@ -1247,8 +1250,12 @@ Scope {
                                 height: Math.ceil(leftAudioText.implicitWidth) + 7
 
                                 Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: leftAudioText
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 110
+                                        }
+                                    }
                                     anchors.centerIn: parent
                                     rotation: 90
                                     text: root.audioText()
@@ -1284,8 +1291,12 @@ Scope {
                                 height: visible ? Math.ceil(leftBatteryText.implicitWidth) + 7 : 0
 
                                 Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: leftBatteryText
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 110
+                                        }
+                                    }
                                     anchors.centerIn: parent
                                     rotation: 90
                                     text: root.batteryText()
@@ -1319,11 +1330,7 @@ Scope {
                                     spacing: 0
 
                                     Repeater {
-                                        model: [
-                                            root.format12Hour(sysClock.date),
-                                            root.pad2(sysClock.date.getMinutes()),
-                                            root.formatAmPm(sysClock.date)
-                                        ]
+                                        model: [root.format12Hour(sysClock.date), root.pad2(sysClock.date.getMinutes()), root.formatAmPm(sysClock.date)]
 
                                         delegate: Item {
                                             required property string modelData
@@ -1331,7 +1338,11 @@ Scope {
                                             height: 12
 
                                             Text {
-                                                Behavior on color { ColorAnimation { duration: 110 } }
+                                                Behavior on color {
+                                                    ColorAnimation {
+                                                        duration: 110
+                                                    }
+                                                }
                                                 anchors.centerIn: parent
                                                 anchors.verticalCenterOffset: 1
                                                 text: modelData
@@ -1402,11 +1413,12 @@ Scope {
                         id: topBarBody
 
                         readonly property int pinWidth: Math.ceil(topPinClockText.implicitWidth) + 14
+                        readonly property int pinIndicatorsExtent: root.wallpaperSwitcherOpen ? 0 : topCenterIndicators.activeExtent
 
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        width: screenWrapper.isWorkspaceEmpty ? pinWidth : topWin.width
+                        width: screenWrapper.isWorkspaceEmpty ? pinWidth + pinIndicatorsExtent : topWin.width
                         color: screenWrapper.barBgColor
                         clip: true
 
@@ -1422,7 +1434,7 @@ Scope {
                             }
                         }
 
-                        // Left section: Workspaces, Layout, Window Title
+                        // Left section: Workspaces and Window Title
                         Row {
                             id: topLeftModules
                             anchors.left: parent.left
@@ -1442,6 +1454,7 @@ Scope {
 
                             // hyprland/workspaces (#workspaces button { min-width: 17px; padding: 0 1px })
                             Row {
+                                id: topWorkspaces
                                 height: 20
                                 spacing: 0
 
@@ -1458,14 +1471,16 @@ Scope {
                                         color: isActive ? screenWrapper.activeHighlightColor : "transparent"
 
                                         Text {
-                                            Behavior on color { ColorAnimation { duration: 110 } }
                                             id: topWsText
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 110
+                                                }
+                                            }
                                             anchors.centerIn: parent
                                             anchors.verticalCenterOffset: 1
                                             text: root.toRoman(modelData.id)
-                                            color: isActive
-                                                ? (topWsMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg)
-                                                : (topWsMouse.containsMouse ? theme.accent : theme.fg_light)
+                                            color: isActive ? (topWsMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg) : (topWsMouse.containsMouse ? theme.accent : theme.fg_light)
                                             font.family: root.barFont
                                             font.pointSize: root.barFontPointSize
                                             font.hintingPreference: Font.PreferVerticalHinting
@@ -1488,52 +1503,26 @@ Scope {
                                 }
                             }
 
-                            // custom/layout (padding: 0 4px)
-                            Item {
-                                id: topLayoutItem
-                                width: Math.ceil(topLayoutText.implicitWidth) + 8
-                                height: 20
-
-                                Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
-                                    id: topLayoutText
-                                    anchors.centerIn: parent
-                                    anchors.verticalCenterOffset: 1
-                                    text: theme.floatingMode ? "F" : "T"
-                                    color: topLayoutMouse.containsMouse ? theme.fg : theme.accent
-                                    font.family: root.barFont
-                                    font.pointSize: root.barFontPointSize
-                                    font.hintingPreference: Font.PreferVerticalHinting
-                                    renderType: Text.NativeRendering
-                                }
-
-                                MouseArea {
-                                    id: topLayoutMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onEntered: topTooltip.showFor(topLayoutItem, theme.floatingMode ? "Floating Layout" : "Tiling Layout", "SUPER+D")
-                                    onExited: topTooltip.hideFor(topLayoutItem)
-                                    onClicked: {
-                                        topTooltip.clearNow();
-                                        Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"]);
-                                    }
-                                }
-                            }
-
                             // hyprland/window (padding: 0 4px)
                             Item {
                                 id: topWindowBox
                                 readonly property string titleStr: root.truncatedTitle(60)
-                                visible: titleStr.length > 0
-                                width: visible ? (Math.ceil(topWindowText.implicitWidth) + 8) : 0
+                                visible: titleStr.length > 0 && width > 0
+                                width: Math.max(0, Math.min(Math.ceil(topWindowText.implicitWidth) + 8, topCenterIndicators.x + topCenterIndicators.width - topCenterIndicators.shownExtent - topLeftModules.x - topWorkspaces.width - 2 * topLeftModules.spacing))
                                 height: 20
 
                                 Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: topWindowText
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 110
+                                        }
+                                    }
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 1
+                                    width: Math.max(0, parent.width - 8)
+                                    elide: Text.ElideRight
+                                    horizontalAlignment: Text.AlignHCenter
                                     text: parent.titleStr
                                     color: topWindowMouse.containsMouse ? theme.fg : theme.accent
                                     font.family: root.barFont
@@ -1574,8 +1563,12 @@ Scope {
                             }
 
                             Text {
-                                Behavior on color { ColorAnimation { duration: 110 } }
                                 id: topDateText
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: 110
+                                    }
+                                }
                                 anchors.centerIn: parent
                                 anchors.verticalCenterOffset: 1
                                 text: root.pad2(sysClock.date.getDate()) + "/" + root.pad2(sysClock.date.getMonth() + 1) + "/" + root.pad2(sysClock.date.getFullYear() % 100)
@@ -1597,10 +1590,28 @@ Scope {
                             }
                         }
 
+                        CenterIndicators {
+                            id: topCenterIndicators
+                            anchors.right: screenWrapper.isWorkspaceEmpty ? topCenterTimePin.left : topDateBox.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: !root.wallpaperSwitcherOpen
+                            vertical: false
+                            floatingMode: theme.floatingMode
+                            caffeineActive: root.caffeineActive
+                            worldClockActive: root.worldClockScreen === screenWrapper.modelData.name
+                            dateHovered: topDateMouse.containsMouse || topPinMouse.containsMouse
+                            fontFamily: root.barFont
+                            accent: theme.accent
+                            hoverColor: theme.fg
+                            tooltip: topTooltip
+                            onActivated: (indicator, button) => root.activateCenterIndicator(indicator, button, screenWrapper.modelData, topWin, false)
+                        }
+
                         // Center pin (Empty workspace mode): time-only horizontal pill
                         Rectangle {
                             id: topCenterTimePin
                             anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.horizontalCenterOffset: topBarBody.pinIndicatorsExtent / 2
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             width: topBarBody.pinWidth
@@ -1618,8 +1629,12 @@ Scope {
                             }
 
                             Text {
-                                Behavior on color { ColorAnimation { duration: 110 } }
                                 id: topPinClockText
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: 110
+                                    }
+                                }
                                 anchors.centerIn: parent
                                 anchors.verticalCenterOffset: 1
                                 text: root.format12Hour(sysClock.date) + ":" + root.pad2(sysClock.date.getMinutes()) + " " + root.formatAmPm(sysClock.date)
@@ -1721,7 +1736,11 @@ Scope {
                                             smooth: true
                                             opacity: (topSysTrayMouse.containsMouse || topSysTrayItem.isMenuActive) ? 1.0 : 0.85
 
-                                            Behavior on opacity { NumberAnimation { duration: 110 } }
+                                            Behavior on opacity {
+                                                NumberAnimation {
+                                                    duration: 110
+                                                }
+                                            }
                                         }
 
                                         MouseArea {
@@ -1749,20 +1768,16 @@ Scope {
                             Item {
                                 id: topTrayCountItem
                                 visible: root.trayCount > 0
-                                width: visible ? (Math.ceil(topTrayText.implicitWidth) + 8) : 0
+                                width: visible ? (topTrayArrow.implicitWidth + 6) : 0
                                 height: 20
 
-                                Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
-                                    id: topTrayText
+                                TrayArrow {
+                                    id: topTrayArrow
                                     anchors.centerIn: parent
-                                    anchors.verticalCenterOffset: 1
-                                    text: String(root.trayCount)
-                                    color: (topTrayCountMouse.containsMouse || root.sysTrayExpanded) ? theme.fg : theme.accent
-                                    font.family: root.barFont
-                                    font.pointSize: root.barFontPointSize
-                                    font.hintingPreference: Font.PreferVerticalHinting
-                                    renderType: Text.NativeRendering
+                                    expanded: root.sysTrayExpanded
+                                    vertical: false
+                                    animEnabled: root.barAnimEnabled
+                                    ink: (topTrayCountMouse.containsMouse || root.sysTrayExpanded) ? theme.fg : theme.accent
                                 }
 
                                 MouseArea {
@@ -1813,8 +1828,12 @@ Scope {
                                 height: 20
 
                                 Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: topNetworkText
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 110
+                                        }
+                                    }
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 1
                                     text: root.networkText()
@@ -1843,8 +1862,12 @@ Scope {
                                 height: 20
 
                                 Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: topAudioText
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 110
+                                        }
+                                    }
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 1
                                     text: root.audioText()
@@ -1880,8 +1903,12 @@ Scope {
                                 height: 20
 
                                 Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: topBatteryText
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 110
+                                        }
+                                    }
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 1
                                     text: root.batteryText()
@@ -1911,8 +1938,12 @@ Scope {
                                 color: screenWrapper.activeHighlightColor
 
                                 Text {
-                                    Behavior on color { ColorAnimation { duration: 110 } }
                                     id: topClockText
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 110
+                                        }
+                                    }
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 1
                                     text: root.format12Hour(sysClock.date) + ":" + root.pad2(sysClock.date.getMinutes()) + " " + root.formatAmPm(sysClock.date)

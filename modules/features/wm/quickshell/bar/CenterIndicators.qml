@@ -1,0 +1,179 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+
+Item {
+    id: group
+
+    required property bool vertical
+    required property bool floatingMode
+    required property bool caffeineActive
+    required property bool worldClockActive
+    required property bool dateHovered
+    required property string fontFamily
+    required property color accent
+    required property color hoverColor
+    required property var tooltip
+    signal activated(string indicator, Item button)
+
+    readonly property int slot: 20
+    readonly property var order: ["layout", "world", "caffeine"]
+    property var activeOrder: []
+    readonly property var inactiveOrder: order.filter(indicator => !activeOrder.includes(indicator))
+    readonly property int activeExtent: activeOrder.length * slot
+    readonly property real shownExtent: activeExtent + inactiveBlock.extent
+    property bool revealHeld: false
+
+    implicitWidth: vertical ? 22 : order.length * slot
+    implicitHeight: vertical ? order.length * slot : 20
+
+    function isActive(indicator) {
+        if (indicator === "layout")
+            return floatingMode;
+        if (indicator === "world")
+            return worldClockActive;
+        return caffeineActive;
+    }
+
+    function syncActiveOrder() {
+        const kept = activeOrder.filter(indicator => isActive(indicator));
+        const added = order.filter(indicator => isActive(indicator) && !kept.includes(indicator));
+        if (kept.length !== activeOrder.length || added.length)
+            activeOrder = added.concat(kept);
+    }
+
+    function updateReveal() {
+        if (enabled && (pointer.hovered || dateHovered)) {
+            hideDelay.stop();
+            revealHeld = true;
+        } else {
+            hideDelay.restart();
+        }
+    }
+
+    Component.onCompleted: syncActiveOrder()
+    onFloatingModeChanged: syncActiveOrder()
+    onCaffeineActiveChanged: syncActiveOrder()
+    onWorldClockActiveChanged: syncActiveOrder()
+    onDateHoveredChanged: updateReveal()
+    onEnabledChanged: updateReveal()
+
+    HoverHandler {
+        id: pointer
+        onHoveredChanged: group.updateReveal()
+    }
+
+    Timer {
+        id: hideDelay
+        interval: 120
+        onTriggered: group.revealHeld = false
+    }
+
+    Item {
+        id: inactiveBlock
+        property real extent: group.revealHeld ? group.inactiveOrder.length * group.slot : 0
+        x: group.vertical ? 0 : group.width - group.activeExtent - extent
+        y: group.vertical ? group.height - group.activeExtent - extent : 0
+        width: group.vertical ? group.width : extent
+        height: group.vertical ? extent : group.height
+        opacity: group.revealHeld ? 1 : 0
+        clip: true
+
+        Behavior on extent {
+            NumberAnimation {
+                duration: 180
+                easing.type: Easing.OutCubic
+            }
+        }
+        Behavior on opacity {
+            NumberAnimation {
+                duration: 140
+            }
+        }
+
+        Repeater {
+            model: group.inactiveOrder
+
+            IndicatorButton {
+                required property string modelData
+                required property int index
+                indicator: modelData
+                active: false
+                x: group.vertical ? 0 : (index - group.inactiveOrder.length) * group.slot + inactiveBlock.width
+                y: group.vertical ? (index - group.inactiveOrder.length) * group.slot + inactiveBlock.height : 0
+                enabled: group.revealHeld
+            }
+        }
+    }
+
+    Repeater {
+        model: group.activeOrder
+
+        IndicatorButton {
+            required property string modelData
+            required property int index
+            indicator: modelData
+            active: true
+            x: group.vertical ? 0 : group.width - group.activeExtent + index * group.slot
+            y: group.vertical ? group.height - group.activeExtent + index * group.slot : 0
+        }
+    }
+
+    component IndicatorButton: Item {
+        id: button
+        required property string indicator
+        required property bool active
+
+        width: group.vertical ? group.width : group.slot
+        height: group.vertical ? group.slot : group.height
+        opacity: active || hit.containsMouse ? 1 : 0.48
+
+        readonly property color ink: hit.containsMouse ? group.hoverColor : group.accent
+        readonly property string description: {
+            if (indicator === "layout")
+                return group.floatingMode ? "Floating Layout" : "Tiling Layout";
+            if (indicator === "world")
+                return "World Clock";
+            return group.caffeineActive ? "Caffeine: On · Allow idle lock" : "Caffeine: Off · Keep awake";
+        }
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: 140
+            }
+        }
+
+        LayoutModeIcon {
+            visible: button.indicator === "layout"
+            anchors.centerIn: parent
+            floating: group.floatingMode
+            ink: button.ink
+        }
+
+        Text {
+            visible: button.indicator !== "layout"
+            anchors.centerIn: parent
+            text: button.indicator === "world" ? "󰇧" : ""
+            font.family: group.fontFamily
+            font.pixelSize: 12
+            color: button.ink
+            renderType: Text.NativeRendering
+        }
+
+        MouseArea {
+            id: hit
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onEntered: group.tooltip.showFor(button, button.description, button.indicator === "layout" ? "SUPER+D" : "")
+            onExited: group.tooltip.hideFor(button)
+            onClicked: {
+                group.tooltip.clearNow();
+                group.activated(button.indicator, button);
+            }
+        }
+
+        Component.onDestruction: if (group.tooltip)
+            group.tooltip.hideFor(button)
+    }
+}
