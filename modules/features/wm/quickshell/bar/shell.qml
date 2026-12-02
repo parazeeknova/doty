@@ -354,6 +354,74 @@ Scope {
         objects: root.activeAudioSink ? [root.activeAudioSink] : []
     }
 
+    property var outputProfiles: ({})
+
+    Process {
+        id: dspRead
+        command: ["pw-metadata", "-n", "doty-audio"]
+        running: true
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                var currentMetadataId = (this.text.match(/^Found "doty-audio" metadata (\d+)$/m) || [])[1] || "";
+                if (dspSubscribe.boundMetadataId !== "" && currentMetadataId !== dspSubscribe.boundMetadataId)
+                    dspSubscribe.running = false;
+                var profiles = {};
+                var lines = this.text.split("\n");
+                for (var i = 0; i < lines.length; i++) {
+                    var entry = lines[i].match(/key:'(active\.[^']+)' value:'(.*)' type:'Spa:String:JSON'/);
+                    if (!entry)
+                        continue;
+                    try {
+                        profiles[entry[1].slice(7)] = JSON.parse(entry[2]);
+                    } catch (error) {
+                        console.warn("Could not read audio profile: " + error);
+                    }
+                }
+                root.outputProfiles = profiles;
+            }
+        }
+    }
+
+    Process {
+        id: dspSubscribe
+        property string boundMetadataId: ""
+        command: ["pw-metadata", "-m", "-n", "doty-audio"]
+        running: true
+        onExited: {
+            boundMetadataId = "";
+            profileRefresh.restart();
+            restartDspSubscription.restart();
+        }
+
+        stdout: SplitParser {
+            onRead: line => {
+                var bound = line.match(/^Found "doty-audio" metadata (\d+)$/);
+                if (bound)
+                    dspSubscribe.boundMetadataId = bound[1];
+                if (/key:'active\.[^']+'/.test(line))
+                    profileRefresh.restart();
+            }
+        }
+    }
+
+    Timer {
+        id: restartDspSubscription
+        interval: 500
+        onTriggered: dspSubscribe.running = true
+    }
+
+    Timer {
+        id: profileRefresh
+        interval: 150
+        onTriggered: {
+            if (dspRead.running)
+                restart();
+            else
+                dspRead.running = true;
+        }
+    }
+
     function isIgnoredSink(node) {
         if (!node)
             return true;
@@ -364,6 +432,39 @@ Scope {
         return false;
     }
 
+    function activeAudioOverdriveBonus(): int {
+        var sink = root.activeAudioSink;
+        if (!sink)
+            return 0;
+        var prof = root.outputProfiles ? root.outputProfiles[sink.name] : null;
+        var od = prof ? String(prof.overdrive || "off") : "off";
+        if (od === "50")
+            return 50;
+        if (od === "25")
+            return 25;
+        return 0;
+    }
+
+    function isAudioOverdrive(): bool {
+        var sink = root.activeAudioSink;
+        if (!sink || !sink.audio || sink.audio.muted)
+            return false;
+        var raw = sink.audio.volume || 0;
+        return raw > 1.005 || root.activeAudioOverdriveBonus() > 0;
+    }
+
+    function effectiveAudioPercent(): int {
+        var sink = root.activeAudioSink;
+        if (!sink || !sink.audio)
+            return 0;
+        var raw = sink.audio.volume || 0;
+        var baseVol = raw > 1 ? Math.round(raw * 100) : Math.round(Math.pow(Math.max(0, raw), 3.0 / 1.6) * 100);
+        var bonus = root.activeAudioOverdriveBonus();
+        if (bonus > 0 && raw <= 1 && baseVol >= 100)
+            return 100 + bonus;
+        return baseVol;
+    }
+
     function audioText(): string {
         var sink = root.activeAudioSink;
         if (!sink || !sink.audio)
@@ -371,7 +472,9 @@ Scope {
         if (sink.audio.muted)
             return "";
 
-        var vol = Math.round((sink.audio.volume || 0) * 100);
+        var vol = root.effectiveAudioPercent();
+        var bonus = root.activeAudioOverdriveBonus();
+        var volStr = (bonus > 0 && vol < 100) ? (vol + "+") : String(vol);
         var props = sink.properties || ({});
         var nameLower = String(sink.name || "").toLowerCase();
         var iconProp = String(props["device.icon-name"] || "").toLowerCase();
@@ -397,7 +500,7 @@ Scope {
 
         if (isBt)
             return icon + "";
-        return vol + " " + icon;
+        return volStr + " " + icon;
     }
 
     function audioTooltipName(): string {
@@ -406,7 +509,12 @@ Scope {
             return "Audio · Unavailable";
         if (sink.audio.muted)
             return "Volume · Muted";
-        var vol = Math.round((sink.audio.volume || 0) * 100);
+        var vol = root.effectiveAudioPercent();
+        var bonus = root.activeAudioOverdriveBonus();
+        if (vol > 100)
+            return "Volume · " + vol + "% (Overdrive)";
+        if (bonus > 0)
+            return "Volume · " + vol + "% (+" + bonus + "% Overdrive)";
         return "Volume · " + vol + "%";
     }
 
@@ -1259,7 +1367,7 @@ Scope {
                                     anchors.centerIn: parent
                                     rotation: 90
                                     text: root.audioText()
-                                    color: leftAudioMouse.containsMouse ? theme.fg : theme.accent
+                                    color: root.isAudioOverdrive() ? theme.error : (leftAudioMouse.containsMouse ? theme.fg : theme.accent)
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.hintingPreference: Font.PreferVerticalHinting
@@ -1871,7 +1979,7 @@ Scope {
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 1
                                     text: root.audioText()
-                                    color: topAudioMouse.containsMouse ? theme.fg : theme.accent
+                                    color: root.isAudioOverdrive() ? theme.error : (topAudioMouse.containsMouse ? theme.fg : theme.accent)
                                     font.family: root.barFont
                                     font.pointSize: root.barFontPointSize
                                     font.hintingPreference: Font.PreferVerticalHinting

@@ -119,7 +119,7 @@ fn sink_volume() -> (i64, bool) {
     {
         val = parsed;
     }
-    ((val * 100.0).round() as i64, muted)
+    (wabi::pw_vol_to_ui((val * 100.0).round() as i64), muted)
 }
 
 fn source_volume() -> (i64, bool) {
@@ -199,21 +199,109 @@ fn toggle_mute(microphone: bool) -> io::Result<()> {
     Ok(())
 }
 
+fn active_overdrive_state() -> Option<(String, String)> {
+    let default_sink = run_cmd("pactl", &["get-default-sink"])?;
+    let physical = default_sink
+        .strip_prefix("doty.surround.")
+        .unwrap_or(&default_sink);
+    let meta = run_cmd("pw-metadata", &["-n", "doty-audio"])?;
+    let active_key = format!("key:'active.{physical}'");
+    for line in meta.lines() {
+        if !line.contains(&active_key) {
+            continue;
+        }
+        let marker = "value:'";
+        let start = line.find(marker)? + marker.len();
+        let rest = &line[start..];
+        let end = rest.rfind("' type:'")?;
+        let parsed: serde_json::Value = serde_json::from_str(&rest[..end]).ok()?;
+        let tier = parsed["overdrive"].as_str().unwrap_or("off").to_string();
+        return Some((physical.to_string(), tier));
+    }
+    None
+}
+
+fn set_overdrive(node: &str, tier: &str) {
+    let key = format!("request-overdrive.{node}");
+    let _ = Command::new("pw-metadata")
+        .args(["-n", "doty-audio", "0", &key, tier, "Spa:String"])
+        .output();
+}
+
+fn overdrive_bonus(tier: &str) -> i64 {
+    match tier {
+        "25" => 25,
+        "50" => 50,
+        _ => 0,
+    }
+}
+
 fn set_volume(action: &str) {
     match action {
         "up" => {
-            let _ = Command::new("wpctl")
-                .args(["set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@", "5%+"])
-                .output();
             let (percent, _) = sink_volume();
-            write_state(&format!("volume {}%", percent), "info", 1200);
+            if percent >= 100
+                && let Some((node, tier)) = active_overdrive_state()
+            {
+                let next = match tier.as_str() {
+                    "off" => "25",
+                    _ => "50",
+                };
+                if next != tier {
+                    set_overdrive(&node, next);
+                }
+                write_state(
+                    &format!("volume {}%", 100 + overdrive_bonus(next)),
+                    "info",
+                    1200,
+                );
+                return;
+            }
+            let has_doty = active_overdrive_state().is_some();
+            let max_ui = if has_doty { 100 } else { 125 };
+            let next_ui = (percent + 5).min(max_ui);
+            let target_pw = format!("{}%", wabi::ui_vol_to_pw(next_ui));
+            let limit = if has_doty { "1" } else { "1.25" };
+            let _ = Command::new("wpctl")
+                .args([
+                    "set-volume",
+                    "-l",
+                    limit,
+                    "@DEFAULT_AUDIO_SINK@",
+                    &target_pw,
+                ])
+                .output();
+            let (new_percent, _) = sink_volume();
+            let bonus = active_overdrive_state()
+                .map(|(_, t)| overdrive_bonus(&t))
+                .unwrap_or(0);
+            write_state(&format!("volume {}%", new_percent + bonus), "info", 1200);
         }
         "down" => {
-            let _ = Command::new("wpctl")
-                .args(["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"])
-                .output();
             let (percent, _) = sink_volume();
-            write_state(&format!("volume {}%", percent), "info", 1200);
+            if percent >= 100
+                && let Some((node, tier)) = active_overdrive_state()
+                && tier != "off"
+            {
+                let next = if tier == "50" { "25" } else { "off" };
+                set_overdrive(&node, next);
+                write_state(
+                    &format!("volume {}%", 100 + overdrive_bonus(next)),
+                    "info",
+                    1200,
+                );
+                return;
+            }
+            let next_ui = (percent - 5).max(0);
+            let target_pw = format!("{}%", wabi::ui_vol_to_pw(next_ui));
+            let _ = Command::new("wpctl")
+                .args(["set-volume", "@DEFAULT_AUDIO_SINK@", &target_pw])
+                .output();
+            let (new_percent, _) = sink_volume();
+            let bonus = active_overdrive_state()
+                .map(|(_, t)| overdrive_bonus(&t))
+                .unwrap_or(0);
+            write_state(&format!("volume {}%", new_percent + bonus), "info", 1200);
         }
         "mute" | "mic-mute" => {
             if let Err(error) = toggle_mute(action == "mic-mute") {

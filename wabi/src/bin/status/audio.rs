@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -26,14 +27,30 @@ fn save_current_player(name: &str) {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct SinkInfo {
     index: serde_json::Value,
+    target: String,
     name: String,
     description: String,
     volume: i64,
     muted: bool,
     available: bool,
+    active: bool,
     is_bluetooth: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    route: Option<String>,
     sample_rate: String,
     icon: String,
+}
+
+#[derive(Default, Clone, Debug)]
+struct NodeDspMeta {
+    route: Option<String>,
+    shared: bool,
+}
+
+#[derive(Default, Clone, Debug)]
+struct DotyAudioMeta {
+    jack_route: Option<String>,
+    nodes: HashMap<String, NodeDspMeta>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -179,6 +196,181 @@ fn physical_output<'a>(sinks: &'a [serde_json::Value], name: &'a str) -> &'a str
         .unwrap_or(name)
 }
 
+fn extract_quoted_field(line: &str, field: &str) -> Option<String> {
+    let prefix = format!("{field}:'");
+    let start = line.find(&prefix)? + prefix.len();
+    let rest = &line[start..];
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\'' => return Some(out),
+            '\\' => out.push(chars.next()?),
+            _ => out.push(ch),
+        }
+    }
+    None
+}
+
+fn parse_doty_metadata(raw: &str) -> DotyAudioMeta {
+    let mut meta = DotyAudioMeta::default();
+    for line in raw.lines() {
+        let Some(key) = extract_quoted_field(line, "key") else {
+            continue;
+        };
+        let Some(value) = extract_quoted_field(line, "value") else {
+            continue;
+        };
+        if key == "jack-route" {
+            if value == "aux" || value == "speaker" {
+                meta.jack_route = Some(value);
+            }
+        } else if let Some(node_name) = key.strip_prefix("active.")
+            && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&value)
+        {
+            meta.nodes.insert(
+                node_name.to_string(),
+                NodeDspMeta {
+                    route: parsed["route"].as_str().map(str::to_owned),
+                    shared: parsed["shared"].as_bool().unwrap_or(false),
+                },
+            );
+        }
+    }
+    meta
+}
+
+fn query_doty_metadata() -> DotyAudioMeta {
+    audio_command("pw-metadata", &["-n", "doty-audio"], "2s")
+        .map(|raw| parse_doty_metadata(&raw))
+        .unwrap_or_default()
+}
+
+fn is_onboard_cmedia(sink: &serde_json::Value, meta: &DotyAudioMeta) -> bool {
+    let name = sink["name"].as_str().unwrap_or("");
+    if meta.nodes.get(name).is_some_and(|n| n.shared) {
+        return true;
+    }
+    let props = &sink["properties"];
+    let vid = props["device.vendor.id"].as_str().unwrap_or("");
+    let pid = props["device.product.id"].as_str().unwrap_or("");
+    (vid.eq_ignore_ascii_case("0x0b05") && pid.eq_ignore_ascii_case("0x6205"))
+        || name.contains("C-Media_R__Audio")
+}
+
+fn build_sink_entries(
+    s: &serde_json::Value,
+    default_sink_name: &str,
+    meta: &DotyAudioMeta,
+) -> Vec<SinkInfo> {
+    let vol = wabi::pw_vol_to_ui(parse_volume(
+        s.get("volume").unwrap_or(&serde_json::Value::Null),
+    ));
+    let props = s.get("properties").and_then(|p| p.as_object());
+    let device_bus = props
+        .and_then(|p| p.get("device.bus"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let is_bt = device_bus == "bluetooth";
+
+    let sample_spec = s
+        .get("sample_specification")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let mut sample_rate = "48kHz".to_string();
+    if let Some(hz_pos) = sample_spec.find("Hz") {
+        let prefix = &sample_spec[..hz_pos];
+        let digits: String = prefix
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        let digits: String = digits.chars().rev().collect();
+        if let Ok(hz) = digits.parse::<i64>() {
+            sample_rate = format!("{}kHz", hz / 1000);
+        }
+    }
+
+    let index = s.get("index").cloned().unwrap_or(serde_json::Value::Null);
+    let name = s
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let description = s
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let muted = s.get("mute").and_then(|v| v.as_bool()).unwrap_or(false);
+    let available = sink_available(s);
+    let is_default = name == default_sink_name;
+
+    if is_onboard_cmedia(s, meta) {
+        let active_route = meta
+            .nodes
+            .get(&name)
+            .and_then(|n| n.route.as_deref())
+            .unwrap_or("speaker");
+        let aux_attached = meta.jack_route.as_deref() == Some("aux");
+
+        let make_entry = |route_id: &str, label: &str, icon: &str| SinkInfo {
+            index: index.clone(),
+            target: format!("{name}::{route_id}"),
+            name: name.clone(),
+            description: label.to_string(),
+            volume: vol,
+            muted,
+            available,
+            active: is_default && active_route == route_id,
+            is_bluetooth: false,
+            route: Some(route_id.to_string()),
+            sample_rate: sample_rate.clone(),
+            icon: icon.to_string(),
+        };
+
+        return if aux_attached {
+            vec![
+                make_entry("speaker", "System Speakers", "audio-speakers"),
+                make_entry("aux", "Headphones (3.5mm)", "audio-headphones"),
+            ]
+        } else if active_route == "aux" {
+            vec![make_entry("aux", "Headphones (3.5mm)", "audio-headphones")]
+        } else {
+            vec![make_entry("speaker", "System Speakers", "audio-speakers")]
+        };
+    }
+
+    let active_port = s
+        .get("active_port")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let is_usb = device_bus == "usb" || name.starts_with("alsa_output.usb-");
+    let icon = if is_bt {
+        "audio-headphones-bluetooth"
+    } else if active_port.contains("headphone") || is_usb {
+        "audio-headphones"
+    } else {
+        "audio-speakers"
+    };
+
+    vec![SinkInfo {
+        index,
+        target: name.clone(),
+        name,
+        description,
+        volume: vol,
+        muted,
+        available,
+        active: is_default,
+        is_bluetooth: is_bt,
+        route: None,
+        sample_rate,
+        icon: icon.to_string(),
+    }]
+}
+
 fn select_output(requested: Option<&str>) -> io::Result<String> {
     let directory = wabi::cache_dir();
     fs::create_dir_all(&directory)?;
@@ -194,33 +386,40 @@ fn select_output(requested: Option<&str>) -> io::Result<String> {
     let raw = audio_command("pactl", &["-f", "json", "list", "sinks"], "3s")?;
     let devices: Vec<serde_json::Value> = serde_json::from_str(&raw)?;
     let current = physical_output(&devices, &current);
+    let meta = query_doty_metadata();
     let available = devices
         .iter()
         .filter(|sink| surround_target(sink).is_none())
         .filter(|sink| sink_available(sink))
-        .filter_map(|sink| sink["name"].as_str())
+        .flat_map(|sink| build_sink_entries(sink, current, &meta))
         .collect::<Vec<_>>();
-    let target = if let Some(name) = requested {
-        available.iter().copied().find(|sink| *sink == name)
+    let selected = if let Some(req) = requested {
+        available
+            .iter()
+            .find(|entry| entry.target == req || (entry.name == req && entry.active))
+            .or_else(|| available.iter().find(|entry| entry.name == req))
     } else if available.is_empty() {
         None
     } else {
         let next = available
             .iter()
-            .position(|sink| *sink == current)
+            .position(|entry| entry.active)
             .map_or(0, |index| (index + 1) % available.len());
-        Some(available[next])
+        available.get(next)
     }
     .ok_or_else(|| io::Error::other("No available audio output."))?;
-    let description = devices
-        .iter()
-        .find(|sink| sink["name"] == target)
-        .and_then(|sink| sink["description"].as_str())
-        .filter(|description| !description.is_empty())
-        .unwrap_or(target)
-        .to_owned();
-    if target == current {
-        return Ok(description);
+
+    if let Some(route) = selected.route.as_deref() {
+        let key = format!("request-route.{}", selected.name);
+        audio_command(
+            "pw-metadata",
+            &["-n", "doty-audio", "0", &key, route, "Spa:String"],
+            "2s",
+        )?;
+    }
+
+    if selected.name == current {
+        return Ok(selected.description.clone());
     }
 
     let old_indices = devices
@@ -230,7 +429,7 @@ fn select_output(requested: Option<&str>) -> io::Result<String> {
         .collect::<Vec<_>>();
     let raw = audio_command("pactl", &["-f", "json", "list", "sink-inputs"], "3s")?;
     let streams: Vec<serde_json::Value> = serde_json::from_str(&raw)?;
-    audio_command("pactl", &["set-default-sink", target], "3s")?;
+    audio_command("pactl", &["set-default-sink", &selected.name], "3s")?;
     let mut move_error = None;
     for stream in streams {
         let app = stream["properties"]["application.name"].as_str();
@@ -242,7 +441,7 @@ fn select_output(requested: Option<&str>) -> io::Result<String> {
             && let Some(index) = stream["index"].as_u64()
             && let Err(error) = audio_command(
                 "pactl",
-                &["move-sink-input", &index.to_string(), target],
+                &["move-sink-input", &index.to_string(), &selected.name],
                 "3s",
             )
         {
@@ -254,7 +453,7 @@ fn select_output(requested: Option<&str>) -> io::Result<String> {
             "Output changed. Could not move a stream: {error}"
         )));
     }
-    Ok(description)
+    Ok(selected.description.clone())
 }
 
 fn restart_audio() -> io::Result<()> {
@@ -324,6 +523,7 @@ fn main() {
 
     // Process Sinks
     let sinks_raw = get_pactl_json("sinks");
+    let doty_meta = query_doty_metadata();
     let mut sinks = Vec::new();
     let mut default_sink = None;
 
@@ -333,73 +533,11 @@ fn main() {
             if surround_target(s).is_some() {
                 continue;
             }
-            let vol = parse_volume(s.get("volume").unwrap_or(&serde_json::Value::Null));
-            let props = s.get("properties").and_then(|p| p.as_object());
-            let device_bus = props
-                .and_then(|p| p.get("device.bus"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let is_bt = device_bus == "bluetooth";
-
-            let sample_spec = s
-                .get("sample_specification")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let mut sample_rate = "48kHz".to_string();
-            if let Some(hz_pos) = sample_spec.find("Hz") {
-                let prefix = &sample_spec[..hz_pos];
-                let digits: String = prefix
-                    .chars()
-                    .rev()
-                    .take_while(|c| c.is_ascii_digit())
-                    .collect();
-                let digits: String = digits.chars().rev().collect();
-                if let Ok(hz) = digits.parse::<i64>() {
-                    sample_rate = format!("{}kHz", hz / 1000);
+            for sink_info in build_sink_entries(s, default_sink_name, &doty_meta) {
+                if sink_info.active {
+                    default_sink = Some(sink_info.clone());
                 }
-            }
-
-            let active_port = s
-                .get("active_port")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_lowercase();
-            let mut icon = "audio-speakers";
-            if is_bt {
-                icon = "audio-headphones-bluetooth";
-            } else if active_port.contains("headphone") {
-                icon = "audio-headphones";
-            }
-
-            let index = s.get("index").cloned().unwrap_or(serde_json::Value::Null);
-            let name = s
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let description = s
-                .get("description")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let muted = s.get("mute").and_then(|v| v.as_bool()).unwrap_or(false);
-
-            let sink_info = SinkInfo {
-                index,
-                name: name.clone(),
-                description,
-                volume: vol,
-                muted,
-                available: sink_available(s),
-                is_bluetooth: is_bt,
-                sample_rate,
-                icon: icon.to_string(),
-            };
-
-            sinks.push(sink_info.clone());
-
-            if name == default_sink_name {
-                default_sink = Some(sink_info);
+                sinks.push(sink_info);
             }
         }
     }
@@ -652,4 +790,78 @@ fn playerctl_length(player: &str) -> f64 {
         })
         .map(|l| l / 1_000_000.0)
         .unwrap_or(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn expands_onboard_sink_into_speakers_and_headphones_when_aux_attached() {
+        let sink = json!({
+            "index": 42,
+            "name": "alsa_output.usb-ASUSTeK_COMPUTER_INC._C-Media_R__Audio-00.analog-stereo",
+            "description": "C-Media(R) Audio Analog Stereo",
+            "mute": false,
+            "volume": {"front-left": {"value_percent": "65%"}},
+            "sample_specification": "s24le 2ch 48000Hz",
+            "properties": {
+                "device.bus": "usb",
+                "device.vendor.id": "0x0b05",
+                "device.product.id": "0x6205"
+            },
+            "ports": []
+        });
+        let raw_meta = concat!(
+            "Found \"doty-audio\" metadata 35\n",
+            "update: id:0 key:'jack-route' value:'aux' type:'Spa:String'\n",
+            "update: id:0 key:'active.alsa_output.usb-ASUSTeK_COMPUTER_INC._C-Media_R__Audio-00.analog-stereo' ",
+            "value:'{\"route\":\"aux\",\"profile\":\"dynamic\",\"shared\":true}' type:'Spa:String:JSON'\n",
+        );
+        let meta = parse_doty_metadata(raw_meta);
+        let entries = build_sink_entries(
+            &sink,
+            "alsa_output.usb-ASUSTeK_COMPUTER_INC._C-Media_R__Audio-00.analog-stereo",
+            &meta,
+        );
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].description, "System Speakers");
+        assert_eq!(entries[0].route.as_deref(), Some("speaker"));
+        assert!(!entries[0].active);
+        assert_eq!(entries[1].description, "Headphones (3.5mm)");
+        assert_eq!(entries[1].route.as_deref(), Some("aux"));
+        assert!(entries[1].active);
+    }
+
+    #[test]
+    fn shows_single_speakers_entry_when_aux_unplugged() {
+        let sink = json!({
+            "index": 42,
+            "name": "alsa_output.usb-ASUSTeK_COMPUTER_INC._C-Media_R__Audio-00.analog-stereo",
+            "description": "C-Media(R) Audio Analog Stereo",
+            "mute": false,
+            "volume": {"front-left": {"value_percent": "65%"}},
+            "sample_specification": "s24le 2ch 48000Hz",
+            "properties": {
+                "device.vendor.id": "0x0b05",
+                "device.product.id": "0x6205"
+            },
+            "ports": []
+        });
+        let raw_meta = concat!(
+            "update: id:0 key:'jack-route' value:'speaker' type:'Spa:String'\n",
+            "update: id:0 key:'active.alsa_output.usb-ASUSTeK_COMPUTER_INC._C-Media_R__Audio-00.analog-stereo' ",
+            "value:'{\"route\":\"speaker\",\"profile\":\"dynamic\",\"shared\":true}' type:'Spa:String:JSON'\n",
+        );
+        let meta = parse_doty_metadata(raw_meta);
+        let entries = build_sink_entries(
+            &sink,
+            "alsa_output.usb-ASUSTeK_COMPUTER_INC._C-Media_R__Audio-00.analog-stereo",
+            &meta,
+        );
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].description, "System Speakers");
+        assert!(entries[0].active);
+    }
 }

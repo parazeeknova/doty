@@ -27,19 +27,106 @@ Scope {
     // Audio state properties
     property var defaultSink: null
     property var outputProfiles: ({})
-    property var profileChoices: []
-    property var equalizerChoices: []
-    property var equalizerFrequencies: []
-    property bool profilesOpen: false
+    property var profileChoices: [
+        {
+            id: "dynamic",
+            label: "Dynamic"
+        },
+        {
+            id: "movie",
+            label: "Movies"
+        },
+        {
+            id: "music",
+            label: "Music"
+        },
+        {
+            id: "game",
+            label: "Gaming"
+        },
+        {
+            id: "voice",
+            label: "Voice"
+        }
+    ]
+    property bool profilesOpen: true
     readonly property var outputProfile: defaultSink ? outputProfiles[defaultSink.name] || null : null
-    readonly property var activeEqualizers: outputProfile?.equalizer ? equalizerChoices : []
-    readonly property bool canEditSoundProfile: !!outputProfile?.custom && equalizerFrequencies.length > 0
-    readonly property string soundProfileContext: canEditSoundProfile ? JSON.stringify([defaultSink.name, outputProfile.route, outputProfile.profile]) : ""
+    readonly property string activeOverdrive: outputProfile?.overdrive || "off"
+    readonly property var overdriveChoices: [
+        {
+            id: "off",
+            label: "Off",
+            detail: "100%"
+        },
+        {
+            id: "25",
+            label: "+25%",
+            detail: "125%"
+        },
+        {
+            id: "50",
+            label: "+50%",
+            detail: "150%"
+        }
+    ]
+    readonly property int maxOutputSliderPct: outputProfile === null ? 125 : 100
+    readonly property var profileMeta: ({
+            "dynamic": {
+                icon: "󰚩",
+                hint: "Adaptive tuning"
+            },
+            "movie": {
+                icon: "󰎁",
+                hint: "Cinema stage"
+            },
+            "music": {
+                icon: "󰎆",
+                hint: "Balanced stereo"
+            },
+            "game": {
+                icon: "󰊴",
+                hint: "Spatial cues"
+            },
+            "voice": {
+                icon: "󰍬",
+                hint: "Speech clarity"
+            }
+        })
+    readonly property string activeRouteLabel: {
+        if (!outputProfile)
+            return "";
+        if (outputProfile.route === "aux")
+            return "󰋋 3.5mm AUX";
+        if (outputProfile.route === "usb")
+            return "󰕾 USB Audio";
+        return "󰓃 Speakers";
+    }
+    readonly property string activeProfileSummary: {
+        if (!outputProfile)
+            return "";
+        let base = "";
+        if (outputProfile.route === "speaker") {
+            if (outputProfile.profile === "voice")
+                base = "Dolby DAX3 · Dialog + 7-band limiter";
+            else if (outputProfile.profile === "movie" || outputProfile.profile === "game")
+                base = "Dolby DAX3 · Virtual Bass + Leveler";
+            else
+                base = "Dolby DAX3 · Virtual Bass + 7-band limiter";
+        } else {
+            if (outputProfile.profile === "voice")
+                base = "Dolby DAX3 · Dialog boost +4dB";
+            else if (outputProfile.profile === "movie" || outputProfile.profile === "game")
+                base = "Dolby DAX3 · Virtualizer + Leveler +4dB";
+            else
+                base = "Dolby DAX3 · Autogain +4dB";
+        }
+        return outputProfile.surround ? base + " · Surround" : base;
+    }
     readonly property string activeProfileLabel: {
         if (!outputProfile)
             return "";
         const choice = profileChoices.find(item => item.id === outputProfile.profile);
-        return choice ? choice.label : (outputProfile.profile === "legacy" ? "Legacy" : "");
+        return choice ? choice.label : "";
     }
     property var defaultSource: null
     property var sinks: []
@@ -81,19 +168,10 @@ Scope {
         sendDspRequest("profile", outputProfile.route + ":" + profile);
     }
 
-    function toggleAnalogTuning() {
-        if (outputProfile && outputProfile.shared)
-            sendDspRequest("route", outputProfile.route === "aux" ? "speaker" : "aux");
-    }
-
-    function selectIntelligentEqualizer(preset) {
-        if (!outputProfile?.equalizer || outputProfile.equalizer === preset)
+    function setOverdrive(tier) {
+        if (!outputProfile || activeOverdrive === tier)
             return;
-        sendDspRequest("ieq", JSON.stringify({
-            route: outputProfile.route,
-            profile: outputProfile.profile,
-            preset: preset
-        }));
+        sendDspRequest("overdrive", tier);
     }
 
     function sendDspRequest(kind, value) {
@@ -103,17 +181,6 @@ Scope {
         dspWrite.command = ["pw-metadata", "-n", "doty-audio", "0", "request-" + kind + "." + defaultSink.name, value, "Spa:String"];
         dspWrite.running = true;
         return true;
-    }
-
-    function saveCustomSoundProfile(context, settings, reset) {
-        if (!canEditSoundProfile || context !== soundProfileContext)
-            return false;
-        return sendDspRequest("custom", JSON.stringify({
-            route: outputProfile.route,
-            profile: outputProfile.profile,
-            settings: settings,
-            reset: reset
-        }));
     }
 
     function runAudioAction(label, args) {
@@ -271,7 +338,8 @@ Scope {
         running: true
         onTriggered: {
             if (pendingOutVol !== -1 && root.defaultSink) {
-                Quickshell.execDetached(["pactl", "set-sink-volume", String(root.defaultSink.index), pendingOutVol + "%"]);
+                var pwPct = pendingOutVol <= 0 ? 0 : (pendingOutVol > 100 ? pendingOutVol : Math.round(Math.pow(pendingOutVol / 100, 1.6 / 3.0) * 100));
+                Quickshell.execDetached(["pactl", "set-sink-volume", String(root.defaultSink.index), pwPct + "%"]);
                 // Trigger OSD
                 Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "show", "volume " + pendingOutVol + "%", "info", "1200"]);
                 pendingOutVol = -1;
@@ -335,29 +403,22 @@ Scope {
                     dspSubscribe.running = false;
                 const profiles = {};
                 let choices = [];
-                let equalizers = [];
-                let frequencies = [];
                 for (const line of this.text.split("\n")) {
-                    const entry = line.match(/key:'(choices|equalizer-choices|equalizer-frequencies|active\.[^']+)' value:'(.*)' type:'Spa:String:JSON'/);
+                    const entry = line.match(/key:'(choices|active\.[^']+)' value:'(.*)' type:'Spa:String:JSON'/);
                     if (!entry)
                         continue;
                     try {
                         const value = JSON.parse(entry[2]);
                         if (entry[1] === "choices")
                             choices = value;
-                        else if (entry[1] === "equalizer-choices")
-                            equalizers = value;
-                        else if (entry[1] === "equalizer-frequencies")
-                            frequencies = value;
                         else
                             profiles[entry[1].slice(7)] = value;
                     } catch (error) {
                         console.warn("Could not read audio profile: " + error);
                     }
                 }
-                root.profileChoices = choices;
-                root.equalizerChoices = equalizers;
-                root.equalizerFrequencies = frequencies;
+                if (choices.length > 0)
+                    root.profileChoices = choices;
                 root.outputProfiles = profiles;
             }
         }
@@ -388,7 +449,7 @@ Scope {
                 const bound = line.match(/^Found "doty-audio" metadata (\d+)$/);
                 if (bound)
                     dspSubscribe.boundMetadataId = bound[1];
-                if (/key:'(choices|equalizer-choices|equalizer-frequencies|active\.[^']+)'/.test(line))
+                if (/key:'(choices|active\.[^']+)'/.test(line))
                     profileRefresh.restart();
             }
         }
@@ -608,10 +669,6 @@ Scope {
                 property real animOpacity: 0
                 property int activeSection: root.lastActiveSection
                 property int activeSubIndex: root.lastActiveSubIndex
-                property string editingProfileContext: ""
-                readonly property bool editingProfile: editingProfileContext !== "" && editingProfileContext === root.soundProfileContext
-                readonly property int analogTuningIndex: root.profileChoices.length + 1
-                readonly property int profileOptionsIndex: analogTuningIndex + (root.outputProfile?.shared ? 1 : 0)
                 property bool isLoaded: false
                 property bool showFocusHighlight: root.isKeyboardTriggered
                 property string focusHighlightColor: showFocusHighlight ? "#30d5c4a1" : "transparent"
@@ -628,7 +685,7 @@ Scope {
                         return count;
                     } else if (section === 1) {
                         if (root.defaultSink && !root.defaultSink.muted)
-                            return 2;
+                            return root.outputProfile ? 2 + root.overdriveChoices.length : 2;
 
                         return 1;
                     } else if (section === 2) {
@@ -648,7 +705,7 @@ Scope {
                     } else if (section === 5 && !audioAction.running) {
                         return root.headerActions.length;
                     } else if (section === 6 && root.outputProfile) {
-                        return root.profilesOpen ? win.profileOptionsIndex + root.activeEqualizers.length + (root.canEditSoundProfile ? 1 : 0) : 1;
+                        return root.profilesOpen ? 1 + root.profileChoices.length : 1;
                     }
                     return 0;
                 }
@@ -721,7 +778,7 @@ Scope {
                         }
                     } else if (win.activeSection === 1) {
                         if (win.activeSubIndex === 1 && root.defaultSink && !root.defaultSink.muted) {
-                            var newVol = Math.max(0, Math.min(root.defaultSink.volume + dir * 5, 100));
+                            var newVol = Math.max(0, Math.min(root.defaultSink.volume + dir * 5, root.maxOutputSliderPct));
                             root.defaultSink.volume = newVol;
                             root.pendingOutVol = newVol;
                             return true;
@@ -777,6 +834,11 @@ Scope {
                     } else if (win.activeSection === 1) {
                         if (win.activeSubIndex === 0)
                             root.toggleMute(false);
+                        else if (root.outputProfile && win.activeSubIndex >= 2) {
+                            const tier = root.overdriveChoices[win.activeSubIndex - 2];
+                            if (tier)
+                                root.setOverdrive(tier.id);
+                        }
                     } else if (win.activeSection === 2) {
                         if (win.activeSubIndex === 0)
                             root.toggleMute(true);
@@ -786,7 +848,7 @@ Scope {
                             if (dev.type === "header") {
                                 root.devicesDropdownOpen = !root.devicesDropdownOpen;
                             } else if (dev.type === "sink") {
-                                root.runAudioAction("Switching output…", ["--set-output", dev.data.name]);
+                                root.runAudioAction("Switching output…", ["--set-output", dev.data.target || dev.data.name]);
                             } else if (dev.type === "source") {
                                 Quickshell.execDetached(["pactl", "set-default-source", dev.data.name]);
                                 checkStatusProc.running = true;
@@ -800,34 +862,10 @@ Scope {
                             win.activeSubIndex = 0;
                         } else {
                             const choice = root.profileChoices[win.activeSubIndex - 1];
-                            const equalizer = root.activeEqualizers[win.activeSubIndex - win.profileOptionsIndex];
                             if (choice)
                                 root.selectSoundProfile(choice.id);
-                            else if (equalizer)
-                                root.selectIntelligentEqualizer(equalizer.id);
-                            else if (root.canEditSoundProfile && win.activeSubIndex === win.profileOptionsIndex)
-                                win.editSoundProfile();
-                            else if (root.outputProfile.shared && win.activeSubIndex === win.analogTuningIndex)
-                                root.toggleAnalogTuning();
                         }
                     }
-                }
-
-                function editSoundProfile() {
-                    if (!root.canEditSoundProfile || dspWrite.running)
-                        return;
-                    win.editingProfileContext = root.soundProfileContext;
-                    customSoundProfile.begin(root.outputProfile.custom, win.showFocusHighlight);
-                }
-
-                function closeSoundProfileEditor() {
-                    win.editingProfileContext = "";
-                    audioCard.forceActiveFocus();
-                }
-
-                onEditingProfileChanged: {
-                    if (!editingProfile && editingProfileContext !== "")
-                        closeSoundProfileEditor();
                 }
 
                 function closePopup() {
@@ -1440,7 +1478,8 @@ Scope {
                                     Text {
                                         anchors.left: parent.left
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: (root.defaultSink ? (root.defaultSink.muted ? "󰝟" : (root.defaultSink.is_bluetooth ? "󰋋" : "󰕾")) : "󰝟") + " Output: " + (root.defaultSink ? (root.defaultSink.muted ? "Muted" : root.defaultSink.volume + "%") : "0%")
+                                        readonly property string odSuffix: root.activeOverdrive === "25" ? " (+25% OD)" : (root.activeOverdrive === "50" ? " (+50% OD)" : "")
+                                        text: (root.defaultSink ? (root.defaultSink.muted ? "󰝟" : (root.defaultSink.is_bluetooth ? "󰂰" : (root.defaultSink.icon === "audio-headphones" ? "󰋋" : "󰕾"))) : "󰝟") + " Output: " + (root.defaultSink ? (root.defaultSink.muted ? "Muted" : root.defaultSink.volume + "%" + odSuffix) : "0%")
                                         color: theme.accent
                                         font.family: "FiraCode Nerd Font"
                                         font.pixelSize: 9
@@ -1486,7 +1525,7 @@ Scope {
                                         id: masterSliderBlocks
 
                                         property int totalBlocks: 15
-                                        property double currentVal: root.defaultSink ? root.defaultSink.volume / 100 : 0
+                                        property double currentVal: root.defaultSink ? root.defaultSink.volume / root.maxOutputSliderPct : 0
 
                                         anchors.left: parent.left
                                         anchors.right: parent.right
@@ -1515,7 +1554,7 @@ Scope {
                                         function updateVol(mouseX) {
                                             if (root.defaultSink) {
                                                 var clampedX = Math.max(0, Math.min(mouseX, parent.width));
-                                                var pct = Math.round((clampedX / parent.width) * 100);
+                                                var pct = Math.round((clampedX / parent.width) * root.maxOutputSliderPct);
                                                 root.defaultSink.volume = pct; // Instant visual feedback
                                                 root.pendingOutVol = pct; // Queue command apply
                                             }
@@ -1526,7 +1565,7 @@ Scope {
                                         onWheel: wheel => {
                                             if (root.defaultSink) {
                                                 var change = wheel.angleDelta.y > 0 ? 2 : -2;
-                                                var newVol = Math.max(0, Math.min(root.defaultSink.volume + change, 100));
+                                                var newVol = Math.max(0, Math.min(root.defaultSink.volume + change, root.maxOutputSliderPct));
                                                 root.defaultSink.volume = newVol;
                                                 root.pendingOutVol = newVol;
                                             }
@@ -1536,6 +1575,59 @@ Scope {
                                         }
                                         onPositionChanged: mouse => {
                                             updateVol(mouse.x);
+                                        }
+                                    }
+                                }
+
+                                // Safe Pre-Limiter Overdrive Strip
+                                RowLayout {
+                                    width: parent.width
+                                    spacing: 4
+                                    visible: root.defaultSink && !root.defaultSink.muted && root.outputProfile !== null
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "󱐋 Overdrive"
+                                        color: root.activeOverdrive !== "off" ? theme.accent : Panel.Colors.muted
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 8
+                                        font.bold: root.activeOverdrive !== "off"
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    Repeater {
+                                        model: root.overdriveChoices
+                                        delegate: Rectangle {
+                                            id: odChip
+                                            required property int index
+                                            required property var modelData
+                                            readonly property bool selected: root.activeOverdrive === modelData.id
+                                            readonly property bool focused: win.activeSection === 1 && win.activeSubIndex === index + 2
+                                            implicitWidth: 36
+                                            implicitHeight: 16
+                                            radius: 0
+                                            color: focused ? win.focusHighlightColor : (selected ? Panel.Colors.highlight : (odMouse.containsMouse ? Panel.Colors.line : "transparent"))
+                                            border.width: 1
+                                            border.color: selected ? theme.accent : Panel.Colors.line
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: odChip.modelData.label
+                                                color: theme.accent
+                                                opacity: odChip.selected ? 1 : 0.72
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 8
+                                                font.bold: odChip.selected
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            MouseArea {
+                                                id: odMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                enabled: !dspWrite.running
+                                                onClicked: root.setOverdrive(odChip.modelData.id)
+                                            }
                                         }
                                     }
                                 }
@@ -1891,47 +1983,58 @@ Scope {
                                         model: root.sinks
 
                                         delegate: Rectangle {
-                                            width: parent.width
-                                            height: 16
-                                            color: {
+                                            required property int index
+                                            required property var modelData
+                                            readonly property bool isActiveSink: modelData.active === true || (modelData.active === undefined && root.defaultSink && root.defaultSink.name === modelData.name)
+                                            readonly property bool isFocusedRow: {
                                                 var dev = win.getDeviceItem(win.activeSubIndex);
-                                                if (win.activeSection === 3 && dev && dev.type === "sink" && dev.index === index)
-                                                    return win.focusHighlightColor;
-
-                                                return "transparent";
+                                                return win.activeSection === 3 && dev && dev.type === "sink" && dev.index === index;
                                             }
+                                            readonly property string deviceGlyph: modelData.icon === "audio-headphones-bluetooth" ? "󰂰" : (modelData.icon === "audio-headphones" ? "󰋋" : "󰓃")
+                                            width: parent.width
+                                            height: 18
+                                            color: isFocusedRow ? win.focusHighlightColor : (isActiveSink ? Panel.Colors.highlight : (devMouse.containsMouse ? Panel.Colors.line : "transparent"))
+                                            border.width: isActiveSink ? 1 : 0
+                                            border.color: theme.accent
                                             radius: 0
 
                                             Text {
                                                 id: devText
 
                                                 anchors.left: parent.left
+                                                anchors.leftMargin: 4
+                                                anchors.right: devCheck.left
+                                                anchors.rightMargin: 4
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: (root.defaultSink && root.defaultSink.name === modelData.name ? "  * " : "    ") + modelData.description.substring(0, 30)
-                                                color: root.defaultSink && root.defaultSink.name === modelData.name ? theme.accent : theme.accent
-                                                opacity: root.defaultSink && root.defaultSink.name === modelData.name ? 1 : 0.7
+                                                text: deviceGlyph + "  " + modelData.description.substring(0, 26)
+                                                color: theme.accent
+                                                opacity: isActiveSink || devMouse.containsMouse ? 1 : 0.72
                                                 font.family: "FiraCode Nerd Font"
                                                 font.pixelSize: 9
+                                                font.bold: isActiveSink
+                                                elide: Text.ElideRight
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            Text {
+                                                id: devCheck
+                                                anchors.right: parent.right
+                                                anchors.rightMargin: 4
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: isActiveSink ? "✓" : ""
+                                                color: theme.accent
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 8
+                                                font.bold: true
                                                 renderType: Text.NativeRendering
                                             }
 
                                             MouseArea {
+                                                id: devMouse
                                                 anchors.fill: parent
                                                 hoverEnabled: true
-                                                onEntered: {
-                                                    if (root.defaultSink && root.defaultSink.name !== modelData.name) {
-                                                        devText.color = theme.accent;
-                                                        devText.opacity = 1;
-                                                    }
-                                                }
-                                                onExited: {
-                                                    if (root.defaultSink && root.defaultSink.name !== modelData.name) {
-                                                        devText.color = theme.accent;
-                                                        devText.opacity = 0.7;
-                                                    }
-                                                }
                                                 onClicked: {
-                                                    root.runAudioAction("Switching output…", ["--set-output", modelData.name]);
+                                                    root.runAudioAction("Switching output…", ["--set-output", modelData.target || modelData.name]);
                                                 }
                                             }
                                         }
@@ -2006,30 +2109,61 @@ Scope {
                                 }
                             }
 
+                            // --- SECTION 6: SOUND PROFILE ---
                             Column {
                                 width: parent.width
-                                spacing: 3
+                                spacing: 5
                                 visible: root.outputProfile !== null && root.profileChoices.length > 0
 
                                 Rectangle {
                                     width: parent.width
-                                    height: 17
+                                    height: 1
+                                    color: Panel.Colors.line
+                                }
+
+                                Rectangle {
+                                    width: parent.width
+                                    height: 20
                                     color: win.activeSection === 6 && win.activeSubIndex === 0 ? win.focusHighlightColor : "transparent"
 
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: (root.outputProfile && root.outputProfile.route === "aux" ? "AUX profile" : "Sound profile") + " · " + root.activeProfileLabel + (root.outputProfile && root.outputProfile.surround ? " · Surround" : "") + (root.profilesOpen ? " 󰅀" : " 󰅂")
-                                        color: theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 9
-                                        font.bold: true
-                                        renderType: Text.NativeRendering
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        spacing: 4
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: "Sound Profile " + (root.profilesOpen ? "󰅀" : "󰅂")
+                                            color: theme.accent
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 9
+                                            font.bold: true
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        Rectangle {
+                                            Layout.alignment: Qt.AlignVCenter
+                                            implicitWidth: routeBadgeText.implicitWidth + 8
+                                            implicitHeight: 14
+                                            color: root.outputProfile && root.outputProfile.route !== "speaker" ? Panel.Colors.highlight : "transparent"
+                                            border.width: 1
+                                            border.color: Panel.Colors.line
+                                            radius: 0
+
+                                            Text {
+                                                id: routeBadgeText
+                                                anchors.centerIn: parent
+                                                text: root.activeRouteLabel
+                                                color: theme.accent
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 8
+                                                renderType: Text.NativeRendering
+                                            }
+                                        }
                                     }
+
                                     MouseArea {
                                         anchors.fill: parent
                                         onClicked: {
-                                            if (win.editingProfile)
-                                                win.closeSoundProfileEditor();
                                             root.profilesOpen = !root.profilesOpen;
                                             if (win.activeSection === 6)
                                                 win.activeSubIndex = 0;
@@ -2037,35 +2171,173 @@ Scope {
                                     }
                                 }
 
+                                // Hero card for primary mode (Dynamic)
+                                Rectangle {
+                                    id: dynamicCard
+                                    readonly property var choice: root.profileChoices[0] || ({
+                                            id: "dynamic",
+                                            label: "Dynamic"
+                                        })
+                                    readonly property var meta: root.profileMeta[choice.id] || ({
+                                            icon: "󰚩",
+                                            hint: "Adaptive tuning"
+                                        })
+                                    readonly property bool selected: root.outputProfile && root.outputProfile.profile === choice.id
+                                    readonly property bool focused: win.activeSection === 6 && win.activeSubIndex === 1
+                                    visible: root.profilesOpen && root.profileChoices.length > 0
+                                    width: parent.width
+                                    height: 28
+                                    radius: 0
+                                    color: focused ? win.focusHighlightColor : (selected ? Panel.Colors.highlight : (dynamicMouse.containsMouse ? Panel.Colors.line : "transparent"))
+                                    border.width: 1
+                                    border.color: selected ? theme.accent : Panel.Colors.line
+
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.top: parent.top
+                                        anchors.bottom: parent.bottom
+                                        width: dynamicCard.selected ? 2 : 0
+                                        color: theme.accent
+                                    }
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 7
+                                        anchors.rightMargin: 7
+                                        spacing: 7
+
+                                        Text {
+                                            text: dynamicCard.meta.icon
+                                            color: theme.accent
+                                            opacity: dynamicCard.selected ? 1 : 0.72
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 12
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        Column {
+                                            Layout.fillWidth: true
+                                            spacing: 1
+
+                                            Text {
+                                                text: dynamicCard.choice.label
+                                                color: theme.accent
+                                                opacity: dynamicCard.selected ? 1 : 0.88
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 9
+                                                font.bold: dynamicCard.selected
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            Text {
+                                                text: dynamicCard.meta.hint
+                                                color: Panel.Colors.muted
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 8
+                                                renderType: Text.NativeRendering
+                                            }
+                                        }
+
+                                        Text {
+                                            text: dynamicCard.selected ? "✓" : ""
+                                            color: theme.accent
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 9
+                                            font.bold: true
+                                            renderType: Text.NativeRendering
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: dynamicMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        enabled: !dspWrite.running
+                                        onClicked: root.selectSoundProfile(dynamicCard.choice.id)
+                                    }
+                                }
+
+                                // 2x2 Grid for Movies / Music / Gaming / Voice
                                 Grid {
                                     width: parent.width
                                     columns: 2
-                                    spacing: 3
-                                    visible: root.profilesOpen && !win.editingProfile
+                                    spacing: 4
+                                    visible: root.profilesOpen && root.profileChoices.length > 1
 
                                     Repeater {
-                                        model: root.profileChoices
+                                        model: root.profileChoices.slice(1)
                                         delegate: Rectangle {
+                                            id: profileTile
                                             required property int index
                                             required property var modelData
+                                            readonly property var meta: root.profileMeta[modelData.id] || ({
+                                                    icon: "󰓃",
+                                                    hint: ""
+                                                })
                                             readonly property bool selected: root.outputProfile && root.outputProfile.profile === modelData.id
+                                            readonly property bool focused: win.activeSection === 6 && win.activeSubIndex === index + 2
                                             width: (parent.width - parent.spacing) / 2
-                                            height: 17
-                                            color: (win.activeSection === 6 && win.activeSubIndex === index + 1) || profileMouse.containsMouse ? win.focusHighlightColor : "transparent"
-                                            border.width: selected ? 1 : 0
-                                            border.color: theme.accent
+                                            height: 29
+                                            radius: 0
+                                            color: focused ? win.focusHighlightColor : (selected ? Panel.Colors.highlight : (tileMouse.containsMouse ? Panel.Colors.line : "transparent"))
+                                            border.width: 1
+                                            border.color: selected ? theme.accent : Panel.Colors.line
 
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: modelData.label
+                                            Rectangle {
+                                                anchors.left: parent.left
+                                                anchors.top: parent.top
+                                                anchors.bottom: parent.bottom
+                                                width: profileTile.selected ? 2 : 0
                                                 color: theme.accent
-                                                opacity: selected ? 1 : 0.7
-                                                font.family: "FiraCode Nerd Font"
-                                                font.pixelSize: 9
-                                                renderType: Text.NativeRendering
                                             }
+
+                                            Column {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.leftMargin: 7
+                                                anchors.rightMargin: 6
+                                                spacing: 1
+
+                                                RowLayout {
+                                                    width: parent.width
+                                                    spacing: 5
+
+                                                    Text {
+                                                        text: profileTile.meta.icon
+                                                        color: theme.accent
+                                                        opacity: profileTile.selected ? 1 : 0.7
+                                                        font.family: "FiraCode Nerd Font"
+                                                        font.pixelSize: 10
+                                                        renderType: Text.NativeRendering
+                                                    }
+
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: profileTile.modelData.label
+                                                        color: theme.accent
+                                                        opacity: profileTile.selected ? 1 : 0.84
+                                                        font.family: "FiraCode Nerd Font"
+                                                        font.pixelSize: 9
+                                                        font.bold: profileTile.selected
+                                                        elide: Text.ElideRight
+                                                        renderType: Text.NativeRendering
+                                                    }
+                                                }
+
+                                                Text {
+                                                    width: parent.width
+                                                    text: profileTile.meta.hint
+                                                    color: Panel.Colors.muted
+                                                    font.family: "FiraCode Nerd Font"
+                                                    font.pixelSize: 7
+                                                    elide: Text.ElideRight
+                                                    renderType: Text.NativeRendering
+                                                }
+                                            }
+
                                             MouseArea {
-                                                id: profileMouse
+                                                id: tileMouse
                                                 anchors.fill: parent
                                                 hoverEnabled: true
                                                 enabled: !dspWrite.running
@@ -2075,116 +2347,15 @@ Scope {
                                     }
                                 }
 
-                                Rectangle {
+                                Text {
+                                    visible: root.profilesOpen && root.activeProfileSummary !== ""
                                     width: parent.width
-                                    height: 17
-                                    visible: root.profilesOpen && !win.editingProfile && root.outputProfile && root.outputProfile.shared
-                                    color: win.activeSection === 6 && win.activeSubIndex === win.analogTuningIndex ? win.focusHighlightColor : "transparent"
-
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: root.outputProfile && root.outputProfile.route === "aux" ? "Use speaker tuning" : "Use AUX tuning"
-                                        color: theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 9
-                                        renderType: Text.NativeRendering
-                                    }
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        enabled: !dspWrite.running
-                                        onClicked: root.toggleAnalogTuning()
-                                    }
-                                }
-
-                                Column {
-                                    width: parent.width
-                                    spacing: 3
-                                    visible: root.profilesOpen && root.activeEqualizers.length > 0
-
-                                    Text {
-                                        text: "Intelligent EQ"
-                                        color: theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 9
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    Grid {
-                                        width: parent.width
-                                        columns: 2
-                                        spacing: 3
-
-                                        Repeater {
-                                            model: root.activeEqualizers
-                                            delegate: Rectangle {
-                                                required property int index
-                                                required property var modelData
-                                                readonly property bool selected: root.outputProfile?.equalizer === modelData.id
-                                                width: (parent.width - parent.spacing) / 2
-                                                height: 17
-                                                color: (win.activeSection === 6 && win.activeSubIndex === win.profileOptionsIndex + index) || equalizerMouse.containsMouse ? win.focusHighlightColor : "transparent"
-                                                border.width: selected ? 1 : 0
-                                                border.color: theme.accent
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: modelData.label
-                                                    color: theme.accent
-                                                    opacity: selected ? 1 : 0.7
-                                                    font.family: "FiraCode Nerd Font"
-                                                    font.pixelSize: 9
-                                                    renderType: Text.NativeRendering
-                                                }
-                                                MouseArea {
-                                                    id: equalizerMouse
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    enabled: !dspWrite.running
-                                                    onClicked: root.selectIntelligentEqualizer(modelData.id)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Rectangle {
-                                    width: parent.width
-                                    height: 17
-                                    visible: root.profilesOpen && !win.editingProfile && root.canEditSoundProfile
-                                    color: win.activeSection === 6 && win.activeSubIndex === win.profileOptionsIndex ? win.focusHighlightColor : "transparent"
-
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: "Edit " + root.activeProfileLabel
-                                        color: theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 9
-                                        renderType: Text.NativeRendering
-                                    }
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        enabled: !dspWrite.running
-                                        onClicked: win.editSoundProfile()
-                                    }
-                                }
-
-                                CustomSoundProfile {
-                                    id: customSoundProfile
-                                    width: parent.width
-                                    height: implicitHeight
-                                    visible: root.profilesOpen && win.editingProfile
-                                    profileTheme: theme
-                                    frequencies: root.equalizerFrequencies
-                                    customized: !!root.outputProfile?.customized
-                                    onCanceled: win.closeSoundProfileEditor()
-                                    onApplyRequested: settings => {
-                                        if (root.saveCustomSoundProfile(win.editingProfileContext, settings, false))
-                                            win.closeSoundProfileEditor();
-                                    }
-                                    onResetRequested: {
-                                        if (root.saveCustomSoundProfile(win.editingProfileContext, null, true))
-                                            win.closeSoundProfileEditor();
-                                    }
+                                    text: root.activeProfileSummary
+                                    color: Panel.Colors.muted
+                                    font.family: "FiraCode Nerd Font"
+                                    font.pixelSize: 8
+                                    elide: Text.ElideRight
+                                    renderType: Text.NativeRendering
                                 }
                             }
 

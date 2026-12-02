@@ -84,6 +84,10 @@ Scope {
         return match ? match[1] : "";
     }
 
+    function isOverdriveVolume(msg) {
+        return msg.toLowerCase().includes("volume") && getPercentage(msg) > 100;
+    }
+
     function currentMediaSourceIndex() {
         for (var i = 0; i < root.mediaSources.length; i++) {
             if (root.mediaSources[i].name === root.currentMediaSource)
@@ -247,8 +251,8 @@ Scope {
         if (lower.includes("caps off"))
             return theme.secondary;
 
-        // Mute states
-        if (lower.includes("mute"))
+        // Mute and volume overdrive states
+        if (lower.includes("mute") || isOverdriveVolume(msg))
             return theme.error;
 
         // Battery
@@ -721,14 +725,14 @@ Scope {
                                     delegate: Rectangle {
                                         height: parent.height
                                         width: 5
-                                        color: (index < Math.round(blockSlider.currentVal * blockSlider.totalBlocks)) ? theme.accent : theme.bg_light
+                                        color: (index < Math.round(blockSlider.currentVal * blockSlider.totalBlocks)) ? (root.isOverdriveVolume(root.message) ? theme.error : theme.accent) : theme.bg_light
                                     }
                                 }
                             }
 
                             Text {
                                 text: root.getPercentText(root.message)
-                                color: theme.fg
+                                color: root.isOverdriveVolume(root.message) ? theme.error : theme.fg
                                 font.family: "FiraCode Nerd Font"
                                 font.pixelSize: 9
                                 renderType: Text.NativeRendering
