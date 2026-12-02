@@ -167,6 +167,18 @@ fn sink_available(sink: &serde_json::Value) -> bool {
     })
 }
 
+fn surround_target(node: &serde_json::Value) -> Option<&str> {
+    node["properties"]["doty.surround.target"].as_str()
+}
+
+fn physical_output<'a>(sinks: &'a [serde_json::Value], name: &'a str) -> &'a str {
+    sinks
+        .iter()
+        .find(|sink| sink["name"] == name)
+        .and_then(surround_target)
+        .unwrap_or(name)
+}
+
 fn select_output(requested: Option<&str>) -> io::Result<String> {
     let directory = wabi::cache_dir();
     fs::create_dir_all(&directory)?;
@@ -181,8 +193,10 @@ fn select_output(requested: Option<&str>) -> io::Result<String> {
     let current = audio_command("pactl", &["get-default-sink"], "3s")?;
     let raw = audio_command("pactl", &["-f", "json", "list", "sinks"], "3s")?;
     let devices: Vec<serde_json::Value> = serde_json::from_str(&raw)?;
+    let current = physical_output(&devices, &current);
     let available = devices
         .iter()
+        .filter(|sink| surround_target(sink).is_none())
         .filter(|sink| sink_available(sink))
         .filter_map(|sink| sink["name"].as_str())
         .collect::<Vec<_>>();
@@ -209,18 +223,21 @@ fn select_output(requested: Option<&str>) -> io::Result<String> {
         return Ok(description);
     }
 
-    let old_index = devices
+    let old_indices = devices
         .iter()
-        .find(|sink| sink["name"] == current)
-        .and_then(|sink| sink["index"].as_u64());
+        .filter(|sink| sink["name"] == current || surround_target(sink) == Some(current))
+        .filter_map(|sink| sink["index"].as_u64())
+        .collect::<Vec<_>>();
     let raw = audio_command("pactl", &["-f", "json", "list", "sink-inputs"], "3s")?;
     let streams: Vec<serde_json::Value> = serde_json::from_str(&raw)?;
     audio_command("pactl", &["set-default-sink", target], "3s")?;
     let mut move_error = None;
     for stream in streams {
         let app = stream["properties"]["application.name"].as_str();
-        if old_index.is_some()
-            && stream["sink"].as_u64() == old_index
+        if surround_target(&stream).is_none()
+            && stream["sink"]
+                .as_u64()
+                .is_some_and(|index| old_indices.contains(&index))
             && app.is_some_and(|name| !name.is_empty() && name != "EasyEffects")
             && let Some(index) = stream["index"].as_u64()
             && let Err(error) = audio_command(
@@ -311,7 +328,11 @@ fn main() {
     let mut default_sink = None;
 
     if let Some(sinks_arr) = sinks_raw.as_array() {
+        let default_sink_name = physical_output(sinks_arr, &default_sink_name);
         for s in sinks_arr {
+            if surround_target(s).is_some() {
+                continue;
+            }
             let vol = parse_volume(s.get("volume").unwrap_or(&serde_json::Value::Null));
             let props = s.get("properties").and_then(|p| p.as_object());
             let device_bus = props
@@ -427,6 +448,9 @@ fn main() {
 
     if let Some(apps_arr) = apps_raw.as_array() {
         for a in apps_arr {
+            if surround_target(a).is_some() || a["properties"]["media.name"] == "pulsesink probe" {
+                continue;
+            }
             let vol = parse_volume(a.get("volume").unwrap_or(&serde_json::Value::Null));
             let index = a.get("index").cloned().unwrap_or(serde_json::Value::Null);
             let muted = a.get("mute").and_then(|v| v.as_bool()).unwrap_or(false);

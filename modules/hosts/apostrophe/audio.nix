@@ -37,6 +37,24 @@
       '';
 
       audio = config.apostrophe.audio;
+      atmosPlayer =
+        let
+          gst = pkgs.gst_all_1;
+          openjoc = pkgs.callPackage ./packages/_openjoc.nix { };
+          plugins = lib.makeSearchPath "lib/gstreamer-1.0" [
+            gst.gstreamer.out
+            gst.gst-plugins-base
+            gst.gst-plugins-good
+            gst.gst-plugins-bad
+            gst.gst-libav
+            openjoc
+          ];
+        in
+        pkgs.writeShellScriptBin "doty-atmos-play" ''
+          export GST_PLUGIN_PATH_1_0=${lib.escapeShellArg plugins}''${GST_PLUGIN_PATH_1_0:+:$GST_PLUGIN_PATH_1_0}
+          # pulsesink preserves the height channel map through PipeWire-Pulse.
+          exec ${gst.gst-plugins-base}/bin/gst-play-1.0 --audiosink=pulsesink "$@"
+        '';
       equalizerChoices = [
         {
           id = "detailed";
@@ -643,6 +661,9 @@
       };
 
       config = {
+        environment.systemPackages = lib.optional (
+          audio.speakerTuning && audio.surroundPlayback
+        ) atmosPlayer;
         services.pulseaudio.enable = false;
         security.rtkit.enable = true;
         systemd.user.services.wireplumber.environment.ACP_PATHS_DIR = "${cmediaMixer}/paths";

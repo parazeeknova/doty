@@ -116,8 +116,9 @@ local function configure_surround (name, kind, profile, custom)
     ["filter.graph"] = Json.Raw (surround_graphs[kind]),
     ["capture.props"] = Json.Object {
       ["node.name"] = filter_name,
-      -- Keep the smart filter in the graph and the physical output in Pulse's device list.
-      ["media.class"] = "Audio/Sink/Internal",
+      -- Give Pulse clients a sink index for streams routed through the filter.
+      ["media.class"] = "Audio/Sink",
+      ["doty.surround.target"] = name,
       ["audio.position"] = Json.Array (config.surroundChannels),
       ["channelmix.upmix"] = false,
       ["filter.smart"] = true,
@@ -126,6 +127,7 @@ local function configure_surround (name, kind, profile, custom)
     },
     ["playback.props"] = Json.Object {
       ["node.name"] = filter_name .. ".playback",
+      ["doty.surround.target"] = name,
       ["audio.position"] = Json.Array { "FL", "FR" },
       ["node.passive"] = true,
       ["node.dont-fallback"] = true,
