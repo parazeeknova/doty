@@ -22,6 +22,26 @@
             }
           '';
 
+      packages.doty-freeze-sample = pkgs.rustPlatform.buildRustPackage {
+        pname = "doty-freeze-sample";
+        version = "0.1.0";
+        src = ../../wabi;
+        cargoLock.lockFile = ../../wabi/Cargo.lock;
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+        cargoBuildFlags = [
+          "--bin"
+          "doty-freeze-sample"
+        ];
+        cargoTestFlags = [
+          "--bin"
+          "doty-freeze-sample"
+        ];
+        postFixup = ''
+          wrapProgram "$out/bin/doty-freeze-sample" --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.systemd ]}
+        '';
+        meta.mainProgram = "doty-freeze-sample";
+      };
+
       packages.doty-sleep = pkgs.rustPlatform.buildRustPackage {
         pname = "doty-sleep";
         version = "0.1.0";

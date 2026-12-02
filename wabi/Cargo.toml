@@ -132,6 +132,10 @@ name = "check_daemons"
 path = "src/bin/system/check_daemons.rs"
 
 [[bin]]
+name = "doty-freeze-sample"
+path = "src/bin/system/freeze/main.rs"
+
+[[bin]]
 name = "load_secrets"
 path = "src/bin/system/load_secrets.rs"
 

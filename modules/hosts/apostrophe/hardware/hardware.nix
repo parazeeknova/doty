@@ -5,8 +5,12 @@
       lib,
       config,
       modulesPath,
+      pkgs,
       ...
     }:
+    let
+      freezeSampler = self.packages.${pkgs.stdenv.hostPlatform.system}.doty-freeze-sample;
+    in
     {
       imports = [
         (modulesPath + "/installer/scan/not-detected.nix")
@@ -54,14 +58,21 @@
       # Keep a short record leading up to a machine freeze and allow SysRq
       # diagnostic dumps from the keyboard in addition to filesystem sync.
       boot.kernel.sysctl."kernel.sysrq" = 24;
-      services.journald.settings.Journal.SyncIntervalSec = "15s";
+      services.journald.settings.Journal = {
+        Storage = "persistent";
+        SystemMaxUse = "512M";
+        SyncIntervalSec = "15s";
+      };
+      environment.systemPackages = [ freezeSampler ];
       systemd.services.doty-freeze-sample = {
-        description = "Sample Linux load and resource pressure";
+        description = "Sample Linux resource pressure and freeze diagnostics";
         serviceConfig = {
           Type = "oneshot";
           DynamicUser = true;
+          TimeoutStartSec = "5s";
+          SyslogIdentifier = "doty-freeze-sample";
+          ExecStart = "${lib.getExe freezeSampler} sample";
         };
-        script = builtins.readFile ./diagnostics/freeze_sample.sh;
       };
       systemd.timers.doty-freeze-sample = {
         wantedBy = [ "timers.target" ];
