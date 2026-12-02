@@ -10,7 +10,9 @@ ShellRoot {
 
     readonly property string directory: Quickshell.env("WABI_MEDIA_PICKER")
     property var tiles: []
-    Theme { id: theme }
+    Theme {
+        id: theme
+    }
 
     function choose(index) {
         if (index < 0 || index >= tiles.length)
@@ -63,12 +65,14 @@ ShellRoot {
                 Text {
                     text: "Images and videos"
                     color: theme.fg
+                    font.family: "FiraCode Nerd Font"
                     font.pixelSize: 16
                     Layout.fillWidth: true
                 }
 
                 Button {
                     text: "Close"
+                    font.family: "FiraCode Nerd Font"
                     onClicked: Qt.quit()
                 }
             }
@@ -130,6 +134,7 @@ ShellRoot {
                             elide: Text.ElideMiddle
                             text: tile.modelData.name
                             color: theme.fg
+                            font.family: "FiraCode Nerd Font"
                         }
 
                         MouseArea {

@@ -28,7 +28,9 @@ ColumnLayout {
     signal chosen(string command)
     signal dismissed
 
-    function focusSearch() { query.forceActiveFocus(); }
+    function focusSearch() {
+        query.forceActiveFocus();
+    }
 
     function leaves(items, result) {
         for (const item of items) {
@@ -190,7 +192,12 @@ ColumnLayout {
         orientation: ListView.Horizontal
         clip: true
         spacing: 3
-        model: [{ label: "All", children: [] }].concat(root.sections.filter(item => item.children.length))
+        model: [
+            {
+                label: "All",
+                children: []
+            }
+        ].concat(root.sections.filter(item => item.children.length))
 
         delegate: Item {
             id: chip
@@ -270,6 +277,7 @@ ColumnLayout {
             visible: !root.results.length
             text: root.failed ? "Could not load commands" : (root.sections.length ? "No matching commands" : "Loading commands…")
             color: root.theme.fg_light
+            font.family: "FiraCode Nerd Font"
             font.pixelSize: 10
         }
     }

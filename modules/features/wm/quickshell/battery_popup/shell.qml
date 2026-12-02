@@ -192,6 +192,7 @@ Scope {
     component PanelTip: ToolTip {
         id: tip
 
+        font.family: "FiraCode Nerd Font"
         padding: 5
         delay: 250
         contentItem: LabelText {
@@ -235,6 +236,7 @@ Scope {
     component PowerButton: Button {
         id: control
 
+        font.family: "FiraCode Nerd Font"
         property bool selected: false
         property string detail: ""
         property string endMark: ""

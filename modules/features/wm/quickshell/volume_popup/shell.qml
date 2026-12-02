@@ -96,7 +96,10 @@ Scope {
         ToolTip {
             visible: button.hovered
             delay: 450
-            contentItem: Panel.Caption { text: button.description }
+            font.family: "FiraCode Nerd Font"
+            contentItem: Panel.Caption {
+                text: button.description
+            }
             background: Rectangle {
                 color: Panel.Colors.popupBgColor
                 border.color: Panel.Colors.accent
@@ -265,11 +268,12 @@ Scope {
     Process {
         id: audioAction
 
-        stderr: StdioCollector { id: audioError }
+        stderr: StdioCollector {
+            id: audioError
+        }
 
         onExited: (code, status) => {
-            root.audioActionStatus = code === 0 && status === 0 ? "" :
-                (audioError.text.trim() || "Could not complete the audio action.");
+            root.audioActionStatus = code === 0 && status === 0 ? "" : (audioError.text.trim() || "Could not complete the audio action.");
             mediaRefreshTimer.restart();
             if (!pactlSubscribe.running)
                 restartSubscription.restart();
@@ -834,747 +838,813 @@ Scope {
                         radius: 0
                         antialiasing: false
                         focus: true
-                    Keys.onPressed: event => {
-                        if (event.key === Qt.Key_Escape) {
-                            win.closePopup();
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Tab) {
-                            win.showFocusHighlight = true;
-                            var attempts = 0;
-                            var nextSec = win.activeSection;
-                            while (attempts < 6) {
-                                if ((event.modifiers & Qt.ShiftModifier) || (event.modifiers & Qt.ControlModifier))
-                                    nextSec = (nextSec + 5) % 6;
-                                else
-                                    nextSec = (nextSec + 1) % 6;
-                                if (win.getMaxItemsForSection(nextSec) > 0) {
-                                    win.activeSection = nextSec;
-                                    break;
+                        Keys.onPressed: event => {
+                            if (event.key === Qt.Key_Escape) {
+                                win.closePopup();
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Tab) {
+                                win.showFocusHighlight = true;
+                                var attempts = 0;
+                                var nextSec = win.activeSection;
+                                while (attempts < 6) {
+                                    if ((event.modifiers & Qt.ShiftModifier) || (event.modifiers & Qt.ControlModifier))
+                                        nextSec = (nextSec + 5) % 6;
+                                    else
+                                        nextSec = (nextSec + 1) % 6;
+                                    if (win.getMaxItemsForSection(nextSec) > 0) {
+                                        win.activeSection = nextSec;
+                                        break;
+                                    }
+                                    attempts++;
                                 }
-                                attempts++;
-                            }
-                            win.activeSubIndex = 0;
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Right) {
-                            win.showFocusHighlight = true;
-                            if (event.key === Qt.Key_Right && win.adjustSlider(1)) {} else {
-                                win.navigateSubIndex(1);
-                            }
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Left) {
-                            win.showFocusHighlight = true;
-                            if (event.key === Qt.Key_Left && win.adjustSlider(-1)) {} else {
-                                win.navigateSubIndex(-1);
-                            }
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
-                            win.showFocusHighlight = true;
-                            const muteSelected = (win.activeSection === 1 || win.activeSection === 2) && win.activeSubIndex === 0;
-                            if (!event.isAutoRepeat || (win.activeSection !== 5 && !muteSelected))
-                                win.triggerActiveElement();
-                            event.accepted = true;
-                        }
-                    }
-                    Component.onCompleted: {
-                        forceActiveFocus();
-                    }
-
-                    // Main Column Layout
-                    Column {
-                        id: mainLayout
-
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.margins: 10
-                        spacing: 8
-
-                        RowLayout {
-                            width: parent.width
-                            spacing: 4
-
-                            Panel.Caption {
-                                text: root.defaultSink?.muted ? "󰝟" : "󰕾"
-                                font.pixelSize: 12
-                            }
-
-                            Panel.Caption {
-                                Layout.fillWidth: true
-                                text: "Audio"
-                                font.pixelSize: 9
-                                font.bold: true
-                            }
-
-                            HeaderAction {
-                                text: "󰓃"
-                                description: "Cycle audio output"
-                                enabled: root.canCycleOutput && !audioAction.running
-                                selected: win.showFocusHighlight && win.activeSection === 5 && root.headerActions[win.activeSubIndex] === "output"
-                                onClicked: root.triggerHeaderAction("output")
-                            }
-
-                            HeaderAction {
-                                text: "󰑖"
-                                description: "Switch media player"
-                                enabled: root.mediaSources.length > 1 && !audioAction.running && !root.mediaSwitching
-                                selected: win.showFocusHighlight && win.activeSection === 5 && root.headerActions[win.activeSubIndex] === "media"
-                                onClicked: root.triggerHeaderAction("media")
-                            }
-
-                            HeaderAction {
-                                text: root.confirmAudioRestart ? "󰄬" : "󰑐"
-                                description: root.confirmAudioRestart ? "Confirm restart audio" : "Restart audio"
-                                enabled: !audioAction.running
-                                selected: root.confirmAudioRestart || (win.showFocusHighlight && win.activeSection === 5 && root.headerActions[win.activeSubIndex] === "restart")
-                                onClicked: root.triggerHeaderAction("restart")
+                                win.activeSubIndex = 0;
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Right) {
+                                win.showFocusHighlight = true;
+                                if (event.key === Qt.Key_Right && win.adjustSlider(1)) {} else {
+                                    win.navigateSubIndex(1);
+                                }
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Left) {
+                                win.showFocusHighlight = true;
+                                if (event.key === Qt.Key_Left && win.adjustSlider(-1)) {} else {
+                                    win.navigateSubIndex(-1);
+                                }
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
+                                win.showFocusHighlight = true;
+                                const muteSelected = (win.activeSection === 1 || win.activeSection === 2) && win.activeSubIndex === 0;
+                                if (!event.isAutoRepeat || (win.activeSection !== 5 && !muteSelected))
+                                    win.triggerActiveElement();
+                                event.accepted = true;
                             }
                         }
-
-                        Panel.Caption {
-                            width: parent.width
-                            text: root.confirmAudioRestart ? "Press again to restart audio." : root.audioActionStatus
-                            visible: text !== ""
-                            wrapMode: Text.Wrap
+                        Component.onCompleted: {
+                            forceActiveFocus();
                         }
 
-                        Rectangle {
-                            width: parent.width
-                            height: 1
-                            color: Panel.Colors.line
-                        }
-
-                        // --- SECTION 0: MEDIA PLAYER WIDGET ---
+                        // Main Column Layout
                         Column {
-                            id: mediaSection
+                            id: mainLayout
 
-                            width: parent.width
-                            spacing: 6
-                            visible: root.media !== null
-                            // Animated fade + slide when switching media source
-                            opacity: root.mediaFade
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.margins: 10
+                            spacing: 8
 
-                            Row {
+                            RowLayout {
                                 width: parent.width
-                                spacing: 8
+                                spacing: 4
 
-                                // Cover Art Image or Fallback Box
-                                Rectangle {
-                                    width: 48
-                                    height: 48
-                                    color: theme.bg_light
-                                    radius: 0
-                                    border.width: 1
-                                    border.color: theme.accent
-
-                                    Image {
-                                        id: artImage
-
-                                        anchors.fill: parent
-                                        source: (root.media && root.media.art_url) ? root.media.art_url : ""
-                                        fillMode: Image.PreserveAspectCrop
-                                        visible: source.toString() !== ""
-                                        asynchronous: true
-                                    }
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "󰎆"
-                                        color: theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 18
-                                        visible: !artImage.visible
-                                        renderType: Text.NativeRendering
-                                    }
+                                Panel.Caption {
+                                    text: root.defaultSink?.muted ? "󰝟" : "󰕾"
+                                    font.pixelSize: 12
                                 }
 
-                                // Media Info and Controls
-                                Column {
-                                    width: parent.width - 56 // 48 width + 8 spacing
-                                    spacing: 2
-                                    anchors.verticalCenter: parent.verticalCenter
+                                Panel.Caption {
+                                    Layout.fillWidth: true
+                                    text: "Audio"
+                                    font.pixelSize: 9
+                                    font.bold: true
+                                }
 
-                                    // Title row with source indicator on the right
-                                    Row {
-                                        width: parent.width
-                                        spacing: 6
+                                HeaderAction {
+                                    text: "󰓃"
+                                    description: "Cycle audio output"
+                                    enabled: root.canCycleOutput && !audioAction.running
+                                    selected: win.showFocusHighlight && win.activeSection === 5 && root.headerActions[win.activeSubIndex] === "output"
+                                    onClicked: root.triggerHeaderAction("output")
+                                }
 
-                                        Text {
-                                            width: parent.width - sourceIndicator.implicitWidth - 6
-                                            text: root.media ? root.media.title : ""
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 9
-                                            font.bold: true
-                                            elide: Text.ElideRight
-                                            renderType: Text.NativeRendering
-                                            anchors.verticalCenter: parent.verticalCenter
-                                        }
+                                HeaderAction {
+                                    text: "󰑖"
+                                    description: "Switch media player"
+                                    enabled: root.mediaSources.length > 1 && !audioAction.running && !root.mediaSwitching
+                                    selected: win.showFocusHighlight && win.activeSection === 5 && root.headerActions[win.activeSubIndex] === "media"
+                                    onClicked: root.triggerHeaderAction("media")
+                                }
 
-                                        // Source indicator: small dots, one filled per available source
-                                        Row {
-                                            id: sourceIndicator
-
-                                            spacing: 3
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            visible: root.mediaSources.length > 1
-                                            height: 8
-
-                                            Repeater {
-                                                model: root.mediaSources
-
-                                                delegate: Rectangle {
-                                                    width: 5
-                                                    height: 5
-                                                    radius: 0
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    color: index === root.currentMediaSourceIndex() ? theme.accent : theme.bg_light
-                                                    border.width: 1
-                                                    border.color: theme.accent
-                                                    opacity: index === root.currentMediaSourceIndex() ? 1 : 0.55
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    Text {
-                                        width: parent.width
-                                        text: root.media ? (root.media.artist ? root.media.artist + " • " + root.media.player : root.media.player) : ""
-                                        color: theme.accent
-                                        opacity: 0.6
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 8
-                                        elide: Text.ElideRight
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    // Media Controls Row
-                                    Row {
-                                        spacing: 12
-                                        anchors.topMargin: 2
-
-                                        Text {
-                                            id: prevBtn
-
-                                            text: "prev"
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 9
-                                            renderType: Text.NativeRendering
-
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                color: (win.activeSection === 0 && win.getMediaItemIndex(win.activeSubIndex) === "prev") ? win.focusHighlightColor : "transparent"
-                                                radius: 0
-                                            }
-
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                onEntered: prevBtn.color = theme.accent
-                                                onExited: prevBtn.color = theme.accent
-                                                onClicked: {
-                                                    Quickshell.execDetached(["playerctl", "--player=" + root.media.player, "previous"]);
-                                                    mediaRefreshTimer.running = true;
-                                                }
-                                            }
-                                        }
-
-                                        Text {
-                                            id: playBtn
-
-                                            text: (root.media && root.media.status === "Playing") ? "pause" : "play"
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 9
-                                            renderType: Text.NativeRendering
-
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                color: (win.activeSection === 0 && win.getMediaItemIndex(win.activeSubIndex) === "play") ? win.focusHighlightColor : "transparent"
-                                                radius: 0
-                                            }
-
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                onEntered: playBtn.color = theme.accent
-                                                onExited: playBtn.color = theme.accent
-                                                onClicked: {
-                                                    // Instant toggle visual feedback by creating a new object reference
-                                                    if (root.media) {
-                                                        var m = {
-                                                            "player": root.media.player,
-                                                            "title": root.media.title,
-                                                            "artist": root.media.artist,
-                                                            "art_url": root.media.art_url,
-                                                            "status": (root.media.status === "Playing") ? "Paused" : "Playing",
-                                                            "position": root.media.position,
-                                                            "length": root.media.length
-                                                        };
-                                                        root.media = m;
-                                                    }
-                                                    Quickshell.execDetached(["playerctl", "--player=" + root.media.player, "play-pause"]);
-                                                    mediaRefreshTimer.running = true;
-                                                }
-                                            }
-                                        }
-
-                                        Text {
-                                            id: nextBtn
-
-                                            text: "next"
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 9
-                                            renderType: Text.NativeRendering
-
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                color: (win.activeSection === 0 && win.getMediaItemIndex(win.activeSubIndex) === "next") ? win.focusHighlightColor : "transparent"
-                                                radius: 0
-                                            }
-
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                onEntered: nextBtn.color = theme.accent
-                                                onExited: nextBtn.color = theme.accent
-                                                onClicked: {
-                                                    Quickshell.execDetached(["playerctl", "--player=" + root.media.player, "next"]);
-                                                    mediaRefreshTimer.running = true;
-                                                }
-                                            }
-                                        }
-
-
-                                    }
-
-                                    // Duration Slider Row
-                                    Row {
-                                        width: parent.width
-                                        spacing: 6
-                                        anchors.topMargin: 2
-                                        visible: root.media !== null && root.media.length > 0
-
-                                        Text {
-                                            id: posText
-
-                                            text: root.formatTime(root.media ? root.media.position : 0)
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 8
-                                            renderType: Text.NativeRendering
-                                        }
-
-                                        // Progress bar slider
-                                        Rectangle {
-                                            id: progressSlider
-
-                                            width: parent.width - posText.implicitWidth - lenText.implicitWidth - 12
-                                            height: 4
-                                            color: theme.bg_light
-                                            anchors.verticalCenter: parent.verticalCenter
-
-                                            Rectangle {
-                                                height: parent.height
-                                                width: (root.media && root.media.length > 0) ? (parent.width * Math.min(1, root.media.position / root.media.length)) : 0
-                                                color: theme.accent
-                                            }
-
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                color: (win.activeSection === 0 && win.getMediaItemIndex(win.activeSubIndex) === "slider") ? win.focusHighlightColor : "transparent"
-                                                radius: 0
-                                            }
-
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                enabled: root.media && root.media.length > 0
-                                                onClicked: mouse => {
-                                                    var pct = mouse.x / width;
-                                                    var targetSecs = pct * root.media.length;
-                                                    // Update local UI immediately
-                                                    if (root.media) {
-                                                        var m = {
-                                                            "player": root.media.player,
-                                                            "title": root.media.title,
-                                                            "artist": root.media.artist,
-                                                            "art_url": root.media.art_url,
-                                                            "status": root.media.status,
-                                                            "position": targetSecs,
-                                                            "length": root.media.length
-                                                        };
-                                                        root.media = m;
-                                                    }
-                                                    Quickshell.execDetached(["playerctl", "--player=" + root.media.player, "position", String(Math.round(targetSecs))]);
-                                                    mediaRefreshTimer.running = true;
-                                                }
-                                            }
-                                        }
-
-                                        Text {
-                                            id: lenText
-
-                                            text: (root.media && root.media.length > 0) ? root.formatTime(root.media.length) : "--:--"
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 8
-                                            renderType: Text.NativeRendering
-                                        }
-                                    }
+                                HeaderAction {
+                                    text: root.confirmAudioRestart ? "󰄬" : "󰑐"
+                                    description: root.confirmAudioRestart ? "Confirm restart audio" : "Restart audio"
+                                    enabled: !audioAction.running
+                                    selected: root.confirmAudioRestart || (win.showFocusHighlight && win.activeSection === 5 && root.headerActions[win.activeSubIndex] === "restart")
+                                    onClicked: root.triggerHeaderAction("restart")
                                 }
                             }
 
-                            // Separator below media widget
+                            Panel.Caption {
+                                width: parent.width
+                                text: root.confirmAudioRestart ? "Press again to restart audio." : root.audioActionStatus
+                                visible: text !== ""
+                                wrapMode: Text.Wrap
+                            }
+
                             Rectangle {
                                 width: parent.width
                                 height: 1
-                                color: theme.accent
-                                opacity: 0.25
+                                color: Panel.Colors.line
                             }
 
-                            transform: Translate {
-                                id: mediaSectionTranslate
+                            // --- SECTION 0: MEDIA PLAYER WIDGET ---
+                            Column {
+                                id: mediaSection
 
-                                y: root.mediaSlide
-                            }
-                        }
-
-                        // --- SECTION 1: MASTER OUTPUT ---
-                        Column {
-                            width: parent.width
-                            spacing: 3
-
-                            Item {
                                 width: parent.width
-                                height: 14
+                                spacing: 6
+                                visible: root.media !== null
+                                // Animated fade + slide when switching media source
+                                opacity: root.mediaFade
 
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: (root.defaultSink ? (root.defaultSink.muted ? "󰝟" : (root.defaultSink.is_bluetooth ? "󰋋" : "󰕾")) : "󰝟") + " Output: " + (root.defaultSink ? (root.defaultSink.muted ? "Muted" : root.defaultSink.volume + "%") : "0%")
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    font.bold: true
-                                    renderType: Text.NativeRendering
+                                Row {
+                                    width: parent.width
+                                    spacing: 8
+
+                                    // Cover Art Image or Fallback Box
+                                    Rectangle {
+                                        width: 48
+                                        height: 48
+                                        color: theme.bg_light
+                                        radius: 0
+                                        border.width: 1
+                                        border.color: theme.accent
+
+                                        Image {
+                                            id: artImage
+
+                                            anchors.fill: parent
+                                            source: (root.media && root.media.art_url) ? root.media.art_url : ""
+                                            fillMode: Image.PreserveAspectCrop
+                                            visible: source.toString() !== ""
+                                            asynchronous: true
+                                        }
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰎆"
+                                            color: theme.accent
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 18
+                                            visible: !artImage.visible
+                                            renderType: Text.NativeRendering
+                                        }
+                                    }
+
+                                    // Media Info and Controls
+                                    Column {
+                                        width: parent.width - 56 // 48 width + 8 spacing
+                                        spacing: 2
+                                        anchors.verticalCenter: parent.verticalCenter
+
+                                        // Title row with source indicator on the right
+                                        Row {
+                                            width: parent.width
+                                            spacing: 6
+
+                                            Text {
+                                                width: parent.width - sourceIndicator.implicitWidth - 6
+                                                text: root.media ? root.media.title : ""
+                                                color: theme.accent
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 9
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+
+                                            // Source indicator: small dots, one filled per available source
+                                            Row {
+                                                id: sourceIndicator
+
+                                                spacing: 3
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                visible: root.mediaSources.length > 1
+                                                height: 8
+
+                                                Repeater {
+                                                    model: root.mediaSources
+
+                                                    delegate: Rectangle {
+                                                        width: 5
+                                                        height: 5
+                                                        radius: 0
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        color: index === root.currentMediaSourceIndex() ? theme.accent : theme.bg_light
+                                                        border.width: 1
+                                                        border.color: theme.accent
+                                                        opacity: index === root.currentMediaSourceIndex() ? 1 : 0.55
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            width: parent.width
+                                            text: root.media ? (root.media.artist ? root.media.artist + " • " + root.media.player : root.media.player) : ""
+                                            color: theme.accent
+                                            opacity: 0.6
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 8
+                                            elide: Text.ElideRight
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        // Media Controls Row
+                                        Row {
+                                            spacing: 12
+                                            anchors.topMargin: 2
+
+                                            Text {
+                                                id: prevBtn
+
+                                                text: "prev"
+                                                color: theme.accent
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 9
+                                                renderType: Text.NativeRendering
+
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    color: (win.activeSection === 0 && win.getMediaItemIndex(win.activeSubIndex) === "prev") ? win.focusHighlightColor : "transparent"
+                                                    radius: 0
+                                                }
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    onEntered: prevBtn.color = theme.accent
+                                                    onExited: prevBtn.color = theme.accent
+                                                    onClicked: {
+                                                        Quickshell.execDetached(["playerctl", "--player=" + root.media.player, "previous"]);
+                                                        mediaRefreshTimer.running = true;
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                id: playBtn
+
+                                                text: (root.media && root.media.status === "Playing") ? "pause" : "play"
+                                                color: theme.accent
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 9
+                                                renderType: Text.NativeRendering
+
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    color: (win.activeSection === 0 && win.getMediaItemIndex(win.activeSubIndex) === "play") ? win.focusHighlightColor : "transparent"
+                                                    radius: 0
+                                                }
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    onEntered: playBtn.color = theme.accent
+                                                    onExited: playBtn.color = theme.accent
+                                                    onClicked: {
+                                                        // Instant toggle visual feedback by creating a new object reference
+                                                        if (root.media) {
+                                                            var m = {
+                                                                "player": root.media.player,
+                                                                "title": root.media.title,
+                                                                "artist": root.media.artist,
+                                                                "art_url": root.media.art_url,
+                                                                "status": (root.media.status === "Playing") ? "Paused" : "Playing",
+                                                                "position": root.media.position,
+                                                                "length": root.media.length
+                                                            };
+                                                            root.media = m;
+                                                        }
+                                                        Quickshell.execDetached(["playerctl", "--player=" + root.media.player, "play-pause"]);
+                                                        mediaRefreshTimer.running = true;
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                id: nextBtn
+
+                                                text: "next"
+                                                color: theme.accent
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 9
+                                                renderType: Text.NativeRendering
+
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    color: (win.activeSection === 0 && win.getMediaItemIndex(win.activeSubIndex) === "next") ? win.focusHighlightColor : "transparent"
+                                                    radius: 0
+                                                }
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    onEntered: nextBtn.color = theme.accent
+                                                    onExited: nextBtn.color = theme.accent
+                                                    onClicked: {
+                                                        Quickshell.execDetached(["playerctl", "--player=" + root.media.player, "next"]);
+                                                        mediaRefreshTimer.running = true;
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Duration Slider Row
+                                        Row {
+                                            width: parent.width
+                                            spacing: 6
+                                            anchors.topMargin: 2
+                                            visible: root.media !== null && root.media.length > 0
+
+                                            Text {
+                                                id: posText
+
+                                                text: root.formatTime(root.media ? root.media.position : 0)
+                                                color: theme.accent
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 8
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            // Progress bar slider
+                                            Rectangle {
+                                                id: progressSlider
+
+                                                width: parent.width - posText.implicitWidth - lenText.implicitWidth - 12
+                                                height: 4
+                                                color: theme.bg_light
+                                                anchors.verticalCenter: parent.verticalCenter
+
+                                                Rectangle {
+                                                    height: parent.height
+                                                    width: (root.media && root.media.length > 0) ? (parent.width * Math.min(1, root.media.position / root.media.length)) : 0
+                                                    color: theme.accent
+                                                }
+
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    color: (win.activeSection === 0 && win.getMediaItemIndex(win.activeSubIndex) === "slider") ? win.focusHighlightColor : "transparent"
+                                                    radius: 0
+                                                }
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    enabled: root.media && root.media.length > 0
+                                                    onClicked: mouse => {
+                                                        var pct = mouse.x / width;
+                                                        var targetSecs = pct * root.media.length;
+                                                        // Update local UI immediately
+                                                        if (root.media) {
+                                                            var m = {
+                                                                "player": root.media.player,
+                                                                "title": root.media.title,
+                                                                "artist": root.media.artist,
+                                                                "art_url": root.media.art_url,
+                                                                "status": root.media.status,
+                                                                "position": targetSecs,
+                                                                "length": root.media.length
+                                                            };
+                                                            root.media = m;
+                                                        }
+                                                        Quickshell.execDetached(["playerctl", "--player=" + root.media.player, "position", String(Math.round(targetSecs))]);
+                                                        mediaRefreshTimer.running = true;
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                id: lenText
+
+                                                text: (root.media && root.media.length > 0) ? root.formatTime(root.media.length) : "--:--"
+                                                color: theme.accent
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 8
+                                                renderType: Text.NativeRendering
+                                            }
+                                        }
+                                    }
                                 }
 
-                                Text {
-                                    id: muteText
-
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: root.defaultSink && root.defaultSink.muted ? "Unmute" : "Mute"
+                                // Separator below media widget
+                                Rectangle {
+                                    width: parent.width
+                                    height: 1
                                     color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    renderType: Text.NativeRendering
+                                    opacity: 0.25
+                                }
+
+                                transform: Translate {
+                                    id: mediaSectionTranslate
+
+                                    y: root.mediaSlide
+                                }
+                            }
+
+                            // --- SECTION 1: MASTER OUTPUT ---
+                            Column {
+                                width: parent.width
+                                spacing: 3
+
+                                Item {
+                                    width: parent.width
+                                    height: 14
+
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: (root.defaultSink ? (root.defaultSink.muted ? "󰝟" : (root.defaultSink.is_bluetooth ? "󰋋" : "󰕾")) : "󰝟") + " Output: " + (root.defaultSink ? (root.defaultSink.muted ? "Muted" : root.defaultSink.volume + "%") : "0%")
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        font.bold: true
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    Text {
+                                        id: muteText
+
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: root.defaultSink && root.defaultSink.muted ? "Unmute" : "Mute"
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        renderType: Text.NativeRendering
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            color: (win.activeSection === 1 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
+                                            radius: 0
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            onEntered: muteText.color = theme.accent
+                                            onExited: muteText.color = theme.accent
+                                            onClicked: root.toggleMute(false)
+                                        }
+                                    }
+                                }
+
+                                // Master Output Horizontal Slider
+                                Item {
+                                    width: parent.width
+                                    height: visible ? 8 : 0
+                                    visible: root.defaultSink && !root.defaultSink.muted
+
+                                    // Block-style Slider
+                                    Row {
+                                        id: masterSliderBlocks
+
+                                        property int totalBlocks: 15
+                                        property double currentVal: root.defaultSink ? root.defaultSink.volume / 100 : 0
+
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 5
+                                        spacing: 1
+
+                                        Repeater {
+                                            model: masterSliderBlocks.totalBlocks
+
+                                            delegate: Rectangle {
+                                                height: parent.height
+                                                width: (masterSliderBlocks.width - (masterSliderBlocks.spacing * (masterSliderBlocks.totalBlocks - 1))) / masterSliderBlocks.totalBlocks
+                                                color: (index < Math.round(masterSliderBlocks.currentVal * masterSliderBlocks.totalBlocks)) ? theme.accent : theme.bg_light
+                                            }
+                                        }
+                                    }
 
                                     Rectangle {
                                         anchors.fill: parent
-                                        color: (win.activeSection === 1 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
+                                        color: (win.activeSection === 1 && win.activeSubIndex === 1) ? win.focusHighlightColor : "transparent"
                                         radius: 0
                                     }
 
                                     MouseArea {
+                                        function updateVol(mouseX) {
+                                            if (root.defaultSink) {
+                                                var clampedX = Math.max(0, Math.min(mouseX, parent.width));
+                                                var pct = Math.round((clampedX / parent.width) * 100);
+                                                root.defaultSink.volume = pct; // Instant visual feedback
+                                                root.pendingOutVol = pct; // Queue command apply
+                                            }
+                                        }
+
                                         anchors.fill: parent
-                                        hoverEnabled: true
-                                        onEntered: muteText.color = theme.accent
-                                        onExited: muteText.color = theme.accent
-                                        onClicked: root.toggleMute(false)
+                                        preventStealing: true
+                                        onWheel: wheel => {
+                                            if (root.defaultSink) {
+                                                var change = wheel.angleDelta.y > 0 ? 2 : -2;
+                                                var newVol = Math.max(0, Math.min(root.defaultSink.volume + change, 100));
+                                                root.defaultSink.volume = newVol;
+                                                root.pendingOutVol = newVol;
+                                            }
+                                        }
+                                        onPressed: mouse => {
+                                            updateVol(mouse.x);
+                                        }
+                                        onPositionChanged: mouse => {
+                                            updateVol(mouse.x);
+                                        }
                                     }
                                 }
                             }
 
-                            // Master Output Horizontal Slider
-                            Item {
+                            // --- SECTION 2: MIC INPUT ---
+                            Column {
                                 width: parent.width
-                                height: visible ? 8 : 0
-                                visible: root.defaultSink && !root.defaultSink.muted
+                                spacing: 3
 
-                                // Block-style Slider
-                                Row {
-                                    id: masterSliderBlocks
+                                Item {
+                                    width: parent.width
+                                    height: 14
 
-                                    property int totalBlocks: 15
-                                    property double currentVal: root.defaultSink ? root.defaultSink.volume / 100 : 0
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: (root.defaultSource && root.defaultSource.muted ? "󰍭" : "󰍬") + " Input: " + (root.defaultSource ? (root.defaultSource.muted ? "Muted" : root.defaultSource.volume + "%") : "0%")
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        font.bold: true
+                                        renderType: Text.NativeRendering
+                                    }
 
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    height: 5
-                                    spacing: 1
+                                    Text {
+                                        id: micMuteText
 
-                                    Repeater {
-                                        model: masterSliderBlocks.totalBlocks
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: root.defaultSource && root.defaultSource.muted ? "Unmute" : "Mute"
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        renderType: Text.NativeRendering
 
-                                        delegate: Rectangle {
-                                            height: parent.height
-                                            width: (masterSliderBlocks.width - (masterSliderBlocks.spacing * (masterSliderBlocks.totalBlocks - 1))) / masterSliderBlocks.totalBlocks
-                                            color: (index < Math.round(masterSliderBlocks.currentVal * masterSliderBlocks.totalBlocks)) ? theme.accent : theme.bg_light
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            color: (win.activeSection === 2 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
+                                            radius: 0
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            onEntered: micMuteText.color = theme.accent
+                                            onExited: micMuteText.color = theme.accent
+                                            onClicked: root.toggleMute(true)
                                         }
                                     }
                                 }
 
-                                Rectangle {
-                                    anchors.fill: parent
-                                    color: (win.activeSection === 1 && win.activeSubIndex === 1) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                }
+                                // Mic Input Horizontal Slider
+                                Item {
+                                    width: parent.width
+                                    height: visible ? 8 : 0
+                                    visible: root.defaultSource && !root.defaultSource.muted
 
-                                MouseArea {
-                                    function updateVol(mouseX) {
-                                        if (root.defaultSink) {
-                                            var clampedX = Math.max(0, Math.min(mouseX, parent.width));
-                                            var pct = Math.round((clampedX / parent.width) * 100);
-                                            root.defaultSink.volume = pct; // Instant visual feedback
-                                            root.pendingOutVol = pct; // Queue command apply
+                                    // Block-style Slider
+                                    Row {
+                                        id: micSliderBlocks
+
+                                        property int totalBlocks: 15
+                                        property double currentVal: root.defaultSource ? root.defaultSource.volume / 100 : 0
+
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 5
+                                        spacing: 1
+
+                                        Repeater {
+                                            model: micSliderBlocks.totalBlocks
+
+                                            delegate: Rectangle {
+                                                height: parent.height
+                                                width: (micSliderBlocks.width - (micSliderBlocks.spacing * (micSliderBlocks.totalBlocks - 1))) / micSliderBlocks.totalBlocks
+                                                color: (index < Math.round(micSliderBlocks.currentVal * micSliderBlocks.totalBlocks)) ? theme.accent : theme.bg_light
+                                            }
                                         }
                                     }
-
-                                    anchors.fill: parent
-                                    preventStealing: true
-                                    onWheel: wheel => {
-                                        if (root.defaultSink) {
-                                            var change = wheel.angleDelta.y > 0 ? 2 : -2;
-                                            var newVol = Math.max(0, Math.min(root.defaultSink.volume + change, 100));
-                                            root.defaultSink.volume = newVol;
-                                            root.pendingOutVol = newVol;
-                                        }
-                                    }
-                                    onPressed: mouse => {
-                                        updateVol(mouse.x);
-                                    }
-                                    onPositionChanged: mouse => {
-                                        updateVol(mouse.x);
-                                    }
-                                }
-                            }
-                        }
-
-                        // --- SECTION 2: MIC INPUT ---
-                        Column {
-                            width: parent.width
-                            spacing: 3
-
-                            Item {
-                                width: parent.width
-                                height: 14
-
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: (root.defaultSource && root.defaultSource.muted ? "󰍭" : "󰍬") + " Input: " + (root.defaultSource ? (root.defaultSource.muted ? "Muted" : root.defaultSource.volume + "%") : "0%")
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    font.bold: true
-                                    renderType: Text.NativeRendering
-                                }
-
-                                Text {
-                                    id: micMuteText
-
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: root.defaultSource && root.defaultSource.muted ? "Unmute" : "Mute"
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    renderType: Text.NativeRendering
 
                                     Rectangle {
                                         anchors.fill: parent
-                                        color: (win.activeSection === 2 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
+                                        color: (win.activeSection === 2 && win.activeSubIndex === 1) ? win.focusHighlightColor : "transparent"
                                         radius: 0
                                     }
 
                                     MouseArea {
+                                        function updateVol(mouseX) {
+                                            if (root.defaultSource) {
+                                                var clampedX = Math.max(0, Math.min(mouseX, parent.width));
+                                                var pct = Math.round((clampedX / parent.width) * 100);
+                                                root.defaultSource.volume = pct; // Instant visual feedback
+                                                root.pendingInVol = pct; // Queue command apply
+                                            }
+                                        }
+
                                         anchors.fill: parent
-                                        hoverEnabled: true
-                                        onEntered: micMuteText.color = theme.accent
-                                        onExited: micMuteText.color = theme.accent
-                                        onClicked: root.toggleMute(true)
+                                        preventStealing: true
+                                        onWheel: wheel => {
+                                            if (root.defaultSource) {
+                                                var change = wheel.angleDelta.y > 0 ? 2 : -2;
+                                                var newVol = Math.max(0, Math.min(root.defaultSource.volume + change, 100));
+                                                root.defaultSource.volume = newVol;
+                                                root.pendingInVol = newVol;
+                                            }
+                                        }
+                                        onPressed: mouse => {
+                                            updateVol(mouse.x);
+                                        }
+                                        onPositionChanged: mouse => {
+                                            updateVol(mouse.x);
+                                        }
                                     }
                                 }
                             }
 
-                            // Mic Input Horizontal Slider
-                            Item {
-                                width: parent.width
-                                height: visible ? 8 : 0
-                                visible: root.defaultSource && !root.defaultSource.muted
-
-                                // Block-style Slider
-                                Row {
-                                    id: micSliderBlocks
-
-                                    property int totalBlocks: 15
-                                    property double currentVal: root.defaultSource ? root.defaultSource.volume / 100 : 0
-
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    height: 5
-                                    spacing: 1
-
-                                    Repeater {
-                                        model: micSliderBlocks.totalBlocks
-
-                                        delegate: Rectangle {
-                                            height: parent.height
-                                            width: (micSliderBlocks.width - (micSliderBlocks.spacing * (micSliderBlocks.totalBlocks - 1))) / micSliderBlocks.totalBlocks
-                                            color: (index < Math.round(micSliderBlocks.currentVal * micSliderBlocks.totalBlocks)) ? theme.accent : theme.bg_light
-                                        }
-                                    }
-                                }
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    color: (win.activeSection === 2 && win.activeSubIndex === 1) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                }
-
-                                MouseArea {
-                                    function updateVol(mouseX) {
-                                        if (root.defaultSource) {
-                                            var clampedX = Math.max(0, Math.min(mouseX, parent.width));
-                                            var pct = Math.round((clampedX / parent.width) * 100);
-                                            root.defaultSource.volume = pct; // Instant visual feedback
-                                            root.pendingInVol = pct; // Queue command apply
-                                        }
-                                    }
-
-                                    anchors.fill: parent
-                                    preventStealing: true
-                                    onWheel: wheel => {
-                                        if (root.defaultSource) {
-                                            var change = wheel.angleDelta.y > 0 ? 2 : -2;
-                                            var newVol = Math.max(0, Math.min(root.defaultSource.volume + change, 100));
-                                            root.defaultSource.volume = newVol;
-                                            root.pendingInVol = newVol;
-                                        }
-                                    }
-                                    onPressed: mouse => {
-                                        updateVol(mouse.x);
-                                    }
-                                    onPositionChanged: mouse => {
-                                        updateVol(mouse.x);
-                                    }
-                                }
-                            }
-                        }
-
-                        // --- SECTION 5: APP VOLUMES ---
-                        Column {
-                            width: parent.width
-                            spacing: 6
-                            visible: root.apps.length > 0
-
-                            Text {
-                                text: "App Volumes"
-                                color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                font.bold: true
-                                renderType: Text.NativeRendering
-                            }
-
+                            // --- SECTION 5: APP VOLUMES ---
                             Column {
                                 width: parent.width
                                 spacing: 6
+                                visible: root.apps.length > 0
 
-                                Repeater {
-                                    model: root.apps
+                                Text {
+                                    text: "App Volumes"
+                                    color: theme.accent
+                                    font.family: "FiraCode Nerd Font"
+                                    font.pixelSize: 9
+                                    font.bold: true
+                                    renderType: Text.NativeRendering
+                                }
 
-                                    delegate: Column {
-                                        width: parent.width
-                                        spacing: 2
+                                Column {
+                                    width: parent.width
+                                    spacing: 6
 
-                                        Text {
-                                            text: modelData.name.substring(0, 20) + " (" + modelData.volume + "%)"
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 8
-                                            renderType: Text.NativeRendering
-                                        }
+                                    Repeater {
+                                        model: root.apps
 
-                                        // App Horizontal Slider
-                                        Item {
+                                        delegate: Column {
                                             width: parent.width
-                                            height: visible ? 8 : 0
-                                            visible: !modelData.muted
+                                            spacing: 2
 
-                                            // Block-style Slider
-                                            Row {
-                                                id: appSliderBlocks
+                                            Text {
+                                                text: modelData.name.substring(0, 20) + " (" + modelData.volume + "%)"
+                                                color: theme.accent
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 8
+                                                renderType: Text.NativeRendering
+                                            }
 
-                                                property int totalBlocks: 15
-                                                property double currentVal: modelData.volume / 100
+                                            // App Horizontal Slider
+                                            Item {
+                                                width: parent.width
+                                                height: visible ? 8 : 0
+                                                visible: !modelData.muted
 
-                                                anchors.left: parent.left
-                                                anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                height: 4
-                                                spacing: 1
+                                                // Block-style Slider
+                                                Row {
+                                                    id: appSliderBlocks
 
-                                                Repeater {
-                                                    model: appSliderBlocks.totalBlocks
+                                                    property int totalBlocks: 15
+                                                    property double currentVal: modelData.volume / 100
 
-                                                    delegate: Rectangle {
-                                                        height: parent.height
-                                                        width: (appSliderBlocks.width - (appSliderBlocks.spacing * (appSliderBlocks.totalBlocks - 1))) / appSliderBlocks.totalBlocks
-                                                        color: (index < Math.round(appSliderBlocks.currentVal * appSliderBlocks.totalBlocks)) ? theme.accent : theme.bg_light
+                                                    anchors.left: parent.left
+                                                    anchors.right: parent.right
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    height: 4
+                                                    spacing: 1
+
+                                                    Repeater {
+                                                        model: appSliderBlocks.totalBlocks
+
+                                                        delegate: Rectangle {
+                                                            height: parent.height
+                                                            width: (appSliderBlocks.width - (appSliderBlocks.spacing * (appSliderBlocks.totalBlocks - 1))) / appSliderBlocks.totalBlocks
+                                                            color: (index < Math.round(appSliderBlocks.currentVal * appSliderBlocks.totalBlocks)) ? theme.accent : theme.bg_light
+                                                        }
                                                     }
                                                 }
-                                            }
 
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                color: (win.activeSection === 4 && win.activeSubIndex === index) ? win.focusHighlightColor : "transparent"
-                                                radius: 0
-                                            }
-
-                                            MouseArea {
-                                                function updateVol(mouseX) {
-                                                    var clampedX = Math.max(0, Math.min(mouseX, parent.width));
-                                                    var pct = Math.round((clampedX / parent.width) * 100);
-                                                    modelData.volume = pct; // Instant feedback
-                                                    var temp = root.pendingAppVols;
-                                                    temp[modelData.index] = pct;
-                                                    root.pendingAppVols = temp;
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    color: (win.activeSection === 4 && win.activeSubIndex === index) ? win.focusHighlightColor : "transparent"
+                                                    radius: 0
                                                 }
 
-                                                anchors.fill: parent
-                                                preventStealing: true
-                                                onWheel: wheel => {
-                                                    var change = wheel.angleDelta.y > 0 ? 2 : -2;
-                                                    var newVol = Math.max(0, Math.min(modelData.volume + change, 100));
-                                                    modelData.volume = newVol;
-                                                    var temp = root.pendingAppVols;
-                                                    temp[modelData.index] = newVol;
-                                                    root.pendingAppVols = temp;
-                                                }
-                                                onPressed: mouse => {
-                                                    updateVol(mouse.x);
-                                                }
-                                                onPositionChanged: mouse => {
-                                                    updateVol(mouse.x);
+                                                MouseArea {
+                                                    function updateVol(mouseX) {
+                                                        var clampedX = Math.max(0, Math.min(mouseX, parent.width));
+                                                        var pct = Math.round((clampedX / parent.width) * 100);
+                                                        modelData.volume = pct; // Instant feedback
+                                                        var temp = root.pendingAppVols;
+                                                        temp[modelData.index] = pct;
+                                                        root.pendingAppVols = temp;
+                                                    }
+
+                                                    anchors.fill: parent
+                                                    preventStealing: true
+                                                    onWheel: wheel => {
+                                                        var change = wheel.angleDelta.y > 0 ? 2 : -2;
+                                                        var newVol = Math.max(0, Math.min(modelData.volume + change, 100));
+                                                        modelData.volume = newVol;
+                                                        var temp = root.pendingAppVols;
+                                                        temp[modelData.index] = newVol;
+                                                        root.pendingAppVols = temp;
+                                                    }
+                                                    onPressed: mouse => {
+                                                        updateVol(mouse.x);
+                                                    }
+                                                    onPositionChanged: mouse => {
+                                                        updateVol(mouse.x);
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        // --- SECTION 6: BLUETOOTH MEDIA ---
-                        Column {
-                            width: parent.width
-                            spacing: 6
-                            visible: root.defaultSink && root.defaultSink.is_bluetooth
+                            // --- SECTION 6: BLUETOOTH MEDIA ---
+                            Column {
+                                width: parent.width
+                                spacing: 6
+                                visible: root.defaultSink && root.defaultSink.is_bluetooth
 
+                                Rectangle {
+                                    width: parent.width
+                                    height: 1
+                                    color: theme.accent
+                                    opacity: 0.25
+                                }
+
+                                Row {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    spacing: 20
+
+                                    Text {
+                                        id: btPrev
+
+                                        text: "󰙣 Prev"
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        renderType: Text.NativeRendering
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            onEntered: btPrev.color = theme.accent
+                                            onExited: btPrev.color = theme.accent
+                                            onClicked: Quickshell.execDetached(["playerctl", "previous"])
+                                        }
+                                    }
+
+                                    Text {
+                                        id: btPlay
+
+                                        text: "󰐊 Play"
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        renderType: Text.NativeRendering
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            onEntered: btPlay.color = theme.accent
+                                            onExited: btPlay.color = theme.accent
+                                            onClicked: Quickshell.execDetached(["playerctl", "play-pause"])
+                                        }
+                                    }
+
+                                    Text {
+                                        id: btNext
+
+                                        text: "󰙡 Next"
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        renderType: Text.NativeRendering
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            onEntered: btNext.color = theme.accent
+                                            onExited: btNext.color = theme.accent
+                                            onClicked: Quickshell.execDetached(["playerctl", "next"])
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Separator 1
                             Rectangle {
                                 width: parent.width
                                 height: 1
@@ -1582,257 +1652,189 @@ Scope {
                                 opacity: 0.25
                             }
 
-                            Row {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                spacing: 20
+                            // --- SECTION 3: DEVICES ---
+                            Rectangle {
+                                width: parent.width
+                                height: 16
+                                color: (win.activeSection === 3 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
+                                radius: 0
 
                                 Text {
-                                    id: btPrev
+                                    id: devicesHeader
 
-                                    text: "󰙣 Prev"
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "Devices " + (root.devicesDropdownOpen ? "󰅀" : "󰅂")
                                     color: theme.accent
                                     font.family: "FiraCode Nerd Font"
                                     font.pixelSize: 9
+                                    font.bold: true
                                     renderType: Text.NativeRendering
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onEntered: btPrev.color = theme.accent
-                                        onExited: btPrev.color = theme.accent
-                                        onClicked: Quickshell.execDetached(["playerctl", "previous"])
-                                    }
                                 }
 
-                                Text {
-                                    id: btPlay
-
-                                    text: "󰐊 Play"
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    renderType: Text.NativeRendering
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onEntered: btPlay.color = theme.accent
-                                        onExited: btPlay.color = theme.accent
-                                        onClicked: Quickshell.execDetached(["playerctl", "play-pause"])
-                                    }
-                                }
-
-                                Text {
-                                    id: btNext
-
-                                    text: "󰙡 Next"
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    renderType: Text.NativeRendering
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onEntered: btNext.color = theme.accent
-                                        onExited: btNext.color = theme.accent
-                                        onClicked: Quickshell.execDetached(["playerctl", "next"])
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        root.devicesDropdownOpen = !root.devicesDropdownOpen;
                                     }
                                 }
                             }
-                        }
 
-                        // Separator 1
-                        Rectangle {
-                            width: parent.width
-                            height: 1
-                            color: theme.accent
-                            opacity: 0.25
-                        }
-
-                        // --- SECTION 3: DEVICES ---
-                        Rectangle {
-                            width: parent.width
-                            height: 16
-                            color: (win.activeSection === 3 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
-                            radius: 0
-
-                            Text {
-                                id: devicesHeader
-
-                                anchors.left: parent.left
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "Devices " + (root.devicesDropdownOpen ? "󰅀" : "󰅂")
-                                color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                font.bold: true
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: {
-                                    root.devicesDropdownOpen = !root.devicesDropdownOpen;
-                                }
-                            }
-                        }
-
-                        // Dropdown Content
-                        Column {
-                            width: parent.width
-                            spacing: 6
-                            visible: root.devicesDropdownOpen
-
-                            // Subheading: Outputs
-                            Text {
-                                text: "  Outputs"
-                                color: theme.accent
-                                opacity: 0.6
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 8
-                                font.bold: true
-                                renderType: Text.NativeRendering
-                            }
-
+                            // Dropdown Content
                             Column {
                                 width: parent.width
-                                spacing: 3
+                                spacing: 6
+                                visible: root.devicesDropdownOpen
 
-                                Repeater {
-                                    model: root.sinks
+                                // Subheading: Outputs
+                                Text {
+                                    text: "  Outputs"
+                                    color: theme.accent
+                                    opacity: 0.6
+                                    font.family: "FiraCode Nerd Font"
+                                    font.pixelSize: 8
+                                    font.bold: true
+                                    renderType: Text.NativeRendering
+                                }
 
-                                    delegate: Rectangle {
-                                        width: parent.width
-                                        height: 16
-                                        color: {
-                                            var dev = win.getDeviceItem(win.activeSubIndex);
-                                            if (win.activeSection === 3 && dev && dev.type === "sink" && dev.index === index)
-                                                return win.focusHighlightColor;
+                                Column {
+                                    width: parent.width
+                                    spacing: 3
 
-                                            return "transparent";
-                                        }
-                                        radius: 0
+                                    Repeater {
+                                        model: root.sinks
 
-                                        Text {
-                                            id: devText
+                                        delegate: Rectangle {
+                                            width: parent.width
+                                            height: 16
+                                            color: {
+                                                var dev = win.getDeviceItem(win.activeSubIndex);
+                                                if (win.activeSection === 3 && dev && dev.type === "sink" && dev.index === index)
+                                                    return win.focusHighlightColor;
 
-                                            anchors.left: parent.left
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: (root.defaultSink && root.defaultSink.name === modelData.name ? "  * " : "    ") + modelData.description.substring(0, 30)
-                                            color: root.defaultSink && root.defaultSink.name === modelData.name ? theme.accent : theme.accent
-                                            opacity: root.defaultSink && root.defaultSink.name === modelData.name ? 1 : 0.7
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 9
-                                            renderType: Text.NativeRendering
-                                        }
+                                                return "transparent";
+                                            }
+                                            radius: 0
 
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            onEntered: {
-                                                if (root.defaultSink && root.defaultSink.name !== modelData.name) {
-                                                    devText.color = theme.accent;
-                                                    devText.opacity = 1;
+                                            Text {
+                                                id: devText
+
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: (root.defaultSink && root.defaultSink.name === modelData.name ? "  * " : "    ") + modelData.description.substring(0, 30)
+                                                color: root.defaultSink && root.defaultSink.name === modelData.name ? theme.accent : theme.accent
+                                                opacity: root.defaultSink && root.defaultSink.name === modelData.name ? 1 : 0.7
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 9
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onEntered: {
+                                                    if (root.defaultSink && root.defaultSink.name !== modelData.name) {
+                                                        devText.color = theme.accent;
+                                                        devText.opacity = 1;
+                                                    }
+                                                }
+                                                onExited: {
+                                                    if (root.defaultSink && root.defaultSink.name !== modelData.name) {
+                                                        devText.color = theme.accent;
+                                                        devText.opacity = 0.7;
+                                                    }
+                                                }
+                                                onClicked: {
+                                                    root.runAudioAction("Switching output…", ["--set-output", modelData.name]);
                                                 }
                                             }
-                                            onExited: {
-                                                if (root.defaultSink && root.defaultSink.name !== modelData.name) {
-                                                    devText.color = theme.accent;
-                                                    devText.opacity = 0.7;
-                                                }
+                                        }
+                                    }
+                                }
+
+                                // Subheading: Inputs
+                                Text {
+                                    text: "  Inputs"
+                                    color: theme.accent
+                                    opacity: 0.6
+                                    font.family: "FiraCode Nerd Font"
+                                    font.pixelSize: 8
+                                    font.bold: true
+                                    renderType: Text.NativeRendering
+                                }
+
+                                Column {
+                                    width: parent.width
+                                    spacing: 3
+
+                                    Repeater {
+                                        model: root.sources
+
+                                        delegate: Rectangle {
+                                            width: parent.width
+                                            height: 16
+                                            color: {
+                                                var dev = win.getDeviceItem(win.activeSubIndex);
+                                                if (win.activeSection === 3 && dev && dev.type === "source" && dev.index === index)
+                                                    return win.focusHighlightColor;
+
+                                                return "transparent";
                                             }
-                                            onClicked: {
-                                                root.runAudioAction("Switching output…", ["--set-output", modelData.name]);
+                                            radius: 0
+
+                                            Text {
+                                                id: srcText
+
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: (root.defaultSource && root.defaultSource.name === modelData.name ? "  * " : "    ") + modelData.description.substring(0, 30)
+                                                color: root.defaultSource && root.defaultSource.name === modelData.name ? theme.accent : theme.accent
+                                                opacity: root.defaultSource && root.defaultSource.name === modelData.name ? 1 : 0.7
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 9
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onEntered: {
+                                                    if (root.defaultSource && root.defaultSource.name !== modelData.name) {
+                                                        srcText.color = theme.accent;
+                                                        srcText.opacity = 1;
+                                                    }
+                                                }
+                                                onExited: {
+                                                    if (root.defaultSource && root.defaultSource.name !== modelData.name) {
+                                                        srcText.color = theme.accent;
+                                                        srcText.opacity = 0.7;
+                                                    }
+                                                }
+                                                onClicked: {
+                                                    Quickshell.execDetached(["pactl", "set-default-source", modelData.name]);
+                                                    checkStatusProc.running = true;
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
 
-                            // Subheading: Inputs
+                            // --- SECTION 7: DIAGNOSTICS ---
                             Text {
-                                text: "  Inputs"
+                                id: diagText
+
+                                width: parent.width
+                                text: "PipeWire: " + root.diagnostics.pipewire_version + " | Rate: " + root.diagnostics.sample_rate + "\nOutput: " + root.diagnostics.output_desc
                                 color: theme.accent
-                                opacity: 0.6
+                                opacity: 0.5
                                 font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 8
-                                font.bold: true
+                                font.pixelSize: 7
+                                lineHeight: 1.2
                                 renderType: Text.NativeRendering
                             }
-
-                            Column {
-                                width: parent.width
-                                spacing: 3
-
-                                Repeater {
-                                    model: root.sources
-
-                                    delegate: Rectangle {
-                                        width: parent.width
-                                        height: 16
-                                        color: {
-                                            var dev = win.getDeviceItem(win.activeSubIndex);
-                                            if (win.activeSection === 3 && dev && dev.type === "source" && dev.index === index)
-                                                return win.focusHighlightColor;
-
-                                            return "transparent";
-                                        }
-                                        radius: 0
-
-                                        Text {
-                                            id: srcText
-
-                                            anchors.left: parent.left
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: (root.defaultSource && root.defaultSource.name === modelData.name ? "  * " : "    ") + modelData.description.substring(0, 30)
-                                            color: root.defaultSource && root.defaultSource.name === modelData.name ? theme.accent : theme.accent
-                                            opacity: root.defaultSource && root.defaultSource.name === modelData.name ? 1 : 0.7
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 9
-                                            renderType: Text.NativeRendering
-                                        }
-
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            onEntered: {
-                                                if (root.defaultSource && root.defaultSource.name !== modelData.name) {
-                                                    srcText.color = theme.accent;
-                                                    srcText.opacity = 1;
-                                                }
-                                            }
-                                            onExited: {
-                                                if (root.defaultSource && root.defaultSource.name !== modelData.name) {
-                                                    srcText.color = theme.accent;
-                                                    srcText.opacity = 0.7;
-                                                }
-                                            }
-                                            onClicked: {
-                                                Quickshell.execDetached(["pactl", "set-default-source", modelData.name]);
-                                                checkStatusProc.running = true;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // --- SECTION 7: DIAGNOSTICS ---
-                        Text {
-                            id: diagText
-
-                            width: parent.width
-                            text: "PipeWire: " + root.diagnostics.pipewire_version + " | Rate: " + root.diagnostics.sample_rate + "\nOutput: " + root.diagnostics.output_desc
-                            color: theme.accent
-                            opacity: 0.5
-                            font.family: "FiraCode Nerd Font"
-                            font.pixelSize: 7
-                            lineHeight: 1.2
-                            renderType: Text.NativeRendering
                         }
                     }
-                }
                 }
             }
         }

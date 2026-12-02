@@ -316,265 +316,266 @@ Scope {
                     height: theme.floatingMode ? boxH : Math.min(boxH, Math.max(60, parent.height - 130))
                     clip: true
 
-                Item {
-                    id: slideContainer
+                    Item {
+                        id: slideContainer
 
-                    x: theme.floatingMode ? 0 : win.animSlideX
-                    y: theme.floatingMode ? win.animSlideY : 0
-                    width: parent.width
-                    height: parent.height
+                        x: theme.floatingMode ? 0 : win.animSlideX
+                        y: theme.floatingMode ? win.animSlideY : 0
+                        width: parent.width
+                        height: parent.height
 
-                Item {
-                    id: keyHandler
+                        Item {
+                            id: keyHandler
 
-                    anchors.fill: parent
-                    focus: true
-                    activeFocusOnTab: true
+                            anchors.fill: parent
+                            focus: true
+                            activeFocusOnTab: true
 
-                    Keys.onPressed: event => {
-                        if (event.key === Qt.Key_Escape) {
-                            if (win.isMenuOpen) {
-                                win.closeMenu();
-                            } else {
-                                win.closePopup();
-                            }
-                            event.accepted = true;
-                        } else if (win.isMenuOpen) {
-                            if (event.key === Qt.Key_Up) {
-                                win.selectedMenuItemIndex = win.nextMenuItemIndex(win.selectedMenuItemIndex, -1);
-                                event.accepted = true;
-                            } else if (event.key === Qt.Key_Down) {
-                                win.selectedMenuItemIndex = win.nextMenuItemIndex(win.selectedMenuItemIndex, 1);
-                                event.accepted = true;
-                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
-                                if (win.selectedMenuItemIndex >= 0 && win.selectedMenuItemIndex < menuOpener.children.values.length) {
-                                    var item = menuOpener.children.values[win.selectedMenuItemIndex];
-                                    if (item.enabled && !item.isSeparator) {
-                                        item.triggered();
-                                        win.closePopup();
-                                    }
-                                }
-                                event.accepted = true;
-                            } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
-                                win.closeMenu();
-                                if (event.key === Qt.Key_Left)
-                                    win.selectedIconIndex = Math.max(0, win.selectedIconIndex - 1);
-                                else
-                                    win.selectedIconIndex = Math.min(SystemTray.items.values.length - 1, win.selectedIconIndex + 1);
-                                event.accepted = true;
-                            }
-                        } else {
-                            if (event.key === Qt.Key_Left) {
-                                win.selectedIconIndex = Math.max(0, win.selectedIconIndex - 1);
-                                event.accepted = true;
-                            } else if (event.key === Qt.Key_Right) {
-                                win.selectedIconIndex = Math.min(SystemTray.items.values.length - 1, win.selectedIconIndex + 1);
-                                event.accepted = true;
-                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
-                                var trayItem = SystemTray.items.values[win.selectedIconIndex];
-                                if (trayItem) {
-                                    if (trayItem.hasMenu) {
-                                        var iconX = trayBar.x + 8 + win.selectedIconIndex * 26;
-                                        win.openMenu(trayItem.menu, iconX);
+                            Keys.onPressed: event => {
+                                if (event.key === Qt.Key_Escape) {
+                                    if (win.isMenuOpen) {
+                                        win.closeMenu();
                                     } else {
-                                        trayItem.activate();
                                         win.closePopup();
                                     }
-                                }
-                                event.accepted = true;
-                            }
-                        }
-                    }
-                }
-
-                // Dismiss menu if user clicks in empty transparent area of window
-                MouseArea {
-                    anchors.fill: parent
-                    visible: win.isMenuOpen
-                    onClicked: {
-                        win.closeMenu();
-                    }
-                }
-
-                // Custom menu QML container
-                QsMenuOpener {
-                    id: menuOpener
-
-                    menu: win.activeMenu
-                }
-
-                Rectangle {
-                    id: menuContent
-
-                    visible: win.isMenuOpen
-                    width: 190
-                    implicitHeight: menuColumn.implicitHeight + 8
-                    color: theme.trayBgColor
-                    border.width: 1
-                    border.color: theme.accent
-                    radius: 0
-                    opacity: menuAnimOpacity
-                    scale: menuScale
-                    transformOrigin: theme.floatingMode ? Item.Top : Item.Bottom
-                    anchors.bottom: theme.floatingMode ? undefined : trayBar.top
-                    anchors.top: theme.floatingMode ? trayBar.bottom : undefined
-                    anchors.bottomMargin: theme.floatingMode ? 0 : 8
-                    anchors.topMargin: theme.floatingMode ? 8 : 0
-                    x: Math.max(8, Math.min(parent.width - width - 8, win.menuX - width / 2 + 9))
-
-                    Column {
-                        id: menuColumn
-
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.topMargin: 4
-                        spacing: 1
-
-                        Repeater {
-                            model: menuOpener.children
-
-                            delegate: Rectangle {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                height: modelData.isSeparator ? 5 : 16
-                                color: (!modelData.isSeparator && index === win.selectedMenuItemIndex) ? "#30d5c4a1" : "transparent"
-
-                                Row {
-                                    visible: !modelData.isSeparator
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 6
-                                    anchors.rightMargin: 6
-                                    spacing: 6
-                                    anchors.verticalCenter: parent.verticalCenter
-
-                                    Rectangle {
-                                        width: 10
-                                        height: 10
-                                        color: "transparent"
-                                        anchors.verticalCenter: parent.verticalCenter
-
-                                        Image {
-                                            anchors.fill: parent
-                                            source: modelData.icon
-                                            visible: modelData.icon !== ""
-                                        }
-
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: modelData.checkState === Qt.Checked ? "✓" : ""
-                                            color: (mouseArea.containsMouse || index === win.selectedMenuItemIndex) ? theme.accent : theme.fg
-                                            font.bold: true
-                                            font.pixelSize: 8
-                                            visible: modelData.buttonType === 1 || modelData.buttonType === 2
-                                        }
-                                    }
-
-                                    Text {
-                                        text: modelData.text.replace(/&/g, "")
-                                        color: modelData.enabled ? ((mouseArea.containsMouse || index === win.selectedMenuItemIndex) ? theme.accent : theme.fg) : theme.secondary
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 8
-                                        renderType: Text.NativeRendering
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        elide: Text.ElideRight
-                                        width: Math.min(implicitWidth, menuContent.width - 34)
-                                    }
-                                }
-
-                                MouseArea {
-                                    id: mouseArea
-
-                                    anchors.fill: parent
-                                    hoverEnabled: modelData.enabled && !modelData.isSeparator
-                                    acceptedButtons: Qt.LeftButton
-                                    onClicked: {
-                                        if (modelData.enabled && !modelData.isSeparator) {
-                                            modelData.triggered();
-                                            win.closePopup();
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Tray icons bar
-                Rectangle {
-                    id: trayBar
-
-                    anchors.bottom: theme.floatingMode ? undefined : parent.bottom
-                    anchors.top: theme.floatingMode ? parent.top : undefined
-                    anchors.left: theme.floatingMode ? undefined : parent.left
-                    anchors.right: theme.floatingMode ? parent.right : undefined
-                    anchors.leftMargin: theme.floatingMode ? 0 : -1
-                    anchors.topMargin: theme.floatingMode ? -1 : 0
-                    width: Math.max(34, mainLayout.implicitWidth + 16) + (theme.floatingMode ? 0 : 1)
-                    height: Math.max(34, mainLayout.implicitHeight + 16) + (theme.floatingMode ? 1 : 0)
-                    opacity: win.animOpacity
-                    color: theme.popupBgColor
-                    border.width: 1
-                    border.color: theme.accent
-                    radius: 0
-                    antialiasing: false
-
-                    Row {
-                        id: mainLayout
-
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        anchors.left: parent.left
-                        anchors.topMargin: theme.floatingMode ? 9 : 8
-                        anchors.bottomMargin: 8
-                        anchors.leftMargin: theme.floatingMode ? 8 : 9
-                        spacing: 8
-
-                        Repeater {
-                            model: SystemTray.items
-
-                            delegate: Rectangle {
-                                id: trayIconItem
-
-                                width: 18
-                                height: 18
-                                color: (index === win.selectedIconIndex || trayIconMouse.containsMouse) ? "#30d5c4a1" : "transparent"
-                                radius: 2
-
-                                Image {
-                                    anchors.fill: parent
-                                    anchors.margins: 2
-                                    source: modelData.icon
-                                    fillMode: Image.PreserveAspectFit
-                                }
-
-                                MouseArea {
-                                    id: trayIconMouse
-                                    anchors.fill: parent
-                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                    hoverEnabled: true
-                                    onClicked: mouse => {
-                                        if (mouse.button === Qt.RightButton) {
-                                            if (modelData.hasMenu) {
-                                                win.openMenu(modelData.menu, trayIconItem.mapToItem(slideContainer, 0, 0).x);
-                                            } else {
-                                                modelData.secondaryActivate();
-                                            }
-                                        } else {
-                                            if (modelData.hasMenu && modelData.onlyMenu) {
-                                                win.openMenu(modelData.menu, trayIconItem.mapToItem(slideContainer, 0, 0).x);
-                                            } else {
-                                                modelData.activate();
+                                    event.accepted = true;
+                                } else if (win.isMenuOpen) {
+                                    if (event.key === Qt.Key_Up) {
+                                        win.selectedMenuItemIndex = win.nextMenuItemIndex(win.selectedMenuItemIndex, -1);
+                                        event.accepted = true;
+                                    } else if (event.key === Qt.Key_Down) {
+                                        win.selectedMenuItemIndex = win.nextMenuItemIndex(win.selectedMenuItemIndex, 1);
+                                        event.accepted = true;
+                                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
+                                        if (win.selectedMenuItemIndex >= 0 && win.selectedMenuItemIndex < menuOpener.children.values.length) {
+                                            var item = menuOpener.children.values[win.selectedMenuItemIndex];
+                                            if (item.enabled && !item.isSeparator) {
+                                                item.triggered();
                                                 win.closePopup();
                                             }
                                         }
+                                        event.accepted = true;
+                                    } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+                                        win.closeMenu();
+                                        if (event.key === Qt.Key_Left)
+                                            win.selectedIconIndex = Math.max(0, win.selectedIconIndex - 1);
+                                        else
+                                            win.selectedIconIndex = Math.min(SystemTray.items.values.length - 1, win.selectedIconIndex + 1);
+                                        event.accepted = true;
+                                    }
+                                } else {
+                                    if (event.key === Qt.Key_Left) {
+                                        win.selectedIconIndex = Math.max(0, win.selectedIconIndex - 1);
+                                        event.accepted = true;
+                                    } else if (event.key === Qt.Key_Right) {
+                                        win.selectedIconIndex = Math.min(SystemTray.items.values.length - 1, win.selectedIconIndex + 1);
+                                        event.accepted = true;
+                                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
+                                        var trayItem = SystemTray.items.values[win.selectedIconIndex];
+                                        if (trayItem) {
+                                            if (trayItem.hasMenu) {
+                                                var iconX = trayBar.x + 8 + win.selectedIconIndex * 26;
+                                                win.openMenu(trayItem.menu, iconX);
+                                            } else {
+                                                trayItem.activate();
+                                                win.closePopup();
+                                            }
+                                        }
+                                        event.accepted = true;
+                                    }
+                                }
+                            }
+                        }
+
+                        // Dismiss menu if user clicks in empty transparent area of window
+                        MouseArea {
+                            anchors.fill: parent
+                            visible: win.isMenuOpen
+                            onClicked: {
+                                win.closeMenu();
+                            }
+                        }
+
+                        // Custom menu QML container
+                        QsMenuOpener {
+                            id: menuOpener
+
+                            menu: win.activeMenu
+                        }
+
+                        Rectangle {
+                            id: menuContent
+
+                            visible: win.isMenuOpen
+                            width: 190
+                            implicitHeight: menuColumn.implicitHeight + 8
+                            color: theme.trayBgColor
+                            border.width: 1
+                            border.color: theme.accent
+                            radius: 0
+                            opacity: menuAnimOpacity
+                            scale: menuScale
+                            transformOrigin: theme.floatingMode ? Item.Top : Item.Bottom
+                            anchors.bottom: theme.floatingMode ? undefined : trayBar.top
+                            anchors.top: theme.floatingMode ? trayBar.bottom : undefined
+                            anchors.bottomMargin: theme.floatingMode ? 0 : 8
+                            anchors.topMargin: theme.floatingMode ? 8 : 0
+                            x: Math.max(8, Math.min(parent.width - width - 8, win.menuX - width / 2 + 9))
+
+                            Column {
+                                id: menuColumn
+
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.topMargin: 4
+                                spacing: 1
+
+                                Repeater {
+                                    model: menuOpener.children
+
+                                    delegate: Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        height: modelData.isSeparator ? 5 : 16
+                                        color: (!modelData.isSeparator && index === win.selectedMenuItemIndex) ? "#30d5c4a1" : "transparent"
+
+                                        Row {
+                                            visible: !modelData.isSeparator
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 6
+                                            anchors.rightMargin: 6
+                                            spacing: 6
+                                            anchors.verticalCenter: parent.verticalCenter
+
+                                            Rectangle {
+                                                width: 10
+                                                height: 10
+                                                color: "transparent"
+                                                anchors.verticalCenter: parent.verticalCenter
+
+                                                Image {
+                                                    anchors.fill: parent
+                                                    source: modelData.icon
+                                                    visible: modelData.icon !== ""
+                                                }
+
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: modelData.checkState === Qt.Checked ? "✓" : ""
+                                                    color: (mouseArea.containsMouse || index === win.selectedMenuItemIndex) ? theme.accent : theme.fg
+                                                    font.family: "FiraCode Nerd Font"
+                                                    font.bold: true
+                                                    font.pixelSize: 8
+                                                    visible: modelData.buttonType === 1 || modelData.buttonType === 2
+                                                }
+                                            }
+
+                                            Text {
+                                                text: modelData.text.replace(/&/g, "")
+                                                color: modelData.enabled ? ((mouseArea.containsMouse || index === win.selectedMenuItemIndex) ? theme.accent : theme.fg) : theme.secondary
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 8
+                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                elide: Text.ElideRight
+                                                width: Math.min(implicitWidth, menuContent.width - 34)
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: mouseArea
+
+                                            anchors.fill: parent
+                                            hoverEnabled: modelData.enabled && !modelData.isSeparator
+                                            acceptedButtons: Qt.LeftButton
+                                            onClicked: {
+                                                if (modelData.enabled && !modelData.isSeparator) {
+                                                    modelData.triggered();
+                                                    win.closePopup();
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Tray icons bar
+                        Rectangle {
+                            id: trayBar
+
+                            anchors.bottom: theme.floatingMode ? undefined : parent.bottom
+                            anchors.top: theme.floatingMode ? parent.top : undefined
+                            anchors.left: theme.floatingMode ? undefined : parent.left
+                            anchors.right: theme.floatingMode ? parent.right : undefined
+                            anchors.leftMargin: theme.floatingMode ? 0 : -1
+                            anchors.topMargin: theme.floatingMode ? -1 : 0
+                            width: Math.max(34, mainLayout.implicitWidth + 16) + (theme.floatingMode ? 0 : 1)
+                            height: Math.max(34, mainLayout.implicitHeight + 16) + (theme.floatingMode ? 1 : 0)
+                            opacity: win.animOpacity
+                            color: theme.popupBgColor
+                            border.width: 1
+                            border.color: theme.accent
+                            radius: 0
+                            antialiasing: false
+
+                            Row {
+                                id: mainLayout
+
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                anchors.left: parent.left
+                                anchors.topMargin: theme.floatingMode ? 9 : 8
+                                anchors.bottomMargin: 8
+                                anchors.leftMargin: theme.floatingMode ? 8 : 9
+                                spacing: 8
+
+                                Repeater {
+                                    model: SystemTray.items
+
+                                    delegate: Rectangle {
+                                        id: trayIconItem
+
+                                        width: 18
+                                        height: 18
+                                        color: (index === win.selectedIconIndex || trayIconMouse.containsMouse) ? "#30d5c4a1" : "transparent"
+                                        radius: 2
+
+                                        Image {
+                                            anchors.fill: parent
+                                            anchors.margins: 2
+                                            source: modelData.icon
+                                            fillMode: Image.PreserveAspectFit
+                                        }
+
+                                        MouseArea {
+                                            id: trayIconMouse
+                                            anchors.fill: parent
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                            hoverEnabled: true
+                                            onClicked: mouse => {
+                                                if (mouse.button === Qt.RightButton) {
+                                                    if (modelData.hasMenu) {
+                                                        win.openMenu(modelData.menu, trayIconItem.mapToItem(slideContainer, 0, 0).x);
+                                                    } else {
+                                                        modelData.secondaryActivate();
+                                                    }
+                                                } else {
+                                                    if (modelData.hasMenu && modelData.onlyMenu) {
+                                                        win.openMenu(modelData.menu, trayIconItem.mapToItem(slideContainer, 0, 0).x);
+                                                    } else {
+                                                        modelData.activate();
+                                                        win.closePopup();
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                }
                 }
             }
         }

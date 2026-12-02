@@ -286,137 +286,137 @@ Scope {
                     height: win.cardHeight
                     clip: true
 
-                // Main Container
-                Rectangle {
-                    x: theme.floatingMode ? 0 : (win.animSlideX - 1)
-                    y: theme.floatingMode ? (win.animSlideY - 1) : 0
-                    width: parent.width + (theme.floatingMode ? 0 : 1)
-                    height: parent.height + (theme.floatingMode ? 1 : 0)
-                    opacity: win.animOpacity
-                    color: theme.popupBgColor // transparent matching other widgets
-                    border.width: 1
-                    border.color: theme.accent
-                    radius: 0
-                    focus: true
-                    Keys.onPressed: event => {
-                        if (event.key === Qt.Key_Escape) {
-                            win.closePopup();
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Left) {
-                            if (root.selectedIndex > 0)
-                                root.selectedIndex--;
+                    // Main Container
+                    Rectangle {
+                        x: theme.floatingMode ? 0 : (win.animSlideX - 1)
+                        y: theme.floatingMode ? (win.animSlideY - 1) : 0
+                        width: parent.width + (theme.floatingMode ? 0 : 1)
+                        height: parent.height + (theme.floatingMode ? 1 : 0)
+                        opacity: win.animOpacity
+                        color: theme.popupBgColor // transparent matching other widgets
+                        border.width: 1
+                        border.color: theme.accent
+                        radius: 0
+                        focus: true
+                        Keys.onPressed: event => {
+                            if (event.key === Qt.Key_Escape) {
+                                win.closePopup();
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Left) {
+                                if (root.selectedIndex > 0)
+                                    root.selectedIndex--;
 
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Right) {
-                            if (root.selectedIndex < root.filteredEmojis.length - 1)
-                                root.selectedIndex++;
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Right) {
+                                if (root.selectedIndex < root.filteredEmojis.length - 1)
+                                    root.selectedIndex++;
 
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Up) {
-                            if (root.selectedIndex >= 5)
-                                root.selectedIndex -= 5;
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Up) {
+                                if (root.selectedIndex >= 5)
+                                    root.selectedIndex -= 5;
 
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Down) {
-                            if (root.selectedIndex + 5 < root.filteredEmojis.length)
-                                root.selectedIndex += 5;
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Down) {
+                                if (root.selectedIndex + 5 < root.filteredEmojis.length)
+                                    root.selectedIndex += 5;
 
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            if (root.filteredEmojis.length > 0) {
-                                copyProc.emojiChar = root.filteredEmojis[root.selectedIndex].char;
-                                copyProc.running = true;
-                            }
-                            event.accepted = true;
-                        }
-                    }
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 4
-                        spacing: 4
-
-                        // Search Field (Underline only, matching rofi inputbar)
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 16
-                            color: "transparent"
-
-                            TextInput {
-                                id: searchInput
-
-                                anchors.fill: parent
-                                anchors.bottomMargin: 2
-                                verticalAlignment: TextInput.AlignVCenter
-                                color: theme.fg
-                                font.family: root.fontName
-                                font.pixelSize: 8
-                                focus: true
-                                onTextChanged: {
-                                    root.searchQuery = text.toLowerCase();
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                if (root.filteredEmojis.length > 0) {
+                                    copyProc.emojiChar = root.filteredEmojis[root.selectedIndex].char;
+                                    copyProc.running = true;
                                 }
+                                event.accepted = true;
+                            }
+                        }
 
-                                Text {
-                                    text: "search..."
-                                    color: theme.secondary
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 4
+                            spacing: 4
+
+                            // Search Field (Underline only, matching rofi inputbar)
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 16
+                                color: "transparent"
+
+                                TextInput {
+                                    id: searchInput
+
+                                    anchors.fill: parent
+                                    anchors.bottomMargin: 2
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: theme.fg
                                     font.family: root.fontName
                                     font.pixelSize: 8
-                                    visible: searchInput.text === ""
-                                    anchors.fill: parent
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                            }
-
-                            // Underline
-                            Rectangle {
-                                anchors.bottom: parent.bottom
-                                width: parent.width
-                                height: 1
-                                color: searchInput.activeFocus ? theme.fg : theme.secondary
-                            }
-                        }
-
-                        // Grid of Emojis
-                        GridView {
-                            id: gridView
-
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            cellWidth: gridView.width / 5
-                            cellHeight: 32
-                            model: root.filteredEmojis
-
-                            delegate: Rectangle {
-                                width: gridView.cellWidth - 2
-                                height: gridView.cellHeight - 2
-                                color: (root.selectedIndex === index) ? theme.bg_dark : "transparent"
-                                radius: 0
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: modelData.char
-                                    font.family: "Noto Color Emoji"
-                                    font.pixelSize: 14
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onEntered: {
-                                        root.selectedIndex = index;
+                                    focus: true
+                                    onTextChanged: {
+                                        root.searchQuery = text.toLowerCase();
                                     }
-                                    onClicked: {
-                                        copyProc.emojiChar = modelData.char;
-                                        copyProc.running = true;
+
+                                    Text {
+                                        text: "search..."
+                                        color: theme.secondary
+                                        font.family: root.fontName
+                                        font.pixelSize: 8
+                                        visible: searchInput.text === ""
+                                        anchors.fill: parent
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                }
+
+                                // Underline
+                                Rectangle {
+                                    anchors.bottom: parent.bottom
+                                    width: parent.width
+                                    height: 1
+                                    color: searchInput.activeFocus ? theme.fg : theme.secondary
+                                }
+                            }
+
+                            // Grid of Emojis
+                            GridView {
+                                id: gridView
+
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                cellWidth: gridView.width / 5
+                                cellHeight: 32
+                                model: root.filteredEmojis
+
+                                delegate: Rectangle {
+                                    width: gridView.cellWidth - 2
+                                    height: gridView.cellHeight - 2
+                                    color: (root.selectedIndex === index) ? theme.bg_dark : "transparent"
+                                    radius: 0
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.char
+                                        font.family: root.fontName
+                                        font.pixelSize: 14
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onEntered: {
+                                            root.selectedIndex = index;
+                                        }
+                                        onClicked: {
+                                            copyProc.emojiChar = modelData.char;
+                                            copyProc.running = true;
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
                 }
             }
         }

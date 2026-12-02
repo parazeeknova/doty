@@ -10,6 +10,7 @@ Button {
     property bool selected: false
     property bool row: false
 
+    font.family: "FiraCode Nerd Font"
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     padding: 2
