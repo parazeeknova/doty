@@ -31,12 +31,16 @@ in
 
           githubKeys = pkgs.writeShellApplication {
             name = "doty-github-keys";
-            runtimeInputs = [ pkgs.coreutils pkgs.openssh pkgs.systemd ];
+            runtimeInputs = [
+              pkgs.coreutils
+              pkgs.openssh
+              pkgs.systemd
+            ];
             runtimeEnv = {
               DOTY_GITHUB_ASKPASS = credentialAskpass;
               DOTY_GITHUB_GUI_PROMPT = "${pkgs.seahorse}/libexec/seahorse/ssh-askpass";
             };
-            text = builtins.readFile ./git/github-keys.sh;
+            text = builtins.readFile ./git/github_keys.sh;
           };
         in
         {
@@ -73,8 +77,14 @@ in
           systemd.user.timers.github-ssh-keys = {
             Unit = {
               Description = "Keep saved GitHub SSH keys available in the desktop session";
-              PartOf = [ "graphical-session.target" "ssh-agent.service" ];
-              After = [ "wayland-session-waitenv.service" "ssh-agent.service" ];
+              PartOf = [
+                "graphical-session.target"
+                "ssh-agent.service"
+              ];
+              After = [
+                "wayland-session-waitenv.service"
+                "ssh-agent.service"
+              ];
             };
             Timer = {
               OnActiveSec = "1s";
