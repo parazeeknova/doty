@@ -447,7 +447,7 @@ fn select_output(requested: Option<&str>) -> io::Result<String> {
     let mut move_error = None;
     for stream in streams {
         let app = stream["properties"]["application.name"].as_str();
-        if surround_target(&stream).is_none()
+        if !is_internal_filter_node(&stream)
             && stream["sink"]
                 .as_u64()
                 .is_some_and(|index| old_indices.contains(&index))
