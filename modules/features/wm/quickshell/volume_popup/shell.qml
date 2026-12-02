@@ -329,6 +329,10 @@ Scope {
 
         stdout: StdioCollector {
             onStreamFinished: {
+                const currentMetadataId = this.text.match(/^Found "doty-audio" metadata (\d+)$/m)?.[1] || "";
+                // The monitor stays bound to the old object after a WirePlumber restart.
+                if (dspSubscribe.boundMetadataId !== "" && currentMetadataId !== dspSubscribe.boundMetadataId)
+                    dspSubscribe.running = false;
                 const profiles = {};
                 let choices = [];
                 let equalizers = [];
@@ -368,11 +372,43 @@ Scope {
         }
     }
 
+    Process {
+        id: dspSubscribe
+        property string boundMetadataId: ""
+        command: ["pw-metadata", "-m", "-n", "doty-audio"]
+        running: true
+        onExited: {
+            boundMetadataId = "";
+            profileRefresh.restart();
+            restartDspSubscription.restart();
+        }
+
+        stdout: SplitParser {
+            onRead: line => {
+                const bound = line.match(/^Found "doty-audio" metadata (\d+)$/);
+                if (bound)
+                    dspSubscribe.boundMetadataId = bound[1];
+                if (/key:'(choices|equalizer-choices|equalizer-frequencies|active\.[^']+)'/.test(line))
+                    profileRefresh.restart();
+            }
+        }
+    }
+
+    Timer {
+        id: restartDspSubscription
+        interval: 500
+        onTriggered: dspSubscribe.running = true
+    }
+
     Timer {
         id: profileRefresh
         interval: 150
-        onTriggered: if (!dspRead.running)
-            dspRead.running = true
+        onTriggered: {
+            if (dspRead.running)
+                restart();
+            else
+                dspRead.running = true;
+        }
     }
 
     Process {
