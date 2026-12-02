@@ -60,6 +60,8 @@ struct SourceInfo {
     description: String,
     volume: i64,
     muted: bool,
+    active: bool,
+    is_bluetooth: bool,
     icon: String,
 }
 
@@ -456,6 +458,80 @@ fn select_output(requested: Option<&str>) -> io::Result<String> {
     Ok(selected.description.clone())
 }
 
+fn build_source_entry(s: &serde_json::Value, default_source_name: &str) -> Option<SourceInfo> {
+    let name = s.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    if name.is_empty() || s.get("monitor_of_sink").is_some() || name.contains(".monitor") {
+        return None;
+    }
+
+    let props = &s["properties"];
+    let device_api = props["device.api"].as_str().unwrap_or("");
+    let vendor_id = props["device.vendor.id"].as_str().unwrap_or("");
+    let product_id = props["device.product.id"].as_str().unwrap_or("");
+    let is_bt = name.contains("bluez") || device_api == "bluez5";
+    let is_onboard = (vendor_id.eq_ignore_ascii_case("0x0b05")
+        && product_id.eq_ignore_ascii_case("0x6205"))
+        || name.contains("ASUSTeK_COMPUTER_INC._C-Media_R__Audio");
+
+    let raw_desc = s.get("description").and_then(|v| v.as_str()).unwrap_or("");
+    let description = if is_onboard {
+        "System Microphone".to_string()
+    } else if raw_desc.is_empty() {
+        name.to_string()
+    } else {
+        raw_desc.to_string()
+    };
+
+    let vol = parse_volume(s.get("volume").unwrap_or(&serde_json::Value::Null));
+    let index = s.get("index").cloned().unwrap_or(serde_json::Value::Null);
+    let muted = s.get("mute").and_then(|v| v.as_bool()).unwrap_or(false);
+    let icon = if is_bt {
+        "audio-input-microphone-bluetooth"
+    } else {
+        "audio-input-microphone"
+    };
+
+    Some(SourceInfo {
+        index,
+        name: name.to_string(),
+        description,
+        volume: vol,
+        muted,
+        active: name == default_source_name,
+        is_bluetooth: is_bt,
+        icon: icon.to_string(),
+    })
+}
+
+fn select_input(requested: &str) -> io::Result<String> {
+    let raw = audio_command("pactl", &["-f", "json", "list", "sources"], "3s")?;
+    let devices: Vec<serde_json::Value> = serde_json::from_str(&raw)?;
+    let selected = devices
+        .iter()
+        .filter_map(|src| build_source_entry(src, ""))
+        .find(|entry| entry.name == requested)
+        .ok_or_else(|| io::Error::other("No matching audio input."))?;
+
+    audio_command("pactl", &["set-default-source", &selected.name], "3s")?;
+
+    let raw_streams = audio_command("pactl", &["-f", "json", "list", "source-outputs"], "3s")?;
+    let streams: Vec<serde_json::Value> = serde_json::from_str(&raw_streams)?;
+    for stream in streams {
+        let app = stream["properties"]["application.name"].as_str();
+        if app.is_some_and(|name| !name.is_empty() && name != "EasyEffects")
+            && let Some(index) = stream["index"].as_u64()
+        {
+            let _ = audio_command(
+                "pactl",
+                &["move-source-output", &index.to_string(), &selected.name],
+                "3s",
+            );
+        }
+    }
+
+    Ok(selected.description)
+}
+
 fn restart_audio() -> io::Result<()> {
     audio_command(
         "systemctl",
@@ -480,6 +556,7 @@ fn main() {
         [_, option, name] if option == "--set-output" => {
             Some(select_output(Some(name)).map(|_| ()))
         }
+        [_, option, name] if option == "--set-input" => Some(select_input(name).map(|_| ())),
         [_, option] if option == "--restart" => Some(restart_audio()),
         _ => None,
     };
@@ -549,33 +626,11 @@ fn main() {
 
     if let Some(sources_arr) = sources_raw.as_array() {
         for s in sources_arr {
-            let name = s.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if s.get("monitor_of_sink").is_some() || name.contains(".monitor") {
-                continue;
-            }
-
-            let vol = parse_volume(s.get("volume").unwrap_or(&serde_json::Value::Null));
-            let index = s.get("index").cloned().unwrap_or(serde_json::Value::Null);
-            let description = s
-                .get("description")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let muted = s.get("mute").and_then(|v| v.as_bool()).unwrap_or(false);
-
-            let source_info = SourceInfo {
-                index,
-                name: name.to_string(),
-                description,
-                volume: vol,
-                muted,
-                icon: "audio-input-microphone".to_string(),
-            };
-
-            sources.push(source_info.clone());
-
-            if name == default_source_name {
-                default_source = Some(source_info);
+            if let Some(source_info) = build_source_entry(s, &default_source_name) {
+                if source_info.active {
+                    default_source = Some(source_info.clone());
+                }
+                sources.push(source_info);
             }
         }
     }
@@ -863,5 +918,44 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].description, "System Speakers");
         assert!(entries[0].active);
+    }
+
+    #[test]
+    fn formats_onboard_and_bluetooth_sources() {
+        let onboard = json!({
+            "index": 68,
+            "name": "alsa_input.usb-ASUSTeK_COMPUTER_INC._C-Media_R__Audio-00.analog-stereo",
+            "description": "C-Media(R) Audio Analog Stereo",
+            "mute": false,
+            "volume": {"front-left": {"value_percent": "100%"}},
+            "properties": {
+                "device.vendor.id": "0x0b05",
+                "device.product.id": "0x6205"
+            }
+        });
+        let entry = build_source_entry(
+            &onboard,
+            "alsa_input.usb-ASUSTeK_COMPUTER_INC._C-Media_R__Audio-00.analog-stereo",
+        )
+        .unwrap();
+        assert_eq!(entry.description, "System Microphone");
+        assert!(entry.active);
+        assert_eq!(entry.icon, "audio-input-microphone");
+
+        let bt = json!({
+            "index": 90,
+            "name": "bluez_input.AA_BB_CC_DD_EE_FF.0",
+            "description": "Sony WH-1000XM5",
+            "mute": false,
+            "volume": {"mono": {"value_percent": "80%"}},
+            "properties": {
+                "device.api": "bluez5"
+            }
+        });
+        let bt_entry = build_source_entry(&bt, "other").unwrap();
+        assert_eq!(bt_entry.description, "Sony WH-1000XM5");
+        assert!(!bt_entry.active);
+        assert!(bt_entry.is_bluetooth);
+        assert_eq!(bt_entry.icon, "audio-input-microphone-bluetooth");
     }
 }

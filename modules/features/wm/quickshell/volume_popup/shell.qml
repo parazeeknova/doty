@@ -850,8 +850,7 @@ Scope {
                             } else if (dev.type === "sink") {
                                 root.runAudioAction("Switching output…", ["--set-output", dev.data.target || dev.data.name]);
                             } else if (dev.type === "source") {
-                                Quickshell.execDetached(["pactl", "set-default-source", dev.data.name]);
-                                checkStatusProc.running = true;
+                                root.runAudioAction("Switching input…", ["--set-input", dev.data.name]);
                             }
                         }
                     } else if (win.activeSection === 5) {
@@ -2060,48 +2059,58 @@ Scope {
                                         model: root.sources
 
                                         delegate: Rectangle {
-                                            width: parent.width
-                                            height: 16
-                                            color: {
+                                            required property int index
+                                            required property var modelData
+                                            readonly property bool isActiveSource: modelData.active === true || (modelData.active === undefined && root.defaultSource && root.defaultSource.name === modelData.name)
+                                            readonly property bool isFocusedRow: {
                                                 var dev = win.getDeviceItem(win.activeSubIndex);
-                                                if (win.activeSection === 3 && dev && dev.type === "source" && dev.index === index)
-                                                    return win.focusHighlightColor;
-
-                                                return "transparent";
+                                                return win.activeSection === 3 && dev && dev.type === "source" && dev.index === index;
                                             }
+                                            readonly property string deviceGlyph: modelData.icon === "audio-input-microphone-bluetooth" ? "󰂰" : "󰍬"
+                                            width: parent.width
+                                            height: 18
+                                            color: isFocusedRow ? win.focusHighlightColor : (isActiveSource ? Panel.Colors.highlight : (srcMouse.containsMouse ? Panel.Colors.line : "transparent"))
+                                            border.width: isActiveSource ? 1 : 0
+                                            border.color: theme.accent
                                             radius: 0
 
                                             Text {
                                                 id: srcText
 
                                                 anchors.left: parent.left
+                                                anchors.leftMargin: 4
+                                                anchors.right: srcCheck.left
+                                                anchors.rightMargin: 4
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: (root.defaultSource && root.defaultSource.name === modelData.name ? "  * " : "    ") + modelData.description.substring(0, 30)
-                                                color: root.defaultSource && root.defaultSource.name === modelData.name ? theme.accent : theme.accent
-                                                opacity: root.defaultSource && root.defaultSource.name === modelData.name ? 1 : 0.7
+                                                text: deviceGlyph + "  " + modelData.description.substring(0, 26)
+                                                color: theme.accent
+                                                opacity: isActiveSource || srcMouse.containsMouse ? 1 : 0.72
                                                 font.family: "FiraCode Nerd Font"
                                                 font.pixelSize: 9
+                                                font.bold: isActiveSource
+                                                elide: Text.ElideRight
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            Text {
+                                                id: srcCheck
+                                                anchors.right: parent.right
+                                                anchors.rightMargin: 4
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: isActiveSource ? "✓" : ""
+                                                color: theme.accent
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 8
+                                                font.bold: true
                                                 renderType: Text.NativeRendering
                                             }
 
                                             MouseArea {
+                                                id: srcMouse
                                                 anchors.fill: parent
                                                 hoverEnabled: true
-                                                onEntered: {
-                                                    if (root.defaultSource && root.defaultSource.name !== modelData.name) {
-                                                        srcText.color = theme.accent;
-                                                        srcText.opacity = 1;
-                                                    }
-                                                }
-                                                onExited: {
-                                                    if (root.defaultSource && root.defaultSource.name !== modelData.name) {
-                                                        srcText.color = theme.accent;
-                                                        srcText.opacity = 0.7;
-                                                    }
-                                                }
                                                 onClicked: {
-                                                    Quickshell.execDetached(["pactl", "set-default-source", modelData.name]);
-                                                    checkStatusProc.running = true;
+                                                    root.runAudioAction("Switching input…", ["--set-input", modelData.name]);
                                                 }
                                             }
                                         }
