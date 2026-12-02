@@ -651,6 +651,15 @@
           };
 
           wireplumber = {
+            extraLv2Packages = lib.optionals audio.speakerTuning [
+              pkgs.lsp-plugins
+              pkgs.calf
+              pkgs.bs2b-lv2
+            ];
+            extraLadspaPackages = lib.optionals audio.speakerTuning [
+              pkgs.deepfilternet
+              pkgs.rnnoise-plugin.ladspa
+            ];
             configPackages = lib.optional audio.speakerTuning dolbyGraphs;
             extraScripts."doty-audio-profiles.lua" = lib.mkIf audio.speakerTuning (
               builtins.readFile ./fx707zm_profiles.lua
