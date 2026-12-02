@@ -34,44 +34,72 @@
         grep -q '^paths-output = doty-cmedia-output ' "$out/profile.conf"
       '';
 
-      # Conservative FX707ZM starting point. The mono biquads are duplicated
-      # by PipeWire for each channel. The final limiter acts on stereo together.
+      audio = config.apostrophe.audio;
+      speakerIr =
+        pkgs.runCommand "fx707zm-speaker-correction.wav"
+          {
+            nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.numpy ])) ];
+          }
+          ''python ${./fx707zm_speaker_ir.py} "$out"'';
+
       biquad = name: label: control: {
         type = "builtin";
         inherit name label control;
       };
-      # Keep each serialized graph below the ALSA adapter's property-size limit.
-      # Sink graphs run from highest index to lowest, so index zero limits
-      # the signal after the EQ.
-      speakerGraphs = [
+      peakLimiter = {
+        nodes = [
+          {
+            type = "lv2";
+            name = "limiter";
+            plugin = "http://lsp-plug.in/plugins/lv2/limiter_stereo";
+            control = {
+              alr = 0;
+              boost = 0;
+              th = 0.794328; # −2 dBFS
+            };
+          }
+        ];
+        inputs = [
+          "limiter:in_l"
+          "limiter:in_r"
+        ];
+        outputs = [
+          "limiter:out_l"
+          "limiter:out_r"
+        ];
+      };
+      highpass = biquad "highpass" "bq_highpass" {
+        Freq = 105.0;
+        Q = 0.7071;
+      };
+
+      # Sink graphs run from highest index to lowest. PipeWire duplicates
+      # mono graphs for both channels before the stereo limiter at index zero.
+      oemGraphs = [
+        peakLimiter
         {
           nodes = [
+            highpass
             {
-              type = "lv2";
-              name = "limiter";
-              plugin = "http://lsp-plug.in/plugins/lv2/limiter_stereo";
-              control = {
-                alr = 0;
-                boost = 0;
-                th = 0.794328; # −2 dBFS
-              };
+              type = "builtin";
+              name = "correction";
+              label = "convolver";
+              config.filename = "${speakerIr}";
             }
           ];
-          inputs = [
-            "limiter:in_l"
-            "limiter:in_r"
-          ];
-          outputs = [
-            "limiter:out_l"
-            "limiter:out_r"
+          links = [
+            {
+              output = "highpass:Out";
+              input = "correction:In";
+            }
           ];
         }
+      ];
+      legacyGraphs = [
+        peakLimiter
         {
           nodes = [
-            (biquad "highpass" "bq_highpass" {
-              Freq = 105.0;
-              Q = 0.7071;
-            })
+            highpass
             (biquad "warmth" "bq_peaking" {
               Freq = 230.0;
               Q = 0.9;
@@ -115,6 +143,15 @@
         description = "Apply the FX707ZM speaker DSP to its onboard C-Media analog output.";
       };
 
+      options.apostrophe.audio.speakerProfile = lib.mkOption {
+        type = lib.types.enum [
+          "oem"
+          "legacy"
+        ];
+        default = "oem";
+        description = "Select the OEM-derived speaker correction or the previous FX707ZM equalizer.";
+      };
+
       config = {
         services.pulseaudio.enable = false;
         security.rtkit.enable = true;
@@ -125,7 +162,7 @@
           alsa.support32Bit = true;
           pulse.enable = true;
           # The ALSA sink's converter runs inside the PipeWire daemon.
-          extraLv2Packages = lib.optional config.apostrophe.audio.speakerTuning pkgs.lsp-plugins;
+          extraLv2Packages = lib.optional audio.speakerTuning pkgs.lsp-plugins;
 
           extraConfig = {
             client."50-doty-rtkit" = directRtkit;
@@ -158,7 +195,7 @@
                   }
                 ];
               };
-              "60-doty-fx707zm-speakers" = lib.mkIf config.apostrophe.audio.speakerTuning {
+              "60-doty-fx707zm-speakers" = lib.mkIf audio.speakerTuning {
                 # WirePlumber 0.5.19 attaches this directly to the existing ALSA
                 # sink, so routing and volume retain the original node name.
                 "node.filter-graph.rules" = [
@@ -170,7 +207,7 @@
                         "alsa.components" = "USB0b05:6205";
                       }
                     ];
-                    actions.create-filter-graph = speakerGraphs;
+                    actions.create-filter-graph = if audio.speakerProfile == "oem" then oemGraphs else legacyGraphs;
                   }
                 ];
               };
