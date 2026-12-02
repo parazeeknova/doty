@@ -6,7 +6,7 @@
       options.apostrophe.secrets.enable = lib.mkEnableOption "Doty services and configuration backed by SOPS";
 
       config.sops = lib.mkIf config.apostrophe.secrets.enable {
-        defaultSopsFile = ../../../secrets/secrets.yaml;
+        defaultSopsFile = ../../../../secrets/secrets.yaml;
         age.keyFile = "${config.users.users.parazeeknova.home}/.config/sops/age/keys.txt";
         secrets.github-token = {
           path = "/run/secrets/github-token";

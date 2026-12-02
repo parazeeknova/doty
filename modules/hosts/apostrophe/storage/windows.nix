@@ -36,7 +36,7 @@
       config.environment.systemPackages = [
         (pkgs.runCommandCC "windholes" { nativeBuildInputs = [ pkgs.rustc ]; } ''
           mkdir -p "$out/bin"
-          rustc --edition=2024 ${../../../wabi/src/bin/virtualization/windholes.rs} -o "$out/bin/windholes"
+          rustc --edition=2024 ${../../../../wabi/src/bin/virtualization/windholes.rs} -o "$out/bin/windholes"
         '')
       ];
     };

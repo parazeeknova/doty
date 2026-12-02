@@ -61,7 +61,7 @@
           Type = "oneshot";
           DynamicUser = true;
         };
-        script = builtins.readFile ./freeze_sample.sh;
+        script = builtins.readFile ./diagnostics/freeze_sample.sh;
       };
       systemd.timers.doty-freeze-sample = {
         wantedBy = [ "timers.target" ];

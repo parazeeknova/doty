@@ -64,7 +64,7 @@
           ];
           buildPhase = ''
             runHook preBuild
-            cp ${./packages/cmedia_jack.c} cmedia_jack.c
+            cp ${./cmedia/cmedia_jack.c} cmedia_jack.c
             echo 'obj-m := cmedia_jack.o' > Makefile
             make $makeFlags modules
             runHook postBuild
@@ -87,7 +87,7 @@
           }
           ''
             mkdir -p "$out/bin"
-            rustc --edition 2024 -D warnings -O ${./packages/cmedia_jack_route.rs} -o "$out/bin/doty-cmedia-jack-route"
+            rustc --edition 2024 -D warnings -O ${./cmedia/cmedia_jack_route.rs} -o "$out/bin/doty-cmedia-jack-route"
           '';
 
       speakerTuningRepo = pkgs.fetchFromGitHub {
@@ -112,7 +112,7 @@
           }
           ''
             mkdir -p "$out/bin"
-            rustc --edition 2024 -D warnings -O ${./packages/dolby_graphs.rs} -o "$out/bin/dolby-graphs"
+            rustc --edition 2024 -D warnings -O ${./atmos/tuning/dolby_graphs.rs} -o "$out/bin/dolby-graphs"
           '';
 
       autoEqArg = if audio.autoEqFile != null then toString audio.autoEqFile else "none";
@@ -130,8 +130,8 @@
             mkdir -p "$out"
             dolby-graphs \
               ${speakerTuningRepo} \
-              ${./tuning/USB_VID_0B05_PID_6205.xml} \
-              ${./tuning/Headphone_Default_Generic_Default_Atmos3.5.xml} \
+              ${./atmos/tuning/USB_VID_0B05_PID_6205.xml} \
+              ${./atmos/tuning/Headphone_Default_Generic_Default_Atmos3.5.xml} \
               ${pkgs.libmysofa}/share/libmysofa/MIT_KEMAR_normal_pinna.sofa \
               ${lib.escapeShellArg autoEqArg} \
               "$out"
@@ -140,7 +140,7 @@
       atmosPlayer =
         let
           gst = pkgs.gst_all_1;
-          openjoc = pkgs.callPackage ./packages/_openjoc.nix { };
+          openjoc = pkgs.callPackage ./atmos/playback/_openjoc.nix { };
           plugins = lib.makeSearchPath "lib/gstreamer-1.0" [
             gst.gstreamer.out
             gst.gst-plugins-base
@@ -596,7 +596,7 @@
 
         environment.systemPackages = lib.optionals (audio.speakerTuning && audio.surroundPlayback) [
           atmosPlayer
-          (import ./packages/_truehd_atmos.nix {
+          (import ./atmos/playback/_truehd_atmos.nix {
             inherit pkgs;
             pipewire = config.services.pipewire.package;
           })
@@ -662,7 +662,7 @@
             ];
             configPackages = lib.optional audio.speakerTuning dolbyGraphs;
             extraScripts."doty-audio-profiles.lua" = lib.mkIf audio.speakerTuning (
-              builtins.readFile ./fx707zm_profiles.lua
+              builtins.readFile ./wireplumber/fx707zm_profiles.lua
             );
             extraConfig = {
               "50-doty-audio" = {
