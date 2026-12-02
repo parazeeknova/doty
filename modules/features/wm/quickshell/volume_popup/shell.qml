@@ -1920,7 +1920,7 @@ Scope {
 
                                     Text {
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: (root.outputProfile && root.outputProfile.route === "aux" ? "AUX profile" : "Sound profile") + " · " + root.activeProfileLabel + (root.profilesOpen ? " 󰅀" : " 󰅂")
+                                        text: (root.outputProfile && root.outputProfile.route === "aux" ? "AUX profile" : "Sound profile") + " · " + root.activeProfileLabel + (root.outputProfile && root.outputProfile.surround ? " · Surround" : "") + (root.profilesOpen ? " 󰅀" : " 󰅂")
                                         color: theme.accent
                                         font.family: "FiraCode Nerd Font"
                                         font.pixelSize: 9

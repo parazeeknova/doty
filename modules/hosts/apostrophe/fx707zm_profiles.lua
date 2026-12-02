@@ -2,10 +2,14 @@ local utils = require ("common-utils")
 local config = Conf.get_section_as_json ("doty.audio.config", Json.Object {}):parse ()
 local speaker = Conf.get_section_as_json ("doty.audio.speaker", Json.Object {}):parse (1)
 local headphone = Conf.get_section_as_json ("doty.audio.headphone", Json.Object {}):parse (1)
+local virtual_headphone = Conf.get_section_as_json ("doty.audio.headphone-virtual", Json.Object {}):parse (1)
+local surround_graphs = Conf.get_section_as_json ("doty.audio.surround", Json.Object {}):parse (1)
 local state = State ("doty-audio-profiles")
 local saved = state:load ()
 local metadata = ImplMetadata ("doty-audio")
 local applied = {}
+local surround = {}
+local log = Log.open_topic ("doty-audio")
 local first_slot = 64 -- Leave low graph orders available to WirePlumber's standard rules.
 local slots = 6
 
@@ -61,6 +65,62 @@ local function selection (node)
   return route, key, profile, graphs, shared == true
 end
 
+local function unload_surround (name)
+  local loaded = surround[name]
+  if loaded then
+    loaded.module:unload ()
+    surround[name] = nil
+  end
+end
+
+local function configure_surround (name, kind, profile)
+  local enabled = false
+  for _, id in ipairs (config.surroundProfiles[kind] or {}) do
+    if id == profile then
+      enabled = true
+      break
+    end
+  end
+  if not enabled or not surround_graphs[kind] then
+    unload_surround (name)
+    return false
+  end
+  local loaded = surround[name]
+  if loaded and loaded.kind == kind then return true end
+  unload_surround (name)
+
+  local filter_name = "doty.surround." .. name
+  local arguments = Json.Object {
+    ["node.description"] = "Surround playback",
+    ["filter.graph"] = Json.Raw (surround_graphs[kind]),
+    ["capture.props"] = Json.Object {
+      ["node.name"] = filter_name,
+      -- Keep the smart filter in the graph and the physical output in Pulse's device list.
+      ["media.class"] = "Audio/Sink/Internal",
+      ["audio.position"] = Json.Array (config.surroundChannels),
+      ["channelmix.upmix"] = false,
+      ["filter.smart"] = true,
+      ["filter.smart.name"] = filter_name,
+      ["filter.smart.target"] = Json.Object { ["node.name"] = name },
+    },
+    ["playback.props"] = Json.Object {
+      ["node.name"] = filter_name .. ".playback",
+      ["audio.position"] = Json.Array { "FL", "FR" },
+      ["node.passive"] = true,
+      ["node.dont-fallback"] = true,
+      ["node.linger"] = true,
+      ["stream.dont-remix"] = true,
+    },
+  }
+  local ok, module = pcall (LocalModule, "libpipewire-module-filter-chain", arguments:to_string (), {})
+  if not ok or not module then
+    log:warning ("Could not load surround playback for " .. name .. ": " .. tostring (module))
+    return false
+  end
+  surround[name] = { kind = kind, module = module }
+  return true
+end
+
 local function apply (node)
   local route, _, profile, graphs, shared = selection (node)
   if not route then return end
@@ -68,6 +128,10 @@ local function apply (node)
   local previous = applied[name]
   local changed = not previous or previous.route ~= route or previous.profile ~= profile
   if changed then
+    local kind = route == "speaker" and "speaker" or "headphone"
+    if configure_surround (name, kind, profile) and kind == "headphone" then
+      graphs = virtual_headphone
+    end
     local graph_list = Json.Raw (graphs[profile]):parse (1)
     local params = {}
     for index = 1, math.max (#graph_list, previous and previous.count or slots) do
@@ -83,7 +147,7 @@ local function apply (node)
   if changed or previous.shared ~= shared then
     applied[name].shared = shared
     metadata:set (0, "active." .. name, "Spa:String:JSON",
-      Json.Object { route = route, profile = profile, shared = shared }:to_string ())
+      Json.Object { route = route, profile = profile, shared = shared, surround = surround[name] ~= nil }:to_string ())
   end
 end
 
@@ -113,6 +177,7 @@ nodes:connect ("object-added", function (_, node) apply (node) end)
 nodes:connect ("object-removed", function (_, node)
   local name = node.properties["node.name"]
   if name then
+    unload_surround (name)
     applied[name] = nil
     metadata:set (0, "active." .. name, nil, nil)
   end

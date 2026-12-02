@@ -197,6 +197,7 @@
       profiles = {
         dynamic = {
           label = "Dynamic";
+          speakerSurround = true;
           dialogue = 5;
           headphoneIeq = 10;
           headphoneLevel = 4;
@@ -204,6 +205,7 @@
         };
         movie = {
           label = "Movies";
+          speakerSurround = true;
           curve = "cinema";
           dialogue = 5;
           level = 6;
@@ -218,6 +220,7 @@
         };
         game = {
           label = "Gaming";
+          speakerSurround = true;
           curve = "cinema";
           headphoneSpatial = 0.10;
           gain = 1.295687;
@@ -242,6 +245,7 @@
         };
         custom2 = {
           label = "Custom 2";
+          speakerSurround = true;
           dialogue = 10;
           level = 6;
           headphoneLevel = 2;
@@ -250,6 +254,7 @@
         };
         custom3 = {
           label = "Custom 3";
+          speakerSurround = true;
           dialogue = 10;
           level = 6;
           headphoneLevel = 2;
@@ -277,7 +282,7 @@
           dialogue =
             if speakers then profile.dialogue or 0 else profile.headphoneDialogue or (profile.dialogue or 0);
           leveling = if speakers then profile.level or 0 else profile.headphoneLevel or 0;
-          spatial = if speakers then 0 else profile.headphoneSpatial or 0;
+          spatial = if endpoint == "headphone" then profile.headphoneSpatial or 0 else 0;
           content = stereoLv2 "content" "urn:doty:fx707zm:content" {
             dialogue = dialogue * 0.05;
             leveling = leveling * 0.1;
@@ -304,6 +309,186 @@
           )
           ++ [ (correction speakers curve ieq gain) ]
           ++ lib.optional (dialogue > 0 || leveling > 0 || spatial > 0) content;
+
+      bedChannels = [
+        {
+          name = "FL";
+          azimuth = 30;
+          weight = 0.75;
+          left = 1.0;
+          right = 0.0;
+        }
+        {
+          name = "FR";
+          azimuth = 330;
+          weight = 0.75;
+          left = 0.0;
+          right = 1.0;
+        }
+        {
+          name = "FC";
+          azimuth = 0;
+          weight = 0.53;
+          left = 0.7071;
+          right = 0.7071;
+        }
+        {
+          name = "LFE";
+          weight = 0.25;
+          left = 0.35;
+          right = 0.35;
+        }
+        {
+          name = "RL";
+          azimuth = 135;
+          weight = 0.46;
+          left = 0.50;
+          right = 0.0;
+        }
+        {
+          name = "RR";
+          azimuth = 225;
+          weight = 0.46;
+          left = 0.0;
+          right = 0.50;
+        }
+        {
+          name = "SL";
+          azimuth = 90;
+          weight = 0.53;
+          left = 0.7071;
+          right = 0.0;
+        }
+        {
+          name = "SR";
+          azimuth = 270;
+          weight = 0.53;
+          left = 0.0;
+          right = 0.7071;
+        }
+      ];
+      heightChannels = [
+        {
+          name = "TFL";
+          azimuth = 30;
+          elevation = 45;
+          weight = 0.38;
+          left = 0.40;
+          right = 0.0;
+        }
+        {
+          name = "TFR";
+          azimuth = 330;
+          elevation = 45;
+          weight = 0.38;
+          left = 0.0;
+          right = 0.40;
+        }
+        {
+          name = "TRL";
+          azimuth = 135;
+          elevation = 45;
+          weight = 0.38;
+          left = 0.40;
+          right = 0.0;
+        }
+        {
+          name = "TRR";
+          azimuth = 225;
+          elevation = 45;
+          weight = 0.38;
+          left = 0.0;
+          right = 0.40;
+        }
+      ];
+      surroundChannels = bedChannels ++ heightChannels;
+      surroundGraph =
+        headphones:
+        let
+          channelNodes = map (
+            channel:
+            if channel.name == "LFE" then
+              biquad channel.name "bq_lowpass" {
+                Freq = 120.0;
+                Q = 0.7071;
+              }
+            else if headphones then
+              {
+                inherit (channel) name;
+                type = "sofa";
+                label = "spatializer";
+                # MIT KEMAR measurements by Bill Gardner and Keith Martin.
+                config.filename = "${pkgs.libmysofa}/share/libmysofa/MIT_KEMAR_normal_pinna.sofa";
+                control = {
+                  Azimuth = channel.azimuth;
+                  Elevation = channel.elevation or 0;
+                  Radius = 1.4;
+                };
+              }
+            else
+              {
+                inherit (channel) name;
+                type = "builtin";
+                label = "copy";
+              }
+          ) surroundChannels;
+          mixer =
+            ear: group: channels:
+            biquad "${ear}_${group}" "mixer" (
+              lib.listToAttrs (
+                lib.imap1 (
+                  index: channel:
+                  lib.nameValuePair "Gain ${toString index}" (if headphones then channel.weight else channel.${ear})
+                ) channels
+              )
+            );
+          links =
+            ear: symbol: group: channels:
+            lib.imap1 (index: channel: {
+              output = "${channel.name}:${
+                if headphones && channel.name != "LFE" then "Out ${symbol}" else "Out"
+              }";
+              input = "${ear}_${group}:In ${toString index}";
+            }) channels;
+          outputMix = ear: [
+            {
+              output = "${ear}_bed:Out";
+              input = "${ear}:In 1";
+            }
+            {
+              output = "${ear}_height:Out";
+              input = "${ear}:In 2";
+            }
+          ];
+        in
+        {
+          nodes = channelNodes ++ [
+            (mixer "left" "bed" bedChannels)
+            (mixer "right" "bed" bedChannels)
+            (mixer "left" "height" heightChannels)
+            (mixer "right" "height" heightChannels)
+            (biquad "left" "mixer" {
+              "Gain 1" = 1.0;
+              "Gain 2" = 1.0;
+            })
+            (biquad "right" "mixer" {
+              "Gain 1" = 1.0;
+              "Gain 2" = 1.0;
+            })
+          ];
+          links =
+            links "left" "L" "bed" bedChannels
+            ++ links "right" "R" "bed" bedChannels
+            ++ links "left" "L" "height" heightChannels
+            ++ links "right" "R" "height" heightChannels
+            ++ outputMix "left"
+            ++ outputMix "right";
+          inputs = map (channel: "${channel.name}:In") surroundChannels;
+          outputs = [
+            "left:Out"
+            "right:Out"
+          ];
+        };
       legacyGraphs = [
         peakLimiter
         {
@@ -363,6 +548,12 @@
       };
 
       options.apostrophe.audio.dolbyDynamics = lib.mkEnableOption "the experimental Dolby-derived speaker regulator and Music compressor";
+
+      options.apostrophe.audio.surroundPlayback = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Render incoming surround PCM on stereo outputs for profiles with surround enabled.";
+      };
 
       options.apostrophe.audio.analogFallback = lib.mkOption {
         type = lib.types.enum [
@@ -437,11 +628,23 @@
                     inherit id;
                     inherit (profiles.${id}) label;
                   }) profileOrder;
+                  surroundProfiles = lib.optionalAttrs audio.surroundPlayback {
+                    speaker = lib.filter (id: profiles.${id}.speakerSurround or false) profileOrder;
+                    headphone = lib.filter (id: (profiles.${id}.headphoneSpatial or 0) > 0) profileOrder;
+                  };
+                  surroundChannels = map (channel: channel.name) surroundChannels;
                 };
                 "doty.audio.speaker" = lib.mapAttrs (profileGraphs "speaker") profiles // {
                   legacy = legacyGraphs;
                 };
                 "doty.audio.headphone" = lib.mapAttrs (profileGraphs "headphone") profiles;
+                "doty.audio.headphone-virtual" = lib.optionalAttrs audio.surroundPlayback (
+                  lib.mapAttrs (profileGraphs "headphone-virtual") profiles
+                );
+                "doty.audio.surround" = lib.optionalAttrs audio.surroundPlayback {
+                  speaker = surroundGraph false;
+                  headphone = surroundGraph true;
+                };
               };
             };
           };
