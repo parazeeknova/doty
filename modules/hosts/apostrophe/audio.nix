@@ -48,6 +48,8 @@
           pname = "doty-cmedia-jack";
           version = "1";
           dontUnpack = true;
+          # Kbuild strips the module before generating its certificate.
+          dontStrip = true;
           nativeBuildInputs = kernel.moduleBuildDependencies;
           buildPhase = ''
             cp ${./packages/cmedia_jack.c} cmedia_jack.c
@@ -56,7 +58,10 @@
               ${lib.escapeShellArgs kernelModuleMakeFlags} M="$PWD" modules
           '';
           installPhase = ''
-            install -Dm644 cmedia_jack.ko "$out/lib/modules/${kernel.modDirVersion}/extra/cmedia_jack.ko"
+            # NixOS collects the certificate generated during modules_install.
+            make -C "${kernel.dev}/lib/modules/${kernel.modDirVersion}/build" \
+              ${lib.escapeShellArgs kernelModuleMakeFlags} M="$PWD" \
+              INSTALL_MOD_PATH="$out" INSTALL_MOD_DIR=extra modules_install
           '';
         }
       ) { };
