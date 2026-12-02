@@ -23,7 +23,141 @@ const SPEAKER_DYNAMIC_CURVE: [(f32, f32); 9] = [
     (-16.0, 0.0),
 ];
 
-struct SpeakerDynamicLevel {
+const SPECTRAL_CORNERS: [f64; 4] = [140.0, 700.0, 3000.0, 10_500.0];
+const PROBE_FREQUENCIES: [u32; 20] = [
+    47, 141, 234, 328, 469, 656, 844, 1031, 1313, 1688, 2250, 3000, 3750, 4688, 5813, 7125, 9000,
+    11250, 13875, 19688,
+];
+
+// Fits to equal-RMS Windows Dynamic captures relative to flat input.
+// Left/right share a direct gain and four parallel low-pass mix gains.
+// At -35.55 dBFS the bright response below 1 kHz was irregular, so that
+// fit uses the bands from 1.3 kHz up.
+const SPEAKER_SPECTRAL_CURVE: [(f32, [[f32; 5]; 2]); 4] = [
+    (
+        -57.13,
+        [
+            [0.1152, -0.1917, -0.0831, -0.0590, -0.0001],
+            [-0.3241, -0.0231, 0.0233, 0.1084, 0.2816],
+        ],
+    ),
+    (
+        -45.09,
+        [
+            [0.6859, -0.0716, -0.1321, -0.2411, -0.3815],
+            [-0.1917, 0.2179, 0.2280, 0.1271, 0.1092],
+        ],
+    ),
+    (
+        -35.55,
+        [
+            [0.4088, -0.0041, -0.0689, 0.0240, -0.3819],
+            [-0.0264, 0.0025, 0.0402, 0.0265, 0.0098],
+        ],
+    ),
+    (-16.0, [[0.0; 5]; 2]),
+];
+
+struct SpeakerSpectralEq {
+    detector_alpha: f32,
+    detector_low: [f32; 2],
+    band_energy: [f32; 2],
+    smoothed_energy: [f32; 2],
+    detector_rate: f32,
+    flat_contrast: f32,
+    contrast_range: [f32; 2],
+    filter_alpha: [f32; 4],
+    filter_low: [[f32; 2]; 4],
+    gain: [f32; 5],
+    target: [f32; 5],
+}
+
+impl SpeakerSpectralEq {
+    fn new(rate: f64, update_rate: f64) -> Self {
+        let detector_alpha = coefficient(rate, 1200.0);
+        // Calibrate the digital crossover to the same tones used for the
+        // Windows transfer measurements, including rate-dependent warping.
+        let contrast = |tilt| {
+            let pole = 1.0 - f64::from(detector_alpha);
+            let (mut low, mut high) = (0.0, 0.0);
+            for frequency in PROBE_FREQUENCIES {
+                let hz = f64::from(frequency);
+                if hz >= rate * 0.5 {
+                    break;
+                }
+                let distance = 2.0 * (std::f64::consts::PI * hz / rate).sin().powi(2);
+                let weight =
+                    (hz / 1100.0).powf(2.0 * tilt) / ((1.0 - pole).powi(2) + 2.0 * pole * distance);
+                low += weight * (1.0 - pole).powi(2);
+                high += weight * 2.0 * pole.powi(2) * distance;
+            }
+            (10.0 * (high / low).log10()) as f32
+        };
+        let flat_contrast = contrast(0.0);
+        Self {
+            detector_alpha,
+            detector_low: [0.0; 2],
+            band_energy: [0.0; 2],
+            smoothed_energy: [0.0; 2],
+            detector_rate: coefficient(update_rate, 0.75),
+            flat_contrast,
+            contrast_range: [
+                flat_contrast - contrast(-0.38),
+                contrast(0.38) - flat_contrast,
+            ],
+            filter_alpha: SPECTRAL_CORNERS.map(|hz| coefficient(rate, hz)),
+            filter_low: [[0.0; 2]; 4],
+            gain: [0.0; 5],
+            target: [0.0; 5],
+        }
+    }
+
+    fn process(&mut self, input: [f32; 2], gain_rate: f32) -> [f32; 2] {
+        for (low, sample) in self.detector_low.iter_mut().zip(input) {
+            *low += self.detector_alpha * (sample - *low);
+            self.band_energy[0] += *low * *low;
+            self.band_energy[1] += (sample - *low).powi(2);
+        }
+        for (gain, target) in self.gain.iter_mut().zip(self.target) {
+            *gain += gain_rate * (target - *gain);
+        }
+        let mut output = input.map(|sample| sample * (1.0 + self.gain[0]));
+        for (band, low) in self.filter_low.iter_mut().enumerate() {
+            for channel in 0..2 {
+                low[channel] += self.filter_alpha[band] * (input[channel] - low[channel]);
+                output[channel] += low[channel] * self.gain[band + 1];
+            }
+        }
+        output
+    }
+
+    fn update(&mut self, level: f32, frames: u32) {
+        for (smoothed, sum) in self.smoothed_energy.iter_mut().zip(self.band_energy) {
+            *smoothed += self.detector_rate * (sum / (2.0 * frames as f32) - *smoothed);
+        }
+        self.band_energy = [0.0; 2];
+        let [low, high] = self.smoothed_energy.map(|energy| energy.max(1.0e-14));
+        let contrast = 10.0 * (high / low).log10() - self.flat_contrast;
+        let side = usize::from(contrast >= 0.0);
+        let amount = (contrast.abs() / self.contrast_range[side].max(1.0)).min(1.0);
+        let next = SPEAKER_SPECTRAL_CURVE.partition_point(|&(db, _)| db < level);
+        let mute_fade = ((level + 90.0) / 12.0).clamp(0.0, 1.0);
+        self.target = if next == 0 {
+            SPEAKER_SPECTRAL_CURVE[0].1[side].map(|gain| gain * amount * mute_fade)
+        } else if next == SPEAKER_SPECTRAL_CURVE.len() {
+            [0.0; 5]
+        } else {
+            let (lo, lo_gain) = SPEAKER_SPECTRAL_CURVE[next - 1];
+            let (hi, hi_gain) = SPEAKER_SPECTRAL_CURVE[next];
+            let weight = (level - lo) / (hi - lo);
+            std::array::from_fn(|i| {
+                (lo_gain[side][i] + (hi_gain[side][i] - lo_gain[side][i]) * weight) * amount
+            })
+        };
+    }
+}
+
+struct SpeakerDynamic {
     energy: f32,
     block_energy: f32,
     attack: f32,
@@ -33,9 +167,10 @@ struct SpeakerDynamicLevel {
     target: f32,
     frames: u32,
     update_interval: u32,
+    equalizer: SpeakerSpectralEq,
 }
 
-impl SpeakerDynamicLevel {
+impl SpeakerDynamic {
     fn new(rate: f64) -> Self {
         let update_interval = (rate * 0.005).round().max(1.0) as u32;
         let update_rate = rate / f64::from(update_interval);
@@ -49,10 +184,13 @@ impl SpeakerDynamicLevel {
             target: 1.0,
             frames: 0,
             update_interval,
+            equalizer: SpeakerSpectralEq::new(rate, update_rate),
         }
     }
 
-    fn process(&mut self, energy: f32) -> f32 {
+    fn process(&mut self, input: [f32; 2]) -> [f32; 2] {
+        let corrected = self.equalizer.process(input, self.gain_rate);
+        let energy = 0.5 * (input[0] * input[0] + input[1] * input[1]);
         self.block_energy += energy;
         self.frames += 1;
         if self.frames == self.update_interval {
@@ -64,6 +202,7 @@ impl SpeakerDynamicLevel {
             };
             self.energy += speed * (average - self.energy);
             let db = 10.0 * self.energy.max(1.0e-12).log10();
+            self.equalizer.update(db, self.frames);
             let next = SPEAKER_DYNAMIC_CURVE.partition_point(|&(level, _)| level < db);
             let gain_db = if next == 0 {
                 SPEAKER_DYNAMIC_CURVE[0].1
@@ -79,7 +218,7 @@ impl SpeakerDynamicLevel {
             self.frames = 0;
         }
         self.gain += self.gain_rate * (self.target - self.gain);
-        self.gain
+        corrected.map(|sample| sample * self.gain)
     }
 }
 
@@ -96,7 +235,7 @@ pub struct Content {
     side_energy: f32,
     total_energy: f32,
     loudness_gain: f32,
-    speaker_dynamic: SpeakerDynamicLevel,
+    speaker_dynamic: SpeakerDynamic,
     cross: [f32; 2],
     delay: [[f32; 2]; 256],
     delay_frames: usize,
@@ -122,7 +261,7 @@ impl Content {
             side_energy: 0.0,
             total_energy: 0.0,
             loudness_gain: 1.0,
-            speaker_dynamic: SpeakerDynamicLevel::new(rate),
+            speaker_dynamic: SpeakerDynamic::new(rate),
             cross: [0.0; 2],
             delay: [[0.0; 2]; 256],
             delay_frames: ((rate * 0.00028).round() as usize).clamp(1, 256),
@@ -160,10 +299,7 @@ impl Content {
             signal = signal.map(|sample| sample * gain);
         }
         if controls.speaker_dynamic_level {
-            let gain = self
-                .speaker_dynamic
-                .process(0.5 * (left * left + right * right));
-            signal = signal.map(|sample| sample * gain);
+            signal = self.speaker_dynamic.process(signal);
         }
         if controls.spatial > 0.0 {
             // Delayed low-frequency crossfeed for stereo headphones.
@@ -209,9 +345,57 @@ mod tests {
                     content.process(left, right, &controls);
                 }
                 let [out_left, out_right] = content.process(left, right, &controls);
-                let gain_db = 20.0 * (out_left / left).log10();
+                let gain_db = 20.0 * content.speaker_dynamic.gain.log10();
                 assert!((gain_db - expected).abs() < 0.05, "{rate} Hz: {gain_db} dB");
                 assert_eq!(out_right, -0.5 * out_left);
+            }
+        }
+    }
+
+    #[test]
+    fn speaker_dynamic_eq_matches_independent_equal_rms_probes() {
+        // The ±0.19 tilt captures were held out of the coefficient fits.
+        // Targets are the change at 13,875 Hz relative to 234 Hz.
+        for rate in [44_100.0, 48_000.0, 96_000.0] {
+            for (tilt, expected) in [(-0.19, 0.97), (0.19, -0.97), (0.0, 0.0)] {
+                let mut dynamic = SpeakerDynamic::new(rate);
+                let powers = PROBE_FREQUENCIES.map(|hz| (f64::from(hz) / 1100.0).powf(tilt));
+                let square_sum: f64 = powers.iter().map(|power| power * power).sum();
+                let scale = 0.000_44 * (20.0 / square_sum).sqrt();
+                let tones = [234, 13_875];
+                let mut input = [[0.0_f64; 2]; 2];
+                let mut output = [[0.0_f64; 2]; 2];
+                for frame in 0..(rate as usize * 3) {
+                    let t = frame as f64 / rate;
+                    let sample = PROBE_FREQUENCIES
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &hz)| {
+                            let phase = i as f64 * (i + 1) as f64 * 0.381_966;
+                            powers[i] * (std::f64::consts::TAU * (t * f64::from(hz) + phase)).sin()
+                        })
+                        .sum::<f64>()
+                        * scale;
+                    let [left, right] = dynamic.process([sample as f32, -sample as f32]);
+                    assert_eq!(left, -right);
+                    if frame >= rate as usize * 2 {
+                        for (i, hz) in tones.into_iter().enumerate() {
+                            let (sin, cos) = (std::f64::consts::TAU * t * f64::from(hz)).sin_cos();
+                            input[i][0] += sample * sin;
+                            input[i][1] += sample * cos;
+                            output[i][0] += f64::from(left) * sin;
+                            output[i][1] += f64::from(left) * cos;
+                        }
+                    }
+                }
+                let gain = std::array::from_fn::<_, 2, _>(|i| {
+                    20.0 * (output[i][0].hypot(output[i][1]) / input[i][0].hypot(input[i][1]))
+                        .log10()
+                });
+                assert!(
+                    (gain[1] - gain[0] - expected).abs() < 0.3,
+                    "{rate} Hz, {tilt}: {gain:?}"
+                );
             }
         }
     }
