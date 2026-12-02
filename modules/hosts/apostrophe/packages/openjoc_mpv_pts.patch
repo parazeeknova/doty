@@ -1,0 +1,15 @@
+Normalize one-sample timestamp rounding in the mpv Matroska path.
+The decoded sample count remains the clock after the first timestamp.
+
+--- a/crates/openjoc-ffmpeg/src/lib.rs
++++ b/crates/openjoc-ffmpeg/src/lib.rs
+@@ -1352,7 +1352,7 @@
+         let (pts, source) = match (self.timeline, explicit) {
+             (Timeline::Unset, Some(value)) => (Some(value), start.unwrap().source),
+             (Timeline::Unset | Timeline::Untimed, None) => (None, TimestampSource::Absent),
+-            (Timeline::Timed { next_pts }, Some(value)) if next_pts == value => {
+-                (Some(value), start.unwrap().source)
++            (Timeline::Timed { next_pts }, Some(value)) if next_pts.abs_diff(value) <= 1 => {
++                (Some(next_pts), start.unwrap().source)
+             }
+             (Timeline::Timed { next_pts }, None) => (Some(next_pts), TimestampSource::Synthesized),

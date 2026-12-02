@@ -68,7 +68,12 @@
         wf-recorder
         playerctl
         imv
-        mpv
+        (
+          if config.apostrophe.audio.speakerTuning && config.apostrophe.audio.surroundPlayback then
+            import ./_mpv_atmos.nix { inherit pkgs; }
+          else
+            mpv
+        )
         pavucontrol
         pamixer
         pulseaudio
