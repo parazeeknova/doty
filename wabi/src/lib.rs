@@ -10,6 +10,7 @@ pub mod paths;
 pub mod power_lid;
 pub mod settings;
 pub mod state_file;
+pub mod wallpaper;
 
 pub use battery::{BatterySnapshot, battery_snapshot, find_battery_dir};
 pub use command::{run_cmd, run_cmd_with_stderr};

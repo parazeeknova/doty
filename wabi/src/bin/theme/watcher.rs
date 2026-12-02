@@ -1,13 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use wabi::state_file::atomic_write;
+use wabi::wallpaper::{
+    Revision, is_video, outline, supports_outline, thumbnail_cache, wallpaper_hash,
+};
 
 const PREVIEW_SIZE: &str = "440x248";
 const DEFAULT_INTERVAL_SECS: u64 = 2;
@@ -15,7 +18,7 @@ const DEFAULT_INTERVAL_SECS: u64 = 2;
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Wallpaper {
     path: PathBuf,
-    modified: SystemTime,
+    revision: Revision,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -67,24 +70,6 @@ fn fuzzy_score(query: &str, text: &str) -> i64 {
     }
 }
 
-fn home_dir() -> PathBuf {
-    env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-}
-
-fn cache_dir() -> PathBuf {
-    env::var_os("WALLPAPER_THUMB_CACHE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            home_dir()
-                .join(".cache")
-                .join("quickshell")
-                .join("wallpaper_switcher")
-                .join("thumbs")
-        })
-}
-
 fn watch_dirs() -> Vec<PathBuf> {
     if let Ok(value) = env::var("WALLPAPER_WATCH_DIRS") {
         return value
@@ -94,7 +79,7 @@ fn watch_dirs() -> Vec<PathBuf> {
             .collect();
     }
 
-    vec![home_dir().join("doty/modules/backgrounds")]
+    vec![wabi::dotfiles_dir().join("modules/backgrounds")]
 }
 
 fn is_supported_wallpaper(path: &Path) -> bool {
@@ -103,7 +88,7 @@ fn is_supported_wallpaper(path: &Path) -> bool {
         .map(|ext| {
             matches!(
                 ext.to_ascii_lowercase().as_str(),
-                "jpg" | "jpeg" | "png" | "gif" | "mp4" | "webm"
+                "jpg" | "jpeg" | "png" | "webp" | "gif" | "mp4" | "webm"
             )
         })
         .unwrap_or(false)
@@ -116,18 +101,16 @@ fn is_animated(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn stable_hash(path: &Path) -> String {
-    let mut hasher = DefaultHasher::new();
-    path.to_string_lossy().hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
-}
-
 fn thumb_path(cache_dir: &Path, path: &Path) -> PathBuf {
-    cache_dir.join(format!("{}.jpg", stable_hash(path)))
+    cache_dir.join(format!("{}.jpg", wallpaper_hash(path)))
 }
 
 fn resolve_image(entry_path: PathBuf) -> Option<Wallpaper> {
-    if !is_supported_wallpaper(&entry_path) {
+    if !is_supported_wallpaper(&entry_path)
+        || entry_path
+            .file_stem()
+            .is_some_and(|stem| stem.to_string_lossy().ends_with(".tmp_opt"))
+    {
         return None;
     }
 
@@ -139,7 +122,7 @@ fn resolve_image(entry_path: PathBuf) -> Option<Wallpaper> {
 
     Some(Wallpaper {
         path: resolved,
-        modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        revision: Revision::from(&metadata),
     })
 }
 
@@ -168,10 +151,7 @@ fn needs_regen(wallpaper: &Wallpaper, thumb: &Path) -> bool {
     if metadata.len() == 0 {
         return true;
     }
-    metadata
-        .modified()
-        .map(|modified| wallpaper.modified > modified)
-        .unwrap_or(true)
+    wallpaper.revision.newer_than(&metadata)
 }
 
 fn notify_new_image(name: &str) {
@@ -199,8 +179,12 @@ fn generate_thumb(wallpaper: &Wallpaper, thumb: &Path) -> bool {
         return false;
     }
 
-    let mut tmp = thumb.to_path_buf();
-    tmp.set_extension("tmp.jpg");
+    let Ok(tmp) = tempfile::Builder::new()
+        .suffix(".jpg")
+        .tempfile_in(thumb.parent().expect("thumbnail cache has a parent"))
+    else {
+        return false;
+    };
     let input_arg = if is_animated(&wallpaper.path) {
         format!("{}[0]", wallpaper.path.display())
     } else {
@@ -216,7 +200,7 @@ fn generate_thumb(wallpaper: &Wallpaper, thumb: &Path) -> bool {
         .arg("center")
         .arg("-extent")
         .arg(PREVIEW_SIZE)
-        .arg(&tmp)
+        .arg(tmp.path())
         .status();
 
     let Ok(status) = status else {
@@ -228,16 +212,14 @@ fn generate_thumb(wallpaper: &Wallpaper, thumb: &Path) -> bool {
             "failed to generate thumbnail for {}",
             wallpaper.path.display()
         );
-        let _ = fs::remove_file(&tmp);
         return false;
     }
 
-    if let Err(err) = fs::rename(&tmp, thumb) {
+    if let Err(err) = tmp.persist(thumb) {
         eprintln!(
             "failed to move thumbnail into place {}: {err}",
             thumb.display()
         );
-        let _ = fs::remove_file(&tmp);
         return false;
     }
 
@@ -249,21 +231,14 @@ fn generate_thumb(wallpaper: &Wallpaper, thumb: &Path) -> bool {
 }
 
 fn generate_colors(wallpaper: &Wallpaper, cache_dir: &Path) {
-    let hash = stable_hash(&wallpaper.path);
+    let hash = wallpaper_hash(&wallpaper.path);
     let color_cache = cache_dir.join(format!("{}.json", hash));
 
-    if color_cache.exists() {
+    if !needs_regen(wallpaper, &color_cache) {
         return;
     }
 
-    let is_video = wallpaper
-        .path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "webm"))
-        .unwrap_or(false);
-
-    let matugen_input = if is_video {
+    let matugen_input = if is_video(&wallpaper.path) {
         thumb_path(cache_dir, &wallpaper.path)
     } else {
         wallpaper.path.clone()
@@ -281,7 +256,7 @@ fn generate_colors(wallpaper: &Wallpaper, cache_dir: &Path) {
     match output {
         Ok(out) => {
             if out.status.success() {
-                if let Err(err) = fs::write(&color_cache, &out.stdout) {
+                if let Err(err) = atomic_write(&color_cache, &out.stdout) {
                     eprintln!(
                         "failed to write cached colors to {}: {err}",
                         color_cache.display()
@@ -304,27 +279,19 @@ fn generate_colors(wallpaper: &Wallpaper, cache_dir: &Path) {
 }
 
 fn generate_video_preview(wallpaper: &Wallpaper, cache_dir: &Path) -> bool {
-    let hash = stable_hash(&wallpaper.path);
+    let hash = wallpaper_hash(&wallpaper.path);
     let preview_mp4 = cache_dir.join(format!("{}.mp4", hash));
 
-    let needs_preview_regen = match fs::metadata(&preview_mp4) {
-        Ok(meta) => {
-            if meta.len() == 0 {
-                true
-            } else {
-                meta.modified()
-                    .map(|modified| wallpaper.modified > modified)
-                    .unwrap_or(true)
-            }
-        }
-        Err(_) => true,
-    };
-
-    if !needs_preview_regen {
+    if !needs_regen(wallpaper, &preview_mp4) {
         return false;
     }
 
-    let tmp = preview_mp4.with_extension("tmp.mp4");
+    let Ok(tmp) = tempfile::Builder::new()
+        .suffix(".mp4")
+        .tempfile_in(cache_dir)
+    else {
+        return false;
+    };
     let status = Command::new("ffmpeg")
         .arg("-y")
         .arg("-i")
@@ -340,7 +307,7 @@ fn generate_video_preview(wallpaper: &Wallpaper, cache_dir: &Path) -> bool {
         .arg("fast")
         .arg("-crf")
         .arg("28")
-        .arg(&tmp)
+        .arg(tmp.path())
         .status();
 
     let Ok(status) = status else {
@@ -352,67 +319,45 @@ fn generate_video_preview(wallpaper: &Wallpaper, cache_dir: &Path) -> bool {
             "failed to generate video preview for {}",
             wallpaper.path.display()
         );
-        let _ = fs::remove_file(&tmp);
         return false;
     }
 
-    if let Err(err) = fs::rename(&tmp, &preview_mp4) {
+    if let Err(err) = tmp.persist(&preview_mp4) {
         eprintln!(
             "failed to move preview video into place {}: {err}",
             preview_mp4.display()
         );
-        let _ = fs::remove_file(&tmp);
         return false;
     }
     true
 }
 
-fn cleanup_stale(cache_dir: &Path, live_thumbs: &BTreeSet<PathBuf>) {
-    let Ok(entries) = fs::read_dir(cache_dir) else {
+fn cleanup_stale(cache: &Path, wallpapers: &BTreeMap<PathBuf, Wallpaper>) {
+    let Ok(entries) = fs::read_dir(cache) else {
         return;
     };
-
+    let live: BTreeSet<_> = wallpapers.keys().map(|path| wallpaper_hash(path)).collect();
     for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("jpg")
-            && path.extension().and_then(|ext| ext.to_str()) != Some("json")
-            && path.extension().and_then(|ext| ext.to_str()) != Some("mp4")
-        {
+        let name = entry.file_name();
+        let Some((hash, suffix)) = name.to_str().and_then(|name| name.split_once('.')) else {
             continue;
-        }
-        // Also keep live JSONs and MP4s
-        let is_stale = if path.extension().and_then(|ext| ext.to_str()) == Some("jpg") {
-            !live_thumbs.contains(&path)
-        } else if path.extension().and_then(|ext| ext.to_str()) == Some("mp4") {
-            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            let corresponding_jpg = cache_dir.join(format!("{}.jpg", stem));
-            !live_thumbs.contains(&corresponding_jpg)
-        } else {
-            // It's a json color cache. Reconstruct corresponding jpg path to check if live
-            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            let corresponding_jpg = cache_dir.join(format!("{}.jpg", stem));
-            !live_thumbs.contains(&corresponding_jpg)
         };
-
-        if is_stale {
-            let _ = fs::remove_file(path);
+        if hash.len() == 16
+            && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && (matches!(suffix, "jpg" | "json" | "mp4") || suffix.ends_with(".bmp"))
+            && !live.contains(hash)
+        {
+            let _ = fs::remove_file(entry.path());
         }
     }
 }
 
-fn auto_optimize_video(path: &Path) {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return;
-    };
-    let ext_lower = ext.to_ascii_lowercase();
-    if ext_lower != "mp4" && ext_lower != "webm" {
-        return;
-    }
-
-    if path.to_string_lossy().contains(".tmp_opt.") {
-        return;
-    }
-
+fn auto_optimize_video(path: &Path, revision: Revision) -> bool {
+    let ext_lower = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
     let output = Command::new("ffprobe")
         .args([
             "-v",
@@ -428,17 +373,17 @@ fn auto_optimize_video(path: &Path) {
         .output();
 
     let Ok(out) = output else {
-        return;
+        return false;
     };
 
     if !out.status.success() {
-        return;
+        return false;
     }
 
     let info_str = String::from_utf8_lossy(&out.stdout);
     let parts: Vec<&str> = info_str.trim().split(',').collect();
     if parts.len() < 3 {
-        return;
+        return false;
     }
 
     let width: u32 = parts[0].trim().parse().unwrap_or(0);
@@ -467,7 +412,13 @@ fn auto_optimize_video(path: &Path) {
             .arg("video-x-generic")
             .status();
 
-        let tmp_output = path.with_extension(format!("tmp_opt.{}", ext_lower));
+        let Some(parent) = path.parent() else {
+            return false;
+        };
+        let Ok(scratch) = tempfile::tempdir_in(parent) else {
+            return false;
+        };
+        let tmp_output = scratch.path().join(format!("optimized.{ext_lower}"));
 
         let ffmpeg_status = Command::new("ffmpeg")
             .arg("-y")
@@ -487,69 +438,72 @@ fn auto_optimize_video(path: &Path) {
 
         match ffmpeg_status {
             Ok(status) if status.success() => {
-                if let Err(e) = fs::rename(&tmp_output, path) {
-                    eprintln!(
-                        "Failed to replace original video file with optimized one: {}",
-                        e
-                    );
-                    let _ = fs::remove_file(&tmp_output);
-                } else {
-                    let success_msg = format!("Successfully optimized {}", file_name);
-                    println!("{}", success_msg);
-                    let _ = Command::new("notify-send")
-                        .arg("Wallpaper Watcher")
-                        .arg(success_msg)
-                        .arg("-i")
-                        .arg("video-x-generic")
-                        .status();
-
-                    // Reload the wallpaper if it is the currently active wallpaper
-                    let last_wall_path = home_dir().join(".cache").join("last_wallpaper");
-                    if let Ok(active_wall) = fs::read_to_string(&last_wall_path) {
-                        let active_wall_trimmed = active_wall.trim();
-                        if Path::new(active_wall_trimmed) == path {
-                            println!("Reloading active optimized wallpaper...");
-                            let _ = Command::new("sh")
-                                .arg("-c")
-                                .arg(format!("$HOME/.config/quickshell/wallpaper_switcher/set_wallpaper '{}'", path.display()))
-                                .status();
-                        }
-                    }
+                if Revision::read(path).ok() != Some(revision) {
+                    return false;
                 }
+                if let Err(e) = fs::rename(&tmp_output, path) {
+                    eprintln!("Failed to replace original video file with optimized one: {e}");
+                    return false;
+                }
+                let success_msg = format!("Successfully optimized {file_name}");
+                println!("{success_msg}");
+                let _ = Command::new("notify-send")
+                    .args(["Wallpaper Watcher", &success_msg, "-i", "video-x-generic"])
+                    .status();
+                let _ = Command::new(wabi::dotfiles_dir().join("modules/scripts/set_wallpaper"))
+                    .arg("--refresh")
+                    .arg(path)
+                    .spawn();
+                return true;
             }
-            _ => {
-                eprintln!("ffmpeg optimization failed for {}", path.display());
-                let _ = fs::remove_file(&tmp_output);
-            }
+            _ => eprintln!("ffmpeg optimization failed for {}", path.display()),
+        }
+    }
+    false
+}
+
+fn sync_wallpapers(
+    wallpapers: &mut BTreeMap<PathBuf, Wallpaper>,
+    previous: &BTreeMap<PathBuf, Wallpaper>,
+    cache: &Path,
+    retry: bool,
+) {
+    for wallpaper in wallpapers.values_mut() {
+        let changed = previous.get(&wallpaper.path) != Some(wallpaper);
+        if !changed && !retry {
+            continue;
+        }
+        let video = is_video(&wallpaper.path);
+        if changed
+            && video
+            && auto_optimize_video(&wallpaper.path, wallpaper.revision)
+            && let Ok(revision) = Revision::read(&wallpaper.path)
+        {
+            wallpaper.revision = revision;
+        }
+
+        let thumb = thumb_path(cache, &wallpaper.path);
+        generate_thumb(wallpaper, &thumb);
+        generate_colors(wallpaper, cache);
+        if video {
+            generate_video_preview(wallpaper, cache);
+        } else if supports_outline(&wallpaper.path)
+            && let Err(err) = outline::prepare_colonies(cache, &wallpaper.path)
+        {
+            eprintln!(
+                "failed to cache wallpaper colonies for {}: {err}",
+                wallpaper.path.display()
+            );
         }
     }
 }
 
-fn sync_once(dirs: &[PathBuf], cache_dir: &Path, clean: bool) {
-    let wallpapers = scan_wallpapers(dirs);
-    let mut live_thumbs = BTreeSet::new();
-
-    for wallpaper in wallpapers.values() {
-        auto_optimize_video(&wallpaper.path);
-
-        let thumb = thumb_path(cache_dir, &wallpaper.path);
-        live_thumbs.insert(thumb.clone());
-        generate_thumb(wallpaper, &thumb);
-        generate_colors(wallpaper, cache_dir);
-
-        let is_video = wallpaper
-            .path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "webm"))
-            .unwrap_or(false);
-        if is_video {
-            generate_video_preview(wallpaper, cache_dir);
-        }
-    }
-
-    if clean {
-        cleanup_stale(cache_dir, &live_thumbs);
+fn warm_outline(cache: &Path, wallpaper: &Wallpaper, rembg: &Path) {
+    if let Err(err) = outline::warm_outline(cache, &wallpaper.path, rembg) {
+        eprintln!(
+            "failed to cache wallpaper outline for {}: {err}",
+            wallpaper.path.display()
+        );
     }
 }
 
@@ -576,7 +530,10 @@ fn print_wallpapers(dirs: &[PathBuf], cache_dir: &Path) {
 }
 
 fn build_search_index(dirs: &[PathBuf], cache_dir: &Path) -> Vec<SearchEntry> {
-    let wallpapers = scan_wallpapers(dirs);
+    search_entries(&scan_wallpapers(dirs), cache_dir)
+}
+
+fn search_entries(wallpapers: &BTreeMap<PathBuf, Wallpaper>, cache_dir: &Path) -> Vec<SearchEntry> {
     let mut entries = Vec::new();
 
     for wallpaper in wallpapers.values() {
@@ -612,23 +569,18 @@ fn build_search_index(dirs: &[PathBuf], cache_dir: &Path) -> Vec<SearchEntry> {
     entries
 }
 
-fn write_search_index(dirs: &[PathBuf], cache_dir: &Path) {
-    let entries = build_search_index(dirs, cache_dir);
-    let index_path = cache_dir.join("search_index.json");
-
-    if let Some(parent) = index_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-
-    match serde_json::to_string(&entries) {
-        Ok(json) => {
-            if let Err(err) = fs::write(&index_path, json) {
-                eprintln!("failed to write search index: {err}");
+fn write_search_index(wallpapers: &BTreeMap<PathBuf, Wallpaper>, cache: &Path) {
+    let index_path = cache.join("search_index.json");
+    let result = serde_json::to_vec(&search_entries(wallpapers, cache))
+        .map_err(std::io::Error::other)
+        .and_then(|json| {
+            if fs::read(&index_path).ok().as_deref() == Some(&json) {
+                return Ok(());
             }
-        }
-        Err(err) => {
-            eprintln!("failed to serialize search index: {err}");
-        }
+            atomic_write(&index_path, &json)
+        });
+    if let Err(err) = result {
+        eprintln!("failed to write search index: {err}");
     }
 }
 
@@ -692,37 +644,130 @@ fn search_wallpapers(query: &str, dirs: &[PathBuf], cache_dir: &Path) {
 }
 
 fn main() {
-    let once = env::args().any(|arg| arg == "--once");
-    let print_mode = env::args().any(|arg| arg == "--print");
-    let clean = !env::args().any(|arg| arg == "--no-clean");
-    let dirs = watch_dirs();
-    let cache = cache_dir();
-
-    let args: Vec<String> = env::args().collect();
-    let search_query = args
-        .windows(2)
-        .find(|w| w[0] == "--search")
-        .map(|w| w[1].clone());
-
-    if let Some(query) = search_query {
-        search_wallpapers(&query, &dirs, &cache);
+    let args: Vec<_> = env::args().collect();
+    let auto_install = args.iter().any(|arg| arg == "--auto-install-outline-model");
+    if auto_install || args.iter().any(|arg| arg == "--install-outline-model") {
+        if let Err(err) = outline::install_model(auto_install) {
+            eprintln!("failed to install the wallpaper outline model: {err}");
+            std::process::exit(1);
+        }
         return;
     }
 
-    if print_mode {
+    let once = args.iter().any(|arg| arg == "--once");
+    let clean = !args.iter().any(|arg| arg == "--no-clean");
+    let dirs = watch_dirs();
+    let cache = thumbnail_cache();
+
+    if let Some(query) = args.windows(2).find(|w| w[0] == "--search") {
+        search_wallpapers(&query[1], &dirs, &cache);
+        return;
+    }
+    if args.iter().any(|arg| arg == "--print") {
         print_wallpapers(&dirs, &cache);
         return;
     }
 
-    if once {
-        sync_once(&dirs, &cache, clean);
-        write_search_index(&dirs, &cache);
-        return;
+    if let Err(err) = fs::create_dir_all(&cache) {
+        eprintln!("failed to create wallpaper cache: {err}");
+        std::process::exit(1);
     }
+    let lock = match fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(cache.join(".watcher.lock"))
+    {
+        Ok(lock) => lock,
+        Err(err) => {
+            eprintln!("failed to open wallpaper cache lock: {err}");
+            std::process::exit(1);
+        }
+    };
 
+    let interval = interval();
+    let auto_download = !once && env::var("WALLPAPER_OUTLINE_AUTO_DOWNLOAD").as_deref() != Ok("0");
+    let mut previous = BTreeMap::new();
+    let mut next_retry = Instant::now();
+    let mut next_model_download = Instant::now();
+    let mut attempted = BTreeMap::new();
+    let mut model = None;
+    let mut worker: Option<thread::JoinHandle<()>> = None;
     loop {
-        sync_once(&dirs, &cache, clean);
-        write_search_index(&dirs, &cache);
-        thread::sleep(interval());
+        if worker.as_ref().is_some_and(|worker| worker.is_finished())
+            && let Some(finished) = worker.take()
+        {
+            let _ = finished.join();
+        }
+        let current_model = outline::model_command();
+        if current_model != model {
+            attempted.clear();
+            model = current_model;
+        }
+        if auto_download
+            && model.is_none()
+            && worker.is_none()
+            && Instant::now() >= next_model_download
+        {
+            // The installer checks its persisted one-hour backoff under the lock.
+            next_model_download = Instant::now() + Duration::from_secs(60);
+            worker = Some(thread::spawn(|| {
+                // The installer holds its own lock and can finish across watcher restarts.
+                let result = env::current_exe().and_then(|exe| {
+                    Command::new(exe)
+                        .arg("--auto-install-outline-model")
+                        .status()
+                });
+                if let Err(err) = result {
+                    eprintln!("failed to start automatic wallpaper outline setup: {err}");
+                }
+            }));
+        }
+
+        let mut wallpapers = scan_wallpapers(&dirs);
+        let retry = Instant::now() >= next_retry;
+        if retry || wallpapers != previous {
+            if let Err(err) = lock.lock() {
+                eprintln!("failed to lock wallpaper cache: {err}");
+                break;
+            }
+            sync_wallpapers(&mut wallpapers, &previous, &cache, retry);
+            write_search_index(&wallpapers, &cache);
+            if clean {
+                cleanup_stale(&cache, &wallpapers);
+            }
+            if let Err(err) = lock.unlock() {
+                eprintln!("failed to unlock wallpaper cache: {err}");
+                break;
+            }
+            if retry {
+                next_retry = Instant::now() + Duration::from_secs(60);
+                attempted.clear();
+            }
+        }
+
+        if let Some(rembg) = &model {
+            if once {
+                for wallpaper in wallpapers.values() {
+                    warm_outline(&cache, wallpaper, rembg);
+                }
+            } else if worker.is_none()
+                && let Some(wallpaper) = wallpapers.values().find(|wallpaper| {
+                    attempted.get(&wallpaper.path) != Some(&wallpaper.revision)
+                        && outline::needs_outline(&cache, &wallpaper.path, wallpaper.revision)
+                })
+            {
+                attempted.insert(wallpaper.path.clone(), wallpaper.revision);
+                let (wallpaper, cache, rembg) = (wallpaper.clone(), cache.clone(), rembg.clone());
+                worker = Some(thread::spawn(move || {
+                    warm_outline(&cache, &wallpaper, &rembg)
+                }));
+            }
+        }
+        if once {
+            break;
+        }
+        previous = wallpapers;
+        thread::sleep(interval);
     }
 }

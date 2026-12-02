@@ -40,6 +40,9 @@
 
       environment.systemPackages = [
         inputs.hyprland-preview-share-picker.packages.${pkgs.stdenv.hostPlatform.system}.default
+        pkgs.imagemagick
+        pkgs.libnotify
+        pkgs.uv
       ]
       ++ lib.optional (!privateOverlay) lennette;
 
@@ -86,6 +89,8 @@
             XDG_CURRENT_DESKTOP = "Hyprland";
             XDG_SESSION_TYPE = "wayland";
             XDG_SESSION_DESKTOP = "Hyprland";
+            WALLPAPER_MODEL_PYTHON = pkgs.python313.interpreter;
+            WALLPAPER_MODEL_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib ];
           };
 
           xdg.configFile = {

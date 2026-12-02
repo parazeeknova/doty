@@ -197,6 +197,14 @@ hl.layer_rule({
 	ignore_alpha = 0.01,
 })
 
+hl.layer_rule({
+	name = "wallpaper-transition",
+	match = {
+		namespace = "^doty-wallpaper-transition$",
+	},
+	no_anim = true,
+})
+
 -- Workspace assignments for specific applications using exact class names (anchored regex)
 local workspace_assignments = {
 	["1"] = { "^zen.*$" },

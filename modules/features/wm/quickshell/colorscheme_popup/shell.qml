@@ -38,17 +38,12 @@ Scope {
 
     signal requestClose
 
-    // Apply both the actual wallpaper (awww) and the color scheme (theme_switcher).
-    // These MUST be in sync — if only one runs, the screen and the colors drift apart.
     function applyWallpaper(path) {
         if (path === "")
             return;
         root.currentWallpaperPath = path;
         root.currentThemeMode = "wallpaper";
-        // set_wallpaper first (sets the visible wallpaper), then theme_switcher (matugen from the same file).
-        Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/set_wallpaper", path]);
-        Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/theme_switcher", "wallpaper", path, root.colorschemeMode]);
-        Quickshell.execDetached(["sh", "-c", "printf %s \"$1\" > " + root.homeDir + "/.cache/last_wallpaper", "sh", path]);
+        Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/set_wallpaper", "--commit", path, root.colorschemeMode]);
     }
 
     function getWallpaperThumb(path) {
@@ -432,837 +427,195 @@ Scope {
                     height: win.cardHeight
                     clip: true
 
-                Rectangle {
-                    x: theme.floatingMode ? 0 : (win.animSlideX - 1)
-                    y: theme.floatingMode ? (win.animSlideY - 1) : 0
-                    width: parent.width + (theme.floatingMode ? 0 : 1)
-                    height: parent.height + (theme.floatingMode ? 1 : 0)
-                    opacity: win.animOpacity
-                    color: theme.popupBgColor
-                    border.width: 1
-                    border.color: theme.accent
-                    radius: 0
-                    antialiasing: false
-                    focus: true
-                    Keys.onPressed: event => {
-                        if (event.key === Qt.Key_Escape) {
-                            win.closePopup();
-                            event.accepted = true;
-                            return;
-                        }
-                        if (event.key === Qt.Key_Right || event.key === Qt.Key_L) {
-                            if (wallpaperTimeline.count > 0) {
-                                root.wallpaperFocusIndex = Math.min(root.wallpaperFocusIndex + 1, wallpaperTimeline.count - 1);
-                                root.lastFocus = "wallpaper";
+                    Rectangle {
+                        x: theme.floatingMode ? 0 : (win.animSlideX - 1)
+                        y: theme.floatingMode ? (win.animSlideY - 1) : 0
+                        width: parent.width + (theme.floatingMode ? 0 : 1)
+                        height: parent.height + (theme.floatingMode ? 1 : 0)
+                        opacity: win.animOpacity
+                        color: theme.popupBgColor
+                        border.width: 1
+                        border.color: theme.accent
+                        radius: 0
+                        antialiasing: false
+                        focus: true
+                        Keys.onPressed: event => {
+                            if (event.key === Qt.Key_Escape) {
+                                win.closePopup();
+                                event.accepted = true;
+                                return;
                             }
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Left || event.key === Qt.Key_H) {
-                            if (wallpaperTimeline.count > 0) {
-                                root.wallpaperFocusIndex = Math.max(root.wallpaperFocusIndex - 1, 0);
-                                root.lastFocus = "wallpaper";
-                            }
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Down || event.key === Qt.Key_J) {
-                            var maxPreset = root.presets.length;
-                            if (maxPreset >= 0) {
-                                root.presetFocusIndex = Math.min(root.presetFocusIndex + 1, maxPreset);
-                                root.lastFocus = "preset";
-                            }
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Up || event.key === Qt.Key_K) {
-                            if (root.presets.length >= 0) {
-                                root.presetFocusIndex = Math.max(root.presetFocusIndex - 1, 0);
-                                root.lastFocus = "preset";
-                            }
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            if (root.lastFocus === "wallpaper" && wallpaperTimeline.count > 0) {
-                                var wp = wallpaperTimeline.model[root.wallpaperFocusIndex];
-                                if (wp) {
-                                    root.applyWallpaper(wp.path);
-                                    win.closePopup();
+                            if (event.key === Qt.Key_Right || event.key === Qt.Key_L) {
+                                if (wallpaperTimeline.count > 0) {
+                                    root.wallpaperFocusIndex = Math.min(root.wallpaperFocusIndex + 1, wallpaperTimeline.count - 1);
+                                    root.lastFocus = "wallpaper";
                                 }
-                            } else if (root.lastFocus === "preset") {
-                                if (root.presetFocusIndex === 0) {
-                                    if (root.currentWallpaperPath !== "") {
-                                        root.applyWallpaper(root.currentWallpaperPath);
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Left || event.key === Qt.Key_H) {
+                                if (wallpaperTimeline.count > 0) {
+                                    root.wallpaperFocusIndex = Math.max(root.wallpaperFocusIndex - 1, 0);
+                                    root.lastFocus = "wallpaper";
+                                }
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Down || event.key === Qt.Key_J) {
+                                var maxPreset = root.presets.length;
+                                if (maxPreset >= 0) {
+                                    root.presetFocusIndex = Math.min(root.presetFocusIndex + 1, maxPreset);
+                                    root.lastFocus = "preset";
+                                }
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Up || event.key === Qt.Key_K) {
+                                if (root.presets.length >= 0) {
+                                    root.presetFocusIndex = Math.max(root.presetFocusIndex - 1, 0);
+                                    root.lastFocus = "preset";
+                                }
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                if (root.lastFocus === "wallpaper" && wallpaperTimeline.count > 0) {
+                                    var wp = wallpaperTimeline.model[root.wallpaperFocusIndex];
+                                    if (wp) {
+                                        root.applyWallpaper(wp.path);
                                         win.closePopup();
                                     }
-                                } else {
-                                    var p = root.presets[root.presetFocusIndex - 1];
-                                    if (p) {
-                                        Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/theme_switcher", "preset", p.name]);
-                                        win.closePopup();
-                                    }
-                                }
-                            }
-                            event.accepted = true;
-                        }
-                    }
-                    Component.onCompleted: {
-                        forceActiveFocus();
-                    }
-
-                    Column {
-                        id: mainLayout
-
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.margins: 10
-                        spacing: 12
-
-                        // --- SECTION 1: ACTIVE WALLPAPER + COLOR PREVIEW ---
-                        Column {
-                            width: parent.width
-                            spacing: 4
-
-                            Text {
-                                text: "Current Wallpaper"
-                                color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 8
-                                font.bold: true
-                                opacity: 0.5
-                                renderType: Text.NativeRendering
-                            }
-
-                            Rectangle {
-                                width: parent.width
-                                height: 60
-                                color: theme.bg_dark
-                                border.width: 1
-                                border.color: (root.currentThemeMode === "wallpaper") ? theme.accent : theme.bg_light
-                                clip: true
-
-                                Image {
-                                    anchors.fill: parent
-                                    source: (root.currentWallpaperPath !== "" && root.getWallpaperThumb(root.currentWallpaperPath) !== "") ? ("file://" + root.getWallpaperThumb(root.currentWallpaperPath)) : ""
-                                    fillMode: Image.PreserveAspectCrop
-                                    asynchronous: true
-                                }
-
-                                Rectangle {
-                                    anchors.bottom: parent.bottom
-                                    width: parent.width
-                                    height: 28
-                                    border.width: 0
-
-                                    Row {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 6
-                                        anchors.rightMargin: 6
-                                        spacing: 8
-
-                                        Text {
-                                            text: {
-                                                if (root.currentWallpaperPath === "")
-                                                    return "No Wallpaper";
-
-                                                var parts = root.currentWallpaperPath.split("/");
-                                                return parts[parts.length - 1].replace(/\.[^/.]+$/, "");
-                                            }
-                                            color: theme.accent
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 7
-                                            font.bold: true
-                                            renderType: Text.NativeRendering
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            width: parent.width - 76
-                                        }
-
-                                        Row {
-                                            spacing: 4
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            anchors.right: parent.right
-
-                                            Repeater {
-                                                model: [theme.bg, theme.bg_light, theme.fg, theme.accent, theme.secondary, theme.tertiary]
-
-                                                delegate: Rectangle {
-                                                    width: 8
-                                                    height: 8
-                                                    color: modelData
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    gradient: Gradient {
-
-                                        GradientStop {
-                                            position: 0
-                                            color: "transparent"
-                                        }
-
-                                        GradientStop {
-                                            position: 1
-                                            color: Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.85)
-                                        }
-                                    }
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onClicked: {
+                                } else if (root.lastFocus === "preset") {
+                                    if (root.presetFocusIndex === 0) {
                                         if (root.currentWallpaperPath !== "") {
                                             root.applyWallpaper(root.currentWallpaperPath);
                                             win.closePopup();
                                         }
+                                    } else {
+                                        var p = root.presets[root.presetFocusIndex - 1];
+                                        if (p) {
+                                            Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/theme_switcher", "preset", p.name]);
+                                            win.closePopup();
+                                        }
                                     }
                                 }
+                                event.accepted = true;
                             }
                         }
+                        Component.onCompleted: {
+                            forceActiveFocus();
+                        }
 
-                        // --- SECTION 1B: WALLPAPER GENERATION MODE ---
                         Column {
-                            width: parent.width
-                            spacing: 6
+                            id: mainLayout
 
-                            Text {
-                                text: "Theme Generation Mode"
-                                color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 8
-                                font.bold: true
-                                opacity: 0.5
-                                renderType: Text.NativeRendering
-                            }
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.margins: 10
+                            spacing: 12
 
-                            Row {
+                            // --- SECTION 1: ACTIVE WALLPAPER + COLOR PREVIEW ---
+                            Column {
                                 width: parent.width
                                 spacing: 4
 
-                                Repeater {
-                                    model: [
-                                        {
-                                            mode: "auto",
-                                            label: "Auto",
-                                            icon: "󰚌"
-                                        },
-                                        {
-                                            mode: "dark",
-                                            label: "Dark",
-                                            icon: ""
-                                        },
-                                        {
-                                            mode: "light",
-                                            label: "Light",
-                                            icon: ""
-                                        }
-                                    ]
+                                Text {
+                                    text: "Current Wallpaper"
+                                    color: theme.accent
+                                    font.family: "FiraCode Nerd Font"
+                                    font.pixelSize: 8
+                                    font.bold: true
+                                    opacity: 0.5
+                                    renderType: Text.NativeRendering
+                                }
 
-                                    delegate: MouseArea {
-                                        width: (parent.width - 8) / 3
-                                        height: 16
-                                        onClicked: {
-                                            root.setColorschemeMode(modelData.mode);
-                                        }
+                                Rectangle {
+                                    width: parent.width
+                                    height: 60
+                                    color: theme.bg_dark
+                                    border.width: 1
+                                    border.color: (root.currentThemeMode === "wallpaper") ? theme.accent : theme.bg_light
+                                    clip: true
 
-                                        Rectangle {
+                                    Image {
+                                        anchors.fill: parent
+                                        source: (root.currentWallpaperPath !== "" && root.getWallpaperThumb(root.currentWallpaperPath) !== "") ? ("file://" + root.getWallpaperThumb(root.currentWallpaperPath)) : ""
+                                        fillMode: Image.PreserveAspectCrop
+                                        asynchronous: true
+                                    }
+
+                                    Rectangle {
+                                        anchors.bottom: parent.bottom
+                                        width: parent.width
+                                        height: 28
+                                        border.width: 0
+
+                                        Row {
                                             anchors.fill: parent
-                                            color: (root.colorschemeMode === modelData.mode) ? theme.accent : theme.bg_dark
-                                            border.color: theme.accent
-                                            border.width: 1
-                                            radius: 0
+                                            anchors.leftMargin: 6
+                                            anchors.rightMargin: 6
+                                            spacing: 8
 
                                             Text {
-                                                anchors.centerIn: parent
-                                                text: modelData.icon + " " + modelData.label
-                                                color: (root.colorschemeMode === modelData.mode) ? theme.bg : theme.fg
+                                                text: {
+                                                    if (root.currentWallpaperPath === "")
+                                                        return "No Wallpaper";
+
+                                                    var parts = root.currentWallpaperPath.split("/");
+                                                    return parts[parts.length - 1].replace(/\.[^/.]+$/, "");
+                                                }
+                                                color: theme.accent
                                                 font.family: "FiraCode Nerd Font"
                                                 font.pixelSize: 7
                                                 font.bold: true
                                                 renderType: Text.NativeRendering
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            Text {
-                                text: "Active Colors"
-                                color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 8
-                                font.bold: true
-                                opacity: 0.5
-                                renderType: Text.NativeRendering
-                                topPadding: 4
-                            }
-
-                            Grid {
-                                width: parent.width
-                                columns: 4
-                                spacing: 4
-
-                                Repeater {
-                                    model: [
-                                        {
-                                            name: "bg",
-                                            color: theme.bg
-                                        },
-                                        {
-                                            name: "bg_dark",
-                                            color: theme.bg_dark
-                                        },
-                                        {
-                                            name: "bg_light",
-                                            color: theme.bg_light
-                                        },
-                                        {
-                                            name: "fg",
-                                            color: theme.fg
-                                        },
-                                        {
-                                            name: "fg_light",
-                                            color: theme.fg_light
-                                        },
-                                        {
-                                            name: "accent",
-                                            color: theme.accent
-                                        },
-                                        {
-                                            name: "secondary",
-                                            color: theme.secondary
-                                        },
-                                        {
-                                            name: "tertiary",
-                                            color: theme.tertiary
-                                        }
-                                    ]
-
-                                    delegate: Rectangle {
-                                        width: (parent.width - 12) / 4
-                                        height: 18
-                                        color: modelData.color
-                                        border.color: theme.accent
-                                        border.width: 1
-
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: modelData.name
-                                            color: {
-                                                var c = modelData.color;
-                                                var l = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
-                                                return (l > 0.5) ? "#000000" : "#ffffff";
-                                            }
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 6
-                                            font.bold: true
-                                            renderType: Text.NativeRendering
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // --- SECTION 2: WALLPAPER TIMELINE ---
-                        Column {
-                            width: parent.width
-                            spacing: 4
-
-                            Text {
-                                text: "Wallpapers (" + wallpaperTimeline.count + ")"
-                                color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 8
-                                font.bold: true
-                                opacity: 0.5
-                                renderType: Text.NativeRendering
-                            }
-
-                            Rectangle {
-                                width: parent.width
-                                height: 32
-                                radius: 4
-                                clip: true
-
-                                gradient: Gradient {
-                                    orientation: Gradient.Horizontal
-                                    GradientStop {
-                                        position: 0.0
-                                        color: Qt.rgba(theme.bg_dark.r, theme.bg_dark.g, theme.bg_dark.b, 0.55)
-                                    }
-                                    GradientStop {
-                                        position: 0.5
-                                        color: Qt.rgba(theme.bg_light.r, theme.bg_light.g, theme.bg_light.b, 0.2)
-                                    }
-                                    GradientStop {
-                                        position: 1.0
-                                        color: Qt.rgba(theme.bg_dark.r, theme.bg_dark.g, theme.bg_dark.b, 0.55)
-                                    }
-                                }
-
-                                Row {
-                                    anchors.fill: parent
-                                    spacing: 4
-
-                                    Rectangle {
-                                        width: 12
-                                        height: 32
-                                        color: leftBtnMouse.containsMouse ? theme.bg_light : "transparent"
-                                        radius: 2
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: ""
-                                            color: leftBtnMouse.containsMouse ? theme.accent : theme.fg_light
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 10
-                                            renderType: Text.NativeRendering
-                                        }
-                                        MouseArea {
-                                            id: leftBtnMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            onClicked: {
-                                                wallpaperTimeline.contentX = Math.max(0, wallpaperTimeline.contentX - 100);
-                                            }
-                                        }
-                                    }
-
-                                    ListView {
-                                        id: wallpaperTimeline
-
-                                        width: parent.width - 32
-                                        height: 32
-                                        orientation: ListView.Horizontal
-                                        spacing: 6
-                                        clip: true
-                                        model: root.wallpapers.filter(function (wp) {
-                                            return wp.path !== root.currentWallpaperPath;
-                                        })
-
-                                        Behavior on contentX {
-                                            NumberAnimation {
-                                                duration: 180
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-
-                                        delegate: Rectangle {
-                                            required property int index
-                                            required property var modelData
-                                            width: 32
-                                            height: 32
-                                            color: "transparent"
-                                            border.width: (root.wallpaperFocusIndex === index) ? 2 : 1
-                                            border.color: (root.wallpaperFocusIndex === index || root.currentWallpaperPath === modelData.path) ? theme.accent : theme.bg_light
-                                            clip: true
-                                            opacity: (root.currentWallpaperPath === modelData.path || hoverMouseArea.containsMouse || root.wallpaperFocusIndex === index) ? 1.0 : 0.7
-
-                                            Behavior on opacity {
-                                                NumberAnimation {
-                                                    duration: 150
-                                                }
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - 76
                                             }
 
-                                            Image {
-                                                anchors.fill: parent
-                                                source: "file://" + modelData.thumb
-                                                fillMode: Image.PreserveAspectCrop
-                                                asynchronous: true
-                                            }
-
-                                            // Animated Video Indicator on Top Right
-                                            Rectangle {
-                                                width: 8
-                                                height: 8
-                                                radius: 4
-                                                color: theme.bg
-                                                opacity: 0.85
+                                            Row {
+                                                spacing: 4
+                                                anchors.verticalCenter: parent.verticalCenter
                                                 anchors.right: parent.right
-                                                anchors.top: parent.top
-                                                anchors.margins: 1
-                                                z: 3
-                                                visible: modelData.path.endsWith(".mp4") || modelData.path.endsWith(".webm")
 
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "" // Nerd Font video camera icon
-                                                    color: theme.accent
-                                                    font.family: "FiraCode Nerd Font"
-                                                    font.pixelSize: 5
+                                                Repeater {
+                                                    model: [theme.bg, theme.bg_light, theme.fg, theme.accent, theme.secondary, theme.tertiary]
+
+                                                    delegate: Rectangle {
+                                                        width: 8
+                                                        height: 8
+                                                        color: modelData
+                                                    }
                                                 }
                                             }
+                                        }
 
-                                            // Animated Video Indicator on Top Right (Tiny Square version)
-                                            Rectangle {
-                                                width: 8
-                                                height: 8
-                                                radius: 4
-                                                color: theme.bg
-                                                opacity: 0.85
-                                                anchors.right: parent.right
-                                                anchors.top: parent.top
-                                                anchors.margins: 1
-                                                z: 3
-                                                visible: modelData.path.endsWith(".mp4") || modelData.path.endsWith(".webm")
+                                        gradient: Gradient {
 
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "" // Nerd Font video camera icon
-                                                    color: theme.accent
-                                                    font.family: "FiraCode Nerd Font"
-                                                    font.pixelSize: 5
-                                                }
+                                            GradientStop {
+                                                position: 0
+                                                color: "transparent"
                                             }
 
-                                            Rectangle {
-                                                id: hoverOverlay
-
-                                                anchors.fill: parent
-                                                color: Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.75)
-                                                visible: hoverMouseArea.containsMouse
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "󰸉"
-                                                    color: theme.accent
-                                                    font.family: "FiraCode Nerd Font"
-                                                    font.pixelSize: 10
-                                                    renderType: Text.NativeRendering
-                                                }
-                                            }
-
-                                            MouseArea {
-                                                id: hoverMouseArea
-
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                onClicked: {
-                                                    root.wallpaperFocusIndex = index;
-                                                    root.lastFocus = "wallpaper";
-                                                    root.applyWallpaper(modelData.path);
-                                                    win.closePopup();
-                                                }
+                                            GradientStop {
+                                                position: 1
+                                                color: Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.85)
                                             }
                                         }
                                     }
 
-                                    Rectangle {
-                                        width: 12
-                                        height: 32
-                                        color: rightBtnMouse.containsMouse ? theme.bg_light : "transparent"
-                                        radius: 2
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: ""
-                                            color: rightBtnMouse.containsMouse ? theme.accent : theme.fg_light
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 10
-                                            renderType: Text.NativeRendering
-                                        }
-                                        MouseArea {
-                                            id: rightBtnMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            onClicked: {
-                                                wallpaperTimeline.contentX = Math.min(wallpaperTimeline.contentWidth - wallpaperTimeline.width, wallpaperTimeline.contentX + 100);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // --- SECTION 3: PRESETS ---
-                        Column {
-                            width: parent.width
-                            spacing: 6
-
-                            Text {
-                                text: "Presets (" + (root.presets.length + 1) + ")"
-                                color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 8
-                                font.bold: true
-                                opacity: 0.5
-                                renderType: Text.NativeRendering
-                            }
-
-                            Item {
-                                width: parent.width
-                                height: Math.min(168, (root.presets.length + 1) * 14)
-
-                                ListView {
-                                    id: presetListView
-                                    anchors.fill: parent
-                                    anchors.rightMargin: scrollbar.visible ? 4 : 0
-                                    clip: true
-                                    model: root.presets
-                                    boundsBehavior: Flickable.StopAtBounds
-
-                                    Connections {
-                                        target: root
-                                        function onPresetFocusIndexChanged() {
-                                            if (root.presetFocusIndex === 0) {
-                                                presetListView.positionViewAtIndex(0, ListView.Beginning);
-                                            } else {
-                                                presetListView.positionViewAtIndex(root.presetFocusIndex - 1, ListView.Contain);
-                                            }
-                                        }
-                                    }
-
-                                    header: PresetRow {
-                                        width: presetListView.width
-                                        rowName: "Auto"
-                                        rowActive: (root.currentThemeMode === "wallpaper")
-                                        rowFocused: (root.presetFocusIndex === 0)
-                                        dotColors: [theme.bg, theme.bg_light, theme.fg, theme.accent, theme.secondary, theme.tertiary]
-                                        onTriggered: {
-                                            root.presetFocusIndex = 0;
-                                            root.lastFocus = "preset";
-                                            root.currentThemeMode = "wallpaper";
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: {
                                             if (root.currentWallpaperPath !== "") {
                                                 root.applyWallpaper(root.currentWallpaperPath);
                                                 win.closePopup();
                                             }
                                         }
                                     }
-
-                                    delegate: PresetRow {
-                                        required property var modelData
-                                        required property int index
-                                        width: presetListView.width
-                                        rowName: modelData.name
-                                        rowActive: (root.currentThemeMode === "preset" && root.currentThemeValue === modelData.name)
-                                        rowFocused: (root.presetFocusIndex === index + 1)
-                                        dotColors: [modelData.colors.surface, modelData.colors.surface_variant, modelData.colors.on_surface, modelData.colors.primary, modelData.colors.secondary, modelData.colors.tertiary]
-                                        onTriggered: {
-                                            root.presetFocusIndex = index + 1;
-                                            root.lastFocus = "preset";
-                                            root.currentThemeMode = "preset";
-                                            root.currentThemeValue = modelData.name;
-                                            Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/theme_switcher", "preset", modelData.name]);
-                                            win.closePopup();
-                                        }
-                                    }
-                                }
-
-                                Rectangle {
-                                    id: scrollbar
-                                    anchors.right: parent.right
-                                    anchors.top: parent.top
-                                    anchors.bottom: parent.bottom
-                                    width: 1
-                                    color: "transparent"
-                                    visible: presetListView.contentHeight > presetListView.height
-
-                                    Rectangle {
-                                        width: parent.width
-                                        height: Math.max(10, (presetListView.height / presetListView.contentHeight) * presetListView.height)
-                                        y: (presetListView.contentY / presetListView.contentHeight) * presetListView.height
-                                        color: theme.accent
-                                        opacity: 0.6
-                                        radius: 0.5
-                                    }
-                                }
-
-                                // Empty state hint
-                                Text {
-                                    visible: root.presets.length === 0
-                                    text: "(no .toml presets found)"
-                                    color: theme.fg_light
-                                    opacity: 0.5
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 7
-                                    font.italic: true
-                                    renderType: Text.NativeRendering
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    topPadding: 4
-                                }
-                            }
-                        }
-
-                        // --- SECTION 4: GLASS BLUR TOGGLE ---
-                        Column {
-                            width: parent.width
-                            spacing: 6
-
-                            Text {
-                                text: "More Options"
-                                color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 8
-                                font.bold: true
-                                opacity: 0.5
-                                renderType: Text.NativeRendering
-                            }
-
-                            MouseArea {
-                                width: parent.width
-                                height: 14
-                                onClicked: {
-                                    Quickshell.execDetached(["theme_switcher", "--toggle-glass"]);
-                                }
-
-                                Row {
-                                    anchors.fill: parent
-                                    spacing: 8
-
-                                    Text {
-                                        text: "Glass Blur Mode"
-                                        color: theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 8
-                                        font.bold: false
-                                        renderType: Text.NativeRendering
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: parent.width - 36
-                                    }
-
-                                    Rectangle {
-                                        width: 28
-                                        height: 12
-                                        color: root.glassEnabled ? theme.accent : theme.bg_light
-                                        border.color: theme.accent
-                                        border.width: 1
-                                        anchors.verticalCenter: parent.verticalCenter
-
-                                        Rectangle {
-                                            width: 8
-                                            height: 8
-                                            color: root.glassEnabled ? theme.bg : theme.accent
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            x: root.glassEnabled ? 18 : 2
-
-                                            Behavior on x {
-                                                NumberAnimation {
-                                                    duration: 150
-                                                    easing.type: Easing.OutQuad
-                                                }
-                                            }
-                                        }
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 150
-                                            }
-                                        }
-                                    }
                                 }
                             }
 
-                            MouseArea {
-                                width: parent.width
-                                height: 14
-                                onClicked: {
-                                    Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/bar_toggle"]);
-                                }
-
-                                Row {
-                                    anchors.fill: parent
-                                    spacing: 8
-
-                                    Text {
-                                        text: "Status Bar"
-                                        color: theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 8
-                                        font.bold: false
-                                        renderType: Text.NativeRendering
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: parent.width - 36
-                                    }
-
-                                    Rectangle {
-                                        width: 28
-                                        height: 12
-                                        color: root.waybarEnabled ? theme.accent : theme.bg_light
-                                        border.color: theme.accent
-                                        border.width: 1
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        radius: 0
-
-                                        Rectangle {
-                                            width: 8
-                                            height: 8
-                                            color: root.waybarEnabled ? theme.bg : theme.accent
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            x: root.waybarEnabled ? 18 : 2
-
-                                            Behavior on x {
-                                                NumberAnimation {
-                                                    duration: 150
-                                                    easing.type: Easing.OutQuad
-                                                }
-                                            }
-                                        }
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 150
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            MouseArea {
-                                width: parent.width
-                                height: 14
-                                enabled: root.currentWallpaperPath.endsWith(".mp4") || root.currentWallpaperPath.endsWith(".webm")
-                                opacity: enabled ? 1.0 : 0.4
-                                onClicked: {
-                                    Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/toggle_wallpaper_pause"]);
-                                }
-
-                                Row {
-                                    anchors.fill: parent
-                                    spacing: 8
-
-                                    Text {
-                                        text: "Pause Live Wallpaper"
-                                        color: theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 8
-                                        font.bold: false
-                                        renderType: Text.NativeRendering
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: parent.width - 36
-                                    }
-
-                                    Rectangle {
-                                        width: 28
-                                        height: 12
-                                        color: root.wallpaperPaused ? theme.accent : theme.bg_light
-                                        border.color: theme.accent
-                                        border.width: 1
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        radius: 0
-
-                                        Rectangle {
-                                            width: 8
-                                            height: 8
-                                            color: root.wallpaperPaused ? theme.bg : theme.accent
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            x: root.wallpaperPaused ? 18 : 2
-
-                                            Behavior on x {
-                                                NumberAnimation {
-                                                    duration: 150
-                                                    easing.type: Easing.OutQuad
-                                                }
-                                            }
-                                        }
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 150
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // --- SECTION 5: DESKTOP WIDGETS ---
+                            // --- SECTION 1B: WALLPAPER GENERATION MODE ---
                             Column {
                                 width: parent.width
-                                spacing: 4
+                                spacing: 6
 
                                 Text {
-                                    text: "Desktop Widgets"
+                                    text: "Theme Generation Mode"
                                     color: theme.accent
                                     font.family: "FiraCode Nerd Font"
                                     font.pixelSize: 8
@@ -1273,251 +626,893 @@ Scope {
 
                                 Row {
                                     width: parent.width
-                                    height: 16
-                                    spacing: 3
+                                    spacing: 4
 
-                                    // Button 1: Auto / Default
-                                    Rectangle {
-                                        width: (parent.width - 12) / 5
-                                        height: parent.height
-                                        color: root.widgetsMode === "default" || root.widgetsMode === "" ? theme.accent : (autoBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark)
-                                        border.color: theme.accent
-                                        border.width: root.widgetsMode === "default" || root.widgetsMode === "" || autoBtnMouse.containsMouse ? 1 : 0
-                                        radius: 0
+                                    Repeater {
+                                        model: [
+                                            {
+                                                mode: "auto",
+                                                label: "Auto",
+                                                icon: "󰚌"
+                                            },
+                                            {
+                                                mode: "dark",
+                                                label: "Dark",
+                                                icon: ""
+                                            },
+                                            {
+                                                mode: "light",
+                                                label: "Light",
+                                                icon: ""
+                                            }
+                                        ]
 
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: "Auto"
-                                            color: root.widgetsMode === "default" || root.widgetsMode === "" ? theme.bg : (autoBtnMouse.containsMouse ? theme.accent : theme.fg_light)
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 7
-                                            font.bold: root.widgetsMode === "default" || root.widgetsMode === ""
-                                            renderType: Text.NativeRendering
-                                        }
-
-                                        MouseArea {
-                                            id: autoBtnMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
+                                        delegate: MouseArea {
+                                            width: (parent.width - 8) / 3
+                                            height: 16
                                             onClicked: {
-                                                Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "default"]);
+                                                root.setColorschemeMode(modelData.mode);
+                                            }
+
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                color: (root.colorschemeMode === modelData.mode) ? theme.accent : theme.bg_dark
+                                                border.color: theme.accent
+                                                border.width: 1
+                                                radius: 0
+
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: modelData.icon + " " + modelData.label
+                                                    color: (root.colorschemeMode === modelData.mode) ? theme.bg : theme.fg
+                                                    font.family: "FiraCode Nerd Font"
+                                                    font.pixelSize: 7
+                                                    font.bold: true
+                                                    renderType: Text.NativeRendering
+                                                }
                                             }
                                         }
                                     }
+                                }
 
-                                    // Button 2: Both
-                                    Rectangle {
-                                        width: (parent.width - 12) / 5
-                                        height: parent.height
-                                        color: root.widgetsMode === "both" ? theme.accent : (bothBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark)
-                                        border.color: theme.accent
-                                        border.width: root.widgetsMode === "both" || bothBtnMouse.containsMouse ? 1 : 0
-                                        radius: 0
+                                Text {
+                                    text: "Active Colors"
+                                    color: theme.accent
+                                    font.family: "FiraCode Nerd Font"
+                                    font.pixelSize: 8
+                                    font.bold: true
+                                    opacity: 0.5
+                                    renderType: Text.NativeRendering
+                                    topPadding: 4
+                                }
 
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: "Both"
-                                            color: root.widgetsMode === "both" ? theme.bg : (bothBtnMouse.containsMouse ? theme.accent : theme.fg_light)
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 7
-                                            font.bold: root.widgetsMode === "both"
-                                            renderType: Text.NativeRendering
-                                        }
+                                Grid {
+                                    width: parent.width
+                                    columns: 4
+                                    spacing: 4
 
-                                        MouseArea {
-                                            id: bothBtnMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            onClicked: {
-                                                Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "both"]);
+                                    Repeater {
+                                        model: [
+                                            {
+                                                name: "bg",
+                                                color: theme.bg
+                                            },
+                                            {
+                                                name: "bg_dark",
+                                                color: theme.bg_dark
+                                            },
+                                            {
+                                                name: "bg_light",
+                                                color: theme.bg_light
+                                            },
+                                            {
+                                                name: "fg",
+                                                color: theme.fg
+                                            },
+                                            {
+                                                name: "fg_light",
+                                                color: theme.fg_light
+                                            },
+                                            {
+                                                name: "accent",
+                                                color: theme.accent
+                                            },
+                                            {
+                                                name: "secondary",
+                                                color: theme.secondary
+                                            },
+                                            {
+                                                name: "tertiary",
+                                                color: theme.tertiary
                                             }
-                                        }
-                                    }
+                                        ]
 
-                                    // Button 3: GH (GitHub)
-                                    Rectangle {
-                                        width: (parent.width - 12) / 5
-                                        height: parent.height
-                                        color: root.widgetsMode === "github" ? theme.accent : (ghBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark)
-                                        border.color: theme.accent
-                                        border.width: root.widgetsMode === "github" || ghBtnMouse.containsMouse ? 1 : 0
-                                        radius: 0
+                                        delegate: Rectangle {
+                                            width: (parent.width - 12) / 4
+                                            height: 18
+                                            color: modelData.color
+                                            border.color: theme.accent
+                                            border.width: 1
 
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: "GH"
-                                            color: root.widgetsMode === "github" ? theme.bg : (ghBtnMouse.containsMouse ? theme.accent : theme.fg_light)
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 7
-                                            font.bold: root.widgetsMode === "github"
-                                            renderType: Text.NativeRendering
-                                        }
-
-                                        MouseArea {
-                                            id: ghBtnMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            onClicked: {
-                                                Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "github"]);
-                                            }
-                                        }
-                                    }
-
-                                    // Button 4: WS (Workspace)
-                                    Rectangle {
-                                        width: (parent.width - 12) / 5
-                                        height: parent.height
-                                        color: root.widgetsMode === "workspace" ? theme.accent : (wsBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark)
-                                        border.color: theme.accent
-                                        border.width: root.widgetsMode === "workspace" || wsBtnMouse.containsMouse ? 1 : 0
-                                        radius: 0
-
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: "WS"
-                                            color: root.widgetsMode === "workspace" ? theme.bg : (wsBtnMouse.containsMouse ? theme.accent : theme.fg_light)
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 7
-                                            font.bold: root.widgetsMode === "workspace"
-                                            renderType: Text.NativeRendering
-                                        }
-
-                                        MouseArea {
-                                            id: wsBtnMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            onClicked: {
-                                                Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "workspace"]);
-                                            }
-                                        }
-                                    }
-
-                                    // Button 5: None
-                                    Rectangle {
-                                        width: (parent.width - 12) / 5
-                                        height: parent.height
-                                        color: root.widgetsMode === "none" ? theme.accent : (noneBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark)
-                                        border.color: theme.accent
-                                        border.width: root.widgetsMode === "none" || noneBtnMouse.containsMouse ? 1 : 0
-                                        radius: 0
-
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: "None"
-                                            color: root.widgetsMode === "none" ? theme.bg : (noneBtnMouse.containsMouse ? theme.accent : theme.fg_light)
-                                            font.family: "FiraCode Nerd Font"
-                                            font.pixelSize: 7
-                                            font.bold: root.widgetsMode === "none"
-                                            renderType: Text.NativeRendering
-                                        }
-
-                                        MouseArea {
-                                            id: noneBtnMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            onClicked: {
-                                                Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "none"]);
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: modelData.name
+                                                color: {
+                                                    var c = modelData.color;
+                                                    var l = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+                                                    return (l > 0.5) ? "#000000" : "#ffffff";
+                                                }
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 6
+                                                font.bold: true
+                                                renderType: Text.NativeRendering
                                             }
                                         }
                                     }
                                 }
                             }
 
-                            Row {
+                            // --- SECTION 2: WALLPAPER TIMELINE ---
+                            Column {
                                 width: parent.width
-                                height: 16
+                                spacing: 4
+
+                                Text {
+                                    text: "Wallpapers (" + wallpaperTimeline.count + ")"
+                                    color: theme.accent
+                                    font.family: "FiraCode Nerd Font"
+                                    font.pixelSize: 8
+                                    font.bold: true
+                                    opacity: 0.5
+                                    renderType: Text.NativeRendering
+                                }
+
+                                Rectangle {
+                                    width: parent.width
+                                    height: 32
+                                    radius: 4
+                                    clip: true
+
+                                    gradient: Gradient {
+                                        orientation: Gradient.Horizontal
+                                        GradientStop {
+                                            position: 0.0
+                                            color: Qt.rgba(theme.bg_dark.r, theme.bg_dark.g, theme.bg_dark.b, 0.55)
+                                        }
+                                        GradientStop {
+                                            position: 0.5
+                                            color: Qt.rgba(theme.bg_light.r, theme.bg_light.g, theme.bg_light.b, 0.2)
+                                        }
+                                        GradientStop {
+                                            position: 1.0
+                                            color: Qt.rgba(theme.bg_dark.r, theme.bg_dark.g, theme.bg_dark.b, 0.55)
+                                        }
+                                    }
+
+                                    Row {
+                                        anchors.fill: parent
+                                        spacing: 4
+
+                                        Rectangle {
+                                            width: 12
+                                            height: 32
+                                            color: leftBtnMouse.containsMouse ? theme.bg_light : "transparent"
+                                            radius: 2
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: ""
+                                                color: leftBtnMouse.containsMouse ? theme.accent : theme.fg_light
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 10
+                                                renderType: Text.NativeRendering
+                                            }
+                                            MouseArea {
+                                                id: leftBtnMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: {
+                                                    wallpaperTimeline.contentX = Math.max(0, wallpaperTimeline.contentX - 100);
+                                                }
+                                            }
+                                        }
+
+                                        ListView {
+                                            id: wallpaperTimeline
+
+                                            width: parent.width - 32
+                                            height: 32
+                                            orientation: ListView.Horizontal
+                                            spacing: 6
+                                            clip: true
+                                            model: root.wallpapers.filter(function (wp) {
+                                                return wp.path !== root.currentWallpaperPath;
+                                            })
+
+                                            Behavior on contentX {
+                                                NumberAnimation {
+                                                    duration: 180
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+
+                                            delegate: Rectangle {
+                                                required property int index
+                                                required property var modelData
+                                                width: 32
+                                                height: 32
+                                                color: "transparent"
+                                                border.width: (root.wallpaperFocusIndex === index) ? 2 : 1
+                                                border.color: (root.wallpaperFocusIndex === index || root.currentWallpaperPath === modelData.path) ? theme.accent : theme.bg_light
+                                                clip: true
+                                                opacity: (root.currentWallpaperPath === modelData.path || hoverMouseArea.containsMouse || root.wallpaperFocusIndex === index) ? 1.0 : 0.7
+
+                                                Behavior on opacity {
+                                                    NumberAnimation {
+                                                        duration: 150
+                                                    }
+                                                }
+
+                                                Image {
+                                                    anchors.fill: parent
+                                                    source: "file://" + modelData.thumb
+                                                    fillMode: Image.PreserveAspectCrop
+                                                    asynchronous: true
+                                                }
+
+                                                // Animated Video Indicator on Top Right
+                                                Rectangle {
+                                                    width: 8
+                                                    height: 8
+                                                    radius: 4
+                                                    color: theme.bg
+                                                    opacity: 0.85
+                                                    anchors.right: parent.right
+                                                    anchors.top: parent.top
+                                                    anchors.margins: 1
+                                                    z: 3
+                                                    visible: modelData.path.endsWith(".mp4") || modelData.path.endsWith(".webm")
+
+                                                    Text {
+                                                        anchors.centerIn: parent
+                                                        text: "" // Nerd Font video camera icon
+                                                        color: theme.accent
+                                                        font.family: "FiraCode Nerd Font"
+                                                        font.pixelSize: 5
+                                                    }
+                                                }
+
+                                                // Animated Video Indicator on Top Right (Tiny Square version)
+                                                Rectangle {
+                                                    width: 8
+                                                    height: 8
+                                                    radius: 4
+                                                    color: theme.bg
+                                                    opacity: 0.85
+                                                    anchors.right: parent.right
+                                                    anchors.top: parent.top
+                                                    anchors.margins: 1
+                                                    z: 3
+                                                    visible: modelData.path.endsWith(".mp4") || modelData.path.endsWith(".webm")
+
+                                                    Text {
+                                                        anchors.centerIn: parent
+                                                        text: "" // Nerd Font video camera icon
+                                                        color: theme.accent
+                                                        font.family: "FiraCode Nerd Font"
+                                                        font.pixelSize: 5
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    id: hoverOverlay
+
+                                                    anchors.fill: parent
+                                                    color: Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.75)
+                                                    visible: hoverMouseArea.containsMouse
+
+                                                    Text {
+                                                        anchors.centerIn: parent
+                                                        text: "󰸉"
+                                                        color: theme.accent
+                                                        font.family: "FiraCode Nerd Font"
+                                                        font.pixelSize: 10
+                                                        renderType: Text.NativeRendering
+                                                    }
+                                                }
+
+                                                MouseArea {
+                                                    id: hoverMouseArea
+
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    onClicked: {
+                                                        root.wallpaperFocusIndex = index;
+                                                        root.lastFocus = "wallpaper";
+                                                        root.applyWallpaper(modelData.path);
+                                                        win.closePopup();
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            width: 12
+                                            height: 32
+                                            color: rightBtnMouse.containsMouse ? theme.bg_light : "transparent"
+                                            radius: 2
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: ""
+                                                color: rightBtnMouse.containsMouse ? theme.accent : theme.fg_light
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 10
+                                                renderType: Text.NativeRendering
+                                            }
+                                            MouseArea {
+                                                id: rightBtnMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: {
+                                                    wallpaperTimeline.contentX = Math.min(wallpaperTimeline.contentWidth - wallpaperTimeline.width, wallpaperTimeline.contentX + 100);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // --- SECTION 3: PRESETS ---
+                            Column {
+                                width: parent.width
                                 spacing: 6
 
-                                // Button 1: Wallpaper Switcher
-                                Rectangle {
-                                    width: (parent.width - 12) / 3
-                                    height: parent.height
-                                    color: wpBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark
-                                    border.color: theme.accent
-                                    border.width: wpBtnMouse.containsMouse ? 1 : 0
-                                    radius: 2
+                                Text {
+                                    text: "Presets (" + (root.presets.length + 1) + ")"
+                                    color: theme.accent
+                                    font.family: "FiraCode Nerd Font"
+                                    font.pixelSize: 8
+                                    font.bold: true
+                                    opacity: 0.5
+                                    renderType: Text.NativeRendering
+                                }
 
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "󰸉 Switcher"
-                                        color: wpBtnMouse.containsMouse ? theme.accent : theme.fg_light
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 7
-                                        renderType: Text.NativeRendering
+                                Item {
+                                    width: parent.width
+                                    height: Math.min(168, (root.presets.length + 1) * 14)
+
+                                    ListView {
+                                        id: presetListView
+                                        anchors.fill: parent
+                                        anchors.rightMargin: scrollbar.visible ? 4 : 0
+                                        clip: true
+                                        model: root.presets
+                                        boundsBehavior: Flickable.StopAtBounds
+
+                                        Connections {
+                                            target: root
+                                            function onPresetFocusIndexChanged() {
+                                                if (root.presetFocusIndex === 0) {
+                                                    presetListView.positionViewAtIndex(0, ListView.Beginning);
+                                                } else {
+                                                    presetListView.positionViewAtIndex(root.presetFocusIndex - 1, ListView.Contain);
+                                                }
+                                            }
+                                        }
+
+                                        header: PresetRow {
+                                            width: presetListView.width
+                                            rowName: "Auto"
+                                            rowActive: (root.currentThemeMode === "wallpaper")
+                                            rowFocused: (root.presetFocusIndex === 0)
+                                            dotColors: [theme.bg, theme.bg_light, theme.fg, theme.accent, theme.secondary, theme.tertiary]
+                                            onTriggered: {
+                                                root.presetFocusIndex = 0;
+                                                root.lastFocus = "preset";
+                                                root.currentThemeMode = "wallpaper";
+                                                if (root.currentWallpaperPath !== "") {
+                                                    root.applyWallpaper(root.currentWallpaperPath);
+                                                    win.closePopup();
+                                                }
+                                            }
+                                        }
+
+                                        delegate: PresetRow {
+                                            required property var modelData
+                                            required property int index
+                                            width: presetListView.width
+                                            rowName: modelData.name
+                                            rowActive: (root.currentThemeMode === "preset" && root.currentThemeValue === modelData.name)
+                                            rowFocused: (root.presetFocusIndex === index + 1)
+                                            dotColors: [modelData.colors.surface, modelData.colors.surface_variant, modelData.colors.on_surface, modelData.colors.primary, modelData.colors.secondary, modelData.colors.tertiary]
+                                            onTriggered: {
+                                                root.presetFocusIndex = index + 1;
+                                                root.lastFocus = "preset";
+                                                root.currentThemeMode = "preset";
+                                                root.currentThemeValue = modelData.name;
+                                                Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/theme_switcher", "preset", modelData.name]);
+                                                win.closePopup();
+                                            }
+                                        }
                                     }
 
-                                    MouseArea {
-                                        id: wpBtnMouse
+                                    Rectangle {
+                                        id: scrollbar
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.bottom: parent.bottom
+                                        width: 1
+                                        color: "transparent"
+                                        visible: presetListView.contentHeight > presetListView.height
+
+                                        Rectangle {
+                                            width: parent.width
+                                            height: Math.max(10, (presetListView.height / presetListView.contentHeight) * presetListView.height)
+                                            y: (presetListView.contentY / presetListView.contentHeight) * presetListView.height
+                                            color: theme.accent
+                                            opacity: 0.6
+                                            radius: 0.5
+                                        }
+                                    }
+
+                                    // Empty state hint
+                                    Text {
+                                        visible: root.presets.length === 0
+                                        text: "(no .toml presets found)"
+                                        color: theme.fg_light
+                                        opacity: 0.5
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 7
+                                        font.italic: true
+                                        renderType: Text.NativeRendering
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        topPadding: 4
+                                    }
+                                }
+                            }
+
+                            // --- SECTION 4: GLASS BLUR TOGGLE ---
+                            Column {
+                                width: parent.width
+                                spacing: 6
+
+                                Text {
+                                    text: "More Options"
+                                    color: theme.accent
+                                    font.family: "FiraCode Nerd Font"
+                                    font.pixelSize: 8
+                                    font.bold: true
+                                    opacity: 0.5
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    width: parent.width
+                                    height: 14
+                                    onClicked: {
+                                        Quickshell.execDetached(["theme_switcher", "--toggle-glass"]);
+                                    }
+
+                                    Row {
                                         anchors.fill: parent
-                                        hoverEnabled: true
-                                        onClicked: {
-                                            Quickshell.execDetached(["quickshell", "--config", "wallpaper_switcher"]);
-                                            win.closePopup();
+                                        spacing: 8
+
+                                        Text {
+                                            text: "Glass Blur Mode"
+                                            color: theme.accent
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 8
+                                            font.bold: false
+                                            renderType: Text.NativeRendering
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: parent.width - 36
+                                        }
+
+                                        Rectangle {
+                                            width: 28
+                                            height: 12
+                                            color: root.glassEnabled ? theme.accent : theme.bg_light
+                                            border.color: theme.accent
+                                            border.width: 1
+                                            anchors.verticalCenter: parent.verticalCenter
+
+                                            Rectangle {
+                                                width: 8
+                                                height: 8
+                                                color: root.glassEnabled ? theme.bg : theme.accent
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                x: root.glassEnabled ? 18 : 2
+
+                                                Behavior on x {
+                                                    NumberAnimation {
+                                                        duration: 150
+                                                        easing.type: Easing.OutQuad
+                                                    }
+                                                }
+                                            }
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 150
+                                                }
+                                            }
                                         }
                                     }
                                 }
 
-                                // Button 2: Brightness
-                                Rectangle {
-                                    width: (parent.width - 12) / 3
-                                    height: parent.height
-                                    color: brBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark
-                                    border.color: theme.accent
-                                    border.width: brBtnMouse.containsMouse ? 1 : 0
-                                    radius: 2
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "󰃠 Brightness"
-                                        color: brBtnMouse.containsMouse ? theme.accent : theme.fg_light
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 7
-                                        renderType: Text.NativeRendering
+                                MouseArea {
+                                    width: parent.width
+                                    height: 14
+                                    onClicked: {
+                                        Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/bar_toggle"]);
                                     }
 
-                                    MouseArea {
-                                        id: brBtnMouse
+                                    Row {
                                         anchors.fill: parent
-                                        hoverEnabled: true
-                                        onClicked: {
-                                            Quickshell.execDetached(["quickshell", "--config", "brightness_popup"]);
-                                            win.closePopup();
+                                        spacing: 8
+
+                                        Text {
+                                            text: "Status Bar"
+                                            color: theme.accent
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 8
+                                            font.bold: false
+                                            renderType: Text.NativeRendering
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: parent.width - 36
+                                        }
+
+                                        Rectangle {
+                                            width: 28
+                                            height: 12
+                                            color: root.waybarEnabled ? theme.accent : theme.bg_light
+                                            border.color: theme.accent
+                                            border.width: 1
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            radius: 0
+
+                                            Rectangle {
+                                                width: 8
+                                                height: 8
+                                                color: root.waybarEnabled ? theme.bg : theme.accent
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                x: root.waybarEnabled ? 18 : 2
+
+                                                Behavior on x {
+                                                    NumberAnimation {
+                                                        duration: 150
+                                                        easing.type: Easing.OutQuad
+                                                    }
+                                                }
+                                            }
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 150
+                                                }
+                                            }
                                         }
                                     }
                                 }
 
-                                // Button 3: Notifications
-                                Rectangle {
-                                    width: (parent.width - 12) / 3
-                                    height: parent.height
-                                    color: ntBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark
-                                    border.color: theme.accent
-                                    border.width: ntBtnMouse.containsMouse ? 1 : 0
-                                    radius: 2
+                                MouseArea {
+                                    width: parent.width
+                                    height: 14
+                                    enabled: root.currentWallpaperPath.endsWith(".mp4") || root.currentWallpaperPath.endsWith(".webm")
+                                    opacity: enabled ? 1.0 : 0.4
+                                    onClicked: {
+                                        Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/toggle_wallpaper_pause"]);
+                                    }
+
+                                    Row {
+                                        anchors.fill: parent
+                                        spacing: 8
+
+                                        Text {
+                                            text: "Pause Live Wallpaper"
+                                            color: theme.accent
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 8
+                                            font.bold: false
+                                            renderType: Text.NativeRendering
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: parent.width - 36
+                                        }
+
+                                        Rectangle {
+                                            width: 28
+                                            height: 12
+                                            color: root.wallpaperPaused ? theme.accent : theme.bg_light
+                                            border.color: theme.accent
+                                            border.width: 1
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            radius: 0
+
+                                            Rectangle {
+                                                width: 8
+                                                height: 8
+                                                color: root.wallpaperPaused ? theme.bg : theme.accent
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                x: root.wallpaperPaused ? 18 : 2
+
+                                                Behavior on x {
+                                                    NumberAnimation {
+                                                        duration: 150
+                                                        easing.type: Easing.OutQuad
+                                                    }
+                                                }
+                                            }
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 150
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // --- SECTION 5: DESKTOP WIDGETS ---
+                                Column {
+                                    width: parent.width
+                                    spacing: 4
 
                                     Text {
-                                        anchors.centerIn: parent
-                                        text: "󰂚 Notifs"
-                                        color: ntBtnMouse.containsMouse ? theme.accent : theme.fg_light
+                                        text: "Desktop Widgets"
+                                        color: theme.accent
                                         font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 7
+                                        font.pixelSize: 8
+                                        font.bold: true
+                                        opacity: 0.5
                                         renderType: Text.NativeRendering
                                     }
 
-                                    MouseArea {
-                                        id: ntBtnMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onClicked: {
-                                            Quickshell.execDetached(["quickshell", "--config", "notif_popup"]);
-                                            win.closePopup();
+                                    Row {
+                                        width: parent.width
+                                        height: 16
+                                        spacing: 3
+
+                                        // Button 1: Auto / Default
+                                        Rectangle {
+                                            width: (parent.width - 12) / 5
+                                            height: parent.height
+                                            color: root.widgetsMode === "default" || root.widgetsMode === "" ? theme.accent : (autoBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark)
+                                            border.color: theme.accent
+                                            border.width: root.widgetsMode === "default" || root.widgetsMode === "" || autoBtnMouse.containsMouse ? 1 : 0
+                                            radius: 0
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "Auto"
+                                                color: root.widgetsMode === "default" || root.widgetsMode === "" ? theme.bg : (autoBtnMouse.containsMouse ? theme.accent : theme.fg_light)
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 7
+                                                font.bold: root.widgetsMode === "default" || root.widgetsMode === ""
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            MouseArea {
+                                                id: autoBtnMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: {
+                                                    Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "default"]);
+                                                }
+                                            }
+                                        }
+
+                                        // Button 2: Both
+                                        Rectangle {
+                                            width: (parent.width - 12) / 5
+                                            height: parent.height
+                                            color: root.widgetsMode === "both" ? theme.accent : (bothBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark)
+                                            border.color: theme.accent
+                                            border.width: root.widgetsMode === "both" || bothBtnMouse.containsMouse ? 1 : 0
+                                            radius: 0
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "Both"
+                                                color: root.widgetsMode === "both" ? theme.bg : (bothBtnMouse.containsMouse ? theme.accent : theme.fg_light)
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 7
+                                                font.bold: root.widgetsMode === "both"
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            MouseArea {
+                                                id: bothBtnMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: {
+                                                    Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "both"]);
+                                                }
+                                            }
+                                        }
+
+                                        // Button 3: GH (GitHub)
+                                        Rectangle {
+                                            width: (parent.width - 12) / 5
+                                            height: parent.height
+                                            color: root.widgetsMode === "github" ? theme.accent : (ghBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark)
+                                            border.color: theme.accent
+                                            border.width: root.widgetsMode === "github" || ghBtnMouse.containsMouse ? 1 : 0
+                                            radius: 0
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "GH"
+                                                color: root.widgetsMode === "github" ? theme.bg : (ghBtnMouse.containsMouse ? theme.accent : theme.fg_light)
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 7
+                                                font.bold: root.widgetsMode === "github"
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            MouseArea {
+                                                id: ghBtnMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: {
+                                                    Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "github"]);
+                                                }
+                                            }
+                                        }
+
+                                        // Button 4: WS (Workspace)
+                                        Rectangle {
+                                            width: (parent.width - 12) / 5
+                                            height: parent.height
+                                            color: root.widgetsMode === "workspace" ? theme.accent : (wsBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark)
+                                            border.color: theme.accent
+                                            border.width: root.widgetsMode === "workspace" || wsBtnMouse.containsMouse ? 1 : 0
+                                            radius: 0
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "WS"
+                                                color: root.widgetsMode === "workspace" ? theme.bg : (wsBtnMouse.containsMouse ? theme.accent : theme.fg_light)
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 7
+                                                font.bold: root.widgetsMode === "workspace"
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            MouseArea {
+                                                id: wsBtnMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: {
+                                                    Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "workspace"]);
+                                                }
+                                            }
+                                        }
+
+                                        // Button 5: None
+                                        Rectangle {
+                                            width: (parent.width - 12) / 5
+                                            height: parent.height
+                                            color: root.widgetsMode === "none" ? theme.accent : (noneBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark)
+                                            border.color: theme.accent
+                                            border.width: root.widgetsMode === "none" || noneBtnMouse.containsMouse ? 1 : 0
+                                            radius: 0
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "None"
+                                                color: root.widgetsMode === "none" ? theme.bg : (noneBtnMouse.containsMouse ? theme.accent : theme.fg_light)
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 7
+                                                font.bold: root.widgetsMode === "none"
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            MouseArea {
+                                                id: noneBtnMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: {
+                                                    Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", "none"]);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row {
+                                    width: parent.width
+                                    height: 16
+                                    spacing: 6
+
+                                    // Button 1: Wallpaper Switcher
+                                    Rectangle {
+                                        width: (parent.width - 12) / 3
+                                        height: parent.height
+                                        color: wpBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark
+                                        border.color: theme.accent
+                                        border.width: wpBtnMouse.containsMouse ? 1 : 0
+                                        radius: 2
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰸉 Switcher"
+                                            color: wpBtnMouse.containsMouse ? theme.accent : theme.fg_light
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 7
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        MouseArea {
+                                            id: wpBtnMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            onClicked: {
+                                                Quickshell.execDetached(["quickshell", "--config", "wallpaper_switcher"]);
+                                                win.closePopup();
+                                            }
+                                        }
+                                    }
+
+                                    // Button 2: Brightness
+                                    Rectangle {
+                                        width: (parent.width - 12) / 3
+                                        height: parent.height
+                                        color: brBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark
+                                        border.color: theme.accent
+                                        border.width: brBtnMouse.containsMouse ? 1 : 0
+                                        radius: 2
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰃠 Brightness"
+                                            color: brBtnMouse.containsMouse ? theme.accent : theme.fg_light
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 7
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        MouseArea {
+                                            id: brBtnMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            onClicked: {
+                                                Quickshell.execDetached(["quickshell", "--config", "brightness_popup"]);
+                                                win.closePopup();
+                                            }
+                                        }
+                                    }
+
+                                    // Button 3: Notifications
+                                    Rectangle {
+                                        width: (parent.width - 12) / 3
+                                        height: parent.height
+                                        color: ntBtnMouse.containsMouse ? theme.bg_light : theme.bg_dark
+                                        border.color: theme.accent
+                                        border.width: ntBtnMouse.containsMouse ? 1 : 0
+                                        radius: 2
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰂚 Notifs"
+                                            color: ntBtnMouse.containsMouse ? theme.accent : theme.fg_light
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 7
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        MouseArea {
+                                            id: ntBtnMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            onClicked: {
+                                                Quickshell.execDetached(["quickshell", "--config", "notif_popup"]);
+                                                win.closePopup();
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
                 }
             }
         }

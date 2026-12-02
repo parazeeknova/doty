@@ -1,0 +1,3 @@
+# Filenames or absolute paths that should always use the pixel-colony reveal.
+# BiRefNet can treat the foreground buildings in this landscape as a subject.
+japan_scene.png

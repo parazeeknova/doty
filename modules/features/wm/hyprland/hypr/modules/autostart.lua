@@ -38,7 +38,7 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd(
 		"sh -c '"
 			.. dotfiles
-			.. '/modules/scripts/set_wallpaper "$(cat ~/.cache/last_wallpaper 2>/dev/null || echo "'
+			.. '/modules/scripts/set_wallpaper --restore "$(cat ~/.cache/last_wallpaper 2>/dev/null || echo "'
 			.. dotfiles
 			.. '/modules/backgrounds/japan_scene.png")"\''
 	)

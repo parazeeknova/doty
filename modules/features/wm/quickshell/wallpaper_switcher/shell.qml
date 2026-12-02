@@ -12,7 +12,7 @@ Scope {
     property string animeDir: homeDir + "/doty/modules/backgrounds"
     property var wallpapers: []
     property var filteredWallpapers: []
-    property var searchIndex: []
+    property var searchIndex: ({})
     property string searchQuery: ""
     property string activeWallpaper: ""
     property string lastWallpaperPath: ""
@@ -24,6 +24,7 @@ Scope {
     property int preSearchIndex: 0
     property string preSearchPath: ""
     property bool barClosedNotified: false
+    property bool wallpaperCommitted: false
 
     signal requestClose
 
@@ -94,7 +95,6 @@ Scope {
         } else {
             var q = searchQuery.trim().toLowerCase();
             var words = q.split(/\s+/);
-            var hasIndex = searchIndex.length > 0;
 
             var scored = [];
             for (var i = 0; i < wallpapers.length; i++) {
@@ -107,8 +107,8 @@ Scope {
                     var w = words[wi];
                     var bestScore = fuzzyScore(w, stem);
 
-                    if (hasIndex && i < searchIndex.length) {
-                        var entry = searchIndex[i];
+                    var entry = searchIndex[wp.path];
+                    if (entry) {
                         for (var j = 0; j < entry.words.length; j++) {
                             var ws = fuzzyScore(w, entry.words[j]);
                             if (ws > bestScore)
@@ -157,13 +157,16 @@ Scope {
         applyTimer.restart();
     }
 
-    function confirmWallpaper(path) {
+    function commitWallpaper(path) {
         applyTimer.stop();
-        root.activeWallpaper = path;
-        Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/set_wallpaper", path]);
-        Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/theme_switcher", "wallpaper", path]);
-        Quickshell.execDetached(["mkdir", "-p", root.homeDir + "/.cache"]);
-        Quickshell.execDetached(["sh", "-c", "printf %s \"$1\" > " + root.homeDir + "/.cache/last_wallpaper", "sh", path]);
+        if (path === "" || root.wallpaperCommitted)
+            return;
+        root.wallpaperCommitted = true;
+        Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/set_wallpaper", "--commit", path]);
+    }
+
+    function confirmWallpaper(path) {
+        root.commitWallpaper(path);
         root.notifyBarState(false);
         Qt.quit();
     }
@@ -211,18 +214,23 @@ Scope {
             root.setLastWallpaper(lastWallpaperWatcher.text().trim());
         }
         onFileChanged: reload()
+        onLoadFailed: root.setLastWallpaper("")
     }
 
     FileView {
         id: searchIndexWatcher
 
-        path: "file://" + root.homeDir + "/.cache/quickshell/wallpaper_switcher/search_index.json"
+        path: "file://" + (Quickshell.env("WALLPAPER_THUMB_CACHE") || root.homeDir + "/.cache/quickshell/wallpaper_switcher/thumbs") + "/search_index.json"
         watchChanges: true
         onLoaded: {
             try {
-                root.searchIndex = JSON.parse(searchIndexWatcher.text());
+                const entries = JSON.parse(searchIndexWatcher.text());
+                const byPath = Object.create(null);
+                for (const entry of entries)
+                    byPath[entry.path] = entry;
+                root.searchIndex = byPath;
             } catch (e) {
-                root.searchIndex = [];
+                root.searchIndex = ({});
             }
         }
         onFileChanged: reload()
@@ -263,7 +271,7 @@ Scope {
         running: false
         onTriggered: {
             if (root.activeWallpaper !== "")
-                Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/set_wallpaper", root.activeWallpaper]);
+                Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/set_wallpaper", "--preview", root.activeWallpaper]);
         }
     }
 
@@ -311,12 +319,7 @@ Scope {
                     isClosing = true;
                     root.notifyBarState(false);
 
-                    if (root.activeWallpaper !== "") {
-                        Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/set_wallpaper", root.activeWallpaper]);
-                        Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/theme_switcher", "wallpaper", root.activeWallpaper]);
-                        Quickshell.execDetached(["mkdir", "-p", root.homeDir + "/.cache"]);
-                        Quickshell.execDetached(["sh", "-c", "printf %s \"$1\" > " + root.homeDir + "/.cache/last_wallpaper", "sh", root.activeWallpaper]);
-                    }
+                    root.commitWallpaper(root.activeWallpaper);
 
                     exitAnim.start();
                 }

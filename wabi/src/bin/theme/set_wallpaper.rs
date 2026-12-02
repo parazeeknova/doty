@@ -1,101 +1,267 @@
 use std::env;
 use std::fs;
-use std::process::Command;
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use wabi::state_file::atomic_write;
+use wabi::wallpaper::{Revision, is_video, outline, supports_outline, thumbnail_cache};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Set,
+    Preview,
+    Commit,
+    Restore,
+    Refresh,
+}
+
+fn process_exists(name: &str) -> bool {
+    Command::new("pgrep")
+        .args(["-x", name])
+        .stdout(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
 
 fn kill_mpvpaper() {
-    // Send SIGTERM (default signal) to let mpvpaper clean up its Wayland/EGL surfaces
-    let _ = Command::new("pkill").args(["-f", "mpvpaper"]).status();
-
-    // Wait up to 200ms for it to exit gracefully
+    if !Command::new("pkill")
+        .args(["-x", "mpvpaper"])
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        return;
+    }
     for _ in 0..20 {
-        let running = Command::new("pgrep")
-            .args(["-f", "mpvpaper"])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !running {
+        if !process_exists("mpvpaper") {
             return;
         }
         thread::sleep(Duration::from_millis(10));
     }
-
-    // Fallback to SIGKILL only if it refused to exit
     let _ = Command::new("pkill")
-        .args(["-9", "-f", "mpvpaper"])
+        .args(["-KILL", "-x", "mpvpaper"])
         .status();
 }
 
-fn main() {
-    let args: Vec<String> = env::args().collect();
-    if args.len() < 2 {
-        eprintln!("Usage: {} <path_to_wallpaper>", args[0]);
-        std::process::exit(1);
+fn play_video(path: &Path) -> io::Result<()> {
+    let mut options = String::from(
+        "--loop --no-audio --hwdec=no --load-scripts=no --cache=no --demuxer-max-bytes=10M --vd-lavc-fast=yes --vd-lavc-skiploopfilter=all --vf=fps=30 --scale=bilinear --cscale=bilinear --dscale=bilinear --sws-scaler=fast-bilinear --correct-downscaling=no --linear-downscaling=no --sigmoid-upscaling=no --hdr-compute-peak=no --input-ipc-server=/tmp/mpvpaper-ipc",
+    );
+    if wabi::read_trimmed(&wabi::cache_dir().join("live_wallpaper_paused")).as_deref()
+        == Some("true")
+    {
+        options.push_str(" --pause");
+    }
+    let log = fs::File::create("/tmp/mpvpaper_rust.log")?;
+    kill_mpvpaper();
+    Command::new("uwsm")
+        .args(["app", "--", "mpvpaper", "-o", &options, "*"])
+        .arg(path)
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()?;
+    Ok(())
+}
+
+fn awww_outputs() -> Option<String> {
+    let output = Command::new("awww").arg("query").output().ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn ensure_awww() -> io::Result<String> {
+    if let Some(outputs) = awww_outputs() {
+        return Ok(outputs);
+    }
+    Command::new("uwsm")
+        .args(["app", "--", "awww-daemon"])
+        .spawn()?;
+    for _ in 0..20 {
+        thread::sleep(Duration::from_millis(50));
+        if let Some(outputs) = awww_outputs() {
+            return Ok(outputs);
+        }
+    }
+    Err(io::Error::other("awww-daemon did not become ready"))
+}
+
+fn already_displayed(outputs: &str, path: &Path) -> bool {
+    path.to_str().is_some_and(|path| {
+        !outputs.trim().is_empty()
+            && outputs.lines().all(|line| {
+                line.split_once("currently displaying: image: ")
+                    .is_some_and(|(_, displayed)| displayed == path)
+            })
+    })
+}
+
+fn show_transition(path: &Path, field: &Path, outline: bool) -> io::Result<bool> {
+    let config = wabi::quickshell_dir().join("wallpaper_transition/shell.qml");
+    if !config.is_file() || path.to_str().is_none() || field.to_str().is_none() {
+        return Ok(false);
+    }
+    let mut renderer = Command::new("quickshell")
+        .arg("--path")
+        .arg(config)
+        .env("DOTY_WALLPAPER_IMAGE", path)
+        .env("DOTY_WALLPAPER_FIELD", field)
+        .env(
+            "DOTY_WALLPAPER_MODE",
+            if outline { "outline" } else { "colonies" },
+        )
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = renderer.try_wait()? {
+            return Ok(status.success());
+        }
+        if Instant::now() >= deadline {
+            let _ = renderer.kill();
+            let _ = renderer.wait();
+            return Ok(false);
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn show_image(path: &Path, action: Action, previous: &[u8], current: &[u8]) -> io::Result<()> {
+    let outputs = ensure_awww()?;
+    let video_running = process_exists("mpvpaper");
+    if previous == current && !video_running && already_displayed(&outputs, path) {
+        return Ok(());
     }
 
-    let raw_path = &args[1];
-    let path = match fs::canonicalize(raw_path) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("Error: Cannot resolve path '{}': {}", raw_path, e);
-            std::process::exit(1);
+    let animate = !matches!(action, Action::Restore | Action::Refresh);
+    if animate && supports_outline(path) {
+        let cache = thumbnail_cache();
+        let result = match outline::cached_outline(&cache, path) {
+            Some(field) => show_transition(path, &field, true),
+            None => outline::prepare_colonies(&cache, path)
+                .and_then(|field| show_transition(path, &field, false)),
+        };
+        match result {
+            Ok(true) => {
+                if video_running {
+                    kill_mpvpaper();
+                }
+                return Ok(());
+            }
+            Ok(false) => {}
+            Err(err) => eprintln!("Wallpaper transition unavailable: {err}"),
         }
-    };
+    }
 
-    let path_str = path.to_string_lossy();
-
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_lowercase())
-        .unwrap_or_default();
-
-    if ext == "mp4" || ext == "webm" {
-        // Kill existing mpvpaper instances immediately
+    let mut command = Command::new("awww");
+    command.arg("img").arg(path);
+    if animate {
+        command.args(["--transition-type", "fade", "--transition-duration", "0.45"]);
+    } else {
+        command.args(["--transition-type", "none"]);
+    }
+    if !command.status()?.success() {
+        return Err(io::Error::other("awww could not set the wallpaper"));
+    }
+    if video_running {
         kill_mpvpaper();
+    }
+    Ok(())
+}
 
-        let paused_flag = wabi::cache_dir().join("live_wallpaper_paused");
-        let is_paused = fs::read_to_string(&paused_flag)
-            .map(|s| s.trim() == "true")
-            .unwrap_or(false);
+fn run() -> io::Result<()> {
+    let mut args = env::args_os().skip(1);
+    let Some(first) = args.next() else {
+        return Err(io::Error::other(
+            "usage: set_wallpaper [--preview|--commit|--restore|--refresh] WALLPAPER [COLORSCHEME_MODE]",
+        ));
+    };
+    let action = match first.to_str() {
+        Some("--preview") => Action::Preview,
+        Some("--commit") => Action::Commit,
+        Some("--restore") => Action::Restore,
+        Some("--refresh") => Action::Refresh,
+        _ => Action::Set,
+    };
+    let source = if action == Action::Set {
+        first
+    } else {
+        args.next()
+            .ok_or_else(|| io::Error::other("missing wallpaper path"))?
+    };
+    let path = fs::canonicalize(source)?;
+    if !path.is_file() {
+        return Err(io::Error::other("wallpaper must be a file"));
+    }
 
-        let mut mpv_opts = String::from(
-            "--loop --no-audio --hwdec=no --load-scripts=no --cache=no --demuxer-max-bytes=10M --vd-lavc-fast=yes --vd-lavc-skiploopfilter=all --vf=fps=30 --scale=bilinear --cscale=bilinear --dscale=bilinear --sws-scaler=fast-bilinear --correct-downscaling=no --linear-downscaling=no --sigmoid-upscaling=no --hdr-compute-peak=no --input-ipc-server=/tmp/mpvpaper-ipc",
-        );
-        if is_paused {
-            mpv_opts.push_str(" --pause");
-        }
+    let state = env::var_os("XDG_RUNTIME_DIR")
+        .map(|dir| PathBuf::from(dir).join("wabi"))
+        .unwrap_or_else(wabi::cache_dir);
+    fs::create_dir_all(&state)?;
 
-        // Spawn mpvpaper with optimal performance flags (30fps limit, bilinear scaling, skipped loop filter)
-        let cmd = format!(
-            "uwsm app -- mpvpaper -o \"{}\" '*' '{}' >/tmp/mpvpaper_rust.log 2>&1",
-            mpv_opts, path_str
-        );
-        println!("Spawning via bash: {}", cmd);
-        match Command::new("bash").args(["-c", &cmd]).spawn() {
-            Ok(_) => println!("Successfully spawned uwsm app mpvpaper via bash"),
-            Err(e) => eprintln!("Error spawning mpvpaper: {}", e),
+    // Only the most recent queued preview needs to run. A commit also
+    // supersedes previews that haven't acquired the apply lock yet.
+    let pending = state.join("wallpaper-request");
+    let request = if action == Action::Refresh {
+        None
+    } else {
+        let request = tempfile::NamedTempFile::new_in(&state)?;
+        atomic_write(&pending, request.path().as_os_str().as_bytes())?;
+        Some(request)
+    };
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(state.join("wallpaper.lock"))?;
+    lock.lock()?;
+    if action == Action::Preview
+        && let Some(request) = request.as_ref()
+        && fs::read(&pending)? != request.path().as_os_str().as_bytes()
+    {
+        return Ok(());
+    }
+
+    let applied = state.join("wallpaper-applied");
+    let previous = fs::read(&applied).unwrap_or_default();
+    let path_bytes = path.as_os_str().as_bytes();
+    if action == Action::Refresh && previous.split(|&byte| byte == 0).next() != Some(path_bytes) {
+        return Ok(());
+    }
+    let mut current = path_bytes.to_vec();
+    current.push(0);
+    current.extend_from_slice(format!("{:?}", Revision::read(&path)?).as_bytes());
+    if is_video(&path) {
+        if previous != current || !process_exists("mpvpaper") {
+            play_video(&path)?;
         }
     } else {
-        // Kill mpvpaper
-        kill_mpvpaper();
+        show_image(&path, action, &previous, &current)?;
+    }
+    atomic_write(&applied, &current)?;
 
-        // Ensure awww-daemon is running
-        let awww_running = Command::new("pgrep")
-            .args(["-f", "awww-daemon"])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-
-        if !awww_running {
-            let _ = Command::new("uwsm")
-                .args(["app", "--", "awww-daemon"])
-                .spawn();
-            thread::sleep(Duration::from_millis(500));
+    if action == Action::Commit {
+        atomic_write(&wabi::home_dir().join(".cache/last_wallpaper"), path_bytes)?;
+        let mut theme = Command::new(wabi::dotfiles_dir().join("modules/scripts/theme_switcher"));
+        theme.arg("wallpaper").arg(&path);
+        if let Some(mode) = args.next() {
+            theme.arg(mode);
         }
+        if !theme.status()?.success() {
+            return Err(io::Error::other(
+                "theme_switcher failed to apply the wallpaper palette",
+            ));
+        }
+    }
+    Ok(())
+}
 
-        // Set wallpaper via awww img
-        let _ = Command::new("awww").args(["img", &path_str]).status();
+fn main() {
+    if let Err(err) = run() {
+        eprintln!("set_wallpaper: {err}");
+        std::process::exit(1);
     }
 }
