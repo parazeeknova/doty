@@ -89,7 +89,7 @@
             config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/themes/matugen.json";
 
           home.file.".pi/agent/extensions/minimal-header.ts".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/extensions/minimal-header.ts";
+            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/extensions/minimal_header.ts";
 
           home.file.".hermes/config.yaml".source =
             config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/hermes-config.yaml";

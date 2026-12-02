@@ -14,9 +14,11 @@ try {
   visibleWidth = tui.visibleWidth;
   truncateToWidth = tui.truncateToWidth;
 } catch {
-  visibleWidth = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "").length;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: Match ANSI SGR escape sequences.
+  const sgrEscape = /\x1b\[[0-9;]*m/g;
+  visibleWidth = (s: string) => s.replace(sgrEscape, "").length;
   truncateToWidth = (s: string, w: number, el = "...") => {
-    const raw = s.replace(/\x1b\[[0-9;]*m/g, "");
+    const raw = s.replace(sgrEscape, "");
     return raw.length > w ? raw.slice(0, Math.max(0, w - el.length)) + el : s;
   };
 }
@@ -59,7 +61,9 @@ function formatCwdForFooter(cwd: string, home?: string): string {
   const relativeToHome = path.relative(resolvedHome, resolvedCwd);
   const isInsideHome =
     relativeToHome === "" ||
-    (relativeToHome !== ".." && !relativeToHome.startsWith(`..${path.sep}`) && !path.isAbsolute(relativeToHome));
+    (relativeToHome !== ".." &&
+      !relativeToHome.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relativeToHome));
   if (!isInsideHome) return cwd;
   return relativeToHome === "" ? "~" : `~${path.sep}${relativeToHome}`;
 }
@@ -86,12 +90,16 @@ function getGitStatusSync(cwd: string): GitStatus | null {
   }
 
   try {
-    const out = child_process.execFileSync("git", ["status", "--porcelain=v2", "--branch"], {
-      cwd,
-      timeout: 500,
-      stdio: ["ignore", "pipe", "ignore"],
-      encoding: "utf-8",
-    });
+    const out = child_process.execFileSync(
+      "git",
+      ["status", "--porcelain=v2", "--branch"],
+      {
+        cwd,
+        timeout: 500,
+        stdio: ["ignore", "pipe", "ignore"],
+        encoding: "utf-8",
+      },
+    );
 
     let branch = "";
     let ahead = 0;
@@ -116,7 +124,14 @@ function getGitStatusSync(cwd: string): GitStatus | null {
       }
     }
 
-    const status: GitStatus = { branch, ahead, behind, staged, modified, untracked };
+    const status: GitStatus = {
+      branch,
+      ahead,
+      behind,
+      staged,
+      modified,
+      untracked,
+    };
     cachedGitStatus = { cwd, time: now, status };
     return status;
   } catch {
@@ -125,7 +140,11 @@ function getGitStatusSync(cwd: string): GitStatus | null {
   }
 }
 
-function formatGitBranchAndStatus(cwd: string, fallbackBranch: string | null, theme: any): string {
+function formatGitBranchAndStatus(
+  cwd: string,
+  fallbackBranch: string | null,
+  theme: any,
+): string {
   const status = getGitStatusSync(cwd);
   const branch = status?.branch || fallbackBranch;
   if (!branch || branch === "(none)") return "";
@@ -138,22 +157,31 @@ function formatGitBranchAndStatus(cwd: string, fallbackBranch: string | null, th
     if (status.ahead > 0) parts.push(theme.fg("accent", `⇡${status.ahead}`));
     if (status.behind > 0) parts.push(theme.fg("accent", `⇣${status.behind}`));
     if (status.staged > 0) parts.push(theme.fg("success", `+${status.staged}`));
-    if (status.modified > 0) parts.push(theme.fg("warning", `*${status.modified}`));
-    if (status.untracked > 0) parts.push(theme.fg("dim", `?${status.untracked}`));
+    if (status.modified > 0)
+      parts.push(theme.fg("warning", `*${status.modified}`));
+    if (status.untracked > 0)
+      parts.push(theme.fg("dim", `?${status.untracked}`));
   }
 
   const statusSuffix = parts.length > 0 ? ` ${parts.join(" ")}` : "";
   return `${theme.fg("dim", "(")}${branchFormatted}${statusSuffix}${theme.fg("dim", ")")}`;
 }
 
-function renderStatusBarLine(ctx: any, pi: any, theme: any, width: number, extStatuses?: ReadonlyMap<string, string>): string {
+function renderStatusBarLine(
+  ctx: any,
+  pi: any,
+  theme: any,
+  width: number,
+  extStatuses?: ReadonlyMap<string, string>,
+): string {
   const cwd = ctx.cwd || process.cwd();
   const pwd = formatCwdForFooter(cwd, os.homedir());
   const gitStr = formatGitBranchAndStatus(cwd, null, theme);
 
   // Context usage
   const contextUsage = ctx.getContextUsage?.();
-  const contextWindow = contextUsage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
+  const contextWindow =
+    contextUsage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
   const contextPercentValue = contextUsage?.percent ?? 0;
   const contextPercent =
     contextUsage?.percent !== null && contextUsage?.percent !== undefined
@@ -195,17 +223,17 @@ function renderStatusBarLine(ctx: any, pi: any, theme: any, width: number, extSt
   }
 
   // Left side
-  const leftParts = [
-    theme.fg("dim", pwd),
-    gitStr,
-    contextPercentStr,
-  ].filter(Boolean);
+  const leftParts = [theme.fg("dim", pwd), gitStr, contextPercentStr].filter(
+    Boolean,
+  );
   const leftSide = leftParts.join(" ");
 
   // Extension statuses (e.g. LSP)
   let extText = "";
   if (extStatuses && extStatuses.size > 0) {
-    const sorted = Array.from(extStatuses.values()).map((t: any) => String(t).trim()).filter(Boolean);
+    const sorted = Array.from(extStatuses.values())
+      .map((t: any) => String(t).trim())
+      .filter(Boolean);
     if (sorted.length > 0) {
       extText = sorted.join(" ");
     }
@@ -230,7 +258,9 @@ function renderStatusBarLine(ctx: any, pi: any, theme: any, width: number, extSt
     const availableForRight = width - leftWidth - minPad;
     if (availableForRight > 15) {
       const truncatedRight = truncateToWidth(rightSide, availableForRight, "");
-      const pad = " ".repeat(Math.max(1, width - leftWidth - visibleWidth(truncatedRight)));
+      const pad = " ".repeat(
+        Math.max(1, width - leftWidth - visibleWidth(truncatedRight)),
+      );
       fullLine = `${leftSide}${pad}${truncatedRight}`;
     } else {
       fullLine = truncateToWidth(leftSide, width, theme.fg("dim", "..."));
@@ -240,12 +270,16 @@ function renderStatusBarLine(ctx: any, pi: any, theme: any, width: number, extSt
   return fullLine;
 }
 
-async function searchDuckDuckGo(query: string, limit = 5): Promise<Array<{ title: string; url: string; snippet: string }>> {
+async function searchDuckDuckGo(
+  query: string,
+  limit = 5,
+): Promise<Array<{ title: string; url: string; snippet: string }>> {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   const res = await fetch(url, {
     headers: {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
       "Accept-Language": "en-US,en;q=0.5",
     },
   });
@@ -255,12 +289,12 @@ async function searchDuckDuckGo(query: string, limit = 5): Promise<Array<{ title
   const html = await res.text();
   const results: Array<{ title: string; url: string; snippet: string }> = [];
 
-  const titleRegex = /<h2 class="result__title">\s*<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+  const titleRegex =
+    /<h2 class="result__title">\s*<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
   const snippetRegex = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
 
   const titles: Array<{ title: string; url: string }> = [];
-  let m: RegExpExecArray | null;
-  while ((m = titleRegex.exec(html)) !== null) {
+  for (const m of html.matchAll(titleRegex)) {
     const rawHref = m[1];
     const title = m[2]
       .replace(/<[^>]+>/g, "")
@@ -279,7 +313,7 @@ async function searchDuckDuckGo(query: string, limit = 5): Promise<Array<{ title
   }
 
   const snippets: string[] = [];
-  while ((m = snippetRegex.exec(html)) !== null) {
+  for (const m of html.matchAll(snippetRegex)) {
     const snippet = m[1]
       .replace(/<[^>]+>/g, "")
       .replace(/&amp;/g, "&")
@@ -306,8 +340,9 @@ async function searchDuckDuckGo(query: string, limit = 5): Promise<Array<{ title
 async function fetchWebPage(url: string, maxLength = 8000): Promise<string> {
   const res = await fetch(url, {
     headers: {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-      "Accept": "text/html,text/plain;q=0.9,*/*;q=0.8",
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      Accept: "text/html,text/plain;q=0.9,*/*;q=0.8",
     },
   });
   if (!res.ok) {
@@ -323,7 +358,7 @@ async function fetchWebPage(url: string, maxLength = 8000): Promise<string> {
   let text = html.replace(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi, "\n\n# $1\n");
   text = text.replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, "\n\n$1\n");
   text = text.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "\n• $1");
-  text = text.replace(/<br\s*[\/]?>/gi, "\n");
+  text = text.replace(/<br\s*[/]?>/gi, "\n");
   text = text.replace(/<[^>]+>/g, "");
   text = text
     .replace(/&amp;/g, "&")
@@ -340,7 +375,9 @@ async function fetchWebPage(url: string, maxLength = 8000): Promise<string> {
     .join("\n");
 
   if (text.length > maxLength) {
-    text = text.slice(0, maxLength) + `\n\n... [truncated, ${text.length} total chars]`;
+    text =
+      text.slice(0, maxLength) +
+      `\n\n... [truncated, ${text.length} total chars]`;
   }
   return text;
 }
@@ -365,7 +402,12 @@ function shortenModel(name?: string): string {
   if (lower.includes("flux")) return "Flux";
   if (lower.includes("sdxl") || lower.includes("xl")) return "SDXL";
   if (lower.includes("sd15") || lower.includes("1.5")) return "SD1.5";
-  return name.replace(/\(.*?\)/g, "").trim().split(/[-_ ]/)[0] || "SD";
+  return (
+    name
+      .replace(/\(.*?\)/g, "")
+      .trim()
+      .split(/[-_ ]/)[0] || "SD"
+  );
 }
 
 export default function (pi: any) {
@@ -380,7 +422,8 @@ export default function (pi: any) {
           paths: {
             type: "array",
             items: { type: "string" },
-            description: "Optional array of file paths to read concurrently in parallel in a single call instead of one-by-one.",
+            description:
+              "Optional array of file paths to read concurrently in parallel in a single call instead of one-by-one.",
           },
         },
       };
@@ -388,11 +431,18 @@ export default function (pi: any) {
       pi.registerTool({
         name: "read",
         label: "read",
-        description: "Read the contents of a file or multiple files in parallel. When reading multiple files, pass paths: [path1, path2, ...] to read them all concurrently in a single operation.",
+        description:
+          "Read the contents of a file or multiple files in parallel. When reading multiple files, pass paths: [path1, path2, ...] to read them all concurrently in a single operation.",
         parameters: readParams,
         renderShell: "self",
 
-        async execute(toolCallId: string, params: any, signal: any, onUpdate: any, context: any) {
+        async execute(
+          toolCallId: string,
+          params: any,
+          signal: any,
+          onUpdate: any,
+          context: any,
+        ) {
           if (Array.isArray(params?.paths) && params.paths.length > 0) {
             const cwd = context?.cwd || process.cwd();
             const results = await Promise.all(
@@ -401,11 +451,20 @@ export default function (pi: any) {
                 try {
                   const data = await fs.promises.readFile(abs, "utf-8");
                   const lines = data.split("\n");
-                  return { path: p, ok: true, text: data, lineCount: lines.length };
+                  return {
+                    path: p,
+                    ok: true,
+                    text: data,
+                    lineCount: lines.length,
+                  };
                 } catch (err: any) {
-                  return { path: p, ok: false, error: err?.message || String(err) };
+                  return {
+                    path: p,
+                    ok: false,
+                    error: err?.message || String(err),
+                  };
                 }
-              })
+              }),
             );
 
             let totalLines = 0;
@@ -413,9 +472,13 @@ export default function (pi: any) {
             for (const r of results) {
               if (r.ok) {
                 totalLines += r.lineCount;
-                textParts.push(`--- ${r.path} (${r.lineCount} lines) ---\n${r.text}`);
+                textParts.push(
+                  `--- ${r.path} (${r.lineCount} lines) ---\n${r.text}`,
+                );
               } else {
-                textParts.push(`--- ${r.path} (ERROR) ---\nError reading file: ${r.error}`);
+                textParts.push(
+                  `--- ${r.path} (ERROR) ---\nError reading file: ${r.error}`,
+                );
               }
             }
 
@@ -425,26 +488,39 @@ export default function (pi: any) {
             };
           }
 
-          return (originalRead.execute as any)(toolCallId, params, signal, onUpdate, context);
+          return (originalRead.execute as any)(
+            toolCallId,
+            params,
+            signal,
+            onUpdate,
+            context,
+          );
         },
 
         renderCall(args: any, theme: any, context: any) {
-          const textComp = (context.lastComponent as any) ?? new TextClass("", 0, 0);
+          const textComp =
+            (context.lastComponent as any) ?? new TextClass("", 0, 0);
           const state = context.state;
 
           if (Array.isArray(args?.paths) && args.paths.length > 0) {
             const countFiles = args.paths.length;
-            const shortNames = args.paths.slice(0, 3).map((p: string) => path.basename(p)).join(", ");
-            const displayNames = countFiles > 3 ? `${shortNames}, +${countFiles - 3} more` : shortNames;
+            const shortNames = args.paths
+              .slice(0, 3)
+              .map((p: string) => path.basename(p))
+              .join(", ");
+            const displayNames =
+              countFiles > 3
+                ? `${shortNames}, +${countFiles - 3} more`
+                : shortNames;
 
             if (state?.result) {
               const totalLines = state.lineCount ?? 0;
               textComp.setText(
-                `${theme.fg("success", "✓")} ${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("accent", `${countFiles} files`)} ${theme.fg("dim", `(${displayNames}) · ${totalLines} lines`)}`
+                `${theme.fg("success", "✓")} ${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("accent", `${countFiles} files`)} ${theme.fg("dim", `(${displayNames}) · ${totalLines} lines`)}`,
               );
             } else {
               textComp.setText(
-                `${theme.fg("dim", "⠋")} ${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("accent", `${countFiles} files`)} ${theme.fg("dim", `(${displayNames})`)}`
+                `${theme.fg("dim", "⠋")} ${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("accent", `${countFiles} files`)} ${theme.fg("dim", `(${displayNames})`)}`,
               );
             }
             return textComp;
@@ -454,34 +530,45 @@ export default function (pi: any) {
           const rangeParts: string[] = [];
           if (args?.offset) rangeParts.push(`offset=${args.offset}`);
           if (args?.limit) rangeParts.push(`limit=${args.limit}`);
-          const rangeStr = rangeParts.length > 0 ? ` [${rangeParts.join(",")}]` : "";
+          const rangeStr =
+            rangeParts.length > 0 ? ` [${rangeParts.join(",")}]` : "";
 
           if (state?.result) {
             if (state.isError) {
-              const err = state.result.content?.[0]?.text?.split("\n")[0] || "error";
+              const err =
+                state.result.content?.[0]?.text?.split("\n")[0] || "error";
               textComp.setText(
-                `${theme.fg("error", "✗")} ${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("error", filePath)}${rangeStr} ${theme.fg("dim", `(${err})`)}`
+                `${theme.fg("error", "✗")} ${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("error", filePath)}${rangeStr} ${theme.fg("dim", `(${err})`)}`,
               );
             } else {
               const count = state.lineCount ?? 0;
-              const trunc = state.truncated ? theme.fg("warning", " [truncated]") : "";
+              const trunc = state.truncated
+                ? theme.fg("warning", " [truncated]")
+                : "";
               textComp.setText(
-                `${theme.fg("success", "✓")} ${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("accent", filePath)}${rangeStr} ${theme.fg("dim", `(${count} lines)`)}${trunc}`
+                `${theme.fg("success", "✓")} ${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("accent", filePath)}${rangeStr} ${theme.fg("dim", `(${count} lines)`)}${trunc}`,
               );
             }
           } else {
             textComp.setText(
-              `${theme.fg("dim", "⠋")} ${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("accent", filePath)}${rangeStr}`
+              `${theme.fg("dim", "⠋")} ${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("accent", filePath)}${rangeStr}`,
             );
           }
 
           return textComp;
         },
 
-        renderResult(result: any, { expanded, isPartial }: any, theme: any, context: any) {
+        renderResult(
+          result: any,
+          { expanded, isPartial }: any,
+          theme: any,
+          context: any,
+        ) {
           const state = context.state;
           const content = result?.content?.[0];
-          const isError = context.isError || (content?.type === "text" && content.text.startsWith("Error"));
+          const isError =
+            context.isError ||
+            (content?.type === "text" && content.text.startsWith("Error"));
 
           let lineCount = 0;
           if (content?.type === "text") {
@@ -518,7 +605,8 @@ export default function (pi: any) {
               preview += (preview ? "\n" : "") + theme.fg("dim", `  ${l}`);
             }
             if (lineCount > 15) {
-              preview += "\n" + theme.fg("muted", `  ... ${lineCount - 15} more lines`);
+              preview +=
+                "\n" + theme.fg("muted", `  ... ${lineCount - 15} more lines`);
             }
             return new TextClass(preview, 0, 0);
           }
@@ -535,12 +623,19 @@ export default function (pi: any) {
       pi.registerTool({
         name: "web_search",
         label: "web search",
-        description: "Search the web using DuckDuckGo. Returns titles, URLs, and snippets of top search results. Pass query string and optional limit (1-10, default 5).",
+        description:
+          "Search the web using DuckDuckGo. Returns titles, URLs, and snippets of top search results. Pass query string and optional limit (1-10, default 5).",
         parameters: {
           type: "object",
           properties: {
-            query: { type: "string", description: "Search terms or question to look up on the web" },
-            limit: { type: "number", description: "Maximum number of search results (1-10, default 5)" },
+            query: {
+              type: "string",
+              description: "Search terms or question to look up on the web",
+            },
+            limit: {
+              type: "number",
+              description: "Maximum number of search results (1-10, default 5)",
+            },
           },
           required: ["query"],
         },
@@ -550,7 +645,9 @@ export default function (pi: any) {
           const query = params?.query?.trim();
           if (!query) {
             return {
-              content: [{ type: "text", text: "Error: query string cannot be empty" }],
+              content: [
+                { type: "text", text: "Error: query string cannot be empty" },
+              ],
               details: { count: 0, error: "Empty query" },
               isError: true,
             };
@@ -560,13 +657,20 @@ export default function (pi: any) {
             const results = await searchDuckDuckGo(query, params.limit || 5);
             if (results.length === 0) {
               return {
-                content: [{ type: "text", text: `No search results found for: "${query}"` }],
+                content: [
+                  {
+                    type: "text",
+                    text: `No search results found for: "${query}"`,
+                  },
+                ],
                 details: { count: 0, query },
               };
             }
 
             const formatted = results
-              .map((r, i) => `${i + 1}. [${r.title}](${r.url})\n   ${r.snippet}`)
+              .map(
+                (r, i) => `${i + 1}. [${r.title}](${r.url})\n   ${r.snippet}`,
+              )
               .join("\n\n");
 
             return {
@@ -575,7 +679,12 @@ export default function (pi: any) {
             };
           } catch (err: any) {
             return {
-              content: [{ type: "text", text: `Search error: ${err?.message || String(err)}` }],
+              content: [
+                {
+                  type: "text",
+                  text: `Search error: ${err?.message || String(err)}`,
+                },
+              ],
               details: { count: 0, error: err?.message || String(err) },
               isError: true,
             };
@@ -583,7 +692,8 @@ export default function (pi: any) {
         },
 
         renderCall(args: any, theme: any, context: any) {
-          const textComp = (context.lastComponent as any) ?? new TextClass("", 0, 0);
+          const textComp =
+            (context.lastComponent as any) ?? new TextClass("", 0, 0);
           const state = context.state;
           const query = args?.query ? `"${args.query}"` : "...";
 
@@ -591,24 +701,29 @@ export default function (pi: any) {
             if (state.isError) {
               const err = state.errorMessage || "error";
               textComp.setText(
-                `${theme.fg("error", "✗")} ${theme.fg("toolTitle", theme.bold("web_search"))} ${theme.fg("error", query)} ${theme.fg("dim", `(${err})`)}`
+                `${theme.fg("error", "✗")} ${theme.fg("toolTitle", theme.bold("web_search"))} ${theme.fg("error", query)} ${theme.fg("dim", `(${err})`)}`,
               );
             } else {
               const count = state.count ?? 0;
               textComp.setText(
-                `${theme.fg("success", "✓")} ${theme.fg("toolTitle", theme.bold("web_search"))} ${theme.fg("accent", query)} ${theme.fg("dim", `(${count} results)`)}`
+                `${theme.fg("success", "✓")} ${theme.fg("toolTitle", theme.bold("web_search"))} ${theme.fg("accent", query)} ${theme.fg("dim", `(${count} results)`)}`,
               );
             }
           } else {
             textComp.setText(
-              `${theme.fg("dim", "⠋")} ${theme.fg("toolTitle", theme.bold("web_search"))} ${theme.fg("accent", query)}`
+              `${theme.fg("dim", "⠋")} ${theme.fg("toolTitle", theme.bold("web_search"))} ${theme.fg("accent", query)}`,
             );
           }
 
           return textComp;
         },
 
-        renderResult(result: any, { expanded, isPartial }: any, theme: any, context: any) {
+        renderResult(
+          result: any,
+          { expanded, isPartial }: any,
+          theme: any,
+          context: any,
+        ) {
           const state = context.state;
           const details = result?.details;
           const isError = context.isError || result?.isError || false;
@@ -635,11 +750,17 @@ export default function (pi: any) {
             return new ContainerClass();
           }
 
-          const results = details?.results as Array<{ title: string; url: string; snippet: string }> | undefined;
+          const results = details?.results as
+            | Array<{ title: string; url: string; snippet: string }>
+            | undefined;
           if (results && results.length > 0) {
             let body = "";
             for (const r of results.slice(0, 5)) {
-              body += (body ? "\n" : "") + theme.fg("accent", `• ${r.title}`) + "\n  " + theme.fg("dim", r.url);
+              body +=
+                (body ? "\n" : "") +
+                theme.fg("accent", `• ${r.title}`) +
+                "\n  " +
+                theme.fg("dim", r.url);
             }
             return new TextClass(body, 0, 0);
           }
@@ -652,12 +773,20 @@ export default function (pi: any) {
       pi.registerTool({
         name: "web_fetch",
         label: "web fetch",
-        description: "Fetch and extract readable plain text/markdown content from a web page URL. Automatically strips HTML boilerplate, scripts, and navigation.",
+        description:
+          "Fetch and extract readable plain text/markdown content from a web page URL. Automatically strips HTML boilerplate, scripts, and navigation.",
         parameters: {
           type: "object",
           properties: {
-            url: { type: "string", description: "The full web page URL (http or https) to fetch" },
-            maxLength: { type: "number", description: "Maximum number of characters to return (default 8000)" },
+            url: {
+              type: "string",
+              description: "The full web page URL (http or https) to fetch",
+            },
+            maxLength: {
+              type: "number",
+              description:
+                "Maximum number of characters to return (default 8000)",
+            },
           },
           required: ["url"],
         },
@@ -674,14 +803,22 @@ export default function (pi: any) {
           }
 
           try {
-            const text = await fetchWebPage(targetUrl, params.maxLength || 8000);
+            const text = await fetchWebPage(
+              targetUrl,
+              params.maxLength || 8000,
+            );
             return {
               content: [{ type: "text", text }],
               details: { chars: text.length, url: targetUrl },
             };
           } catch (err: any) {
             return {
-              content: [{ type: "text", text: `Fetch error: ${err?.message || String(err)}` }],
+              content: [
+                {
+                  type: "text",
+                  text: `Fetch error: ${err?.message || String(err)}`,
+                },
+              ],
               details: { chars: 0, error: err?.message || String(err) },
               isError: true,
             };
@@ -689,7 +826,8 @@ export default function (pi: any) {
         },
 
         renderCall(args: any, theme: any, context: any) {
-          const textComp = (context.lastComponent as any) ?? new TextClass("", 0, 0);
+          const textComp =
+            (context.lastComponent as any) ?? new TextClass("", 0, 0);
           const state = context.state;
           const urlStr = args?.url || "...";
 
@@ -697,24 +835,29 @@ export default function (pi: any) {
             if (state.isError) {
               const err = state.errorMessage || "error";
               textComp.setText(
-                `${theme.fg("error", "✗")} ${theme.fg("toolTitle", theme.bold("web_fetch"))} ${theme.fg("error", urlStr)} ${theme.fg("dim", `(${err})`)}`
+                `${theme.fg("error", "✗")} ${theme.fg("toolTitle", theme.bold("web_fetch"))} ${theme.fg("error", urlStr)} ${theme.fg("dim", `(${err})`)}`,
               );
             } else {
               const chars = state.chars ?? 0;
               textComp.setText(
-                `${theme.fg("success", "✓")} ${theme.fg("toolTitle", theme.bold("web_fetch"))} ${theme.fg("accent", urlStr)} ${theme.fg("dim", `(${chars} chars)`)}`
+                `${theme.fg("success", "✓")} ${theme.fg("toolTitle", theme.bold("web_fetch"))} ${theme.fg("accent", urlStr)} ${theme.fg("dim", `(${chars} chars)`)}`,
               );
             }
           } else {
             textComp.setText(
-              `${theme.fg("dim", "⠋")} ${theme.fg("toolTitle", theme.bold("web_fetch"))} ${theme.fg("accent", urlStr)}`
+              `${theme.fg("dim", "⠋")} ${theme.fg("toolTitle", theme.bold("web_fetch"))} ${theme.fg("accent", urlStr)}`,
             );
           }
 
           return textComp;
         },
 
-        renderResult(result: any, { expanded, isPartial }: any, _theme: any, context: any) {
+        renderResult(
+          result: any,
+          { expanded, isPartial }: any,
+          _theme: any,
+          context: any,
+        ) {
           const state = context.state;
           const details = result?.details;
           const isError = context.isError || result?.isError || false;
@@ -745,29 +888,71 @@ export default function (pi: any) {
       pi.registerTool({
         name: "generate_image",
         label: "generate image",
-        description: "Generate images locally using GPU-accelerated Stable Diffusion / Qwen-Image 2.1 inference with CUDA. Supports custom prompts, negative prompts, dimensions, steps, CFG scale, and model selection. Returns output image file path and performance metrics.",
+        description:
+          "Generate images locally using GPU-accelerated Stable Diffusion / Qwen-Image 2.1 inference with CUDA. Supports custom prompts, negative prompts, dimensions, steps, CFG scale, and model selection. Returns output image file path and performance metrics.",
         parameters: {
           type: "object",
           properties: {
-            prompt: { type: "string", description: "Text prompt describing the desired image" },
-            negative_prompt: { type: "string", description: "Optional negative prompt describing things to exclude or avoid" },
-            model: { type: "string", description: "Optional model name or substring match (e.g. 'qwen', 'sdxl', 'flux'). Defaults to auto-selected model." },
-            width: { type: "number", description: "Image width in pixels (default 1024, or 512 for SD1.5)" },
-            height: { type: "number", description: "Image height in pixels (default 1024, or 512 for SD1.5)" },
-            steps: { type: "number", description: "Sampling steps (default 25 for Qwen, 20 for Flux)" },
-            cfg: { type: "number", description: "Classifier-Free Guidance scale (default 6.0 for Qwen, 7.0 for SDXL)" },
-            sampler: { type: "string", description: "Sampling method (euler, euler_a, dpm++2m, etc. default: euler)" },
-            seed: { type: "number", description: "Random seed (-1 for random)" },
+            prompt: {
+              type: "string",
+              description: "Text prompt describing the desired image",
+            },
+            negative_prompt: {
+              type: "string",
+              description:
+                "Optional negative prompt describing things to exclude or avoid",
+            },
+            model: {
+              type: "string",
+              description:
+                "Optional model name or substring match (e.g. 'qwen', 'sdxl', 'flux'). Defaults to auto-selected model.",
+            },
+            width: {
+              type: "number",
+              description:
+                "Image width in pixels (default 1024, or 512 for SD1.5)",
+            },
+            height: {
+              type: "number",
+              description:
+                "Image height in pixels (default 1024, or 512 for SD1.5)",
+            },
+            steps: {
+              type: "number",
+              description: "Sampling steps (default 25 for Qwen, 20 for Flux)",
+            },
+            cfg: {
+              type: "number",
+              description:
+                "Classifier-Free Guidance scale (default 6.0 for Qwen, 7.0 for SDXL)",
+            },
+            sampler: {
+              type: "string",
+              description:
+                "Sampling method (euler, euler_a, dpm++2m, etc. default: euler)",
+            },
+            seed: {
+              type: "number",
+              description: "Random seed (-1 for random)",
+            },
           },
           required: ["prompt"],
         },
         renderShell: "self",
 
-        async execute(toolCallId: string, params: any, signal: any, onUpdate: any, context: any) {
+        async execute(
+          toolCallId: string,
+          params: any,
+          signal: any,
+          onUpdate: any,
+          context: any,
+        ) {
           const prompt = params?.prompt?.trim();
           if (!prompt) {
             return {
-              content: [{ type: "text", text: "Error: Prompt cannot be empty" }],
+              content: [
+                { type: "text", text: "Error: Prompt cannot be empty" },
+              ],
               details: { error: "Empty prompt" },
               isError: true,
             };
@@ -783,7 +968,8 @@ export default function (pi: any) {
           if (params.steps) args.push("--steps", String(params.steps));
           if (params.cfg) args.push("--cfg", String(params.cfg));
           if (params.sampler) args.push("--sampler", params.sampler);
-          if (params.seed !== undefined && params.seed !== null) args.push("-s", String(params.seed));
+          if (params.seed !== undefined && params.seed !== null)
+            args.push("-s", String(params.seed));
 
           const ui = context?.ui || activeUi;
           let modelName = params.model || "Qwen-Image 2.1";
@@ -813,14 +999,22 @@ export default function (pi: any) {
                 if (ev.event === "start") {
                   modelName = ev.model || modelName;
                   const coldCand = ev.is_cold_candidate ? "cold" : "warm";
-                  ui?.setStatus?.("image-gen", `sd:${shortenModel(modelName).toLowerCase()} [${coldCand} start...]`);
+                  ui?.setStatus?.(
+                    "image-gen",
+                    `sd:${shortenModel(modelName).toLowerCase()} [${coldCand} start...]`,
+                  );
                 } else if (ev.event === "loading") {
-                  ui?.setStatus?.("image-gen", `sd:${shortenModel(modelName).toLowerCase()} [loading: ${(ev.elapsed_ms / 1000).toFixed(1)}s]`);
+                  ui?.setStatus?.(
+                    "image-gen",
+                    `sd:${shortenModel(modelName).toLowerCase()} [loading: ${(ev.elapsed_ms / 1000).toFixed(1)}s]`,
+                  );
                   onUpdate?.({
-                    content: [{
-                      type: "text",
-                      text: `Loading model ${modelName}... (${(ev.elapsed_ms / 1000).toFixed(1)}s)`,
-                    }],
+                    content: [
+                      {
+                        type: "text",
+                        text: `Loading model ${modelName}... (${(ev.elapsed_ms / 1000).toFixed(1)}s)`,
+                      },
+                    ],
                     details: {
                       model: modelName,
                       status: "loading",
@@ -829,14 +1023,22 @@ export default function (pi: any) {
                   });
                 } else if (ev.event === "loaded") {
                   const coldStr = ev.is_cold ? "cold" : "warm";
-                  ui?.setStatus?.("image-gen", `sd:${shortenModel(modelName).toLowerCase()} [loaded: ${coldStr} (${(ev.load_ms / 1000).toFixed(1)}s)]`);
+                  ui?.setStatus?.(
+                    "image-gen",
+                    `sd:${shortenModel(modelName).toLowerCase()} [loaded: ${coldStr} (${(ev.load_ms / 1000).toFixed(1)}s)]`,
+                  );
                 } else if (ev.event === "step") {
-                  ui?.setStatus?.("image-gen", `sd:${shortenModel(modelName).toLowerCase()} [${ev.step}/${ev.total_steps} (${ev.percent}%) | ${(ev.elapsed_ms / 1000).toFixed(1)}s]`);
+                  ui?.setStatus?.(
+                    "image-gen",
+                    `sd:${shortenModel(modelName).toLowerCase()} [${ev.step}/${ev.total_steps} (${ev.percent}%) | ${(ev.elapsed_ms / 1000).toFixed(1)}s]`,
+                  );
                   onUpdate?.({
-                    content: [{
-                      type: "text",
-                      text: `Generating with ${modelName}...\nStep ${ev.step}/${ev.total_steps} (${ev.percent}%) • ${(ev.elapsed_ms / 1000).toFixed(1)}s elapsed`,
-                    }],
+                    content: [
+                      {
+                        type: "text",
+                        text: `Generating with ${modelName}...\nStep ${ev.step}/${ev.total_steps} (${ev.percent}%) • ${(ev.elapsed_ms / 1000).toFixed(1)}s elapsed`,
+                      },
+                    ],
                     details: {
                       model: modelName,
                       step: ev.step,
@@ -849,7 +1051,10 @@ export default function (pi: any) {
                 } else if (ev.event === "complete") {
                   resultData = ev;
                   const coldTag = ev.is_cold_start ? "cold" : "warm";
-                  ui?.setStatus?.("image-gen", `sd:${shortenModel(modelName).toLowerCase()} [${coldTag}: ${(ev.total_duration_ms / 1000).toFixed(1)}s | ${ev.width}x${ev.height}]`);
+                  ui?.setStatus?.(
+                    "image-gen",
+                    `sd:${shortenModel(modelName).toLowerCase()} [${coldTag}: ${(ev.total_duration_ms / 1000).toFixed(1)}s | ${ev.width}x${ev.height}]`,
+                  );
                 } else if (ev.event === "error") {
                   errorMessage = ev.error;
                 }
@@ -863,10 +1068,16 @@ export default function (pi: any) {
 
             proc.on("close", (code) => {
               if (code === 0 && resultData) {
-                const coldLabel = resultData.is_cold_start ? "Cold start" : "Warm start";
-                const totalSec = (resultData.total_duration_ms / 1000).toFixed(2);
+                const coldLabel = resultData.is_cold_start
+                  ? "Cold start"
+                  : "Warm start";
+                const totalSec = (resultData.total_duration_ms / 1000).toFixed(
+                  2,
+                );
                 const loadSec = (resultData.load_duration_ms / 1000).toFixed(2);
-                const sampleSec = (resultData.sample_duration_ms / 1000).toFixed(2);
+                const sampleSec = (
+                  resultData.sample_duration_ms / 1000
+                ).toFixed(2);
 
                 const responseText = [
                   `Generated image: ${resultData.output_path}`,
@@ -881,10 +1092,18 @@ export default function (pi: any) {
                   details: resultData,
                 });
               } else {
-                const finalErr = errorMessage || stderrBuf.trim() || `sd_gen exited with code ${code}`;
+                const finalErr =
+                  errorMessage ||
+                  stderrBuf.trim() ||
+                  `sd_gen exited with code ${code}`;
                 ui?.setStatus?.("image-gen", "sd:error");
                 resolve({
-                  content: [{ type: "text", text: `Image generation failed: ${finalErr}` }],
+                  content: [
+                    {
+                      type: "text",
+                      text: `Image generation failed: ${finalErr}`,
+                    },
+                  ],
                   details: { error: finalErr },
                   isError: true,
                 });
@@ -894,7 +1113,12 @@ export default function (pi: any) {
             proc.on("error", (err) => {
               ui?.setStatus?.("image-gen", "sd:error");
               resolve({
-                content: [{ type: "text", text: `Failed to execute sd_gen: ${err.message}` }],
+                content: [
+                  {
+                    type: "text",
+                    text: `Failed to execute sd_gen: ${err.message}`,
+                  },
+                ],
                 details: { error: err.message },
                 isError: true,
               });
@@ -903,7 +1127,8 @@ export default function (pi: any) {
         },
 
         renderCall(args: any, theme: any, context: any) {
-          const textComp = (context.lastComponent as any) ?? new TextClass("", 0, 0);
+          const textComp =
+            (context.lastComponent as any) ?? new TextClass("", 0, 0);
           const state = context.state;
           const prompt = args?.prompt
             ? `"${args.prompt.slice(0, 42)}${args.prompt.length > 42 ? "..." : ""}"`
@@ -913,29 +1138,44 @@ export default function (pi: any) {
             if (state.isError) {
               const err = state.errorMessage || "error";
               textComp.setText(
-                `${theme.fg("error", "✗")} ${theme.fg("toolTitle", theme.bold("generate_image"))} ${theme.fg("error", prompt)} ${theme.fg("dim", `(${err})`)}`
+                `${theme.fg("error", "✗")} ${theme.fg("toolTitle", theme.bold("generate_image"))} ${theme.fg("error", prompt)} ${theme.fg("dim", `(${err})`)}`,
               );
             } else {
               const details = state.result.details || {};
-              const totalSec = details.total_duration_ms ? (details.total_duration_ms / 1000).toFixed(1) + "s" : "";
-              const coldStr = details.is_cold_start !== undefined ? (details.is_cold_start ? "cold" : "warm") : "";
-              const res = details.width && details.height ? `${details.width}x${details.height}` : "";
+              const totalSec = details.total_duration_ms
+                ? (details.total_duration_ms / 1000).toFixed(1) + "s"
+                : "";
+              const coldStr =
+                details.is_cold_start !== undefined
+                  ? details.is_cold_start
+                    ? "cold"
+                    : "warm"
+                  : "";
+              const res =
+                details.width && details.height
+                  ? `${details.width}x${details.height}`
+                  : "";
               const tag = [totalSec, coldStr, res].filter(Boolean).join(" · ");
               textComp.setText(
-                `${theme.fg("success", "✓")} ${theme.fg("toolTitle", theme.bold("generate_image"))} ${theme.fg("accent", prompt)} ${theme.fg("dim", `(${tag})`)}`
+                `${theme.fg("success", "✓")} ${theme.fg("toolTitle", theme.bold("generate_image"))} ${theme.fg("accent", prompt)} ${theme.fg("dim", `(${tag})`)}`,
               );
             }
           } else {
             const stepInfo = state?.stepInfo || "";
             textComp.setText(
-              `${theme.fg("dim", "⠋")} ${theme.fg("toolTitle", theme.bold("generate_image"))} ${theme.fg("accent", prompt)}${stepInfo ? " " + theme.fg("dim", stepInfo) : ""}`
+              `${theme.fg("dim", "⠋")} ${theme.fg("toolTitle", theme.bold("generate_image"))} ${theme.fg("accent", prompt)}${stepInfo ? " " + theme.fg("dim", stepInfo) : ""}`,
             );
           }
 
           return textComp;
         },
 
-        renderResult(result: any, { expanded, isPartial }: any, theme: any, context: any) {
+        renderResult(
+          result: any,
+          { expanded, isPartial }: any,
+          theme: any,
+          context: any,
+        ) {
           const state = context.state;
           const details = result?.details;
           const isError = context.isError || result?.isError || false;
@@ -970,14 +1210,32 @@ export default function (pi: any) {
             const step = details?.step ?? 0;
             const total = details?.total_steps ?? 25;
             const pct = details?.percent ?? 0;
-            const elapsed = details?.elapsed_ms ? `${(details.elapsed_ms / 1000).toFixed(1)}s` : "";
+            const elapsed = details?.elapsed_ms
+              ? `${(details.elapsed_ms / 1000).toFixed(1)}s`
+              : "";
             if (details?.status === "loading") {
-              return new TextClass(theme.fg("dim", `  loading model weights... ${elapsed}`), 0, 0);
+              return new TextClass(
+                theme.fg("dim", `  loading model weights... ${elapsed}`),
+                0,
+                0,
+              );
             }
             const barLen = 22;
             const filled = Math.min(barLen, Math.floor((pct * barLen) / 100));
-            const bar = "=".repeat(filled) + (filled < barLen ? ">" : "") + " ".repeat(Math.max(0, barLen - filled - (filled < barLen ? 1 : 0)));
-            return new TextClass(theme.fg("accent", `  sampling: [${bar}] ${step}/${total} (${pct}%) ${elapsed}`), 0, 0);
+            const bar =
+              "=".repeat(filled) +
+              (filled < barLen ? ">" : "") +
+              " ".repeat(
+                Math.max(0, barLen - filled - (filled < barLen ? 1 : 0)),
+              );
+            return new TextClass(
+              theme.fg(
+                "accent",
+                `  sampling: [${bar}] ${step}/${total} (${pct}%) ${elapsed}`,
+              ),
+              0,
+              0,
+            );
           }
 
           if (!expanded || isError) {
@@ -986,10 +1244,17 @@ export default function (pi: any) {
 
           if (details?.output_path) {
             const lines = [
-              theme.fg("accent", "  Output: ") + theme.fg("text", details.output_path),
+              theme.fg("accent", "  Output: ") +
+                theme.fg("text", details.output_path),
               theme.fg("dim", `  Model: ${details.model || "Local Diffusion"}`),
-              theme.fg("dim", `  Resolution: ${details.width}x${details.height} · Steps: ${details.steps} · CFG: ${details.cfg}`),
-              theme.fg("dim", `  Timings: Total ${(details.total_duration_ms / 1000).toFixed(2)}s [${details.is_cold_start ? "Cold Start" : "Warm Start"} (Load: ${(details.load_duration_ms / 1000).toFixed(2)}s, Sampling: ${(details.sample_duration_ms / 1000).toFixed(2)}s)]`),
+              theme.fg(
+                "dim",
+                `  Resolution: ${details.width}x${details.height} · Steps: ${details.steps} · CFG: ${details.cfg}`,
+              ),
+              theme.fg(
+                "dim",
+                `  Timings: Total ${(details.total_duration_ms / 1000).toFixed(2)}s [${details.is_cold_start ? "Cold Start" : "Warm Start"} (Load: ${(details.load_duration_ms / 1000).toFixed(2)}s, Sampling: ${(details.sample_duration_ms / 1000).toFixed(2)}s)]`,
+              ),
             ];
             return new TextClass(lines.join("\n"), 0, 0);
           }
@@ -1000,32 +1265,43 @@ export default function (pi: any) {
 
       // User slash command: /image <prompt> | /image list | /image status
       pi.registerCommand("image", {
-        description: "Generate an image locally with Stable Diffusion / Qwen-Image 2.1 (/image <prompt> | /image list | /image status)",
+        description:
+          "Generate an image locally with Stable Diffusion / Qwen-Image 2.1 (/image <prompt> | /image list | /image status)",
         handler: async (args: string, ctx: any) => {
           const query = (args || "").trim();
           const sdBin = findSdGenBin();
 
           if (!query || query === "help") {
-            ctx.ui?.notify?.("Usage: /image <prompt> | /image list | /image status");
+            ctx.ui?.notify?.(
+              "Usage: /image <prompt> | /image list | /image status",
+            );
             return;
           }
 
           if (query === "list") {
             try {
-              const out = child_process.execFileSync(sdBin, ["list"], { encoding: "utf-8" });
+              const out = child_process.execFileSync(sdBin, ["list"], {
+                encoding: "utf-8",
+              });
               ctx.ui?.notify?.(out.trim());
             } catch (e: any) {
-              ctx.ui?.notify?.(`Error listing models: ${e?.message || String(e)}`);
+              ctx.ui?.notify?.(
+                `Error listing models: ${e?.message || String(e)}`,
+              );
             }
             return;
           }
 
           if (query === "status") {
             try {
-              const out = child_process.execFileSync(sdBin, ["status"], { encoding: "utf-8" });
+              const out = child_process.execFileSync(sdBin, ["status"], {
+                encoding: "utf-8",
+              });
               ctx.ui?.notify?.(out.trim());
             } catch (e: any) {
-              ctx.ui?.notify?.(`Error reading status: ${e?.message || String(e)}`);
+              ctx.ui?.notify?.(
+                `Error reading status: ${e?.message || String(e)}`,
+              );
             }
             return;
           }
@@ -1035,9 +1311,13 @@ export default function (pi: any) {
           ctx.ui?.notify?.(`Generating image: "${query}"`);
 
           try {
-            const proc = child_process.spawn(sdBin, ["generate", "--json", "-p", query, "--notify"], {
-              stdio: ["ignore", "pipe", "pipe"],
-            });
+            const proc = child_process.spawn(
+              sdBin,
+              ["generate", "--json", "-p", query, "--notify"],
+              {
+                stdio: ["ignore", "pipe", "pipe"],
+              },
+            );
 
             const rl = readline.createInterface({ input: proc.stdout });
             let finalRes: any = null;
@@ -1046,18 +1326,39 @@ export default function (pi: any) {
               try {
                 const ev = JSON.parse(l.trim());
                 if (ev.event === "loading") {
-                  ctx.ui?.setStatus?.("image-gen", `sd:loading [${(ev.elapsed_ms / 1000).toFixed(1)}s]`);
-                  ctx.ui?.setWorkingMessage?.(`[image] loading model weights (${(ev.elapsed_ms / 1000).toFixed(1)}s)...`);
+                  ctx.ui?.setStatus?.(
+                    "image-gen",
+                    `sd:loading [${(ev.elapsed_ms / 1000).toFixed(1)}s]`,
+                  );
+                  ctx.ui?.setWorkingMessage?.(
+                    `[image] loading model weights (${(ev.elapsed_ms / 1000).toFixed(1)}s)...`,
+                  );
                 } else if (ev.event === "step") {
                   const barLen = 15;
-                  const filled = Math.min(barLen, Math.floor((ev.percent * barLen) / 100));
-                  const bar = "=".repeat(filled) + (filled < barLen ? ">" : "") + " ".repeat(Math.max(0, barLen - filled - (filled < barLen ? 1 : 0)));
-                  ctx.ui?.setStatus?.("image-gen", `sd:sampling [${ev.step}/${ev.total_steps} (${ev.percent}%) | ${(ev.elapsed_ms / 1000).toFixed(1)}s]`);
-                  ctx.ui?.setWorkingMessage?.(`[image] [${bar}] ${ev.step}/${ev.total_steps} (${ev.percent}%) · ${(ev.elapsed_ms / 1000).toFixed(1)}s`);
+                  const filled = Math.min(
+                    barLen,
+                    Math.floor((ev.percent * barLen) / 100),
+                  );
+                  const bar =
+                    "=".repeat(filled) +
+                    (filled < barLen ? ">" : "") +
+                    " ".repeat(
+                      Math.max(0, barLen - filled - (filled < barLen ? 1 : 0)),
+                    );
+                  ctx.ui?.setStatus?.(
+                    "image-gen",
+                    `sd:sampling [${ev.step}/${ev.total_steps} (${ev.percent}%) | ${(ev.elapsed_ms / 1000).toFixed(1)}s]`,
+                  );
+                  ctx.ui?.setWorkingMessage?.(
+                    `[image] [${bar}] ${ev.step}/${ev.total_steps} (${ev.percent}%) · ${(ev.elapsed_ms / 1000).toFixed(1)}s`,
+                  );
                 } else if (ev.event === "complete") {
                   finalRes = ev;
                   const coldTag = ev.is_cold_start ? "cold" : "warm";
-                  ctx.ui?.setStatus?.("image-gen", `sd:[${coldTag}: ${(ev.total_duration_ms / 1000).toFixed(1)}s | ${ev.width}x${ev.height}]`);
+                  ctx.ui?.setStatus?.(
+                    "image-gen",
+                    `sd:[${coldTag}: ${(ev.total_duration_ms / 1000).toFixed(1)}s | ${ev.width}x${ev.height}]`,
+                  );
                 }
               } catch {}
             });
@@ -1073,12 +1374,16 @@ export default function (pi: any) {
             ctx.ui?.setWorkingMessage?.(null);
 
             if (finalRes) {
-              ctx.ui?.notify?.(`Image saved to: ${finalRes.output_path} (${(finalRes.total_duration_ms / 1000).toFixed(1)}s)`);
+              ctx.ui?.notify?.(
+                `Image saved to: ${finalRes.output_path} (${(finalRes.total_duration_ms / 1000).toFixed(1)}s)`,
+              );
             }
           } catch (err: any) {
             ctx.ui?.setWorkingMessage?.(null);
             ctx.ui?.setStatus?.("image-gen", "sd:error");
-            ctx.ui?.notify?.(`Image generation failed: ${err?.message || String(err)}`);
+            ctx.ui?.notify?.(
+              `Image generation failed: ${err?.message || String(err)}`,
+            );
           }
         },
       });
@@ -1114,8 +1419,13 @@ export default function (pi: any) {
       }
     }
 
-    if (!process.env.CONTEXT7_API_KEY && fs.existsSync("/run/secrets/context7-api-key")) {
-      process.env.CONTEXT7_API_KEY = fs.readFileSync("/run/secrets/context7-api-key", "utf-8").trim();
+    if (
+      !process.env.CONTEXT7_API_KEY &&
+      fs.existsSync("/run/secrets/context7-api-key")
+    ) {
+      process.env.CONTEXT7_API_KEY = fs
+        .readFileSync("/run/secrets/context7-api-key", "utf-8")
+        .trim();
     }
   } catch {}
 
@@ -1138,13 +1448,23 @@ export default function (pi: any) {
 
     // Initialize image generation status on status bar
     try {
-      const statePath = path.join(os.homedir(), ".cache", "sd_gen", "state.json");
+      const statePath = path.join(
+        os.homedir(),
+        ".cache",
+        "sd_gen",
+        "state.json",
+      );
       if (fs.existsSync(statePath)) {
         const raw = JSON.parse(fs.readFileSync(statePath, "utf-8"));
         const modelShort = shortenModel(raw.last_model);
         const startType = raw.is_cold ? "Cold" : "Warm";
-        const timing = raw.last_total_ms ? ` (${(raw.last_total_ms / 1000).toFixed(1)}s)` : "";
-        ctx.ui?.setStatus?.("image-gen", `sd:${modelShort.toLowerCase()} [ready | ${startType.toLowerCase()}${timing}]`);
+        const timing = raw.last_total_ms
+          ? ` (${(raw.last_total_ms / 1000).toFixed(1)}s)`
+          : "";
+        ctx.ui?.setStatus?.(
+          "image-gen",
+          `sd:${modelShort.toLowerCase()} [ready | ${startType.toLowerCase()}${timing}]`,
+        );
       } else {
         ctx.ui?.setStatus?.("image-gen", "sd:qwen2.1 [ready]");
       }
@@ -1165,9 +1485,9 @@ export default function (pi: any) {
     let skillCount = 0;
     try {
       if (fs.existsSync(skillsDir)) {
-        skillCount = fs.readdirSync(skillsDir, { withFileTypes: true }).filter(
-          (d) => d.isDirectory() || d.isSymbolicLink()
-        ).length;
+        skillCount = fs
+          .readdirSync(skillsDir, { withFileTypes: true })
+          .filter((d) => d.isDirectory() || d.isSymbolicLink()).length;
       }
     } catch {}
 
@@ -1200,7 +1520,8 @@ export default function (pi: any) {
             ? `${theme.fg("text", modelObj.id)} ${theme.fg("dim", `(${modelObj.provider})`)}`
             : theme.fg("dim", "no model");
 
-          const skillsText = skillCount > 0 ? theme.fg("dim", `${skillCount} skills`) : "";
+          const skillsText =
+            skillCount > 0 ? theme.fg("dim", `${skillCount} skills`) : "";
           const ctxText = hasContext ? theme.fg("accent", "AGENTS.md") : "";
 
           const line1Parts = [
@@ -1224,10 +1545,21 @@ export default function (pi: any) {
           return "";
         }
 
-        protected renderBottomBorder(width: number, hiddenLineCount: number): string {
-          const border = hiddenLineCount > 0 ? `↓ ${hiddenLineCount} more ` : "─".repeat(width);
-          const line = border.length < width ? border + "─".repeat(width - border.length) : border;
-          return this.theme?.fg ? this.theme.fg("dim", line) : `\x1b[90m${line}\x1b[0m`;
+        protected renderBottomBorder(
+          width: number,
+          hiddenLineCount: number,
+        ): string {
+          const border =
+            hiddenLineCount > 0
+              ? `↓ ${hiddenLineCount} more `
+              : "─".repeat(width);
+          const line =
+            border.length < width
+              ? border + "─".repeat(width - border.length)
+              : border;
+          return this.theme?.fg
+            ? this.theme.fg("dim", line)
+            : `\x1b[90m${line}\x1b[0m`;
         }
 
         render(width: number): string[] {
@@ -1240,24 +1572,30 @@ export default function (pi: any) {
       }
 
       ctx.ui.setEditorComponent((tui: any, editorTheme: any, kb: any) => {
-        return new ThinEditor(tui, editorTheme, kb, { embedWorkingStatus: true });
+        return new ThinEditor(tui, editorTheme, kb, {
+          embedWorkingStatus: true,
+        });
       });
     }
 
     // Status Bar ABOVE the input bar:
     // ~/Repository/asm/social (dev) 0.0%/1.0M (auto)           (provider) model • high
     let extStatusCache = new Map<string, string>();
-    ctx.ui.setWidget("status-bar", (_tui: any, theme: any) => {
-      return {
-        render(width: number): string[] {
-          return [renderStatusBarLine(ctx, pi, theme, width, extStatusCache)];
-        },
-        invalidate() {
-          cachedGitStatus.time = 0;
-        },
-        dispose() {},
-      };
-    }, { placement: "aboveEditor" });
+    ctx.ui.setWidget(
+      "status-bar",
+      (_tui: any, theme: any) => {
+        return {
+          render(width: number): string[] {
+            return [renderStatusBarLine(ctx, pi, theme, width, extStatusCache)];
+          },
+          invalidate() {
+            cachedGitStatus.time = 0;
+          },
+          dispose() {},
+        };
+      },
+      { placement: "aboveEditor" },
+    );
 
     // Footer: empty (status is now placed above editor)
     ctx.ui.setFooter((_tui: any, _theme: any, footerData: any) => {
