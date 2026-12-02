@@ -227,7 +227,10 @@ impl SudoSession {
                 let _ = Command::new("sudo").args(["-n", "-v"]).output();
             }
         });
-        Ok(Self { stop, refresh: Some(refresh) })
+        Ok(Self {
+            stop,
+            refresh: Some(refresh),
+        })
     }
 }
 
@@ -429,7 +432,13 @@ fn activate(action: Action, system: &Path) -> Result {
     };
     run(
         Command::new("sudo")
-            .args(["-n", "--", "/run/current-system/sw/bin/nixos-rebuild", action, "--store-path"])
+            .args([
+                "-n",
+                "--",
+                "/run/current-system/sw/bin/nixos-rebuild",
+                action,
+                "--store-path",
+            ])
             .arg(system),
         "NixOS activation",
     )?;
@@ -617,7 +626,7 @@ fn updaters_are_current(updaters: &[&str]) -> bool {
     };
     let sources = updaters
         .iter()
-        .map(|name| PathBuf::from(format!("wabi/src/bin/utils/{}.rs", name.replace('_', "-"))));
+        .map(|name| PathBuf::from(format!("wabi/src/bin/utils/{name}.rs")));
     [
         "wabi/Cargo.toml",
         "wabi/Cargo.lock",
@@ -677,9 +686,10 @@ fn update_apps(updaters: &[&str]) -> Result {
             eprint!("{stdout}{stderr}");
             return Err(format!("{name} update failed ({})", output.status));
         }
-        for line in stdout.lines().filter(|line| {
-            line.starts_with("Successfully updated") || line.starts_with("Updated ")
-        }) {
+        for line in stdout
+            .lines()
+            .filter(|line| line.starts_with("Successfully updated") || line.starts_with("Updated "))
+        {
             println!("      {line}");
         }
         for line in stderr.lines() {
@@ -792,7 +802,13 @@ fn clean_up(system: &Path) -> Result {
     activate(Action::Boot, system)?;
     step("Collecting unreferenced Nix store paths");
     run(
-        Command::new("sudo").args(["-n", "--", "/run/current-system/sw/bin/systemctl", "start", "nix-gc.service"]),
+        Command::new("sudo").args([
+            "-n",
+            "--",
+            "/run/current-system/sw/bin/systemctl",
+            "start",
+            "nix-gc.service",
+        ]),
         "Nix garbage collection",
     )
 }
@@ -823,8 +839,10 @@ fn execute(options: Options) -> Result {
     let git_dir = PathBuf::from(git(&["rev-parse", "--absolute-git-dir"])?.trim_end_matches('\n'));
     let _lock = lock_checkout(&git_dir)?;
     let start = Instant::now();
-    let needs_sudo = matches!(options.action, Action::Maintain | Action::Boot | Action::Switch)
-        || (options.action == Action::Update && options.deploy != Action::Build);
+    let needs_sudo = matches!(
+        options.action,
+        Action::Maintain | Action::Boot | Action::Switch
+    ) || (options.action == Action::Update && options.deploy != Action::Build);
     let _sudo = needs_sudo.then(SudoSession::start).transpose()?;
 
     match options.action {

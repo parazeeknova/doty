@@ -159,39 +159,39 @@ path = "src/bin/utils/mtp_notify.rs"
 
 [[bin]]
 name = "update_hypr_plugins"
-path = "src/bin/utils/update-hypr-plugins.rs"
+path = "src/bin/utils/update_hypr_plugins.rs"
 
 [[bin]]
 name = "update_flea"
-path = "src/bin/utils/update-flea.rs"
+path = "src/bin/utils/update_flea.rs"
 
 [[bin]]
 name = "update_portless"
-path = "src/bin/utils/update-portless.rs"
+path = "src/bin/utils/update_portless.rs"
 
 [[bin]]
 name = "update_herdr"
-path = "src/bin/utils/update-herdr.rs"
+path = "src/bin/utils/update_herdr.rs"
 
 [[bin]]
 name = "update_terminal_browser"
-path = "src/bin/utils/update-terminal-browser.rs"
+path = "src/bin/utils/update_terminal_browser.rs"
 
 [[bin]]
 name = "update_terminal_code"
-path = "src/bin/utils/update-terminal-code.rs"
+path = "src/bin/utils/update_terminal_code.rs"
 
 [[bin]]
 name = "update_bun"
-path = "src/bin/utils/update-bun.rs"
+path = "src/bin/utils/update_bun.rs"
 
 [[bin]]
 name = "update_cua"
-path = "src/bin/utils/update-cua.rs"
+path = "src/bin/utils/update_cua.rs"
 
 [[bin]]
 name = "update_t3code"
-path = "src/bin/utils/update-t3code.rs"
+path = "src/bin/utils/update_t3code.rs"
 
 [[bin]]
 name = "sd_gen"
