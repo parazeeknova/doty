@@ -18,6 +18,13 @@ struct DiskInfo {
 }
 
 #[derive(Serialize)]
+struct NetworkCounters {
+    interface: String,
+    received: u64,
+    transmitted: u64,
+}
+
+#[derive(Serialize)]
 struct SysmonStatus {
     cpu_name: String,
     cpu_usage: i32,
@@ -36,6 +43,7 @@ struct SysmonStatus {
     ram_used: f64,
     disk0: DiskInfo,
     disk1: DiskInfo,
+    network: Option<NetworkCounters>,
 }
 
 fn read_cpu_times() -> Option<(u64, u64)> {
@@ -199,7 +207,10 @@ fn get_gpu_temp() -> i32 {
         ],
     )
     .unwrap_or_default();
-    out.trim().parse::<i32>().unwrap_or(0)
+    out.trim()
+        .parse::<f64>()
+        .map(|temp| temp.round() as i32)
+        .unwrap_or(0)
 }
 
 fn get_gpu_power() -> f64 {
@@ -399,6 +410,62 @@ fn get_disk_info(dev: &str) -> DiskInfo {
     }
 }
 
+fn default_network_interface() -> Option<String> {
+    let routes = fs::read_to_string("/proc/net/route").unwrap_or_default();
+    let ipv4 = routes
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let flags = u32::from_str_radix(fields.get(3)?, 16).ok()?;
+            if fields[1] != "00000000" || *fields.get(7)? != "00000000" || flags & 1 == 0 {
+                return None;
+            }
+            Some((fields.get(6)?.parse::<u32>().ok()?, fields[0]))
+        })
+        .min();
+    if let Some((_, interface)) = ipv4 {
+        return Some(interface.to_owned());
+    }
+
+    fs::read_to_string("/proc/net/ipv6_route")
+        .ok()?
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let interface = *fields.get(9)?;
+            let flags = u32::from_str_radix(fields[8], 16).ok()?;
+            if fields[1] != "00" || interface == "lo" || flags & 1 == 0 || flags & 0x200 != 0 {
+                return None;
+            }
+            Some((
+                u32::from_str_radix(fields[5], 16).ok()?,
+                interface.to_owned(),
+            ))
+        })
+        .min()
+        .map(|(_, interface)| interface)
+}
+
+fn get_network_counters() -> Option<NetworkCounters> {
+    let interface = default_network_interface()?;
+    let counters = fs::read_to_string("/proc/net/dev").ok()?;
+    for line in counters.lines().skip(2) {
+        let Some((name, values)) = line.split_once(':') else {
+            continue;
+        };
+        if name.trim() == interface {
+            let mut fields = values.split_whitespace();
+            return Some(NetworkCounters {
+                interface,
+                received: fields.next()?.parse().ok()?,
+                transmitted: fields.nth(7)?.parse().ok()?,
+            });
+        }
+    }
+    None
+}
+
 fn main() {
     let cpu_n = get_cpu_name();
     let cpu = get_cpu_usage();
@@ -433,6 +500,7 @@ fn main() {
         ram_used: ram_usd,
         disk0,
         disk1,
+        network: get_network_counters(),
     };
     print_json(&status);
 }
