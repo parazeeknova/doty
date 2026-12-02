@@ -661,9 +661,13 @@
       };
 
       config = {
-        environment.systemPackages = lib.optional (
-          audio.speakerTuning && audio.surroundPlayback
-        ) atmosPlayer;
+        environment.systemPackages = lib.optionals (audio.speakerTuning && audio.surroundPlayback) [
+          atmosPlayer
+          (import ./packages/_truehd_atmos.nix {
+            inherit pkgs;
+            pipewire = config.services.pipewire.package;
+          })
+        ];
         services.pulseaudio.enable = false;
         security.rtkit.enable = true;
         systemd.user.services.wireplumber.environment.ACP_PATHS_DIR = "${cmediaMixer}/paths";
