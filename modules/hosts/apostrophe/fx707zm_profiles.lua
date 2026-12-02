@@ -19,6 +19,8 @@ local saved = state:load ()
 local metadata = ImplMetadata ("doty-audio")
 local applied = {}
 local surround = {}
+local jack_route
+local jack_override
 local log = Log.open_topic ("doty-audio")
 local first_slot = 64 -- Leave low graph orders available to WirePlumber's standard rules.
 local slots = 6
@@ -101,8 +103,7 @@ local function endpoint (node)
     end
     return props["node.name"]:match ("%.analog%-stereo$") and "usb" or nil
   end
-  -- UAC1 on the FX707ZM advertises a shared Speaker terminal. Only an
-  -- explicit ALSA route distinguishes AUX, so keep the manual fallback.
+  -- An explicit ALSA route takes precedence over the shared-terminal policy.
   local pcm = tonumber (props["card.profile.device"])
   for pod in device:iterate_params ("Route") do
     local route = utils.parseParam (pod, "Route")
@@ -116,7 +117,7 @@ local function endpoint (node)
       end
     end
   end
-  return saved.shared_analog or config.fallback, true
+  return jack_override or jack_route or saved.shared_analog or config.fallback, true
 end
 
 local function selection (node)
@@ -327,6 +328,15 @@ end
 
 metadata:connect ("changed", function (_, subject, key, _, value)
   if subject ~= 0 or not key or not value then return end
+  if key == "jack-route" and config.cmediaJackEnabled then
+    local sensed = (value == "speaker" or value == "aux") and value or nil
+    if jack_route ~= sensed then
+      jack_route = sensed
+      jack_override = nil
+      for node in nodes:iterate () do apply (node) end
+    end
+    return
+  end
   local kind, name = key:match ("^request%-(%w+)%.(.+)$")
   if not name or (kind ~= "profile" and kind ~= "route" and kind ~= "custom" and kind ~= "ieq") then return end
   local node = nodes:lookup { Constraint { "node.name", "=", name } }
@@ -338,6 +348,7 @@ metadata:connect ("changed", function (_, subject, key, _, value)
       state:save_after_timeout (saved)
       apply (node)
     elseif kind == "route" and shared and (value == "speaker" or value == "aux") then
+      if jack_route then jack_override = value end
       saved.shared_analog = value
       state:save_after_timeout (saved)
       apply (node)

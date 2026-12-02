@@ -37,6 +37,41 @@
       '';
 
       audio = config.apostrophe.audio;
+      cmediaJackEnabled = audio.speakerTuning && audio.cmediaJackDetection;
+      cmediaJack = config.boot.kernelPackages.callPackage (
+        {
+          stdenv,
+          kernel,
+          kernelModuleMakeFlags,
+        }:
+        stdenv.mkDerivation {
+          pname = "doty-cmedia-jack";
+          version = "1";
+          dontUnpack = true;
+          nativeBuildInputs = kernel.moduleBuildDependencies;
+          buildPhase = ''
+            cp ${./packages/cmedia_jack.c} cmedia_jack.c
+            echo 'obj-m := cmedia_jack.o' > Makefile
+            make -C "${kernel.dev}/lib/modules/${kernel.modDirVersion}/build" \
+              ${lib.escapeShellArgs kernelModuleMakeFlags} M="$PWD" modules
+          '';
+          installPhase = ''
+            install -Dm644 cmedia_jack.ko "$out/lib/modules/${kernel.modDirVersion}/extra/cmedia_jack.ko"
+          '';
+        }
+      ) { };
+      jackRouteBridge =
+        pkgs.runCommand "doty-cmedia-jack-route"
+          {
+            nativeBuildInputs = [
+              pkgs.rustc
+              pkgs.stdenv.cc
+            ];
+          }
+          ''
+            mkdir -p "$out/bin"
+            rustc --edition 2024 -D warnings -O ${./packages/cmedia_jack_route.rs} -o "$out/bin/doty-cmedia-jack-route"
+          '';
       atmosPlayer =
         let
           gst = pkgs.gst_all_1;
@@ -701,6 +736,12 @@
         description = "Onboard playback tuning when the codec exposes a shared analog route without jack detection.";
       };
 
+      options.apostrophe.audio.cmediaJackDetection = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Switch the shared FX707ZM C-Media output on observed AUX jack events.";
+      };
+
       options.apostrophe.audio.headphoneSize = lib.genAttrs [ "aux" "usb" ] (
         route:
         lib.mkOption {
@@ -716,6 +757,16 @@
       );
 
       config = {
+        boot.extraModulePackages = lib.optional cmediaJackEnabled cmediaJack;
+        boot.kernelModules = lib.optional cmediaJackEnabled "cmedia_jack";
+        systemd.user.services.doty-cmedia-jack-route = lib.mkIf cmediaJackEnabled {
+          description = "Report the FX707ZM headphone jack state to WirePlumber";
+          after = [ "wireplumber.service" ];
+          partOf = [ "wireplumber.service" ];
+          wantedBy = [ "wireplumber.service" ];
+          path = [ config.services.pipewire.package ];
+          serviceConfig.ExecStart = "${jackRouteBridge}/bin/doty-cmedia-jack-route";
+        };
         environment.systemPackages = lib.optionals (audio.speakerTuning && audio.surroundPlayback) [
           atmosPlayer
           (import ./packages/_truehd_atmos.nix {
@@ -773,7 +824,7 @@
                 ];
                 "wireplumber.profiles".main."custom.doty-audio-profiles" = "required";
                 "doty.audio.config" = {
-                  inherit calibratedAuxDynamic;
+                  inherit calibratedAuxDynamic cmediaJackEnabled;
                   onboardUsb = cmediaUsb;
                   fallback = audio.analogFallback;
                   default = if audio.speakerProfile == "oem" then "dynamic" else audio.speakerProfile;
