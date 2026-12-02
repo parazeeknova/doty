@@ -2,17 +2,25 @@
   perSystem =
     { pkgs, ... }:
     {
-      packages.doty = pkgs.runCommandCC "doty" {
-        nativeBuildInputs = [ pkgs.rustc pkgs.makeWrapper ];
-      } ''
-        mkdir -p "$out/bin"
-        rustc --edition=2024 -C opt-level=2 ${../../wabi/rebuild.rs} -o "$out/bin/doty"
-        wrapProgram "$out/bin/doty" --prefix PATH : ${pkgs.lib.makeBinPath [
-          pkgs.git
-          pkgs.tack
-          pkgs.nix-output-monitor
-        ]}
-      '';
+      packages.doty =
+        pkgs.runCommandCC "doty"
+          {
+            nativeBuildInputs = [
+              pkgs.rustc
+              pkgs.makeWrapper
+            ];
+          }
+          ''
+            mkdir -p "$out/bin"
+            rustc --edition=2024 -C opt-level=2 ${../../wabi/rebuild.rs} -o "$out/bin/doty"
+            wrapProgram "$out/bin/doty" --prefix PATH : ${
+              pkgs.lib.makeBinPath [
+                pkgs.git
+                pkgs.tack
+                pkgs.nix-output-monitor
+              ]
+            }
+          '';
 
       packages.doty-sleep = pkgs.rustPlatform.buildRustPackage {
         pname = "doty-sleep";
@@ -21,8 +29,14 @@
         cargoLock.lockFile = ../../wabi/Cargo.lock;
         nativeBuildInputs = [ pkgs.pkg-config ];
         buildInputs = [ pkgs.sqlite ];
-        cargoBuildFlags = [ "--bin" "doty-sleep" ];
-        cargoTestFlags = [ "--bin" "doty-sleep" ];
+        cargoBuildFlags = [
+          "--bin"
+          "doty-sleep"
+        ];
+        cargoTestFlags = [
+          "--bin"
+          "doty-sleep"
+        ];
         meta.mainProgram = "doty-sleep";
       };
 
@@ -31,9 +45,19 @@
         version = "0.1.0";
         src = ../../wabi;
         cargoLock.lockFile = ../../wabi/Cargo.lock;
-        cargoBuildFlags = [ "--bin" "wabi-desktop" ];
-        cargoTestFlags = [ "--bin" "wabi-desktop" ];
-        nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper pkgs.copyDesktopItems ];
+        cargoBuildFlags = [
+          "--bin"
+          "wabi-desktop"
+        ];
+        cargoTestFlags = [
+          "--bin"
+          "wabi-desktop"
+        ];
+        nativeBuildInputs = [
+          pkgs.pkg-config
+          pkgs.makeWrapper
+          pkgs.copyDesktopItems
+        ];
         buildInputs = [ pkgs.sqlite ];
         desktopItems = [
           (pkgs.makeDesktopItem {
@@ -42,40 +66,53 @@
             exec = "wabi-desktop transcode %f";
             icon = "video-x-generic";
             mimeTypes = [
-              "image/jpeg" "image/png" "image/webp" "image/gif" "image/heic" "image/avif"
-              "video/mp4" "video/quicktime" "video/webm" "video/x-matroska"
+              "image/jpeg"
+              "image/png"
+              "image/webp"
+              "image/gif"
+              "image/heic"
+              "image/avif"
+              "video/mp4"
+              "video/quicktime"
+              "video/webm"
+              "video/x-matroska"
             ];
           })
         ];
         postFixup = ''
-          wrapProgram "$out/bin/wabi-desktop" --prefix PATH : "$out/bin:${pkgs.lib.makeBinPath (with pkgs; [
-            chafa
-            cliphist
-            coreutils
-            ffmpeg
-            ffmpegthumbnailer
-            file
-            fuzzel
-            gpu-screen-recorder
-            grim
-            hyprpicker
-            imagemagick
-            libnotify
-            mpv
-            pulseaudio
-            quickshell
-            slurp
-            swappy
-            tesseract
-            tmux
-            v4l-utils
-            wf-recorder
-            wl-clipboard
-            xdg-terminal-exec
-            xdg-utils
-            zbar
-            zenity
-          ])}"
+          wrapProgram "$out/bin/wabi-desktop" --prefix PATH : "$out/bin:${
+            pkgs.lib.makeBinPath (
+              with pkgs;
+              [
+                chafa
+                cliphist
+                coreutils
+                ffmpeg
+                ffmpegthumbnailer
+                file
+                fuzzel
+                gpu-screen-recorder
+                grim
+                hyprpicker
+                imagemagick
+                libnotify
+                mpv
+                pulseaudio
+                quickshell
+                slurp
+                swappy
+                tesseract
+                tmux
+                v4l-utils
+                wf-recorder
+                wl-clipboard
+                xdg-terminal-exec
+                xdg-utils
+                zbar
+                zenity
+              ]
+            )
+          }"
         '';
         meta.mainProgram = "wabi-desktop";
       };
@@ -93,6 +130,20 @@
           nixfmt
           qt6.qtdeclarative
           stylua
+          luajitPackages.luacheck
+          shellcheck
+          shfmt
+          fish
+          biome
+          ruff
+          taplo
+          jq
+          yq-go
+          libxml2
+          actionlint
+          cmake
+          clang-tools
+          statix
           gnumake
           git
           tack
@@ -101,6 +152,8 @@
         ];
 
         RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
+        DOTY_HOOKS_SHELL = "1";
+        QML_IMPORT_PATH = "${pkgs.quickshell}/${pkgs.qt6.qtbase.qtQmlPrefix}";
       };
     };
 }

@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+
+with_nix() {
+    if [ "${DOTY_HOOKS_SHELL:-}" = 1 ] || ! command -v nix >/dev/null 2>&1; then
+        echo "doty hooks: run nix develop to load the required tools" >&2
+        exit 1
+    fi
+    if [ "${GIT_INDEX_FILE+x}" = x ]; then
+        exec env -u GIT_INDEX_FILE nix develop --option warn-dirty false --command \
+            env "GIT_INDEX_FILE=$GIT_INDEX_FILE" sh .githooks/pre-commit "$@"
+    fi
+    exec nix develop --option warn-dirty false --command sh .githooks/pre-commit "$@"
+}
+
+runner=$(git rev-parse --git-path doty-hooks-runner)
+if [ ! -x "$runner" ] || [ .githooks/pre_commit.rs -nt "$runner" ] || [ .githooks/quality.rs -nt "$runner" ]; then
+    if ! rustc --version >/dev/null 2>&1; then
+        with_nix "$@"
+    fi
+    temporary="$runner.$$"
+    trap 'rm -f "$temporary"' EXIT
+    rustc --edition=2024 -o "$temporary" .githooks/pre_commit.rs
+    mv -f "$temporary" "$runner"
+    trap - EXIT
+fi
+
+status=0
+"$runner" "$@" || status=$?
+if [ "$status" -eq 78 ]; then
+    with_nix "$@"
+fi
+exit "$status"
