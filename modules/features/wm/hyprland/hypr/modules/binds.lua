@@ -291,13 +291,11 @@ hl.bind(
 		"pgrep -f '[q]uickshell --config workspace_popup' >/dev/null && quickshell -c workspace_popup ipc call workspace_popup close || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config workspace_popup"
 	)
 )
--- Jump-to-a-recent-window list. This popup only exposes a `close` IPC call (no
--- `toggle`), so use the close-if-running / launch-if-not pattern rather than a
--- toggle, which would re-open an already-open popup.
+-- Applications drawer (nested Apps view inside apps_popup)
 hl.bind(
 	mainMod .. (desktop.universal and " + CTRL + A" or " + A"),
 	hl.dsp.exec_cmd(
-		"pgrep -f '[q]uickshell --config recents_popup' >/dev/null && quickshell -c recents_popup ipc call recents_popup close || env QS_KEYBOARD=1 env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config recents_popup"
+		"pgrep -f '[q]uickshell --config apps_popup' >/dev/null && quickshell -c apps_popup ipc call apps_popup toggleScope apps || (env QS_START_SCOPE=apps env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell -d --config apps_popup)"
 	)
 )
 hl.bind(
@@ -356,11 +354,19 @@ hl.bind(mainMod .. " + H", hl.dsp.exec_cmd("pypr toggle herdr"))
 
 -- Quickshell popups
 if desktop.universal then
-	hl.bind(mainMod .. " + CTRL + V", hl.dsp.exec_cmd("wabi-desktop clipboard history"), { description = "Clipboard history" })
+	hl.bind(
+		mainMod .. " + CTRL + V",
+		hl.dsp.exec_cmd("wabi-desktop clipboard history"),
+		{ description = "Clipboard history" }
+	)
 else
 	hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("wabi-desktop clipboard history"), { description = "Clipboard history" })
 end
-hl.bind(mainMod .. " + CTRL + SPACE", hl.dsp.exec_cmd("wabi-desktop menu popup media_popup"), { description = "Media & OCR" })
+hl.bind(
+	mainMod .. " + CTRL + SPACE",
+	hl.dsp.exec_cmd("wabi-desktop menu popup media_popup"),
+	{ description = "Media & OCR" }
+)
 hl.bind(
 	mainMod .. " + comma",
 	hl.dsp.exec_cmd(
@@ -403,10 +409,7 @@ hl.bind(
 		"pgrep -f '[q]uickshell --config battery_popup' >/dev/null && quickshell -c battery_popup ipc call battery_popup close || env QS_KEYBOARD=1 env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config battery_popup"
 	)
 )
-hl.bind(
-	mainMod .. " + CTRL + ALT + B",
-	hl.dsp.exec_cmd("~/.config/quickshell/battery_popup/get_battery_status notify")
-)
+hl.bind(mainMod .. " + CTRL + ALT + B", hl.dsp.exec_cmd("~/.config/quickshell/battery_popup/get_battery_status notify"))
 hl.bind(
 	mainMod .. " + SHIFT + N",
 	hl.dsp.exec_cmd(
@@ -469,13 +472,29 @@ hl.bind("SUPER_L", hl.dsp.workspace.toggle_special("magic"), {
 ---------------------
 
 hl.bind("Print", hl.dsp.exec_cmd("wabi-desktop capture screen"), { locked = true, description = "Screenshot monitor" })
-hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd("wabi-desktop capture region --edit"), { description = "Annotate a screenshot region" })
+hl.bind(
+	mainMod .. " + SHIFT + S",
+	hl.dsp.exec_cmd("wabi-desktop capture region --edit"),
+	{ description = "Annotate a screenshot region" }
+)
 hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd("wabi-desktop capture region"), { description = "Screenshot region" })
-hl.bind(mainMod .. " + SHIFT + X", hl.dsp.exec_cmd("wabi-desktop capture ocr"), { description = "Extract text from screen" })
+hl.bind(
+	mainMod .. " + SHIFT + X",
+	hl.dsp.exec_cmd("wabi-desktop capture ocr"),
+	{ description = "Extract text from screen" }
+)
 hl.bind(mainMod .. " + CTRL + Print", hl.dsp.exec_cmd("wabi-desktop capture qr"), { description = "Scan QR code" })
 hl.bind("ALT + Print", hl.dsp.exec_cmd("wabi-desktop record toggle"), { description = "Screen recording menu or stop" })
-hl.bind(mainMod .. " + ALT + bracketleft", hl.dsp.exec_cmd("wabi-desktop record smaller"), { description = "Shrink recording webcam" })
-hl.bind(mainMod .. " + ALT + bracketright", hl.dsp.exec_cmd("wabi-desktop record larger"), { description = "Enlarge recording webcam" })
+hl.bind(
+	mainMod .. " + ALT + bracketleft",
+	hl.dsp.exec_cmd("wabi-desktop record smaller"),
+	{ description = "Shrink recording webcam" }
+)
+hl.bind(
+	mainMod .. " + ALT + bracketright",
+	hl.dsp.exec_cmd("wabi-desktop record larger"),
+	{ description = "Enlarge recording webcam" }
+)
 
 ---------------------
 ---    System     ---

@@ -17,29 +17,126 @@ Scope {
     property var filteredApps: []
     property var activeWindows: []
     property int selectedActiveWindowIndex: -1
-    property var appDisplayList: []
-    property var webSearchDisplayList: []
-    property var fileSearchDisplayList: []
     property var gitRepos: []
-    property var gitRepoSearchResults: []
     property var bookmarks: []
-    property var bookmarkDisplayList: []
+    property var rootFileResults: []
+    property string rootFileResultsQuery: ""
+    property var displayList: []
     property bool isLoaded: false
-    property bool isWebSearchMode: root.activeTab === 1 || searchQuery.trim().startsWith("!")
-    property bool isFileSearchMode: root.activeTab === 2 || searchQuery.trim().startsWith("@")
-    property bool isGitRepoMode: root.activeTab === 3 || searchQuery.trim().startsWith("#")
+    property string activeScope: Quickshell.env("QS_START_SCOPE") || "root"
+    property bool directScopeMode: Quickshell.env("QS_START_SCOPE") !== ""
+    readonly property string effectiveScope: {
+        if (root.activeScope !== "root")
+            return root.activeScope;
+        var q = root.searchQuery.trim();
+        if (q.startsWith("!"))
+            return "web";
+        if (q.startsWith("@"))
+            return "files";
+        if (q.startsWith("#"))
+            return "github";
+        if (q.startsWith("~"))
+            return "bookmarks";
+        return "root";
+    }
+    readonly property bool isWebSearchMode: effectiveScope === "web"
+    readonly property bool isFileSearchMode: effectiveScope === "files"
+    readonly property bool isGitRepoMode: effectiveScope === "github"
     onIsGitRepoModeChanged: {
         if (isGitRepoMode && gitRepos.length === 0 && !gitRepoListProc.running) {
             gitRepoListProc.running = true;
         }
     }
-    property bool isBookmarkMode: root.activeTab === 4 || searchQuery.trim().startsWith("~")
+    readonly property bool isBookmarkMode: effectiveScope === "bookmarks"
     property string searchQuery: ""
     property int selectedIndex: 0
-    property int activeTab: 0
-    property string fileSearchQuery: ""
     property string rawSearchQuery: ""
     readonly property string fontName: "FiraCode Nerd Font"
+
+    readonly property var launcherActions: [
+        {
+            "scope": "apps",
+            "label": "Apps",
+            "hint": "all installed applications",
+            "icon": "󰀻",
+            "keywords": "apps applications programs software launcher"
+        },
+        {
+            "scope": "web",
+            "label": "Web Search",
+            "hint": "duckduckgo, !yt, !g, !gh, !w",
+            "icon": "󰖟",
+            "keywords": "web search browser internet google duckduckgo youtube github wikipedia !"
+        },
+        {
+            "scope": "files",
+            "label": "Search Files",
+            "hint": "recent & local files",
+            "icon": "󰉋",
+            "keywords": "files folders documents open path @"
+        },
+        {
+            "scope": "github",
+            "label": "GitHub Repos",
+            "hint": "browse & search repositories",
+            "icon": "󰊤",
+            "keywords": "github git repos repositories code #"
+        },
+        {
+            "scope": "bookmarks",
+            "label": "Bookmarks",
+            "hint": "saved urls & quick links",
+            "icon": "",
+            "keywords": "bookmarks urls links saved ~"
+        }
+    ]
+
+    function scopeTitle(scope) {
+        for (var i = 0; i < launcherActions.length; i++) {
+            if (launcherActions[i].scope === scope)
+                return launcherActions[i].label;
+        }
+        return "Applications";
+    }
+
+    function scopePlaceholder() {
+        if (effectiveScope === "apps")
+            return "search applications...";
+        if (effectiveScope === "web")
+            return "search the web (!yt, !g, !gh, !w)...";
+        if (effectiveScope === "files")
+            return "search files...";
+        if (effectiveScope === "github")
+            return "search github repos...";
+        if (effectiveScope === "bookmarks")
+            return "search or type url to bookmark...";
+        return "search apps & actions...";
+    }
+
+    function enterScope(scope) {
+        root.directScopeMode = false;
+        root.activeScope = scope;
+        root.searchQuery = "";
+        root.rawSearchQuery = "";
+        root.selectedActiveWindowIndex = -1;
+        root.selectedIndex = 0;
+        root.resetSearchInput("");
+        root.filterApps();
+    }
+
+    function goBackToRoot() {
+        if (root.activeScope === "root" || root.directScopeMode)
+            return false;
+        root.directScopeMode = false;
+        root.activeScope = "root";
+        root.searchQuery = "";
+        root.rawSearchQuery = "";
+        root.selectedActiveWindowIndex = -1;
+        root.selectedIndex = 0;
+        root.resetSearchInput("");
+        root.filterApps();
+        return true;
+    }
 
     // Warm-open mode: process stays alive after close, reopened via IPC.
     property bool stayResident: true
@@ -47,11 +144,15 @@ Scope {
     signal requestClose
     signal requestOpen
     signal requestToggle
+    signal requestToggleScope(string scope)
     signal resetSearchInput(string text)
 
     function filterApps() {
-        if (searchQuery.trim() === "") {
+        var trimmedQuery = searchQuery.trim();
+        if (trimmedQuery === "") {
             filteredApps = apps;
+            root.rootFileResults = [];
+            root.rootFileResultsQuery = "";
         } else {
             var temp = [];
             var query = searchQuery.toLowerCase();
@@ -61,8 +162,14 @@ Scope {
                     temp.push(app);
             }
             filteredApps = temp;
+            if (root.effectiveScope === "root") {
+                if (trimmedQuery.length >= 2)
+                    fileSearchDebounce.restart();
+                if (root.gitRepos.length === 0 && !gitRepoListProc.running)
+                    gitRepoListProc.running = true;
+            }
         }
-        rebuildDisplayList();
+        rebuildDisplayList(false);
     }
 
     function parseWebSearch(query) {
@@ -138,6 +245,9 @@ Scope {
             else
                 return trigger + " " + item.query;
         } else {
+            var q = root.rawSearchQuery.trim();
+            if (q && !q.startsWith("!"))
+                return "!" + q;
             return root.searchQuery;
         }
     }
@@ -212,23 +322,23 @@ Scope {
         deleteBookmarkProc.running = true;
     }
 
-    function getActiveDisplayList() {
-        if (root.isBookmarkMode)
-            return root.bookmarkDisplayList;
-        else if (root.isGitRepoMode)
-            return root.gitRepoSearchResults;
-        else if (root.isFileSearchMode)
-            return root.fileSearchDisplayList;
-        else if (root.isWebSearchMode)
-            return root.webSearchDisplayList;
-        else
-            return root.appDisplayList;
+    function isSelectableItem(item) {
+        if (!item)
+            return false;
+        return item.type === "app" || item.type === "action_mode" || item.type === "web_search" || item.type === "file" || item.type === "git_repo" || item.type === "bookmark" || item.type === "add_bookmark";
     }
 
-    function rebuildDisplayList() {
+    function getActiveDisplayList() {
+        return root.displayList;
+    }
+
+    function rebuildDisplayList(preserveSelection) {
+        var prevItem = (preserveSelection && root.displayList[root.selectedIndex]) ? root.displayList[root.selectedIndex] : null;
         var list = [];
         var query = root.searchQuery.trim();
-        if (root.activeTab === 4 || query.startsWith("~")) {
+        var scope = root.effectiveScope;
+
+        if (scope === "bookmarks") {
             var bookmarkQuery = query.startsWith("~") ? query.substring(1).trim() : query;
             var matching = [];
             for (var idx = 0; idx < root.bookmarks.length; idx++) {
@@ -250,12 +360,12 @@ Scope {
             }
             if (bookmarkQuery !== "") {
                 var alreadyBookmarked = false;
-                for (var i = 0; i < root.bookmarks.length; i++) {
+                for (var i2 = 0; i2 < root.bookmarks.length; i2++) {
                     var normUrl = bookmarkQuery.toLowerCase();
                     if (!normUrl.includes("://"))
                         normUrl = "https://" + normUrl;
 
-                    if (root.bookmarks[i].url.toLowerCase() === normUrl) {
+                    if (root.bookmarks[i2].url.toLowerCase() === normUrl) {
                         alreadyBookmarked = true;
                         break;
                     }
@@ -271,17 +381,21 @@ Scope {
                     "name": "type a URL to bookmark..."
                 });
             }
-            root.bookmarkDisplayList = list;
-        } else if (root.activeTab === 1 || query.startsWith("!")) {
+            root.displayList = list;
+        } else if (scope === "web") {
             if (query === "" || query === "!") {
                 if (root.webHistory.length > 0) {
-                    for (var i = 0; i < root.webHistory.length; i++) {
-                        var item = root.webHistory[i];
+                    list.push({
+                        "type": "header",
+                        "name": "recent web searches"
+                    });
+                    for (var wi = 0; wi < root.webHistory.length; wi++) {
+                        var witem = root.webHistory[wi];
                         list.push({
                             "type": "web_search",
-                            "engine": item.engine,
-                            "url": item.url,
-                            "query": item.query,
+                            "engine": witem.engine,
+                            "url": witem.url,
+                            "query": witem.query,
                             "is_history": true
                         });
                     }
@@ -298,7 +412,7 @@ Scope {
                 var webSearch = null;
                 if (query.startsWith("!"))
                     webSearch = root.parseWebSearch(root.searchQuery);
-                else if (root.activeTab === 1 && query !== "")
+                else if (query !== "")
                     webSearch = {
                         "engine": "duckduckgo",
                         "url": "https://duckduckgo.com/?q=" + encodeURIComponent(query),
@@ -332,8 +446,8 @@ Scope {
                     });
                 }
             }
-            root.webSearchDisplayList = list;
-        } else if (root.activeTab === 2 || query.startsWith("@")) {
+            root.displayList = list;
+        } else if (scope === "files") {
             var fileQuery = query.startsWith("@") ? query.substring(1).trim() : query;
             if (fileQuery === "") {
                 if (root.fileHistory.length > 0) {
@@ -341,11 +455,10 @@ Scope {
                         "type": "header",
                         "name": "recent files"
                     });
-                    for (var i = 0; i < root.fileHistory.length; i++) {
-                        var item = root.fileHistory[i];
+                    for (var fi = 0; fi < root.fileHistory.length; fi++) {
                         list.push({
                             "type": "file",
-                            "data": item
+                            "data": root.fileHistory[fi]
                         });
                     }
                 } else {
@@ -354,23 +467,22 @@ Scope {
                         "name": "type to search files..."
                     });
                 }
-                root.fileSearchDisplayList = list;
+                root.displayList = list;
             } else {
                 fileSearchDebounce.restart();
             }
-        } else if (query.startsWith("#")) {
-            var gitQuery = query.substring(1).trim();
+        } else if (scope === "github") {
+            var gitQuery = query.startsWith("#") ? query.substring(1).trim() : query;
             if (gitQuery === "") {
                 if (root.gitRepos.length > 0) {
                     list.push({
                         "type": "header",
                         "name": "your repos"
                     });
-                    for (var i = 0; i < root.gitRepos.length; i++) {
-                        var repo = root.gitRepos[i];
+                    for (var gi = 0; gi < root.gitRepos.length; gi++) {
                         list.push({
                             "type": "git_repo",
-                            "data": repo
+                            "data": root.gitRepos[gi]
                         });
                     }
                 } else {
@@ -379,62 +491,235 @@ Scope {
                         "name": "type to search repos..."
                     });
                 }
-                root.gitRepoSearchResults = list;
+                root.displayList = list;
             } else {
                 gitRepoSearchDebounce.restart();
             }
-        } else {
-            if (root.searchQuery.trim() === "") {
+        } else if (scope === "apps") {
+            if (query === "") {
                 if (root.mostUsed.length > 0) {
                     list.push({
                         "type": "header",
                         "name": "most used"
                     });
-                    for (var i = 0; i < root.mostUsed.length; i++) {
+                    for (var ami = 0; ami < root.mostUsed.length; ami++) {
                         list.push({
                             "type": "app",
-                            "data": root.mostUsed[i]
+                            "data": root.mostUsed[ami]
                         });
                     }
                     list.push({
                         "type": "separator"
                     });
                 }
-                for (var j = 0; j < filteredApps.length; j++) {
+                for (var aj = 0; aj < filteredApps.length; aj++) {
                     list.push({
                         "type": "app",
-                        "data": filteredApps[j]
+                        "data": filteredApps[aj]
                     });
                 }
             } else {
+                for (var ak2 = 0; ak2 < filteredApps.length; ak2++) {
+                    list.push({
+                        "type": "app",
+                        "data": filteredApps[ak2]
+                    });
+                }
+            }
+            root.displayList = list;
+        } else {
+            if (query === "") {
+                for (var ai = 0; ai < root.launcherActions.length; ai++) {
+                    list.push({
+                        "type": "action_mode",
+                        "data": root.launcherActions[ai]
+                    });
+                }
+            } else {
+                var matchedActions = [];
+                for (var ak = 0; ak < root.launcherActions.length; ak++) {
+                    var act = root.launcherActions[ak];
+                    if (act.label.toLowerCase().indexOf(query) !== -1 || act.keywords.indexOf(query) !== -1) {
+                        matchedActions.push({
+                            "type": "action_mode",
+                            "data": act
+                        });
+                    }
+                }
+
+                var matchedBookmarks = [];
+                for (var bi = 0; bi < root.bookmarks.length; bi++) {
+                    var bm = root.bookmarks[bi];
+                    if ((bm.url || "").toLowerCase().indexOf(query) !== -1 || (bm.name || "").toLowerCase().indexOf(query) !== -1) {
+                        matchedBookmarks.push({
+                            "type": "bookmark",
+                            "data": bm
+                        });
+                        if (matchedBookmarks.length >= 5)
+                            break;
+                    }
+                }
+
+                var matchedFiles = [];
+                var seenPaths = {};
+                for (var fhi = 0; fhi < root.fileHistory.length; fhi++) {
+                    var fh = root.fileHistory[fhi];
+                    var fpath = fh.path || "";
+                    if ((fh.name || "").toLowerCase().indexOf(query) !== -1 || fpath.toLowerCase().indexOf(query) !== -1) {
+                        seenPaths[fpath] = true;
+                        matchedFiles.push({
+                            "type": "file",
+                            "data": fh
+                        });
+                        if (matchedFiles.length >= 6)
+                            break;
+                    }
+                }
+                if (root.rootFileResultsQuery === query) {
+                    for (var rfi = 0; rfi < root.rootFileResults.length && matchedFiles.length < 6; rfi++) {
+                        var rf = root.rootFileResults[rfi];
+                        var rpath = rf.path || "";
+                        if (!seenPaths[rpath]) {
+                            seenPaths[rpath] = true;
+                            matchedFiles.push({
+                                "type": "file",
+                                "data": rf
+                            });
+                        }
+                    }
+                }
+
+                var matchedRepos = [];
+                for (var gri = 0; gri < root.gitRepos.length; gri++) {
+                    var repo = root.gitRepos[gri];
+                    if ((repo.name || "").toLowerCase().indexOf(query) !== -1 || (repo.owner_login || "").toLowerCase().indexOf(query) !== -1 || (repo.description || "").toLowerCase().indexOf(query) !== -1) {
+                        matchedRepos.push({
+                            "type": "git_repo",
+                            "data": repo
+                        });
+                        if (matchedRepos.length >= 5)
+                            break;
+                    }
+                }
+
+                var matchedWebHistory = [];
+                for (var whi = 0; whi < root.webHistory.length; whi++) {
+                    var wh = root.webHistory[whi];
+                    if ((wh.query || "").toLowerCase().indexOf(query) !== -1 || (wh.engine || "").toLowerCase().indexOf(query) !== -1) {
+                        matchedWebHistory.push({
+                            "type": "web_search",
+                            "engine": wh.engine,
+                            "url": wh.url,
+                            "query": wh.query,
+                            "is_history": true
+                        });
+                        if (matchedWebHistory.length >= 3)
+                            break;
+                    }
+                }
+
                 for (var k = 0; k < filteredApps.length; k++) {
                     list.push({
                         "type": "app",
                         "data": filteredApps[k]
                     });
                 }
+
+                if (matchedActions.length > 0) {
+                    if (list.length > 0)
+                        list.push({
+                            "type": "separator"
+                        });
+                    for (var ma = 0; ma < matchedActions.length; ma++)
+                        list.push(matchedActions[ma]);
+                }
+
+                if (matchedBookmarks.length > 0) {
+                    if (list.length > 0)
+                        list.push({
+                            "type": "separator"
+                        });
+                    list.push({
+                        "type": "header",
+                        "name": "bookmarks"
+                    });
+                    for (var mb = 0; mb < matchedBookmarks.length; mb++)
+                        list.push(matchedBookmarks[mb]);
+                }
+
+                if (matchedFiles.length > 0) {
+                    if (list.length > 0)
+                        list.push({
+                            "type": "separator"
+                        });
+                    list.push({
+                        "type": "header",
+                        "name": "files"
+                    });
+                    for (var mf = 0; mf < matchedFiles.length; mf++)
+                        list.push(matchedFiles[mf]);
+                }
+
+                if (matchedRepos.length > 0) {
+                    if (list.length > 0)
+                        list.push({
+                            "type": "separator"
+                        });
+                    list.push({
+                        "type": "header",
+                        "name": "github repos"
+                    });
+                    for (var mr = 0; mr < matchedRepos.length; mr++)
+                        list.push(matchedRepos[mr]);
+                }
+
+                if (list.length > 0)
+                    list.push({
+                        "type": "separator"
+                    });
+                for (var mw = 0; mw < matchedWebHistory.length; mw++)
+                    list.push(matchedWebHistory[mw]);
+
+                // Direct web search action fallback right inside root search
+                list.push({
+                    "type": "web_search",
+                    "engine": "duckduckgo",
+                    "url": "https://duckduckgo.com/?q=" + encodeURIComponent(root.rawSearchQuery.trim()),
+                    "query": root.rawSearchQuery.trim(),
+                    "is_history": false
+                });
             }
-            root.appDisplayList = list;
+            root.displayList = list;
+        }
+        if (preserveSelection && prevItem) {
+            for (var pIdx = 0; pIdx < list.length; pIdx++) {
+                var cand = list[pIdx];
+                if (cand && cand.type === prevItem.type && JSON.stringify(cand) === JSON.stringify(prevItem)) {
+                    root.selectedIndex = pIdx;
+                    return;
+                }
+            }
         }
         selectFirstApp();
     }
 
     function selectFirstApp() {
-        var list = root.getActiveDisplayList();
+        var list = root.displayList;
         for (var i = 0; i < list.length; i++) {
-            if (list[i].type === "app" || list[i].type === "web_search" || list[i].type === "file" || list[i].type === "git_repo" || list[i].type === "bookmark" || list[i].type === "add_bookmark") {
+            if (isSelectableItem(list[i])) {
                 root.selectedIndex = i;
-                break;
+                return;
             }
         }
+        root.selectedIndex = 0;
     }
 
     function selectNext() {
-        var list = root.getActiveDisplayList();
+        var list = root.displayList;
         var idx = root.selectedIndex;
         while (idx < list.length - 1) {
             idx++;
-            if (list[idx].type === "app" || list[idx].type === "web_search" || list[idx].type === "file" || list[idx].type === "git_repo" || list[idx].type === "bookmark" || list[idx].type === "add_bookmark") {
+            if (isSelectableItem(list[idx])) {
                 root.selectedIndex = idx;
                 break;
             }
@@ -442,11 +727,11 @@ Scope {
     }
 
     function selectPrev() {
-        var list = root.getActiveDisplayList();
+        var list = root.displayList;
         var idx = root.selectedIndex;
         while (idx > 0) {
             idx--;
-            if (list[idx].type === "app" || list[idx].type === "web_search" || list[idx].type === "file" || list[idx].type === "git_repo" || list[idx].type === "bookmark" || list[idx].type === "add_bookmark") {
+            if (isSelectableItem(list[idx])) {
                 root.selectedIndex = idx;
                 break;
             }
@@ -574,9 +859,31 @@ Scope {
         return "image://icon/application-x-executable";
     }
 
+    function resolveAppIconSource(appData) {
+        if (!appData)
+            return "image://icon/application-x-executable";
+        var raw = String(appData.icon || "").trim();
+        if (raw !== "") {
+            if (raw.startsWith("/"))
+                return "file://" + raw;
+            if (root.iconExists(raw))
+                return "image://icon/" + raw;
+        }
+        var byName = root.iconFromString(appData.name || "");
+        if (byName)
+            return byName.startsWith("/") ? ("file://" + byName) : ("image://icon/" + byName);
+        var execCmd = String(appData.exec || "").trim().split(/\s+/)[0] || "";
+        var execBase = execCmd.split("/").pop();
+        var byExec = root.iconFromString(execBase);
+        if (byExec)
+            return byExec.startsWith("/") ? ("file://" + byExec) : ("image://icon/" + byExec);
+        return "image://icon/application-x-executable";
+    }
+
     Component.onCompleted: {
         getAppsProc.running = true;
         getRecentsProc.running = true;
+        gitRepoListProc.running = true;
     }
 
     Theme {
@@ -590,6 +897,16 @@ Scope {
 
         function open() {
             root.requestOpen();
+        }
+
+        function openScope(scope: string): void {
+            root.requestOpen();
+            if (scope && scope !== "root")
+                root.enterScope(scope);
+        }
+
+        function toggleScope(scope: string): void {
+            root.requestToggleScope(scope);
         }
 
         function toggle() {
@@ -632,8 +949,10 @@ Scope {
             if (!running) {
                 getAppsProc.running = false;
                 getAppsProc.running = true;
-                root.searchQuery = "~";
-                root.resetSearchInput("~");
+                root.activeScope = "bookmarks";
+                root.searchQuery = "";
+                root.rawSearchQuery = "";
+                root.resetSearchInput("");
             }
         }
     }
@@ -670,8 +989,10 @@ Scope {
         command: [root.homeDir + "/.config/quickshell/apps_popup/get_apps_list", "--clear-history"]
         running: false
         onRunningChanged: {
-            if (!running)
+            if (!running) {
                 root.webHistory = [];
+                root.rebuildDisplayList();
+            }
         }
     }
 
@@ -691,22 +1012,29 @@ Scope {
     Process {
         id: fileSearchProc
 
+        property string pendingQuery: ""
         command: [root.homeDir + "/.config/quickshell/apps_popup/get_apps_list", "--search-files", ""]
         running: false
 
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
-                    var results = JSON.parse(this.text);
-                    var list = [];
-                    for (var i = 0; i < results.length; i++) {
-                        list.push({
-                            "type": "file",
-                            "data": results[i]
-                        });
+                    var results = JSON.parse(this.text) || [];
+                    if (root.effectiveScope === "files") {
+                        var list = [];
+                        for (var i = 0; i < results.length; i++) {
+                            list.push({
+                                "type": "file",
+                                "data": results[i]
+                            });
+                        }
+                        root.displayList = list;
+                        root.selectFirstApp();
+                    } else if (root.effectiveScope === "root" && fileSearchProc.pendingQuery === root.searchQuery.trim()) {
+                        root.rootFileResults = results;
+                        root.rootFileResultsQuery = fileSearchProc.pendingQuery;
+                        root.rebuildDisplayList(true);
                     }
-                    root.fileSearchDisplayList = list;
-                    root.selectedIndex = 0;
                 } catch (e) {
                     console.log("Failed to parse file search: " + e);
                 }
@@ -717,7 +1045,7 @@ Scope {
     Process {
         id: getRecentsProc
 
-        command: [root.homeDir + "/.config/quickshell/recents_popup/get_recents_list"]
+        command: [root.homeDir + "/.config/quickshell/apps_popup/get_recents_list"]
         running: false
 
         stdout: StdioCollector {
@@ -749,6 +1077,8 @@ Scope {
             var query = root.searchQuery.trim();
             var fileQuery = query.startsWith("@") ? query.substring(1).trim() : query;
             if (fileQuery !== "") {
+                fileSearchProc.running = false;
+                fileSearchProc.pendingQuery = fileQuery;
                 fileSearchProc.command = [root.homeDir + "/.config/quickshell/apps_popup/get_apps_list", "--search-files", fileQuery];
                 fileSearchProc.running = true;
             }
@@ -768,7 +1098,7 @@ Scope {
                 gitRepoSearchProc.command = [root.homeDir + "/.config/quickshell/apps_popup/get_github_repos", "--search-repos", gitQuery];
                 gitRepoSearchProc.running = true;
             } else {
-                root.gitRepoSearchResults = [];
+                root.displayList = [];
             }
         }
     }
@@ -783,6 +1113,8 @@ Scope {
             onStreamFinished: {
                 try {
                     root.gitRepos = JSON.parse(this.text) || [];
+                    if (root.isGitRepoMode || (root.effectiveScope === "root" && root.searchQuery.trim() !== ""))
+                        root.rebuildDisplayList(true);
                 } catch (e) {
                     console.log("Failed to parse git repos: " + e);
                 }
@@ -800,6 +1132,8 @@ Scope {
             onStreamFinished: {
                 try {
                     root.gitRepos = JSON.parse(this.text) || [];
+                    if (root.isGitRepoMode || (root.effectiveScope === "root" && root.searchQuery.trim() !== ""))
+                        root.rebuildDisplayList(true);
                 } catch (e) {
                     console.log("Failed to parse git repos: " + e);
                 }
@@ -824,8 +1158,8 @@ Scope {
                             "data": results[i]
                         });
                     }
-                    root.gitRepoSearchResults = list;
-                    root.selectedIndex = 0;
+                    root.displayList = list;
+                    root.selectFirstApp();
                 } catch (e) {
                     console.log("Failed to parse git repo search: " + e);
                 }
@@ -845,23 +1179,14 @@ Scope {
                 visible: !startHidden
                 property bool isClosing: false
                 readonly property int endStub: 8
-                readonly property int cardWidth: 240
+                readonly property int cardWidth: 256
+                readonly property int maxCardHeight: Math.min(540, Math.max(260, modelData.height - 60))
                 readonly property int cardHeight: {
-                    var spacingAndStatic = activeWindowsArea.visible ? 94 : 52;
-                    var contentH = 0;
-                    if (!root.isLoaded)
-                        contentH = 200;
-                    else if (root.isBookmarkMode)
-                        contentH = bookmarkList ? bookmarkList.contentHeight : 0;
-                    else if (root.isGitRepoMode)
-                        contentH = gitRepoList ? gitRepoList.contentHeight : 0;
-                    else if (root.isFileSearchMode)
-                        contentH = fileSearchList ? fileSearchList.contentHeight : 0;
-                    else if (root.isWebSearchMode)
-                        contentH = webSearchList ? webSearchList.contentHeight : 0;
-                    else
-                        contentH = appsList ? appsList.contentHeight : 0;
-                    return Math.min(320, spacingAndStatic + Math.max(48, contentH) + bottomRow.implicitHeight);
+                    var spacingAndStatic = activeWindowsArea.visible ? 84 : 42;
+                    if (breadcrumbBar.visible)
+                        spacingAndStatic += 22;
+                    var contentH = !root.isLoaded ? 240 : (mainList ? mainList.contentHeight : 0);
+                    return Math.min(maxCardHeight, spacingAndStatic + Math.max(80, contentH) + (bottomRow.visible ? bottomRow.implicitHeight : 0));
                 }
                 property real animOpacity: 0
                 property real animSlideX: -240
@@ -879,9 +1204,10 @@ Scope {
                 function openPopup() {
                     isClosing = false;
                     win.visible = true;
+                    root.directScopeMode = false;
+                    root.activeScope = "root";
                     root.searchQuery = "";
                     root.rawSearchQuery = "";
-                    root.activeTab = 0;
                     root.selectedActiveWindowIndex = -1;
                     root.filterApps();
                     root.selectFirstApp();
@@ -893,16 +1219,8 @@ Scope {
                                 searchInput.forceActiveFocus();
                         });
                     }
-                    if (appsList)
-                        appsList.positionViewAtIndex(0, ListView.Beginning);
-                    if (webSearchList)
-                        webSearchList.positionViewAtIndex(0, ListView.Beginning);
-                    if (fileSearchList)
-                        fileSearchList.positionViewAtIndex(0, ListView.Beginning);
-                    if (gitRepoList)
-                        gitRepoList.positionViewAtIndex(0, ListView.Beginning);
-                    if (bookmarkList)
-                        bookmarkList.positionViewAtIndex(0, ListView.Beginning);
+                    if (mainList)
+                        mainList.positionViewAtIndex(0, ListView.Beginning);
                     if (!getRecentsProc.running) {
                         getRecentsProc.running = true;
                     }
@@ -921,6 +1239,21 @@ Scope {
                         closePopup();
                     } else {
                         openPopup();
+                    }
+                }
+
+                function toggleScopePopup(scope) {
+                    if (win.visible && !isClosing && root.activeScope === scope) {
+                        closePopup();
+                    } else {
+                        if (!win.visible || isClosing)
+                            openPopup();
+                        if (scope && scope !== "root") {
+                            root.enterScope(scope);
+                            root.directScopeMode = true;
+                        }
+                        if (searchInput)
+                            searchInput.forceActiveFocus();
                     }
                 }
 
@@ -953,6 +1286,10 @@ Scope {
 
                     function onRequestToggle() {
                         win.togglePopup();
+                    }
+
+                    function onRequestToggleScope(scope) {
+                        win.toggleScopePopup(scope);
                     }
 
                     target: root
@@ -1118,305 +1455,204 @@ Scope {
                         }
                     }
 
-                Rectangle {
-                    id: mainContainer
+                    Rectangle {
+                        id: mainContainer
 
-                    x: theme.floatingMode ? 0 : (win.animSlideX - 1)
-                    y: theme.floatingMode ? (win.animSlideY - 1) : 0
-                    width: parent.width + (theme.floatingMode ? 0 : 1)
-                    height: parent.height + (theme.floatingMode ? 1 : 0)
-                    opacity: win.animOpacity
-                    color: theme.popupBgColor
-                    border.width: 1
-                    border.color: theme.accent
-                    radius: 0
-                    focus: true
-                    Keys.onPressed: event => {
-                        if (event.key === Qt.Key_Escape) {
-                            win.closePopup();
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Tab) {
-                            root.activeTab = (root.activeTab + 1) % 5;
-                            if (root.activeTab === 1) {
-                                root.searchQuery = "!";
-                                searchInput.text = "!";
-                            } else if (root.activeTab === 2) {
-                                root.searchQuery = "@";
-                                searchInput.text = "@";
-                            } else if (root.activeTab === 3) {
-                                root.searchQuery = "#";
-                                searchInput.text = "#";
-                            } else if (root.activeTab === 4) {
-                                root.searchQuery = "~";
-                                searchInput.text = "~";
-                            } else {
-                                root.searchQuery = "";
-                                searchInput.text = "";
-                            }
-                            root.selectedIndex = 0;
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Up) {
-                            if (event.modifiers & Qt.ShiftModifier) {
-                                if (root.activeWindows.length > 0) {
-                                    root.selectedActiveWindowIndex--;
-                                    if (root.selectedActiveWindowIndex < -1)
-                                        root.selectedActiveWindowIndex = root.activeWindows.length - 1;
+                        x: theme.floatingMode ? 0 : (win.animSlideX - 1)
+                        y: theme.floatingMode ? (win.animSlideY - 1) : 0
+                        width: parent.width + (theme.floatingMode ? 0 : 1)
+                        height: parent.height + (theme.floatingMode ? 1 : 0)
+                        opacity: win.animOpacity
+                        color: theme.popupBgColor
+                        border.width: 1
+                        border.color: theme.accent
+                        radius: 0
+                        focus: true
+                        Keys.onPressed: event => {
+                            if (event.key === Qt.Key_Escape) {
+                                if (!root.goBackToRoot())
+                                    win.closePopup();
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Backspace && searchInput.text === "" && root.activeScope !== "root" && !root.directScopeMode) {
+                                root.goBackToRoot();
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Up) {
+                                if (event.modifiers & Qt.ShiftModifier) {
+                                    if (root.activeWindows.length > 0) {
+                                        root.selectedActiveWindowIndex--;
+                                        if (root.selectedActiveWindowIndex < -1)
+                                            root.selectedActiveWindowIndex = root.activeWindows.length - 1;
 
-                                    if (root.selectedActiveWindowIndex >= 0)
-                                        activeWindowsList.positionViewAtIndex(root.selectedActiveWindowIndex, ListView.Contain);
+                                        if (root.selectedActiveWindowIndex >= 0)
+                                            activeWindowsList.positionViewAtIndex(root.selectedActiveWindowIndex, ListView.Contain);
+                                    }
+                                } else {
+                                    root.selectedActiveWindowIndex = -1;
+                                    root.selectPrev();
+                                    mainList.positionViewAtIndex(root.selectedIndex, ListView.Contain);
                                 }
-                            } else {
-                                root.selectedActiveWindowIndex = -1;
-                                root.selectPrev();
-                                var activeList = root.isBookmarkMode ? bookmarkList : (root.isGitRepoMode ? gitRepoList : (root.isFileSearchMode ? fileSearchList : (root.isWebSearchMode ? webSearchList : appsList)));
-                                activeList.positionViewAtIndex(root.selectedIndex, ListView.Contain);
-                            }
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Down) {
-                            if (event.modifiers & Qt.ShiftModifier) {
-                                if (root.activeWindows.length > 0) {
-                                    root.selectedActiveWindowIndex++;
-                                    if (root.selectedActiveWindowIndex >= root.activeWindows.length)
-                                        root.selectedActiveWindowIndex = -1;
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Down) {
+                                if (event.modifiers & Qt.ShiftModifier) {
+                                    if (root.activeWindows.length > 0) {
+                                        root.selectedActiveWindowIndex++;
+                                        if (root.selectedActiveWindowIndex >= root.activeWindows.length)
+                                            root.selectedActiveWindowIndex = -1;
 
-                                    if (root.selectedActiveWindowIndex >= 0)
-                                        activeWindowsList.positionViewAtIndex(root.selectedActiveWindowIndex, ListView.Contain);
+                                        if (root.selectedActiveWindowIndex >= 0)
+                                            activeWindowsList.positionViewAtIndex(root.selectedActiveWindowIndex, ListView.Contain);
+                                    }
+                                } else {
+                                    root.selectedActiveWindowIndex = -1;
+                                    root.selectNext();
+                                    mainList.positionViewAtIndex(root.selectedIndex, ListView.Contain);
                                 }
-                            } else {
-                                root.selectedActiveWindowIndex = -1;
-                                root.selectNext();
-                                var activeList = root.isBookmarkMode ? bookmarkList : (root.isGitRepoMode ? gitRepoList : (root.isFileSearchMode ? fileSearchList : (root.isWebSearchMode ? webSearchList : appsList)));
-                                activeList.positionViewAtIndex(root.selectedIndex, ListView.Contain);
-                            }
-                            event.accepted = true;
-                        } else if (((event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) && (event.modifiers & Qt.ShiftModifier)) || (event.key === Qt.Key_Delete)) {
-                            var list = root.getActiveDisplayList();
-                            if (list.length > 0 && list[root.selectedIndex]) {
-                                var selected = list[root.selectedIndex];
-                                if (selected.type === "bookmark") {
-                                    root.deleteBookmark(selected.data.url);
-                                    event.accepted = true;
-                                }
-                            }
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            if (root.selectedActiveWindowIndex >= 0) {
-                                root.focusWorkspaceAndClose(root.activeWindows[root.selectedActiveWindowIndex].workspace_id);
-                            } else {
-                                var currentText = searchInput.text.trim();
+                                event.accepted = true;
+                            } else if (((event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) && (event.modifiers & Qt.ShiftModifier)) || (event.key === Qt.Key_Delete)) {
                                 var list = root.getActiveDisplayList();
                                 if (list.length > 0 && list[root.selectedIndex]) {
                                     var selected = list[root.selectedIndex];
-                                    var isStaleBookmark = false;
-                                    if (currentText.startsWith("~") && selected.type === "bookmark") {
-                                        var urlToSave = currentText.substring(1).trim();
-                                        var queryLower = urlToSave.toLowerCase();
-                                        var bmUrl = (selected.data && selected.data.url) ? selected.data.url.toLowerCase() : "";
-                                        var bmName = (selected.data && selected.data.name) ? selected.data.name.toLowerCase() : "";
-                                        if (bmUrl.indexOf(queryLower) === -1 && bmName.indexOf(queryLower) === -1)
-                                            isStaleBookmark = true;
+                                    if (selected.type === "bookmark") {
+                                        root.deleteBookmark(selected.data.url);
+                                        event.accepted = true;
                                     }
-                                    var isStaleWebSearch = false;
-                                    if (currentText.startsWith("!") && selected.type === "web_search" && !selected.is_history) {
-                                        var webQuery = currentText.substring(1).trim();
-                                        var selQuery = selected.query || "";
-                                        if (selQuery.toLowerCase() !== webQuery.toLowerCase())
-                                            isStaleWebSearch = true;
-                                    }
-                                    if (currentText.startsWith("~") && (selected.type !== "bookmark" || isStaleBookmark) && selected.type !== "add_bookmark") {
-                                        var urlToSave = currentText.substring(1).trim();
-                                        if (urlToSave !== "")
-                                            root.saveBookmark(urlToSave);
-                                    } else if (currentText.startsWith("!") && (selected.type !== "web_search" || isStaleWebSearch)) {
-                                        root.launchWebSearch(currentText);
-                                    } else {
-                                        if (selected.type === "app")
-                                            root.launchApp(selected.data.name, selected.data.exec);
-                                        else if (selected.type === "web_search")
-                                            root.launchWebSearchItem(selected);
-                                        else if (selected.type === "file")
-                                            root.launchFile(selected.data.path);
-                                        else if (selected.type === "git_repo")
-                                            root.launchGitRepo(selected.data.html_url);
-                                        else if (selected.type === "bookmark")
-                                            root.launchBookmark(selected.data.url);
-                                        else if (selected.type === "add_bookmark")
-                                            root.saveBookmark(selected.url);
-                                    }
+                                }
+                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                if (root.selectedActiveWindowIndex >= 0) {
+                                    root.focusWorkspaceAndClose(root.activeWindows[root.selectedActiveWindowIndex].workspace_id);
                                 } else {
-                                    if (currentText.startsWith("~")) {
-                                        var urlToSave = currentText.substring(1).trim();
-                                        if (urlToSave !== "")
-                                            root.saveBookmark(urlToSave);
-                                    } else if (currentText.startsWith("!")) {
-                                        root.launchWebSearch(currentText);
+                                    var currentText = searchInput.text.trim();
+                                    var list = root.getActiveDisplayList();
+                                    if (list.length > 0 && list[root.selectedIndex]) {
+                                        var selected = list[root.selectedIndex];
+                                        var isStaleBookmark = false;
+                                        if ((root.isBookmarkMode || currentText.startsWith("~")) && selected.type === "bookmark") {
+                                            var urlToSave = currentText.startsWith("~") ? currentText.substring(1).trim() : currentText;
+                                            var queryLower = urlToSave.toLowerCase();
+                                            var bmUrl = (selected.data && selected.data.url) ? selected.data.url.toLowerCase() : "";
+                                            var bmName = (selected.data && selected.data.name) ? selected.data.name.toLowerCase() : "";
+                                            if (urlToSave !== "" && bmUrl.indexOf(queryLower) === -1 && bmName.indexOf(queryLower) === -1)
+                                                isStaleBookmark = true;
+                                        }
+                                        var isStaleWebSearch = false;
+                                        if (root.isWebSearchMode && selected.type === "web_search" && !selected.is_history) {
+                                            var webQuery = currentText.startsWith("!") ? currentText.substring(1).trim() : currentText;
+                                            var selQuery = selected.query || "";
+                                            if (selQuery.toLowerCase() !== webQuery.toLowerCase())
+                                                isStaleWebSearch = true;
+                                        }
+                                        if (currentText.startsWith("~") && (selected.type !== "bookmark" || isStaleBookmark) && selected.type !== "add_bookmark") {
+                                            var urlToSave2 = currentText.substring(1).trim();
+                                            if (urlToSave2 !== "")
+                                                root.saveBookmark(urlToSave2);
+                                        } else if (root.isWebSearchMode && (selected.type !== "web_search" || isStaleWebSearch) && currentText !== "") {
+                                            root.launchWebSearch(currentText);
+                                        } else {
+                                            if (selected.type === "action_mode")
+                                                root.enterScope(selected.data.scope);
+                                            else if (selected.type === "app")
+                                                root.launchApp(selected.data.name, selected.data.exec);
+                                            else if (selected.type === "web_search")
+                                                root.launchWebSearchItem(selected);
+                                            else if (selected.type === "file")
+                                                root.launchFile(selected.data.path);
+                                            else if (selected.type === "git_repo")
+                                                root.launchGitRepo(selected.data.html_url);
+                                            else if (selected.type === "bookmark")
+                                                root.launchBookmark(selected.data.url);
+                                            else if (selected.type === "add_bookmark")
+                                                root.saveBookmark(selected.url);
+                                        }
+                                    } else {
+                                        if (currentText.startsWith("~")) {
+                                            var urlToSave3 = currentText.substring(1).trim();
+                                            if (urlToSave3 !== "")
+                                                root.saveBookmark(urlToSave3);
+                                        } else if (root.isWebSearchMode && currentText !== "") {
+                                            root.launchWebSearch(currentText);
+                                        }
                                     }
                                 }
+                                event.accepted = true;
                             }
-                            event.accepted = true;
                         }
-                    }
 
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 4
-                        spacing: 4
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 4
+                            spacing: 4
 
-                        // Search Bar (Underline only)
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 16
-                            color: "transparent"
-
-                            TextInput {
-                                id: searchInput
-
-                                anchors.fill: parent
-                                anchors.bottomMargin: 2
-                                verticalAlignment: TextInput.AlignVCenter
-                                color: theme.accent
-                                font.family: root.fontName
-                                font.pointSize: 8
-                                focus: true
-                                Keys.forwardTo: [mainContainer]
-                                onTextChanged: {
-                                    root.rawSearchQuery = text;
-                                    root.searchQuery = text.toLowerCase();
-                                    searchDebounce.restart();
-                                }
-
-                                Connections {
-                                    function onResetSearchInput(text) {
-                                        searchInput.text = text;
-                                    }
-
-                                    target: root
-                                }
+                            // Search Bar (Underline only)
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 16
+                                color: "transparent"
 
                                 Text {
-                                    text: root.activeTab === 0 ? "search applications..." : (root.activeTab === 1 ? "search the web..." : (root.activeTab === 2 ? "search files..." : (root.activeTab === 3 ? "search github repos..." : "search bookmarks...")))
-                                    color: theme.secondary
+                                    id: searchIcon
+
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.verticalCenterOffset: -1
+                                    width: 14
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: ""
+                                    color: (searchInput.activeFocus && searchInput.text !== "") ? theme.accent : theme.secondary
+                                    font.family: root.fontName
+                                    font.pointSize: 7.5
+                                    renderType: Text.NativeRendering
+                                }
+
+                                TextInput {
+                                    id: searchInput
+
+                                    anchors.left: searchIcon.right
+                                    anchors.leftMargin: 6
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    anchors.bottomMargin: 2
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: theme.accent
                                     font.family: root.fontName
                                     font.pointSize: 8
-                                    visible: searchInput.text === ""
-                                    anchors.fill: parent
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                            }
-
-                            // Underline
-                            Rectangle {
-                                anchors.bottom: parent.bottom
-                                width: parent.width
-                                height: 1
-                                color: searchInput.activeFocus ? theme.accent : theme.secondary
-
-                                Behavior on color {
-                                    ColorAnimation {
-                                        duration: 150
-                                        easing.type: Easing.OutQuad
+                                    focus: true
+                                    Keys.forwardTo: [mainContainer]
+                                    onTextChanged: {
+                                        root.rawSearchQuery = text;
+                                        root.searchQuery = text.toLowerCase();
+                                        searchDebounce.restart();
                                     }
-                                }
-                            }
-                        }
 
-                        // Active Windows Horizontal Row
-                        Rectangle {
-                            id: activeWindowsArea
+                                    Connections {
+                                        function onResetSearchInput(text) {
+                                            searchInput.text = text;
+                                        }
 
-                            Layout.fillWidth: true
-                            height: 38
-                            color: "transparent"
-                            visible: root.activeWindows.length > 0 && root.searchQuery === ""
+                                        target: root
+                                    }
 
-                            ListView {
-                                id: activeWindowsList
-
-                                anchors.fill: parent
-                                orientation: ListView.Horizontal
-                                spacing: 6
-                                model: root.activeWindows
-                                clip: true
-
-                                delegate: Rectangle {
-                                    width: 36
-                                    height: 36
-                                    color: "#161616"
-                                    border.width: 1
-                                    border.color: (root.selectedActiveWindowIndex === index || activeWinMouseArea.containsMouse) ? theme.accent : theme.bg_light
-                                    radius: 0
-                                    clip: true
-                                    anchors.verticalCenter: parent.verticalCenter
-
-                                    // Draw the window content live
-                                    Loader {
+                                    Text {
+                                        text: root.scopePlaceholder()
+                                        color: theme.secondary
+                                        font.family: root.fontName
+                                        font.pointSize: 8
+                                        visible: searchInput.text === ""
                                         anchors.fill: parent
-                                        anchors.margins: 1
-                                        active: win.visible
-
-                                        sourceComponent: ScreencopyView {
-                                            captureSource: root.getToplevelForAddress(modelData.address)
-                                            live: win.visible
-                                            width: 36
-                                            height: 36
-                                            constraintSize: Qt.size(width, height)
-                                        }
+                                        verticalAlignment: Text.AlignVCenter
+                                        renderType: Text.NativeRendering
                                     }
+                                }
 
-                                    // Workspace Badge on Top Right
-                                    Rectangle {
-                                        anchors.top: parent.top
-                                        anchors.right: parent.right
-                                        anchors.margins: 1
-                                        color: Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.75)
-                                        width: workspaceText.implicitWidth + 3
-                                        height: 8
-                                        radius: 0
+                                // Underline
+                                Rectangle {
+                                    anchors.bottom: parent.bottom
+                                    width: parent.width
+                                    height: 1
+                                    color: searchInput.activeFocus ? theme.accent : theme.secondary
 
-                                        Text {
-                                            id: workspaceText
-
-                                            anchors.centerIn: parent
-                                            text: modelData.workspace_roman
-                                            color: theme.accent
-                                            font.family: root.fontName
-                                            font.pointSize: 4.5
-                                            font.bold: true
-                                            renderType: Text.NativeRendering
-                                        }
-                                    }
-
-                                    // App Icon Badge on Bottom Left
-                                    Rectangle {
-                                        width: 10
-                                        height: 10
-                                        color: theme.popupBgColor
-                                        radius: 0
-                                        anchors.bottom: parent.bottom
-                                        anchors.left: parent.left
-                                        anchors.margins: 1
-
-                                        Image {
-                                            anchors.fill: parent
-                                            anchors.margins: 1
-                                            fillMode: Image.PreserveAspectFit
-                                            source: root.getWindowIconPath(modelData)
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        id: activeWinMouseArea
-
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onEntered: {
-                                            root.selectedActiveWindowIndex = index;
-                                        }
-                                        onClicked: {
-                                            root.focusWorkspaceAndClose(modelData.workspace_id);
-                                        }
-                                    }
-
-                                    Behavior on border.color {
+                                    Behavior on color {
                                         ColorAnimation {
                                             duration: 150
                                             easing.type: Easing.OutQuad
@@ -1424,832 +1660,816 @@ Scope {
                                     }
                                 }
                             }
-                        }
 
-                        // Tab Switcher
-                        RowLayout {
-                            Layout.fillWidth: true
-                            height: 14
-                            spacing: 0
-
+                            // Active Windows Horizontal Row
                             Rectangle {
+                                id: activeWindowsArea
+
                                 Layout.fillWidth: true
-                                height: 14
+                                height: 38
                                 color: "transparent"
+                                visible: root.activeWindows.length > 0 && root.searchQuery === ""
 
-                                Row {
-                                    anchors.centerIn: parent
-                                    spacing: 8
+                                ListView {
+                                    id: activeWindowsList
 
-                                    Text {
-                                        text: "apps"
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        font.bold: root.activeTab === 0
-                                        color: root.activeTab === 0 ? theme.accent : theme.secondary
-                                        renderType: Text.NativeRendering
+                                    anchors.fill: parent
+                                    orientation: ListView.Horizontal
+                                    spacing: 6
+                                    model: root.activeWindows
+                                    clip: true
 
-                                        MouseArea {
+                                    delegate: Rectangle {
+                                        width: 36
+                                        height: 36
+                                        color: "#161616"
+                                        border.width: 1
+                                        border.color: (root.selectedActiveWindowIndex === index || activeWinMouseArea.containsMouse) ? theme.accent : theme.bg_light
+                                        radius: 0
+                                        clip: true
+                                        anchors.verticalCenter: parent.verticalCenter
+
+                                        // Draw the window content live
+                                        Loader {
                                             anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                root.activeTab = 0;
-                                                root.searchQuery = "";
-                                                searchInput.text = "";
-                                                root.selectedIndex = 0;
+                                            anchors.margins: 1
+                                            active: win.visible
+
+                                            sourceComponent: ScreencopyView {
+                                                captureSource: root.getToplevelForAddress(modelData.address)
+                                                live: win.visible
+                                                width: 36
+                                                height: 36
+                                                constraintSize: Qt.size(width, height)
                                             }
                                         }
-                                    }
 
-                                    Text {
-                                        text: "|"
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        color: theme.secondary
-                                        opacity: 0.5
-                                        renderType: Text.NativeRendering
-                                    }
+                                        // Workspace Badge on Top Right
+                                        Rectangle {
+                                            anchors.top: parent.top
+                                            anchors.right: parent.right
+                                            anchors.margins: 1
+                                            color: Qt.rgba(theme.bg.r, theme.bg.g, theme.bg.b, 0.75)
+                                            width: workspaceText.implicitWidth + 3
+                                            height: 8
+                                            radius: 0
 
-                                    Text {
-                                        text: "web"
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        font.bold: root.activeTab === 1
-                                        color: root.activeTab === 1 ? theme.accent : theme.secondary
-                                        renderType: Text.NativeRendering
+                                            Text {
+                                                id: workspaceText
 
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                root.activeTab = 1;
-                                                root.searchQuery = "!";
-                                                searchInput.text = "!";
-                                                root.selectedIndex = 0;
+                                                anchors.centerIn: parent
+                                                text: modelData.workspace_roman
+                                                color: theme.accent
+                                                font.family: root.fontName
+                                                font.pointSize: 4.5
+                                                font.bold: true
+                                                renderType: Text.NativeRendering
                                             }
                                         }
-                                    }
 
-                                    Text {
-                                        text: "|"
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        color: theme.secondary
-                                        opacity: 0.5
-                                        renderType: Text.NativeRendering
-                                    }
+                                        // App Icon Badge on Bottom Left
+                                        Rectangle {
+                                            width: 10
+                                            height: 10
+                                            color: theme.popupBgColor
+                                            radius: 0
+                                            anchors.bottom: parent.bottom
+                                            anchors.left: parent.left
+                                            anchors.margins: 1
 
-                                    Text {
-                                        text: "files"
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        font.bold: root.activeTab === 2
-                                        color: root.activeTab === 2 ? theme.accent : theme.secondary
-                                        renderType: Text.NativeRendering
-
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                root.activeTab = 2;
-                                                root.searchQuery = "@";
-                                                searchInput.text = "@";
-                                                root.selectedIndex = 0;
+                                            Image {
+                                                anchors.fill: parent
+                                                anchors.margins: 1
+                                                fillMode: Image.PreserveAspectFit
+                                                source: root.getWindowIconPath(modelData)
                                             }
                                         }
-                                    }
-
-                                    Text {
-                                        text: "|"
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        color: theme.secondary
-                                        opacity: 0.5
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    Text {
-                                        text: "github"
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        font.bold: root.activeTab === 3
-                                        color: root.activeTab === 3 ? theme.accent : theme.secondary
-                                        renderType: Text.NativeRendering
 
                                         MouseArea {
+                                            id: activeWinMouseArea
+
                                             anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
+                                            hoverEnabled: true
+                                            onEntered: {
+                                                root.selectedActiveWindowIndex = index;
+                                            }
                                             onClicked: {
-                                                root.activeTab = 3;
-                                                root.searchQuery = "#";
-                                                searchInput.text = "#";
-                                                root.selectedIndex = 0;
+                                                root.focusWorkspaceAndClose(modelData.workspace_id);
                                             }
                                         }
-                                    }
 
-                                    Text {
-                                        text: "|"
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        color: theme.secondary
-                                        opacity: 0.5
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    Text {
-                                        text: "bmarks"
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        font.bold: root.activeTab === 4
-                                        color: root.activeTab === 4 ? theme.accent : theme.secondary
-                                        renderType: Text.NativeRendering
-
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                root.activeTab = 4;
-                                                root.searchQuery = "~";
-                                                searchInput.text = "~";
-                                                root.selectedIndex = 0;
+                                        Behavior on border.color {
+                                            ColorAnimation {
+                                                duration: 150
+                                                easing.type: Easing.OutQuad
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        // List view
-                        // Shared list delegate
-                        Component {
-                            id: listDelegate
-
+                            // Breadcrumb / Back bar when inside a nested action scope
                             Rectangle {
-                                width: listContainer.width
-                                height: modelData.type === "app" ? 16 : (modelData.type === "header" ? 14 : (modelData.type === "separator" ? 5 : (modelData.type === "file" ? 16 : (modelData.type === "bookmark" ? 16 : (modelData.type === "add_bookmark" ? 16 : 16)))))
-                                color: ((modelData.type === "app" || modelData.type === "web_search" || modelData.type === "file" || modelData.type === "git_repo" || modelData.type === "bookmark" || modelData.type === "add_bookmark") && root.selectedIndex === index) ? theme.bg_dark : "transparent"
+                                id: breadcrumbBar
+
+                                Layout.fillWidth: true
+                                height: 18
+                                visible: root.activeScope !== "root" && !root.directScopeMode
+                                color: backHover.containsMouse ? theme.bg_dark : "transparent"
+                                border.width: 0
                                 radius: 0
 
-                                // 1. Header Type
-                                Item {
-                                    visible: modelData.type === "header"
-                                    anchors.fill: parent
+                                Row {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 6
 
                                     Text {
-                                        anchors.left: parent.left
-                                        anchors.leftMargin: 4
+                                        width: 14
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: ""
+                                        color: theme.accent
+                                        font.family: root.fontName
+                                        font.pointSize: 8
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: modelData.name || ""
-                                        color: theme.secondary
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    Text {
+                                        text: "Back  ›  " + root.scopeTitle(root.activeScope)
+                                        color: theme.accent
                                         font.family: root.fontName
                                         font.pointSize: 7
                                         font.bold: true
+                                        anchors.verticalCenter: parent.verticalCenter
                                         renderType: Text.NativeRendering
                                     }
                                 }
 
-                                // 2. Separator Type
-                                Rectangle {
-                                    visible: modelData.type === "separator"
-                                    width: listContainer.width
-                                    height: 1
-                                    color: theme.accent
-                                    opacity: 0.25
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-
-                                // 3. App Type
-                                Row {
-                                    visible: modelData.type === "app"
-                                    width: listContainer.width - 8
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.leftMargin: 4
-                                    spacing: 6
-
-                                    Text {
-                                        text: (modelData.data && modelData.data.name) ? modelData.data.name.toLowerCase() : ""
-                                        color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        elide: Text.ElideRight
-                                        width: 110
-                                        renderType: Text.NativeRendering
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-                                    }
-
-                                    Text {
-                                        text: (modelData.data && modelData.data.exec) ? modelData.data.exec.toLowerCase() : ""
-                                        color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        opacity: root.selectedIndex === index ? 0.6 : 0.4
-                                        elide: Text.ElideRight
-                                        width: listContainer.width - 136
-                                        renderType: Text.NativeRendering
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-
-                                        Behavior on opacity {
-                                            NumberAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 4. Web Search Type
-                                Row {
-                                    visible: modelData.type === "web_search"
-                                    width: listContainer.width - 8
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.leftMargin: 4
-                                    spacing: 6
-
-                                    Text {
-                                        text: "󰖟"
-                                        color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                        font.family: root.fontName
-                                        font.pointSize: 7.5
-                                        renderType: Text.NativeRendering
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-                                    }
-
-                                    Text {
-                                        text: (modelData.type === "web_search" && modelData.engine) ? (modelData.query ? ("search '" + modelData.query.toLowerCase() + "' on " + modelData.engine.toLowerCase()) : ("type to search on " + modelData.engine.toLowerCase() + "...")) : ""
-                                        color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        elide: Text.ElideRight
-                                        width: listContainer.width - 32
-                                        renderType: Text.NativeRendering
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 5. File Type
-                                Row {
-                                    visible: modelData.type === "file"
-                                    width: listContainer.width - 8
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.leftMargin: 4
-                                    spacing: 6
-
-                                    Text {
-                                        text: "󰉋"
-                                        color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                        font.family: root.fontName
-                                        font.pointSize: 7.5
-                                        renderType: Text.NativeRendering
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-                                    }
-
-                                    Text {
-                                        text: {
-                                            if (!modelData.data)
-                                                return "";
-
-                                            var name = modelData.data.name || "";
-                                            var path = modelData.data.path || "";
-                                            var dir = path.substring(0, path.lastIndexOf("/"));
-                                            return name + "  " + dir;
-                                        }
-                                        color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        opacity: root.selectedIndex === index ? 0.8 : 0.5
-                                        elide: Text.ElideRight
-                                        width: listContainer.width - 24
-                                        renderType: Text.NativeRendering
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-
-                                        Behavior on opacity {
-                                            NumberAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 6. Git Repo Type
-                                Row {
-                                    visible: modelData.type === "git_repo"
-                                    width: listContainer.width - 8
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.leftMargin: 4
-                                    spacing: 6
-
-                                    Text {
-                                        text: "󰊤"
-                                        color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                        font.family: root.fontName
-                                        font.pointSize: 7.5
-                                        renderType: Text.NativeRendering
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-                                    }
-
-                                    Text {
-                                        text: {
-                                            if (!modelData.data)
-                                                return "";
-
-                                            var name = modelData.data.name || "";
-                                            var owner = modelData.data.owner_login || "";
-                                            var stars = modelData.data.stars || 0;
-                                            var lang = modelData.data.language || "";
-                                            var info = owner + "/" + name;
-                                            if (stars > 0)
-                                                info += "  ★ " + stars;
-
-                                            if (lang)
-                                                info += "  " + lang;
-
-                                            return info;
-                                        }
-                                        color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        opacity: root.selectedIndex === index ? 0.8 : 0.5
-                                        elide: Text.ElideRight
-                                        width: listContainer.width - 24
-                                        renderType: Text.NativeRendering
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-
-                                        Behavior on opacity {
-                                            NumberAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 7. Bookmark Type
-                                Row {
-                                    visible: modelData.type === "bookmark"
-                                    width: listContainer.width - 8
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.leftMargin: 4
-                                    spacing: 6
-
-                                    Text {
-                                        text: "󰓆"
-                                        color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                        font.family: root.fontName
-                                        font.pointSize: 7.5
-                                        renderType: Text.NativeRendering
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-                                    }
-
-                                    Text {
-                                        text: {
-                                            if (!modelData.data)
-                                                return "";
-
-                                            var name = modelData.data.name || "";
-                                            var url = modelData.data.url || "";
-                                            return name + "  " + url;
-                                        }
-                                        color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        opacity: root.selectedIndex === index ? 0.8 : 0.5
-                                        elide: Text.ElideRight
-                                        width: listContainer.width - 40
-                                        renderType: Text.NativeRendering
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-
-                                        Behavior on opacity {
-                                            NumberAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Small delete indicator or button on the right
                                 Text {
-                                    text: ""
-                                    color: theme.secondary
-                                    font.family: root.fontName
-                                    font.pointSize: 7
-                                    opacity: root.selectedIndex === index ? 0.8 : 0
-                                    visible: modelData.type === "bookmark" && root.selectedIndex === index
-                                    renderType: Text.NativeRendering
                                     anchors.right: parent.right
+                                    anchors.rightMargin: 6
                                     anchors.verticalCenter: parent.verticalCenter
-                                    anchors.rightMargin: 8
+                                    text: "esc"
+                                    color: theme.secondary
+                                    opacity: 0.65
+                                    font.family: root.fontName
+                                    font.pointSize: 6.5
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    id: backHover
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.goBackToRoot()
+                                }
+                            }
+
+                            // List view
+                            // Shared list delegate
+                            Component {
+                                id: listDelegate
+
+                                Rectangle {
+                                    width: listContainer.width - (mainList.contentHeight > mainList.height + 1 ? 6 : 0)
+                                    height: (modelData.type === "header" ? 15 : (modelData.type === "separator" ? 5 : 22))
+                                    color: (root.isSelectableItem(modelData) && root.selectedIndex === index) ? theme.bg_dark : "transparent"
+                                    radius: 0
+
+                                    // 1. Header Type
+                                    Item {
+                                        visible: modelData.type === "header"
+                                        anchors.fill: parent
+
+                                        Text {
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 4
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: modelData.name || ""
+                                            color: theme.secondary
+                                            font.family: root.fontName
+                                            font.pointSize: 7
+                                            font.bold: true
+                                            renderType: Text.NativeRendering
+                                        }
+                                    }
+
+                                    // 2. Separator Type
+                                    Rectangle {
+                                        visible: modelData.type === "separator"
+                                        width: listContainer.width
+                                        height: 1
+                                        color: theme.accent
+                                        opacity: 0.25
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+
+                                    // 3. App Type (with app icon)
+                                    Row {
+                                        visible: modelData.type === "app"
+                                        width: parent.width - 8
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.leftMargin: 4
+                                        spacing: 6
+
+                                        Image {
+                                            width: 14
+                                            height: 14
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            source: modelData.type === "app" ? root.resolveAppIconSource(modelData.data) : ""
+                                            fillMode: Image.PreserveAspectFit
+                                            asynchronous: true
+                                            smooth: true
+                                            onStatusChanged: {
+                                                if (status === Image.Error && source !== "image://icon/application-x-executable")
+                                                    source = "image://icon/application-x-executable";
+                                            }
+                                        }
+
+                                        Text {
+                                            text: (modelData.data && modelData.data.name) ? modelData.data.name.toLowerCase() : ""
+                                            color: root.selectedIndex === index ? theme.accent : theme.fg_light
+                                            font.family: root.fontName
+                                            font.pointSize: 7
+                                            elide: Text.ElideRight
+                                            width: 122
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            renderType: Text.NativeRendering
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: (modelData.data && modelData.data.exec) ? modelData.data.exec.toLowerCase() : ""
+                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            font.family: root.fontName
+                                            font.pointSize: 6.5
+                                            opacity: root.selectedIndex === index ? 0.65 : 0.4
+                                            elide: Text.ElideRight
+                                            width: Math.max(20, parent.width - 148)
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            renderType: Text.NativeRendering
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+
+                                            Behavior on opacity {
+                                                NumberAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // 3b. Multipurpose Nested Action Mode Row (Web Search, Files, GitHub, Bookmarks)
+                                    Item {
+                                        visible: modelData.type === "action_mode"
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 4
+                                        anchors.rightMargin: 6
+
+                                        RowLayout {
+                                            anchors.left: parent.left
+                                            anchors.right: actionChevron.left
+                                            anchors.rightMargin: 6
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 6
+
+                                            Text {
+                                                Layout.preferredWidth: 14
+                                                Layout.alignment: Qt.AlignVCenter
+                                                horizontalAlignment: Text.AlignHCenter
+                                                text: (modelData.data && modelData.data.icon) ? modelData.data.icon : ""
+                                                color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                                font.family: root.fontName
+                                                font.pointSize: 8
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            Text {
+                                                Layout.alignment: Qt.AlignVCenter
+                                                text: (modelData.data && modelData.data.label) ? modelData.data.label.toLowerCase() : ""
+                                                color: root.selectedIndex === index ? theme.accent : theme.fg_light
+                                                font.family: root.fontName
+                                                font.pointSize: 7
+                                                font.bold: true
+                                                renderType: Text.NativeRendering
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                Layout.alignment: Qt.AlignVCenter
+                                                text: (modelData.data && modelData.data.hint) ? modelData.data.hint : ""
+                                                color: theme.secondary
+                                                opacity: root.selectedIndex === index ? 0.7 : 0.45
+                                                font.family: root.fontName
+                                                font.pointSize: 6.5
+                                                elide: Text.ElideRight
+                                                renderType: Text.NativeRendering
+                                            }
+                                        }
+
+                                        Text {
+                                            id: actionChevron
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: ""
+                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            opacity: 0.75
+                                            font.family: root.fontName
+                                            font.pointSize: 7.5
+                                            renderType: Text.NativeRendering
+                                        }
+                                    }
+
+                                    // 4. Web Search Type
+                                    Row {
+                                        visible: modelData.type === "web_search"
+                                        width: parent.width - 8
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.leftMargin: 4
+                                        spacing: 6
+
+                                        Text {
+                                            width: 14
+                                            horizontalAlignment: Text.AlignHCenter
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "󰖟"
+                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            font.family: root.fontName
+                                            font.pointSize: 8
+                                            renderType: Text.NativeRendering
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: (modelData.type === "web_search" && modelData.engine) ? (modelData.query ? ("search '" + modelData.query.toLowerCase() + "' on " + modelData.engine.toLowerCase()) : ("type to search on " + modelData.engine.toLowerCase() + "...")) : ""
+                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            font.family: root.fontName
+                                            font.pointSize: 7
+                                            elide: Text.ElideRight
+                                            width: Math.max(20, parent.width - 20)
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            renderType: Text.NativeRendering
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // 5. File Type
+                                    Row {
+                                        visible: modelData.type === "file"
+                                        width: parent.width - 8
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.leftMargin: 4
+                                        spacing: 6
+
+                                        Text {
+                                            width: 14
+                                            horizontalAlignment: Text.AlignHCenter
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "󰉋"
+                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            font.family: root.fontName
+                                            font.pointSize: 8
+                                            renderType: Text.NativeRendering
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: {
+                                                if (!modelData.data)
+                                                    return "";
+
+                                                var name = modelData.data.name || "";
+                                                var path = modelData.data.path || "";
+                                                var dir = path.substring(0, path.lastIndexOf("/"));
+                                                return name + "  " + dir;
+                                            }
+                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            font.family: root.fontName
+                                            font.pointSize: 7
+                                            opacity: root.selectedIndex === index ? 0.8 : 0.5
+                                            elide: Text.ElideRight
+                                            width: Math.max(20, parent.width - 20)
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            renderType: Text.NativeRendering
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+
+                                            Behavior on opacity {
+                                                NumberAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // 6. Git Repo Type
+                                    Row {
+                                        visible: modelData.type === "git_repo"
+                                        width: parent.width - 8
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.leftMargin: 4
+                                        spacing: 6
+
+                                        Text {
+                                            width: 14
+                                            horizontalAlignment: Text.AlignHCenter
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "󰊤"
+                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            font.family: root.fontName
+                                            font.pointSize: 8
+                                            renderType: Text.NativeRendering
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: {
+                                                if (!modelData.data)
+                                                    return "";
+
+                                                var name = modelData.data.name || "";
+                                                var owner = modelData.data.owner_login || "";
+                                                var stars = modelData.data.stars || 0;
+                                                var lang = modelData.data.language || "";
+                                                var info = owner + "/" + name;
+                                                if (stars > 0)
+                                                    info += "  ★ " + stars;
+
+                                                if (lang)
+                                                    info += "  " + lang;
+
+                                                return info;
+                                            }
+                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            font.family: root.fontName
+                                            font.pointSize: 7
+                                            opacity: root.selectedIndex === index ? 0.8 : 0.5
+                                            elide: Text.ElideRight
+                                            width: Math.max(20, parent.width - 20)
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            renderType: Text.NativeRendering
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+
+                                            Behavior on opacity {
+                                                NumberAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // 7. Bookmark Type
+                                    Row {
+                                        visible: modelData.type === "bookmark"
+                                        width: parent.width - 8
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.leftMargin: 4
+                                        spacing: 6
+
+                                        Text {
+                                            width: 14
+                                            horizontalAlignment: Text.AlignHCenter
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: ""
+                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            font.family: root.fontName
+                                            font.pointSize: 8
+                                            renderType: Text.NativeRendering
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: {
+                                                if (!modelData.data)
+                                                    return "";
+
+                                                var name = modelData.data.name || "";
+                                                var url = modelData.data.url || "";
+                                                return name + "  " + url;
+                                            }
+                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            font.family: root.fontName
+                                            font.pointSize: 7
+                                            opacity: root.selectedIndex === index ? 0.8 : 0.5
+                                            elide: Text.ElideRight
+                                            width: Math.max(20, parent.width - 36)
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            renderType: Text.NativeRendering
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+
+                                            Behavior on opacity {
+                                                NumberAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Small delete indicator or button on the right
+                                    Text {
+                                        text: ""
+                                        color: theme.secondary
+                                        font.family: root.fontName
+                                        font.pointSize: 7
+                                        opacity: root.selectedIndex === index ? 0.8 : 0
+                                        visible: modelData.type === "bookmark" && root.selectedIndex === index
+                                        renderType: Text.NativeRendering
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.rightMargin: 8
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                root.deleteBookmark(modelData.data.url);
+                                            }
+                                        }
+                                    }
+
+                                    // 8. Add Bookmark Type
+                                    Row {
+                                        visible: modelData.type === "add_bookmark"
+                                        width: parent.width - 8
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.leftMargin: 4
+                                        spacing: 6
+
+                                        Text {
+                                            width: 14
+                                            horizontalAlignment: Text.AlignHCenter
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "󰐕"
+                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            font.family: root.fontName
+                                            font.pointSize: 8
+                                            renderType: Text.NativeRendering
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: "save bookmark '" + (modelData.url || "") + "'"
+                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            font.family: root.fontName
+                                            font.pointSize: 7
+                                            opacity: root.selectedIndex === index ? 0.8 : 0.5
+                                            elide: Text.ElideRight
+                                            width: Math.max(20, parent.width - 20)
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            renderType: Text.NativeRendering
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+
+                                            Behavior on opacity {
+                                                NumberAnimation {
+                                                    duration: 120
+                                                    easing.type: Easing.OutQuad
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        enabled: root.isSelectableItem(modelData)
+                                        hoverEnabled: true
+                                        onEntered: {
+                                            root.selectedIndex = index;
+                                            root.selectedActiveWindowIndex = -1;
+                                        }
+                                        onClicked: {
+                                            if (modelData.type === "action_mode")
+                                                root.enterScope(modelData.data.scope);
+                                            else if (modelData.type === "app")
+                                                root.launchApp(modelData.data.name, modelData.data.exec);
+                                            else if (modelData.type === "web_search")
+                                                root.launchWebSearchItem(modelData);
+                                            else if (modelData.type === "file")
+                                                root.launchFile(modelData.data.path);
+                                            else if (modelData.type === "git_repo")
+                                                root.launchGitRepo(modelData.data.html_url);
+                                            else if (modelData.type === "bookmark")
+                                                root.launchBookmark(modelData.data.url);
+                                            else if (modelData.type === "add_bookmark")
+                                                root.saveBookmark(modelData.url);
+                                        }
+                                    }
+
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 120
+                                            easing.type: Easing.OutQuad
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Unified multipurpose launcher list
+                            Item {
+                                id: listContainer
+
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+
+                                ListView {
+                                    id: mainList
+
+                                    anchors.fill: parent
+                                    model: root.displayList
+                                    spacing: 2
+                                    clip: true
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    delegate: listDelegate
+                                    onModelChanged: mainList.positionViewAtIndex(Math.max(0, root.selectedIndex), ListView.Contain)
+                                }
+
+                                Rectangle {
+                                    visible: mainList.contentHeight > mainList.height + 1
+                                    anchors.right: parent.right
+                                    width: 2
+                                    y: mainList.visibleArea.yPosition * parent.height
+                                    height: Math.max(18, mainList.visibleArea.heightRatio * parent.height)
+                                    color: theme.accent
+                                    opacity: 0.45
+                                }
+
+                                Behavior on implicitHeight {
+                                    NumberAnimation {
+                                        duration: 180
+                                        easing.type: Easing.OutCubic
+                                    }
+                                }
+                            }
+
+                            // Bottom Row
+                            RowLayout {
+                                id: bottomRow
+
+                                Layout.fillWidth: true
+                                Layout.bottomMargin: 2
+                                Layout.leftMargin: 4
+                                Layout.rightMargin: 4
+                                visible: root.isBookmarkMode || root.isGitRepoMode || root.isFileSearchMode || root.isWebSearchMode || root.effectiveScope === "apps" || root.searchQuery.trim() !== ""
+
+                                Text {
+                                    text: root.isBookmarkMode ? root.bookmarks.length + " bookmarks" : (root.isGitRepoMode ? root.gitRepos.length + " repos" : (root.isFileSearchMode ? root.fileHistory.length + " recent files" : (root.isWebSearchMode ? root.webHistory.length + " histories in websearch" : ((root.searchQuery.trim() !== "" ? root.filteredApps.length : root.apps.length) + " applications found"))))
+                                    font.family: root.fontName
+                                    font.pointSize: 8
+                                    font.italic: true
+                                    color: theme.secondary
+                                    renderType: Text.NativeRendering
+                                    Layout.fillWidth: true
+                                }
+
+                                Text {
+                                    visible: root.isBookmarkMode && root.bookmarks.length > 0
+                                    text: "clear"
+                                    font.family: root.fontName
+                                    font.pointSize: 8
+                                    font.italic: true
+                                    color: theme.secondary
+                                    renderType: Text.NativeRendering
 
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            root.deleteBookmark(modelData.data.url);
-                                        }
+                                        onClicked: clearBookmarksProc.running = true
                                     }
                                 }
 
-                                // 8. Add Bookmark Type
-                                Row {
-                                    visible: modelData.type === "add_bookmark"
-                                    width: listContainer.width - 8
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.leftMargin: 4
-                                    spacing: 6
+                                Text {
+                                    visible: root.isWebSearchMode && root.webHistory.length > 0
+                                    text: "clear"
+                                    font.family: root.fontName
+                                    font.pointSize: 8
+                                    font.italic: true
+                                    color: theme.secondary
+                                    renderType: Text.NativeRendering
 
-                                    Text {
-                                        text: "󰐕"
-                                        color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                        font.family: root.fontName
-                                        font.pointSize: 7.5
-                                        renderType: Text.NativeRendering
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-                                    }
-
-                                    Text {
-                                        text: "save bookmark '" + (modelData.url || "") + "'"
-                                        color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                        font.family: root.fontName
-                                        font.pointSize: 7
-                                        opacity: root.selectedIndex === index ? 0.8 : 0.5
-                                        elide: Text.ElideRight
-                                        width: listContainer.width - 24
-                                        renderType: Text.NativeRendering
-
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
-
-                                        Behavior on opacity {
-                                            NumberAnimation {
-                                                duration: 120
-                                                easing.type: Easing.OutQuad
-                                            }
-                                        }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: clearHistoryProc.running = true
                                     }
                                 }
 
-                                MouseArea {
-                                    anchors.fill: parent
-                                    enabled: modelData.type === "app" || modelData.type === "web_search" || modelData.type === "file" || modelData.type === "git_repo" || modelData.type === "bookmark" || modelData.type === "add_bookmark"
-                                    hoverEnabled: true
-                                    onEntered: {
-                                        root.selectedIndex = index;
-                                        root.selectedActiveWindowIndex = -1;
-                                    }
-                                    onClicked: {
-                                        if (modelData.type === "app")
-                                            root.launchApp(modelData.data.name, modelData.data.exec);
-                                        else if (modelData.type === "web_search")
-                                            root.launchWebSearchItem(modelData);
-                                        else if (modelData.type === "file")
-                                            root.launchFile(modelData.data.path);
-                                        else if (modelData.type === "git_repo")
-                                            root.launchGitRepo(modelData.data.html_url);
-                                        else if (modelData.type === "bookmark")
-                                            root.launchBookmark(modelData.data.url);
-                                        else if (modelData.type === "add_bookmark")
-                                            root.saveBookmark(modelData.url);
+                                Text {
+                                    visible: root.isFileSearchMode && root.fileHistory.length > 0
+                                    text: "clear"
+                                    font.family: root.fontName
+                                    font.pointSize: 8
+                                    font.italic: true
+                                    color: theme.secondary
+                                    renderType: Text.NativeRendering
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: clearFileHistoryProc.running = true
                                     }
                                 }
 
-                                Behavior on color {
-                                    ColorAnimation {
-                                        duration: 120
-                                        easing.type: Easing.OutQuad
+                                Text {
+                                    visible: root.isGitRepoMode
+                                    text: "refresh"
+                                    font.family: root.fontName
+                                    font.pointSize: 8
+                                    font.italic: true
+                                    color: theme.secondary
+                                    renderType: Text.NativeRendering
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: gitRepoRefreshProc.running = true
                                     }
-                                }
-                            }
-                        }
-
-                        // Container for the lists
-                        Item {
-                            id: listContainer
-
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-
-                            ListView {
-                                id: appsList
-
-                                anchors.fill: parent
-                                model: root.appDisplayList
-                                spacing: 2
-                                clip: true
-                                delegate: listDelegate
-                                opacity: (root.isWebSearchMode || root.isFileSearchMode || root.isGitRepoMode || root.isBookmarkMode) ? 0 : 1
-                                visible: opacity > 0
-
-                                Behavior on opacity {
-                                    NumberAnimation {
-                                        duration: 180
-                                        easing.type: Easing.OutCubic
-                                    }
-                                }
-
-                                transform: Translate {
-                                    y: (root.isWebSearchMode || root.isFileSearchMode || root.isGitRepoMode || root.isBookmarkMode) ? -10 : 0
-
-                                    Behavior on y {
-                                        NumberAnimation {
-                                            duration: 180
-                                            easing.type: Easing.OutCubic
-                                        }
-                                    }
-                                }
-                            }
-
-                            ListView {
-                                id: webSearchList
-
-                                anchors.fill: parent
-                                model: root.webSearchDisplayList
-                                spacing: 2
-                                clip: true
-                                delegate: listDelegate
-                                opacity: root.isWebSearchMode ? 1 : 0
-                                visible: opacity > 0
-
-                                Behavior on opacity {
-                                    NumberAnimation {
-                                        duration: 180
-                                        easing.type: Easing.OutCubic
-                                    }
-                                }
-
-                                transform: Translate {
-                                    y: root.isWebSearchMode ? 0 : 10
-
-                                    Behavior on y {
-                                        NumberAnimation {
-                                            duration: 180
-                                            easing.type: Easing.OutCubic
-                                        }
-                                    }
-                                }
-                            }
-
-                            ListView {
-                                id: fileSearchList
-
-                                anchors.fill: parent
-                                model: root.fileSearchDisplayList
-                                spacing: 2
-                                clip: true
-                                delegate: listDelegate
-                                opacity: root.isFileSearchMode ? 1 : 0
-                                visible: opacity > 0
-
-                                Behavior on opacity {
-                                    NumberAnimation {
-                                        duration: 180
-                                        easing.type: Easing.OutCubic
-                                    }
-                                }
-
-                                transform: Translate {
-                                    y: root.isFileSearchMode ? 0 : 10
-
-                                    Behavior on y {
-                                        NumberAnimation {
-                                            duration: 180
-                                            easing.type: Easing.OutCubic
-                                        }
-                                    }
-                                }
-                            }
-
-                            ListView {
-                                id: gitRepoList
-
-                                anchors.fill: parent
-                                model: root.gitRepoSearchResults
-                                spacing: 2
-                                clip: true
-                                delegate: listDelegate
-                                opacity: root.isGitRepoMode ? 1 : 0
-                                visible: opacity > 0
-
-                                Behavior on opacity {
-                                    NumberAnimation {
-                                        duration: 180
-                                        easing.type: Easing.OutCubic
-                                    }
-                                }
-
-                                transform: Translate {
-                                    y: root.isGitRepoMode ? 0 : 10
-
-                                    Behavior on y {
-                                        NumberAnimation {
-                                            duration: 180
-                                            easing.type: Easing.OutCubic
-                                        }
-                                    }
-                                }
-                            }
-
-                            ListView {
-                                id: bookmarkList
-
-                                anchors.fill: parent
-                                model: root.bookmarkDisplayList
-                                spacing: 2
-                                clip: true
-                                delegate: listDelegate
-                                opacity: root.isBookmarkMode ? 1 : 0
-                                visible: opacity > 0
-
-                                Behavior on opacity {
-                                    NumberAnimation {
-                                        duration: 180
-                                        easing.type: Easing.OutCubic
-                                    }
-                                }
-
-                                transform: Translate {
-                                    y: root.isBookmarkMode ? 0 : 10
-
-                                    Behavior on y {
-                                        NumberAnimation {
-                                            duration: 180
-                                            easing.type: Easing.OutCubic
-                                        }
-                                    }
-                                }
-                            }
-
-                            Behavior on implicitHeight {
-                                NumberAnimation {
-                                    duration: 180
-                                    easing.type: Easing.OutCubic
-                                }
-                            }
-                        }
-
-                        // Bottom Row
-                        RowLayout {
-                            id: bottomRow
-
-                            Layout.fillWidth: true
-                            Layout.bottomMargin: 2
-                            Layout.leftMargin: 4
-                            Layout.rightMargin: 4
-
-                            Text {
-                                text: root.isBookmarkMode ? root.bookmarks.length + " bookmarks" : (root.isGitRepoMode ? root.gitRepos.length + " repos" : (root.isFileSearchMode ? root.fileHistory.length + " recent files" : (root.isWebSearchMode ? root.webHistory.length + " histories in websearch" : root.apps.length + " applications found")))
-                                font.family: root.fontName
-                                font.pointSize: 8
-                                font.italic: true
-                                color: theme.secondary
-                                renderType: Text.NativeRendering
-                                Layout.fillWidth: true
-                            }
-
-                            Text {
-                                visible: root.isBookmarkMode && root.bookmarks.length > 0
-                                text: "clear"
-                                font.family: root.fontName
-                                font.pointSize: 8
-                                font.italic: true
-                                color: theme.secondary
-                                renderType: Text.NativeRendering
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: clearBookmarksProc.running = true
-                                }
-                            }
-
-                            Text {
-                                visible: root.isWebSearchMode && root.webHistory.length > 0
-                                text: "clear"
-                                font.family: root.fontName
-                                font.pointSize: 8
-                                font.italic: true
-                                color: theme.secondary
-                                renderType: Text.NativeRendering
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: clearHistoryProc.running = true
-                                }
-                            }
-
-                            Text {
-                                visible: root.isFileSearchMode && root.fileHistory.length > 0
-                                text: "clear"
-                                font.family: root.fontName
-                                font.pointSize: 8
-                                font.italic: true
-                                color: theme.secondary
-                                renderType: Text.NativeRendering
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: clearFileHistoryProc.running = true
-                                }
-                            }
-
-                            Text {
-                                visible: root.isGitRepoMode
-                                text: "refresh"
-                                font.family: root.fontName
-                                font.pointSize: 8
-                                font.italic: true
-                                color: theme.secondary
-                                renderType: Text.NativeRendering
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: gitRepoRefreshProc.running = true
                                 }
                             }
                         }
                     }
-                }
                 }
             }
         }

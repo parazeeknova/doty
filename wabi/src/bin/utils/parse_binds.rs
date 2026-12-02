@@ -347,10 +347,13 @@ fn clean_description(desc: &str, cmd: &str) -> String {
             return "Launch Kitty Terminal".to_string();
         } else if cmd.contains("flea --gui") {
             return "Launch File Manager".to_string();
+        } else if cmd.contains("toggleScope apps")
+            || cmd.contains("openScope apps")
+            || cmd.contains("QS_START_SCOPE=apps")
+        {
+            return "Open Applications Drawer".to_string();
         } else if cmd.contains("apps_popup") {
             return "Open Application Menu".to_string();
-        } else if cmd.contains("recents_popup") {
-            return "Open Recent Documents".to_string();
         } else if cmd.contains("power_popup") {
             return "Open Power Menu".to_string();
         } else if cmd.contains("sunset_popup") {
