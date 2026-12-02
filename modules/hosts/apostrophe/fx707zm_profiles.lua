@@ -424,11 +424,10 @@ local function compute_contour_db(sink_node)
 		return -12.0
 	end
 	for pod in sink_node:iterate_params("Props") do
-		local ok, parsed = pcall(function()
-			return pod:parse()
+		local ok, props = pcall(function()
+			return utils.parseParam(pod, "Props")
 		end)
-		local props = ok and parsed and parsed.properties
-		local vols = props and props.channelVolumes
+		local vols = ok and props and props.channelVolumes
 		if type(vols) == "table" and #vols > 0 then
 			local sum = 0
 			for _, v in ipairs(vols) do
@@ -464,7 +463,7 @@ local function sync_loudness_level(sink_node)
 			"Props",
 			params = Pod.Struct({
 				"loud:volume",
-				ref_db,
+				Pod.Float(ref_db),
 			}),
 		})
 	)
@@ -1168,6 +1167,23 @@ loudness_om:connect("object-removed", function(_, lnode)
 		loudness_ref_db[target_name] = nil
 	end
 end)
+
+SimpleEventHook({
+	name = "doty/sync-loudness-volume",
+	interests = {
+		EventInterest({
+			Constraint({ "event.type", "=", "node-params-changed" }),
+			Constraint({ "event.subject.param-id", "=", "Props" }),
+			Constraint({ "media.class", "=", "Audio/Sink" }),
+		}),
+	},
+	execute = function(event)
+		local subj = event:get_subject()
+		if subj and applied[subj.properties["node.name"]] then
+			sync_loudness_level(subj)
+		end
+	end,
+}):register()
 
 playback_streams:connect("object-added", evaluate_auto_streams)
 playback_streams:connect("object-removed", evaluate_auto_streams)

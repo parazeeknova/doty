@@ -194,9 +194,16 @@ fn is_internal_filter_node(node: &serde_json::Value) -> bool {
     if surround_target(node).is_some() {
         return true;
     }
-    let name = node["name"].as_str().unwrap_or("");
+    let name = node["name"]
+        .as_str()
+        .or_else(|| node["properties"]["node.name"].as_str())
+        .unwrap_or("");
+    let media_name = node["properties"]["media.name"].as_str().unwrap_or("");
     name.starts_with("doty.")
         || name.starts_with("effect_")
+        || media_name == "Dynamic Loudness EQ output"
+        || media_name == "Surround playback output"
+        || media_name == "Echo Cancellation Playback"
         || node["properties"]["filter.smart"]
             .as_str()
             .is_some_and(|v| v == "true")
@@ -973,5 +980,26 @@ mod tests {
         assert!(!bt_entry.active);
         assert!(bt_entry.is_bluetooth);
         assert_eq!(bt_entry.icon, "audio-input-microphone-bluetooth");
+    }
+
+    #[test]
+    fn filters_internal_filter_playback_streams() {
+        let loud_playback = json!({
+            "index": 868,
+            "properties": {
+                "node.name": "doty.loudness.alsa_output.test.playback",
+                "media.name": "Dynamic Loudness EQ output"
+            }
+        });
+        assert!(is_internal_filter_node(&loud_playback));
+
+        let firefox = json!({
+            "index": 449,
+            "properties": {
+                "application.name": "Twilight",
+                "node.name": "Twilight"
+            }
+        });
+        assert!(!is_internal_filter_node(&firefox));
     }
 }
