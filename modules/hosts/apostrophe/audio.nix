@@ -81,6 +81,17 @@
       tunedEqualizers = map (choice: choice.id) (
         lib.filter (choice: choice.id != "off") equalizerChoices
       );
+      headphoneCurves = lib.mapAttrs (
+        _: size:
+        {
+          default = "headphones";
+          large = "headphones";
+          medium = "headphones-medium";
+          small = "headphones-small";
+        }
+        .${size}
+      ) audio.headphoneSize;
+      activeHeadphoneCurves = lib.unique (lib.attrValues headphoneCurves);
       speakerDsp =
         pkgs.runCommand "fx707zm-speaker-dsp"
           {
@@ -93,14 +104,16 @@
             rustc --edition 2024 -D warnings -O ${./fx707zm_speaker_ir.rs} -o speaker-ir
             mkdir -p "$out/share/fx707zm"
             speaker_ir="$out/share/fx707zm"
-            for curve in speaker cinema voice headphones; do
+            for curve in speaker cinema voice ${lib.escapeShellArgs activeHeadphoneCurves}; do
               ./speaker-ir "$curve" balanced 0 "$speaker_ir/$curve-0.wav"
             done
             for target in ${lib.escapeShellArgs tunedEqualizers}; do
               ./speaker-ir speaker "$target" 10 "$speaker_ir/speaker-$target-10.wav"
               ./speaker-ir cinema "$target" 10 "$speaker_ir/cinema-$target-10.wav"
-              ./speaker-ir headphones "$target" 8 "$speaker_ir/headphones-$target-8.wav"
-              ./speaker-ir headphones "$target" 10 "$speaker_ir/headphones-$target-10.wav"
+              for curve in ${lib.escapeShellArgs activeHeadphoneCurves}; do
+                ./speaker-ir "$curve" "$target" 8 "$speaker_ir/$curve-$target-8.wav"
+                ./speaker-ir "$curve" "$target" 10 "$speaker_ir/$curve-$target-10.wav"
+              done
             done
 
             bundle="$out/lib/lv2/fx707zm-rms.lv2"
@@ -350,13 +363,13 @@
           crossfeed = if spatial > 0 then spatial else 0.1;
         };
       profileGraphs =
-        endpoint: id: profile: target:
+        endpoint: virtual: id: profile: target:
         let
           speakers = endpoint == "speaker";
           dialogue =
             if speakers then profile.dialogue or 0 else profile.headphoneDialogue or (profile.dialogue or 0);
           leveling = if speakers then profile.level or 0 else profile.headphoneLevel or 0;
-          spatial = if endpoint == "headphone" then profile.headphoneSpatial or 0 else 0;
+          spatial = if speakers || virtual then 0 else profile.headphoneSpatial or 0;
           dynamicSpeaker = speakers && id == "dynamic";
           content = stereoLv2 "content" "urn:doty:fx707zm:content" {
             dialogue = dialogue * 0.05;
@@ -364,7 +377,7 @@
             inherit spatial;
             dynamic_level = if dynamicSpeaker then 1 else 0;
           };
-          curve = if speakers then profile.curve or "speaker" else "headphones";
+          curve = if speakers then profile.curve or "speaker" else headphoneCurves.${endpoint};
           ieq = if speakers then profile.ieq or 0 else profile.headphoneIeq or 0;
           impulse =
             if target == "off" || ieq == 0 then "${curve}-0" else "${curve}-${target}-${toString ieq}";
@@ -390,9 +403,9 @@
             !(customProfiles ? ${id}) && (dialogue > 0 || leveling > 0 || spatial > 0 || dynamicSpeaker)
           ) content;
       endpointGraphs =
-        endpoint:
+        endpoint: virtual:
         lib.mapAttrs (
-          id: profile: profileGraphs endpoint id profile (equalizerDefaults.${id} or "balanced")
+          id: profile: profileGraphs endpoint virtual id profile (equalizerDefaults.${id} or "balanced")
         ) profiles
         // lib.mergeAttrsList (
           lib.mapAttrsToList (
@@ -400,7 +413,7 @@
             lib.listToAttrs (
               map (choice: {
                 name = "${id}:${choice.id}";
-                value = profileGraphs endpoint id profiles.${id} choice.id;
+                value = profileGraphs endpoint virtual id profiles.${id} choice.id;
               }) equalizerChoices
             )
           ) equalizerDefaults
@@ -660,6 +673,20 @@
         description = "Onboard playback tuning when the codec exposes a shared analog route without jack detection.";
       };
 
+      options.apostrophe.audio.headphoneSize = lib.genAttrs [ "aux" "usb" ] (
+        route:
+        lib.mkOption {
+          type = lib.types.enum [
+            "default"
+            "small"
+            "medium"
+            "large"
+          ];
+          default = "default";
+          description = "Dolby generic headphone correction curve for the ${route} output.";
+        }
+      );
+
       config = {
         environment.systemPackages = lib.optionals (audio.speakerTuning && audio.surroundPlayback) [
           atmosPlayer
@@ -748,13 +775,13 @@
                     headphone = lib.mapAttrs (_: customControls false) customProfiles;
                   };
                 };
-                "doty.audio.speaker" = endpointGraphs "speaker" // {
+                "doty.audio.speaker" = endpointGraphs "speaker" false // {
                   legacy = legacyGraphs;
                 };
-                "doty.audio.headphone" = endpointGraphs "headphone";
-                "doty.audio.headphone-virtual" = lib.optionalAttrs audio.surroundPlayback (
-                  endpointGraphs "headphone-virtual"
-                );
+                "doty.audio.aux" = endpointGraphs "aux" false;
+                "doty.audio.usb" = endpointGraphs "usb" false;
+                "doty.audio.aux-virtual" = lib.optionalAttrs audio.surroundPlayback (endpointGraphs "aux" true);
+                "doty.audio.usb-virtual" = lib.optionalAttrs audio.surroundPlayback (endpointGraphs "usb" true);
                 "doty.audio.surround" = lib.optionalAttrs audio.surroundPlayback {
                   speaker = surroundGraph false;
                   headphone = surroundGraph true;

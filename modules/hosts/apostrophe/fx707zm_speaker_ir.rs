@@ -21,9 +21,15 @@ const CINEMA: [i16; 20] = [
 const VOICE: [i16; 20] = [
     -139, -102, -93, -10, 19, 72, 72, 75, 29, 112, 29, 43, 0, 69, 118, 19, -66, -90, -77, -83,
 ];
-// Default generic headphone size. Both channels have the same correction.
+// Generic headphone VLLDP curves. Large and Default use the same values.
 const HEADPHONES: [i16; 20] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 4, 6, 8, 10, 12, 12, 14, 16,
+];
+const HEADPHONES_SMALL: [i16; 20] = [
+    -16, 16, 32, 32, 32, 48, 48, 32, -16, -96, -64, -62, -60, -90, -56, -4, -4, -4, -2, -16,
+];
+const HEADPHONES_MEDIUM: [i16; 20] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 4, 6, 8, 12, 12, 12, 14, 0,
 ];
 const BALANCED_IEQ: [i16; 20] = [
     157, 167, 218, 218, 203, 188, 192, 192, 205, 213, 218, 209, 193, 159, 134, 97, 71, 22, -90,
@@ -134,7 +140,7 @@ fn main() -> io::Result<()> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: fx707zm-speaker-ir <speaker|cinema|voice|headphones> <balanced|detailed|warm> <IEQ percent> <output.wav>",
+            "usage: fx707zm-speaker-ir <speaker|cinema|voice|headphones|headphones-small|headphones-medium> <balanced|detailed|warm> <IEQ percent> <output.wav>",
         )
     };
     let curve = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
@@ -142,6 +148,8 @@ fn main() -> io::Result<()> {
         Some("cinema") => &CINEMA,
         Some("voice") => &VOICE,
         Some("headphones") => &HEADPHONES,
+        Some("headphones-small") => &HEADPHONES_SMALL,
+        Some("headphones-medium") => &HEADPHONES_MEDIUM,
         _ => return Err(usage()),
     };
     let target = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {

@@ -1,8 +1,17 @@
 local utils = require ("common-utils")
 local config = Conf.get_section_as_json ("doty.audio.config", Json.Object {}):parse ()
-local speaker = Conf.get_section_as_json ("doty.audio.speaker", Json.Object {}):parse (1)
-local headphone = Conf.get_section_as_json ("doty.audio.headphone", Json.Object {}):parse (1)
-local virtual_headphone = Conf.get_section_as_json ("doty.audio.headphone-virtual", Json.Object {}):parse (1)
+local function load_graphs (route)
+  return Conf.get_section_as_json ("doty.audio." .. route, Json.Object {}):parse (1)
+end
+local route_graphs = {
+  speaker = load_graphs ("speaker"),
+  aux = load_graphs ("aux"),
+  usb = load_graphs ("usb"),
+}
+local virtual_graphs = {
+  aux = load_graphs ("aux-virtual"),
+  usb = load_graphs ("usb-virtual"),
+}
 local surround_graphs = Conf.get_section_as_json ("doty.audio.surround", Json.Object {}):parse (1)
 local state = State ("doty-audio-profiles")
 local saved = state:load ()
@@ -78,7 +87,7 @@ local function selection (node)
   if not route then return end
   local name = node.properties["node.name"]
   local key = route == "usb" and "usb." .. name or route
-  local graphs = route == "speaker" and speaker or headphone
+  local graphs = route_graphs[route]
   local default = route == "speaker" and config.default or (route == "aux" and "dynamic" or "off")
   local profile = graphs[saved[key]] and saved[key] or default
   return route, key, profile, graphs, shared == true
@@ -247,7 +256,7 @@ local function apply (node)
   if changed then
     local binaural = configure_surround (name, kind, profile, custom) and kind == "headphone"
     if binaural then
-      graphs = virtual_headphone
+      graphs = virtual_graphs[route]
     end
     local graph_list = Json.Raw (graphs[graph_id]):parse (1)
     if factory then append_custom (graph_list, factory, custom, binaural, kind) end
