@@ -140,6 +140,7 @@ Item {
     }
 
     readonly property bool hasThumb: rawThumbUrl !== "" || resolvedIconUrl !== ""
+    readonly property bool wallpaperPreview: row.app === "Doty Wallpaper" && rawThumbUrl !== ""
     readonly property string glyphText: String(row.glyph || "")
     readonly property string badgeChar: {
         var src = String(row.source || row.app || "N").trim();
@@ -374,8 +375,8 @@ Item {
                     Rectangle {
                         id: iconSlot
                         visible: card.showLeftSlot
-                        width: (card.hasBody || card.hasThumb) ? 30 : 20
-                        height: width
+                        width: card.wallpaperPreview ? 64 : (card.hasBody || card.hasThumb ? 30 : 20)
+                        height: card.wallpaperPreview ? 36 : width
                         anchors.top: parent.top
                         color: card.hasThumb ? "transparent" : card.themeObj.bg_dark
                         border.width: card.hasThumb ? 0 : 1

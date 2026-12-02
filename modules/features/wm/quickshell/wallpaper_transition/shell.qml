@@ -18,10 +18,16 @@ ShellRoot {
         return "file://" + path.split("/").map(part => encodeURIComponent(part)).join("/");
     }
 
-    function maybeStart() {
+    function allOutputsReady(): bool {
         const windows = outputs.instances;
-        if (!started && windows.length > 0 && windows.length === Quickshell.screens.length && windows.every(win => win.ready)) {
-            started = true;
+        return windows.length > 0 && windows.length === Quickshell.screens.length && windows.every(win => win.ready && win.width > 0 && win.height > 0);
+    }
+
+    FrameAnimation {
+        running: !root.started && root.allOutputsReady()
+
+        onTriggered: {
+            root.started = true;
             reveal.start();
         }
     }
@@ -67,7 +73,6 @@ ShellRoot {
         id: outputs
 
         model: Quickshell.screens
-        onInstancesChanged: Qt.callLater(root.maybeStart)
 
         PanelWindow {
             id: window
@@ -77,7 +82,7 @@ ShellRoot {
 
             screen: modelData
             color: "transparent"
-            visible: root.started && ready
+            visible: ready
             exclusionMode: ExclusionMode.Ignore
             anchors {
                 top: true
@@ -89,7 +94,6 @@ ShellRoot {
             WlrLayershell.layer: WlrLayer.Bottom
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
             WlrLayershell.namespace: "doty-wallpaper-transition"
-            onReadyChanged: Qt.callLater(root.maybeStart)
 
             Image {
                 id: field
@@ -109,9 +113,10 @@ ShellRoot {
                 visible: false
                 asynchronous: true
                 source: field.status === Image.Ready ? root.localUrl(root.imagePath) : ""
-                // Ask the decoder for a display-sized image with its aspect ratio intact.
+                // Request only the width so decoding preserves the image aspect ratio.
                 sourceSize.width: {
-                    const scaledWidth = Math.max(window.modelData.width, window.modelData.height * 16 / 9);
+                    const aspect = root.outline ? field.implicitWidth / Math.max(1, field.implicitHeight) : 16 / 9;
+                    const scaledWidth = Math.max(window.modelData.width, window.modelData.height * aspect);
                     return Math.min(4096, Math.ceil(scaledWidth * window.modelData.devicePixelRatio));
                 }
                 onStatusChanged: {
@@ -126,10 +131,14 @@ ShellRoot {
                 property var fieldTexture: field
                 property real progress: root.progress
                 property real outlineMode: root.outline ? 1 : 0
-                property vector2d grid: Qt.vector2d(field.sourceSize.width, field.sourceSize.height)
+                property vector2d grid: Qt.vector2d(field.implicitWidth, field.implicitHeight)
                 property vector2d crop: {
-                    const imageAspect = wallpaper.sourceSize.width / Math.max(1, wallpaper.sourceSize.height);
-                    const screenAspect = width / Math.max(1, height);
+                    if (wallpaper.status !== Image.Ready)
+                        return Qt.vector2d(1, 1);
+
+                    // sourceSize.height stays zero when only a decode width is requested.
+                    const imageAspect = wallpaper.implicitWidth / wallpaper.implicitHeight;
+                    const screenAspect = Math.max(1, width) / Math.max(1, height);
                     return Qt.vector2d(Math.min(1, screenAspect / imageAspect), Math.min(1, imageAspect / screenAspect));
                 }
 

@@ -1,4 +1,4 @@
-//! Build wallpaper transition maps. Outline maps store ink coverage and
+//! Build wallpaper transition maps. Outline maps store signed distance and
 //! stroke/reveal timing as RGB. Colony maps store a 16-bit arrival time in RG.
 
 use super::{Revision, supports_outline, wallpaper_hash};
@@ -11,8 +11,8 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
-const MAP_SIZE: &str = "480x480>";
-const MAP_VERSION: u8 = 1;
+const MAP_SIZE: &str = "960x960>";
+const MAP_VERSION: u8 = 2;
 
 fn cache_path(cache: &Path, source: &Path) -> PathBuf {
     cache.join(format!(
@@ -21,8 +21,8 @@ fn cache_path(cache: &Path, source: &Path) -> PathBuf {
     ))
 }
 
-const COLONY_WIDTH: usize = 240;
-const COLONY_HEIGHT: usize = 135;
+const COLONY_WIDTH: usize = 320;
+const COLONY_HEIGHT: usize = 180;
 const MODEL: &str = "birefnet-general-lite";
 const MODEL_RETRY_DELAY: Duration = Duration::from_secs(60 * 60);
 
@@ -544,18 +544,18 @@ fn make_field(width: usize, height: usize, pixels: &[[u8; 3]]) -> Option<Vec<[u8
         (0..pixels.len())
             .map(|i| {
                 let draw = draw_time[labels[i]];
-                let d = u32::from(distance[i]);
-                let ink = if draw == 0 {
-                    0
+                let distance = i32::from(distance[i]);
+                // The half-pixel offset places the zero crossing between
+                // foreground and background samples. The shader uses the
+                // local gradient to keep the stroke width stable on screen.
+                let signed = if mask[i] {
+                    -distance * 4 - 6
                 } else {
-                    255u32.saturating_sub(d * 52) as u8
+                    distance * 4 - 6
                 };
-                let reveal = if mask[i] {
-                    d * 126 / u32::from(max_in)
-                } else {
-                    62 + d * 193 / u32::from(max_out)
-                };
-                [ink, draw, reveal as u8]
+                let limit = if mask[i] { max_in } else { max_out };
+                let reveal = distance * 255 / i32::from(limit);
+                [(128 + signed).clamp(0, 255) as u8, draw, reveal as u8]
             })
             .collect(),
     )
@@ -604,10 +604,12 @@ mod tests {
         let field = make_field(width, height, &pixels).unwrap();
         let upper_edge = field[16 * width + 16];
         let lower_edge = field[47 * width + 47];
-        assert_eq!(upper_edge[0], 255);
+        assert!(upper_edge[0] < 128);
+        assert!(field[15 * width + 16][0] > 128);
+        assert!(field[32 * width + 32][0] < upper_edge[0]);
         assert!(upper_edge[1] < lower_edge[1]);
         assert!(field[32 * width + 32][2] > upper_edge[2]);
-        assert!(field[0][2] > field[32 * width + 32][2]);
+        assert!(field[0][2] > field[15 * width + 16][2]);
     }
 
     #[test]

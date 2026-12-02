@@ -21,7 +21,9 @@ hl.on("hyprland.start", function()
 		"sh -lc 'if command -v quickshell >/dev/null 2>&1; then uwsm app -- quickshell --config osd; elif command -v qs >/dev/null 2>&1; then uwsm app -- qs --config osd; fi'"
 	)
 	hl.exec_cmd(
-		"sh -lc 'if command -v quickshell >/dev/null 2>&1; then uwsm app -- quickshell --config notifications; elif command -v qs >/dev/null 2>&1; then uwsm app -- qs --config notifications; fi'"
+		'sh -c \'uwsm_env="${XDG_CONFIG_HOME:-$HOME/.config}/uwsm/env-hyprland"; if [ -r "$uwsm_env" ]; then . "$uwsm_env"; fi; '
+			.. "if command -v quickshell >/dev/null 2>&1; then qs_bin=quickshell; elif command -v qs >/dev/null 2>&1; then qs_bin=qs; else exit 0; fi; "
+			.. 'exec uwsm app -- env "QML_IMPORT_PATH=${QML_IMPORT_PATH:-}" "$qs_bin" --no-duplicate --config notifications\''
 	)
 	hl.exec_cmd(
 		"sh -lc 'if command -v quickshell >/dev/null 2>&1; then uwsm app -- quickshell --config github_graph; elif command -v qs >/dev/null 2>&1; then uwsm app -- qs --config github_graph; fi'"

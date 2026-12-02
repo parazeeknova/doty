@@ -154,14 +154,15 @@ fn needs_regen(wallpaper: &Wallpaper, thumb: &Path) -> bool {
     wallpaper.revision.newer_than(&metadata)
 }
 
-fn notify_new_image(name: &str) {
-    let message = format!("Generated thumbnail for {}", name);
-    let _ = Command::new("notify-send")
-        .arg("Wallpaper Watcher")
-        .arg(message)
-        .arg("-i")
-        .arg("image-x-generic")
-        .status();
+fn notify_wallpaper(title: &str, message: &str, thumbnail: &Path) {
+    let mut command = Command::new("notify-send");
+    command.args(["--app-name=Doty Wallpaper", "--icon=image-x-generic"]);
+    if let Ok(path) = thumbnail.canonicalize()
+        && let Some(path) = path.to_str()
+    {
+        command.arg(format!("--hint=string:image-path:{path}"));
+    }
+    let _ = command.args(["--", title, message]).status();
 }
 
 fn generate_thumb(wallpaper: &Wallpaper, thumb: &Path) -> bool {
@@ -225,7 +226,11 @@ fn generate_thumb(wallpaper: &Wallpaper, thumb: &Path) -> bool {
 
     println!("thumb {}", wallpaper.path.display());
     if let Some(file_name) = wallpaper.path.file_name().and_then(|n| n.to_str()) {
-        notify_new_image(file_name);
+        notify_wallpaper(
+            "Wallpaper Watcher",
+            &format!("Generated thumbnail for {file_name}"),
+            thumb,
+        );
     }
     true
 }
@@ -467,6 +472,7 @@ fn sync_wallpapers(
     previous: &BTreeMap<PathBuf, Wallpaper>,
     cache: &Path,
     retry: bool,
+    pending_notices: &mut BTreeSet<PathBuf>,
 ) {
     for wallpaper in wallpapers.values_mut() {
         let changed = previous.get(&wallpaper.path) != Some(wallpaper);
@@ -483,7 +489,11 @@ fn sync_wallpapers(
         }
 
         let thumb = thumb_path(cache, &wallpaper.path);
-        generate_thumb(wallpaper, &thumb);
+        if generate_thumb(wallpaper, &thumb)
+            && outline::needs_outline(cache, &wallpaper.path, wallpaper.revision)
+        {
+            pending_notices.insert(wallpaper.path.clone());
+        }
         generate_colors(wallpaper, cache);
         if video {
             generate_video_preview(wallpaper, cache);
@@ -498,11 +508,22 @@ fn sync_wallpapers(
     }
 }
 
-fn warm_outline(cache: &Path, wallpaper: &Wallpaper, rembg: &Path) {
+fn warm_outline(cache: &Path, wallpaper: &Wallpaper, rembg: &Path, announce: bool) {
     if let Err(err) = outline::warm_outline(cache, &wallpaper.path, rembg) {
         eprintln!(
             "failed to cache wallpaper outline for {}: {err}",
             wallpaper.path.display()
+        );
+    } else if announce && let Some(name) = wallpaper.path.file_name() {
+        let effect = if outline::cached_outline(cache, &wallpaper.path).is_some() {
+            "Subject outline"
+        } else {
+            "Pixel-colony reveal"
+        };
+        notify_wallpaper(
+            "Wallpaper transition ready",
+            &format!("{} · {effect}", name.to_string_lossy()),
+            &thumb_path(cache, &wallpaper.path),
         );
     }
 }
@@ -691,6 +712,7 @@ fn main() {
     let mut next_retry = Instant::now();
     let mut next_model_download = Instant::now();
     let mut attempted = BTreeMap::new();
+    let mut pending_notices = BTreeSet::new();
     let mut model = None;
     let mut worker: Option<thread::JoinHandle<()>> = None;
     loop {
@@ -731,7 +753,14 @@ fn main() {
                 eprintln!("failed to lock wallpaper cache: {err}");
                 break;
             }
-            sync_wallpapers(&mut wallpapers, &previous, &cache, retry);
+            sync_wallpapers(
+                &mut wallpapers,
+                &previous,
+                &cache,
+                retry,
+                &mut pending_notices,
+            );
+            pending_notices.retain(|path| wallpapers.contains_key(path));
             write_search_index(&wallpapers, &cache);
             if clean {
                 cleanup_stale(&cache, &wallpapers);
@@ -749,7 +778,7 @@ fn main() {
         if let Some(rembg) = &model {
             if once {
                 for wallpaper in wallpapers.values() {
-                    warm_outline(&cache, wallpaper, rembg);
+                    warm_outline(&cache, wallpaper, rembg, false);
                 }
             } else if worker.is_none()
                 && let Some(wallpaper) = wallpapers.values().find(|wallpaper| {
@@ -758,9 +787,10 @@ fn main() {
                 })
             {
                 attempted.insert(wallpaper.path.clone(), wallpaper.revision);
+                let announce = pending_notices.remove(&wallpaper.path);
                 let (wallpaper, cache, rembg) = (wallpaper.clone(), cache.clone(), rembg.clone());
                 worker = Some(thread::spawn(move || {
-                    warm_outline(&cache, &wallpaper, &rembg)
+                    warm_outline(&cache, &wallpaper, &rembg, announce)
                 }));
             }
         }
