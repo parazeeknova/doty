@@ -26,8 +26,17 @@ local saved = state:load()
 local metadata = ImplMetadata("doty-audio")
 local applied = {}
 local surround = {}
+local loudness_mods = {}
+local loudness_nodes = {}
+local loudness_ref_db = {}
+local watched_props = {}
+local manual_override = {}
+local active_auto_rule
+local auto_call_active = false
 local mic_aec_mod
 local mic_studio_mod
+local sidetone_mod
+local sidetone_target
 local current_mic_aec = false
 local current_mic_studio_key
 local jack_route
@@ -52,11 +61,33 @@ local all_sinks = ObjectManager({
 	}),
 })
 
+local loudness_om = ObjectManager({
+	Interest({
+		type = "node",
+		Constraint({ "media.class", "=", "Audio/Sink" }),
+		Constraint({ "node.name", "#", "doty.loudness.*" }),
+	}),
+})
+
 local nodes = ObjectManager({
 	Interest({
 		type = "node",
 		Constraint({ "media.class", "=", "Audio/Sink" }),
 		Constraint({ "library.name", "=", "audioconvert/libspa-audioconvert", type = "pw" }),
+	}),
+})
+
+local playback_streams = ObjectManager({
+	Interest({
+		type = "node",
+		Constraint({ "media.class", "=", "Stream/Output/Audio" }),
+	}),
+})
+
+local capture_streams = ObjectManager({
+	Interest({
+		type = "node",
+		Constraint({ "media.class", "=", "Stream/Input/Audio" }),
 	}),
 })
 
@@ -129,6 +160,98 @@ local function is_external_sink(node)
 		return true
 	end
 	return false
+end
+
+local function contains_any(haystack, needles)
+	if not haystack or haystack == "" then
+		return false
+	end
+	for _, needle in ipairs(needles) do
+		if haystack:find(needle, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local comms_bins = {
+	"discord",
+	"vesktop",
+	"webcord",
+	"zoom",
+	"teams",
+	"slack",
+	"telegram",
+	"signal",
+	"mumble",
+	"teamspeak",
+	"element",
+}
+local game_bins = {
+	"steam_app",
+	"gamescope",
+	"wine",
+	"proton",
+	"lutris",
+	"heroic",
+	"retroarch",
+	"minecraft",
+	"cs2",
+	"dota2",
+}
+local movie_bins = {
+	"mpv",
+	"vlc",
+	"celluloid",
+	"haruna",
+	"kodi",
+	"totem",
+	"stremio",
+	"jellyfin",
+}
+local music_bins = {
+	"mpd",
+	"spotify",
+	"ncmpcpp",
+	"clementine",
+	"elisa",
+	"amberol",
+	"audacious",
+	"rhythmbox",
+	"feishin",
+	"tidal",
+}
+
+local function classify_stream(props, is_input)
+	if not props then
+		return nil, false
+	end
+	local nname = (props["node.name"] or ""):lower()
+	local mname = (props["media.name"] or ""):lower()
+	if nname:match("^doty%.") or nname:match("^effect_") or mname == "pulsesink probe" then
+		return nil, false
+	end
+	local role = (props["media.role"] or ""):lower()
+	local app = (props["application.name"] or ""):lower()
+	local bin = (props["application.process.binary"] or ""):lower()
+	local combined = app .. " " .. bin .. " " .. nname .. " " .. mname
+
+	if role == "communication" or contains_any(combined, comms_bins) then
+		return "voice", is_input
+	end
+	if is_input then
+		return nil, false
+	end
+	if role == "game" or contains_any(combined, game_bins) then
+		return "game", false
+	end
+	if role == "movie" or role == "video" or contains_any(combined, movie_bins) then
+		return "movie", false
+	end
+	if role == "music" or contains_any(combined, music_bins) then
+		return "music", false
+	end
+	return nil, false
 end
 
 -- Bypass doty.surround.* for mono/stereo streams unless Always/Upmix surround is enabled.
@@ -296,6 +419,128 @@ local function valid_mic_denoise(value)
 	return value == "off" or value == "deepfilter" or value == "rnnoise"
 end
 
+local function compute_contour_db(sink_node)
+	if not sink_node then
+		return -12.0
+	end
+	for pod in sink_node:iterate_params("Props") do
+		local ok, parsed = pcall(function()
+			return pod:parse()
+		end)
+		local props = ok and parsed and parsed.properties
+		local vols = props and props.channelVolumes
+		if type(vols) == "table" and #vols > 0 then
+			local sum = 0
+			for _, v in ipairs(vols) do
+				sum = sum + (tonumber(v) or 0)
+			end
+			local avg = math.max(sum / #vols, 1e-4)
+			local db = 20.0 * math.log(avg) / math.log(10)
+			return math.max(-28.0, math.min(0.0, db * 1.15))
+		end
+	end
+	return -12.0
+end
+
+local function sync_loudness_level(sink_node)
+	local name = sink_node and sink_node.properties["node.name"]
+	if not name then
+		return
+	end
+	local loud_node = loudness_nodes[name]
+	if not loud_node then
+		return
+	end
+	local ref_db = compute_contour_db(sink_node)
+	local rounded = math.floor(ref_db + 0.5)
+	if loudness_ref_db[name] == rounded then
+		return
+	end
+	loudness_ref_db[name] = rounded
+	loud_node:set_params(
+		"Props",
+		Pod.Object({
+			"Spa:Pod:Object:Param:Props",
+			"Props",
+			params = Pod.Struct({
+				"loud:volume",
+				ref_db,
+			}),
+		})
+	)
+	local info = applied[name]
+	if info then
+		metadata:set(
+			0,
+			"active." .. name,
+			"Spa:String:JSON",
+			Json.Object({
+				route = info.route,
+				profile = info.profile,
+				base_profile = info.base_profile,
+				auto_profile = info.auto_profile,
+				auto_reason = info.auto_reason or "",
+				overdrive = info.overdrive,
+				crossfeed = info.crossfeed,
+				autoeq = info.autoeq,
+				loudness = info.loudness,
+				loudness_db = rounded,
+				surround_mode = info.surround_mode,
+				surround_stage = info.surround_stage,
+				shared = info.shared,
+				surround = surround[name] ~= nil,
+			}):to_string()
+		)
+	end
+end
+
+local function unload_loudness(name)
+	local loaded = loudness_mods[name]
+	if loaded then
+		loaded:unload()
+		loudness_mods[name] = nil
+	end
+	loudness_nodes[name] = nil
+	loudness_ref_db[name] = nil
+end
+
+local function configure_loudness(sink_node, name, mode)
+	if mode ~= "contour" or not enhancer_graphs["loudness_contour"] then
+		unload_loudness(name)
+		return
+	end
+	if loudness_mods[name] then
+		sync_loudness_level(sink_node)
+		return
+	end
+	local filter_name = "doty.loudness." .. name
+	local arguments = Json.Object({
+		["node.description"] = "Dynamic Loudness EQ",
+		["filter.graph"] = Json.Raw(enhancer_graphs["loudness_contour"]),
+		["capture.props"] = Json.Object({
+			["node.name"] = filter_name,
+			["media.class"] = "Audio/Sink",
+			["audio.position"] = Json.Array({ "FL", "FR" }),
+			["filter.smart"] = true,
+			["filter.smart.name"] = filter_name,
+			["filter.smart.after"] = Json.Array({ "doty.surround." .. name }),
+			["filter.smart.target"] = Json.Object({ ["node.name"] = name }),
+		}),
+		["playback.props"] = Json.Object({
+			["node.name"] = filter_name .. ".playback",
+			["audio.position"] = Json.Array({ "FL", "FR" }),
+			["node.passive"] = true,
+			["stream.dont-remix"] = true,
+		}),
+	})
+	local ok, mod = pcall(LocalModule, "libpipewire-module-filter-chain", arguments:to_string(), {})
+	if not ok or not mod then
+		log:warning("Could not load dynamic loudness for " .. name .. ": " .. tostring(mod))
+		return
+	end
+	loudness_mods[name] = mod
+end
+
 local function unload_surround(name)
 	local loaded = surround[name]
 	if loaded then
@@ -373,13 +618,81 @@ local function graphs_equal(a, b)
 	return true
 end
 
+local function is_auto_profile_enabled()
+	return saved.auto_profile ~= "off"
+end
+
+local function apply_mic_sidetone()
+	local want = saved.mic_sidetone == "on"
+	local def = current_default_sink() or onboard_sink_name
+	local route = def and applied[def] and applied[def].route or nil
+	-- Block speaker sidetone automatically so microphones never trigger speaker feedback howl.
+	local safe_sink = (want and def and route and route ~= "speaker") and def or nil
+
+	if not safe_sink or not enhancer_graphs["sidetone"] then
+		if sidetone_mod then
+			sidetone_mod:unload()
+			sidetone_mod = nil
+			sidetone_target = nil
+		end
+		return
+	end
+	if sidetone_mod and sidetone_target == safe_sink then
+		return
+	end
+	if sidetone_mod then
+		sidetone_mod:unload()
+		sidetone_mod = nil
+		sidetone_target = nil
+	end
+	local arguments = Json.Object({
+		["node.description"] = "Mic Sidetone",
+		["filter.graph"] = Json.Raw(enhancer_graphs["sidetone"]),
+		["audio.rate"] = 48000,
+		["audio.channels"] = 1,
+		["audio.position"] = Json.Array({ "MONO" }),
+		["capture.props"] = Json.Object({
+			["node.name"] = "doty.mic.sidetone.in",
+			["node.passive"] = true,
+		}),
+		["playback.props"] = Json.Object({
+			["node.name"] = "doty.mic.sidetone.out",
+			["node.description"] = "Mic Sidetone",
+			["target.object"] = safe_sink,
+			["node.passive"] = true,
+			["stream.dont-remix"] = false,
+		}),
+	})
+	local ok, mod = pcall(LocalModule, "libpipewire-module-filter-chain", arguments:to_string(), {})
+	if ok and mod then
+		sidetone_mod = mod
+		sidetone_target = safe_sink
+	else
+		log:warning("Could not load mic sidetone: " .. tostring(mod))
+	end
+end
+
 local function apply(node)
-	local route, state_key, profile, graphs, shared = selection(node)
+	local route, state_key, base_profile, graphs, shared = selection(node)
 	if not route then
 		return
 	end
 	local name = node.properties["node.name"]
 	local previous = applied[name]
+	local auto_on = is_auto_profile_enabled()
+
+	local profile = base_profile
+	local auto_reason
+	if
+		route ~= "bluetooth"
+		and auto_on
+		and active_auto_rule
+		and graphs[active_auto_rule]
+		and manual_override[state_key] ~= active_auto_rule
+	then
+		profile = active_auto_rule
+		auto_reason = active_auto_rule
+	end
 
 	local overdrive_key = "overdrive." .. state_key
 	local overdrive = valid_overdrive(saved[overdrive_key]) and saved[overdrive_key] or "off"
@@ -421,8 +734,8 @@ local function apply(node)
 	if crossfeed and enhancer_graphs["crossfeed"] then
 		graph_list[#graph_list + 1] = enhancer_graphs["crossfeed"]
 	end
-	if loudness ~= "off" and enhancer_graphs["loudness_" .. loudness] then
-		graph_list[#graph_list + 1] = enhancer_graphs["loudness_" .. loudness]
+	if loudness == "night" and enhancer_graphs["loudness_night"] then
+		graph_list[#graph_list + 1] = enhancer_graphs["loudness_night"]
 	end
 
 	local surr_changed = not previous
@@ -430,10 +743,14 @@ local function apply(node)
 		or previous.profile ~= profile
 		or previous.surround_mode ~= surround_mode
 		or previous.surround_stage ~= surround_stage
+	local loud_changed = not previous or previous.loudness ~= loudness
 	local graphs_changed = not previous or not graphs_equal(previous.graphs, graph_list)
 
 	if surr_changed then
 		configure_surround(name, route, profile, surround_mode, surround_stage)
+	end
+	if loud_changed then
+		configure_loudness(node, name, loudness)
 	end
 
 	if graphs_changed then
@@ -456,14 +773,20 @@ local function apply(node)
 
 	local changed = graphs_changed
 		or surr_changed
+		or loud_changed
 		or previous.overdrive ~= overdrive
 		or previous.crossfeed ~= crossfeed
 		or previous.autoeq ~= autoeq
-		or previous.loudness ~= loudness
+		or previous.base_profile ~= base_profile
+		or previous.auto_profile ~= auto_on
+		or previous.auto_reason ~= auto_reason
 	if changed or previous.shared ~= shared then
 		applied[name] = {
 			route = route,
 			profile = profile,
+			base_profile = base_profile,
+			auto_profile = auto_on,
+			auto_reason = auto_reason,
 			overdrive = overdrive,
 			crossfeed = crossfeed,
 			autoeq = autoeq,
@@ -480,10 +803,14 @@ local function apply(node)
 			Json.Object({
 				route = route,
 				profile = profile,
+				base_profile = base_profile,
+				auto_profile = auto_on,
+				auto_reason = auto_reason or "",
 				overdrive = overdrive,
 				crossfeed = crossfeed,
 				autoeq = autoeq,
 				loudness = loudness,
+				loudness_db = loudness_ref_db[name] or math.floor(compute_contour_db(node) + 0.5),
 				surround_mode = surround_mode,
 				surround_stage = surround_stage,
 				shared = shared,
@@ -491,6 +818,7 @@ local function apply(node)
 			}):to_string()
 		)
 	end
+	apply_mic_sidetone()
 end
 
 local function unload_mic_modules()
@@ -506,7 +834,7 @@ local function unload_mic_modules()
 	current_mic_studio_key = nil
 end
 
-local function publish_mic_metadata(denoise, voice, aec)
+local function publish_mic_metadata(denoise, voice, aec, sidetone, auto_engaged)
 	metadata:set(
 		0,
 		"mic",
@@ -515,14 +843,21 @@ local function publish_mic_metadata(denoise, voice, aec)
 			denoise = denoise,
 			voice = voice,
 			aec = aec,
+			sidetone = sidetone,
+			auto_active = auto_engaged,
 		}):to_string()
 	)
 end
 
 local function apply_mic_dsp()
-	local denoise = valid_mic_denoise(saved.mic_denoise) and saved.mic_denoise or "off"
-	local voice = saved.mic_voice == "on"
+	local saved_denoise = valid_mic_denoise(saved.mic_denoise) and saved.mic_denoise or "off"
+	local saved_voice = saved.mic_voice == "on"
 	local aec = saved.mic_aec == "on"
+	local sidetone = saved.mic_sidetone == "on"
+	local call_boost = is_auto_profile_enabled() and auto_call_active and saved_denoise == "off" and not saved_voice
+
+	local denoise = call_boost and "deepfilter" or saved_denoise
+	local voice = call_boost or saved_voice
 
 	local studio_key
 	if denoise ~= "off" and voice then
@@ -534,7 +869,8 @@ local function apply_mic_dsp()
 	end
 
 	if current_mic_aec == aec and current_mic_studio_key == studio_key then
-		publish_mic_metadata(denoise, voice, aec)
+		publish_mic_metadata(denoise, voice, aec, sidetone, call_boost)
+		apply_mic_sidetone()
 		return
 	end
 
@@ -615,7 +951,71 @@ local function apply_mic_dsp()
 
 	current_mic_aec = active_aec
 	current_mic_studio_key = active_studio_key
-	publish_mic_metadata(active_studio_key and denoise or "off", active_studio_key and voice or false, active_aec)
+	publish_mic_metadata(
+		active_studio_key and denoise or "off",
+		active_studio_key and voice or false,
+		active_aec,
+		sidetone,
+		call_boost
+	)
+	apply_mic_sidetone()
+end
+
+local auto_priority = {
+	voice = 4,
+	game = 3,
+	movie = 2,
+	music = 1,
+}
+
+local function evaluate_auto_streams()
+	local best_rule
+	local best_prio = 0
+	local call_active = false
+
+	for stream in capture_streams:iterate() do
+		local rule, is_call = classify_stream(stream.properties, true)
+		if is_call then
+			call_active = true
+		end
+		if rule and auto_priority[rule] > best_prio then
+			best_rule = rule
+			best_prio = auto_priority[rule]
+		end
+	end
+
+	for stream in playback_streams:iterate() do
+		local rule = classify_stream(stream.properties, false)
+		if rule and auto_priority[rule] > best_prio then
+			best_rule = rule
+			best_prio = auto_priority[rule]
+		end
+	end
+
+	local rule_changed = best_rule ~= active_auto_rule
+	local call_changed = call_active ~= auto_call_active
+	if not rule_changed and not call_changed then
+		return
+	end
+	if rule_changed then
+		if not best_rule then
+			manual_override = {}
+		else
+			for k, overridden_rule in pairs(manual_override) do
+				if overridden_rule ~= best_rule then
+					manual_override[k] = nil
+				end
+			end
+		end
+		active_auto_rule = best_rule
+		for node in nodes:iterate() do
+			apply(node)
+		end
+	end
+	if call_changed then
+		auto_call_active = call_active
+		apply_mic_dsp()
+	end
 end
 
 metadata:connect("changed", function(_, subject, key, _, value)
@@ -656,6 +1056,10 @@ metadata:connect("changed", function(_, subject, key, _, value)
 			saved.mic_aec = mval == "on" and "on" or nil
 			state:save_after_timeout(saved)
 			apply_mic_dsp()
+		elseif mkind == "sidetone" and (mval == "on" or mval == "off") then
+			saved.mic_sidetone = mval == "on" and "on" or nil
+			state:save_after_timeout(saved)
+			apply_mic_dsp()
 		end
 		metadata:set(0, key, nil, nil)
 		return
@@ -671,6 +1075,11 @@ metadata:connect("changed", function(_, subject, key, _, value)
 			local requested_route, requested_profile = value:match("^(%w+):(%w+)$")
 			if route == requested_route and requested_profile and graphs[requested_profile] then
 				saved[state_key] = requested_profile
+				if is_auto_profile_enabled() and active_auto_rule and requested_profile ~= active_auto_rule then
+					manual_override[state_key] = active_auto_rule
+				else
+					manual_override[state_key] = nil
+				end
 				state:save_after_timeout(saved)
 				apply(node)
 			end
@@ -698,9 +1107,13 @@ metadata:connect("changed", function(_, subject, key, _, value)
 				saved["surround." .. state_key] = eval ~= "auto" and eval or nil
 			elseif ekind == "stage" and valid_surround_stage(eval) then
 				saved.surround_stage = eval ~= "studio" and eval or nil
+			elseif ekind == "auto" and (eval == "on" or eval == "off") then
+				saved.auto_profile = eval == "off" and "off" or nil
+				manual_override = {}
 			end
 			state:save_after_timeout(saved)
 			apply(node)
+			apply_mic_dsp()
 		end
 	end
 	-- Ensure repeated requests still emit change events.
@@ -708,19 +1121,58 @@ metadata:connect("changed", function(_, subject, key, _, value)
 end)
 
 nodes:connect("object-added", function(_, node)
+	local name = node.properties["node.name"]
+	if name and not watched_props[name] then
+		watched_props[name] = true
+		node:connect("params-changed", function(_, id)
+			if id == "Props" then
+				sync_loudness_level(node)
+			end
+		end)
+	end
 	apply(node)
 end)
+
 nodes:connect("object-removed", function(_, node)
 	local name = node.properties["node.name"]
 	if name then
+		unload_loudness(name)
 		unload_surround(name)
 		applied[name] = nil
+		watched_props[name] = nil
 		metadata:set(0, "active." .. name, nil, nil)
 		if onboard_sink_name == name then
 			onboard_sink_name = nil
 		end
 	end
 end)
+
+loudness_om:connect("object-added", function(_, lnode)
+	local lname = lnode.properties["node.name"] or ""
+	local target_name = lname:match("^doty%.loudness%.(.+)$")
+	if not target_name or target_name:match("%.playback$") then
+		return
+	end
+	loudness_nodes[target_name] = lnode
+	local sink_node = nodes:lookup({ Constraint({ "node.name", "=", target_name }) })
+	if sink_node then
+		sync_loudness_level(sink_node)
+	end
+end)
+
+loudness_om:connect("object-removed", function(_, lnode)
+	local lname = lnode.properties["node.name"] or ""
+	local target_name = lname:match("^doty%.loudness%.(.+)$")
+	if target_name and loudness_nodes[target_name] == lnode then
+		loudness_nodes[target_name] = nil
+		loudness_ref_db[target_name] = nil
+	end
+end)
+
+playback_streams:connect("object-added", evaluate_auto_streams)
+playback_streams:connect("object-removed", evaluate_auto_streams)
+capture_streams:connect("object-added", evaluate_auto_streams)
+capture_streams:connect("object-removed", evaluate_auto_streams)
 
 all_sinks:connect("object-added", function(_, node)
 	if not startup_ready then
@@ -731,6 +1183,7 @@ all_sinks:connect("object-added", function(_, node)
 		log:info("Auto-switching default sink to external device: " .. name)
 		set_default_sink(name)
 	end
+	apply_mic_sidetone()
 end)
 
 all_sinks:connect("object-removed", function(_, node)
@@ -745,6 +1198,7 @@ all_sinks:connect("object-removed", function(_, node)
 			set_default_sink(onboard_sink_name)
 		end
 	end
+	apply_mic_sidetone()
 end)
 
 local function update_device(device)
@@ -813,8 +1267,12 @@ metadata:activate(Features.ALL, function(_, error)
 	default_metadata_om:activate()
 	devices:activate()
 	nodes:activate()
+	loudness_om:activate()
 	all_sinks:activate()
+	playback_streams:activate()
+	capture_streams:activate()
 	apply_mic_dsp()
+	evaluate_auto_streams()
 	Core.timeout_add(1500, function()
 		startup_ready = true
 		return false

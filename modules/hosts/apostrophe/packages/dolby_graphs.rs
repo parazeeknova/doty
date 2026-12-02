@@ -509,7 +509,11 @@ fn build_enhancers_json(auto_eq_path: Option<&Path>) -> Result<String, String> {
         ),
         (
             "loudness_contour".to_string(),
-            "{\"nodes\":[{\"type\":\"lv2\",\"name\":\"loud\",\"plugin\":\"http://lsp-plug.in/plugins/lv2/loud_comp_stereo\",\"control\":{\"enabled\":1,\"mode\":1,\"std\":4,\"approx\":2,\"volume\":-14.0,\"comp\":1,\"hclip\":0}}],\"inputs\":[\"loud:in_l\",\"loud:in_r\"],\"outputs\":[\"loud:out_l\",\"loud:out_r\"]}".to_string(),
+            "{\"nodes\":[{\"type\":\"lv2\",\"name\":\"loud\",\"plugin\":\"http://lsp-plug.in/plugins/lv2/loud_comp_stereo\",\"control\":{\"enabled\":1,\"mode\":1,\"std\":4,\"approx\":2,\"volume\":-12.0,\"comp\":0,\"hclip\":0}}],\"inputs\":[\"loud:in_l\",\"loud:in_r\"],\"outputs\":[\"loud:out_l\",\"loud:out_r\"]}".to_string(),
+        ),
+        (
+            "sidetone".to_string(),
+            "{\"nodes\":[{\"type\":\"builtin\",\"name\":\"gain\",\"label\":\"mixer\",\"control\":{\"Gain 1\":0.28}}],\"inputs\":[\"gain:In 1\"],\"outputs\":[\"gain:Out\"]}".to_string(),
         ),
         (
             "loudness_night".to_string(),
@@ -621,6 +625,11 @@ fn build_mic_graph(denoise: &str, voice: bool) -> String {
             "veq_presence:In".to_string(),
             "veq_presence:Out".to_string(),
         ));
+
+        nodes.push(
+            "{\"type\":\"lv2\",\"name\":\"deess\",\"plugin\":\"http://lsp-plug.in/plugins/lv2/deesser_mono\",\"control\":{\"enabled\":1,\"g_in\":1.0,\"g_out\":1.0,\"xsplit\":2,\"slope\":1,\"split\":2500.0,\"hpf_s\":1,\"hpf_f\":3500.0,\"pk1_on\":1,\"pk1_f\":5800.0,\"pk1_g\":1.584893,\"pk1_q\":2.5,\"thresh\":0.089125,\"att\":3.0,\"rel\":35.0,\"ratio\":4.0,\"knee\":0.50118}}".to_string(),
+        );
+        io_chain.push(("deess:in".to_string(), "deess:out".to_string()));
 
         nodes.push(
             "{\"type\":\"lv2\",\"name\":\"comp\",\"plugin\":\"http://lsp-plug.in/plugins/lv2/compressor_mono\",\"control\":{\"enabled\":1,\"cm\":0,\"g_in\":1.0,\"g_out\":1.0,\"al\":0.1,\"cr\":2.5,\"at\":10.0,\"rt\":110.0,\"kn\":0.50118,\"mk\":1.258925}}".to_string(),
@@ -814,6 +823,7 @@ Filter 3: OFF PK Fc 5000 Hz Gain 2.0 dB Q 1.00
         assert!(df_voice.contains("libdeep_filter_ladspa"));
         assert!(df_voice.contains("\"denoise:Audio Out\",\"input\":\"gate:in\""));
         assert!(df_voice.contains("veq_debox"));
+        assert!(df_voice.contains("\"deess:out\",\"input\":\"comp:in\""));
         assert!(df_voice.contains("\"limit:out\""));
 
         let rn = build_mic_graph("rnnoise", false);

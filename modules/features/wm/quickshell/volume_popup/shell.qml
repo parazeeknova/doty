@@ -58,7 +58,9 @@ Scope {
     property var micDsp: ({
             "denoise": "off",
             "voice": false,
-            "aec": false
+            "aec": false,
+            "sidetone": false,
+            "auto_active": false
         })
     property var enhancerChoices: ({
             "autoeq": [
@@ -111,7 +113,7 @@ Scope {
         },
         {
             id: "contour",
-            label: "Contour"
+            label: "Dynamic"
         },
         {
             id: "night",
@@ -209,11 +211,15 @@ Scope {
                 base = "Dolby DAX3 · Autogain +4dB";
         }
         const fx = [];
+        if (outputProfile.auto_reason && outputProfile.auto_reason !== "")
+            fx.push("Auto:" + outputProfile.auto_reason);
         if (outputProfile.crossfeed)
             fx.push("BS2B");
         if (outputProfile.autoeq && outputProfile.autoeq !== "off")
             fx.push(outputProfile.autoeq);
-        if (outputProfile.loudness && outputProfile.loudness !== "off")
+        if (outputProfile.loudness === "contour")
+            fx.push("DynEQ " + (outputProfile.loudness_db !== undefined ? outputProfile.loudness_db : -12) + "dB");
+        else if (outputProfile.loudness && outputProfile.loudness !== "off")
             fx.push(outputProfile.loudness);
         if (outputProfile.surround)
             fx.push(outputProfile.surround_mode === "on" ? "Surround+" : "Surround");
@@ -1951,7 +1957,7 @@ Scope {
                                     }
                                 }
 
-                                // Mic Polish (Broadcast Voice Chain + WebRTC Echo Cancel)
+                                // Mic Polish (Broadcast Voice Chain + De-Esser + WebRTC Echo Cancel + Safe Sidetone)
                                 RowLayout {
                                     width: parent.width
                                     spacing: 4
@@ -1959,26 +1965,33 @@ Scope {
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: "󰍬 Mic FX"
-                                        color: (root.micDsp.voice || root.micDsp.aec) ? theme.accent : Panel.Colors.muted
+                                        text: root.micDsp.auto_active ? "󰍬 Auto" : "󰍬 Mic FX"
+                                        color: (root.micDsp.voice || root.micDsp.aec || root.micDsp.sidetone) ? theme.accent : Panel.Colors.muted
                                         font.family: "FiraCode Nerd Font"
                                         font.pixelSize: 8
-                                        font.bold: Boolean(root.micDsp.voice || root.micDsp.aec)
+                                        font.bold: Boolean(root.micDsp.voice || root.micDsp.aec || root.micDsp.sidetone)
                                         renderType: Text.NativeRendering
                                     }
 
                                     OptionChip {
-                                        label: "Voice FX"
-                                        chipWidth: 50
+                                        label: "Voice"
+                                        chipWidth: 38
                                         selected: Boolean(root.micDsp.voice)
                                         onClicked: root.sendMicRequest("voice", root.micDsp.voice ? "off" : "on")
                                     }
 
                                     OptionChip {
-                                        label: "Echo AEC"
-                                        chipWidth: 50
+                                        label: "AEC"
+                                        chipWidth: 32
                                         selected: Boolean(root.micDsp.aec)
                                         onClicked: root.sendMicRequest("aec", root.micDsp.aec ? "off" : "on")
+                                    }
+
+                                    OptionChip {
+                                        label: "Sidetone"
+                                        chipWidth: 48
+                                        selected: Boolean(root.micDsp.sidetone)
+                                        onClicked: root.sendMicRequest("sidetone", root.micDsp.sidetone ? "off" : "on")
                                     }
                                 }
                             }
@@ -2373,6 +2386,15 @@ Scope {
                                     height: 20
                                     color: win.activeSection === 6 && win.activeSubIndex === 0 ? win.focusHighlightColor : "transparent"
 
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: {
+                                            root.profilesOpen = !root.profilesOpen;
+                                            if (win.activeSection === 6)
+                                                win.activeSubIndex = 0;
+                                        }
+                                    }
+
                                     RowLayout {
                                         anchors.fill: parent
                                         spacing: 4
@@ -2385,6 +2407,16 @@ Scope {
                                             font.pixelSize: 9
                                             font.bold: true
                                             renderType: Text.NativeRendering
+                                        }
+
+                                        OptionChip {
+                                            Layout.alignment: Qt.AlignVCenter
+                                            visible: !root.isBluetoothOutput
+                                            label: root.outputProfile?.auto_reason ? ("Auto·" + root.outputProfile.auto_reason) : "Auto"
+                                            chipWidth: 32
+                                            implicitHeight: 14
+                                            selected: root.outputProfile?.auto_profile !== false
+                                            onClicked: root.sendEnhancerRequest("auto", root.outputProfile?.auto_profile === false ? "on" : "off")
                                         }
 
                                         Rectangle {
@@ -2405,15 +2437,6 @@ Scope {
                                                 font.pixelSize: 8
                                                 renderType: Text.NativeRendering
                                             }
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        onClicked: {
-                                            root.profilesOpen = !root.profilesOpen;
-                                            if (win.activeSection === 6)
-                                                win.activeSubIndex = 0;
                                         }
                                     }
                                 }
