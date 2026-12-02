@@ -8,8 +8,10 @@
       ...
     }:
     let
-      cmediaCard = "alsa_card.usb-ASUSTeK_COMPUTER_INC._C-Media_R__Audio-00";
-      cmediaAnalog = "alsa_output.usb-ASUSTeK_COMPUTER_INC._C-Media_R__Audio-00.analog-stereo";
+      cmediaUsb = {
+        "device.vendor.id" = "0x0b05";
+        "device.product.id" = "0x6205";
+      };
       acp = "${config.services.pipewire.package}/share/alsa-card-profile/mixer";
 
       # Software volume alone leaves the USB PCM control at its old gain.
@@ -667,13 +669,7 @@
                 # Scope software playback volume to the onboard codec.
                 "monitor.alsa.rules" = [
                   {
-                    matches = [
-                      {
-                        "device.name" = cmediaCard;
-                        "device.vendor.id" = "0x0b05";
-                        "device.product.id" = "0x6205";
-                      }
-                    ];
+                    matches = [ cmediaUsb ];
                     actions.update-props."device.profile-set" = "${cmediaMixer}/profile.conf";
                   }
                 ];
@@ -697,7 +693,7 @@
                 ];
                 "wireplumber.profiles".main."custom.doty-audio-profiles" = "required";
                 "doty.audio.config" = {
-                  onboard = cmediaAnalog;
+                  onboardUsb = cmediaUsb;
                   fallback = audio.analogFallback;
                   default = if audio.speakerProfile == "oem" then "dynamic" else audio.speakerProfile;
                   choices = map (id: {

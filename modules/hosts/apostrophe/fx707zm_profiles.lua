@@ -18,36 +18,55 @@ local nodes = ObjectManager {
     type = "node",
     Constraint { "media.class", "=", "Audio/Sink" },
     Constraint { "library.name", "=", "audioconvert/libspa-audioconvert", type = "pw" },
-    Constraint { "node.name", "#", "alsa_output.usb-*" },
+    Constraint { "node.name", "#", "alsa_output.*" },
   },
 }
 local devices = ObjectManager { Interest { type = "device" } }
 
 local function endpoint (node)
   local props = node.properties
-  if props["node.name"] ~= config.onboard then
+  local id = tonumber (props["device.id"])
+  local device = id and devices:lookup { Constraint { "bound-id", "=", id, type = "gobject" } }
+  -- Wait for the parent device when the sink arrives first. Otherwise the
+  -- onboard codec can briefly pick up the generic USB profile.
+  if id and not device then return end
+  local card = device and device.properties
+  local onboard = card and
+      tonumber (card["device.vendor.id"]) == tonumber (config.onboardUsb["device.vendor.id"]) and
+      tonumber (card["device.product.id"]) == tonumber (config.onboardUsb["device.product.id"])
+  if not onboard then
+    local bus = (card and card["device.bus"]) or props["device.bus"]
+    if bus then
+      if bus ~= "usb" then return end
+    elseif not props["node.name"]:match ("^alsa_output%.usb%-") then
+      return
+    end
     -- USB Audio Class playback has no reliable connector/headphone flag.
     -- Offer the generic headphone profiles on stereo USB sinks, initially Off.
     local channels = tonumber (props["audio.channels"])
-    if channels == 2 or (not channels and props["node.name"]:match ("%.analog%-stereo$")) then
-      return "usb"
+    if channels then return channels == 2 and "usb" or nil end
+    local position = props["audio.position"]
+    if position then
+      local first, second = position:match ("^%s*%[?%s*(%w+)[,%s]+(%w+)%s*%]?%s*$")
+      if first and second then
+        return ((first == "FL" and second == "FR") or (first == "FR" and second == "FL")) and "usb" or nil
+      end
+      return
     end
-    return nil
+    return props["node.name"]:match ("%.analog%-stereo$") and "usb" or nil
   end
-  local id = tonumber (props["device.id"])
-  local device = id and devices:lookup { Constraint { "bound-id", "=", id, type = "gobject" } }
-  if device then
-    local pcm = tonumber (props["card.profile.device"])
-    for pod in device:iterate_params ("Route") do
-      local route = utils.parseParam (pod, "Route")
-      if route and route.direction == "Output" and (not pcm or route.device == pcm) then
-        local name = (route.name or ""):lower ()
-        if name:find ("headphone", 1, true) or name:find ("headset", 1, true) or
-            name:find ("lineout", 1, true) or name:find ("line-out", 1, true) then
-          return "aux"
-        elseif name:find ("speaker", 1, true) then
-          return "speaker"
-        end
+  -- UAC1 on the FX707ZM advertises a shared Speaker terminal. Only an
+  -- explicit ALSA route distinguishes AUX, so keep the manual fallback.
+  local pcm = tonumber (props["card.profile.device"])
+  for pod in device:iterate_params ("Route") do
+    local route = utils.parseParam (pod, "Route")
+    if route and route.direction == "Output" and (not pcm or route.device == pcm) then
+      local name = (route.name or ""):lower ()
+      if name:find ("headphone", 1, true) or name:find ("headset", 1, true) or
+          name:find ("lineout", 1, true) or name:find ("line-out", 1, true) then
+        return "aux"
+      elseif name:find ("speaker", 1, true) then
+        return "speaker"
       end
     end
   end
