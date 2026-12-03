@@ -517,7 +517,11 @@ hl.bind(
 	),
 	{ description = "Wallpaper Stash gallery" }
 )
-hl.bind(mainMod .. " + SHIFT + L", hl.dsp.exec_cmd("hyprlock -c ~/.config/hypr/hyprlock.conf"))
+hl.bind(
+	mainMod .. " + SHIFT + L",
+	hl.dsp.exec_cmd("~/.config/quickshell/lock_screen/lock_screen"),
+	{ description = "Lock Screen" }
+)
 
 -- Color picker (also registers the color in the media popup history)
 hl.bind(mainMod .. " + SHIFT + C", hl.dsp.exec_cmd("wabi-desktop capture color"))

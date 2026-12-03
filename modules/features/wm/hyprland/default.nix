@@ -23,6 +23,8 @@
         withUWSM = true;
       };
 
+      security.pam.services.doty-lock = { };
+
       # -- Dconf GTK Settings --
       programs.dconf.profiles.user.databases = [
         {

@@ -65,7 +65,7 @@
               PartOf = [ "graphical-session.target" ];
             };
             Service = {
-              ExecStart = "${pkgs.hypridle}/bin/hypridle";
+              ExecStart = "${pkgs.hypridle}/bin/hypridle -c ${../features/wm/hyprland/hypr/hypridle.conf}";
               Restart = "on-failure";
               RestartSec = "3s";
             };
@@ -104,7 +104,9 @@
             Service = {
               Type = "exec";
               ExecStart = "%h/.config/quickshell/battery_popup/battery_daemon";
-              Environment = [ "DOTY_BATTERY_LOW_SOUND=${pkgs.sound-theme-freedesktop}/share/sounds/freedesktop/stereo/dialog-warning.oga" ];
+              Environment = [
+                "DOTY_BATTERY_LOW_SOUND=${pkgs.sound-theme-freedesktop}/share/sounds/freedesktop/stereo/dialog-warning.oga"
+              ];
               Restart = "on-failure";
               RestartSec = "3s";
             };
