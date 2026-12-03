@@ -9,7 +9,11 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("Anime", "an anime landscape background drawing"),
     (
         "Anime",
-        "a detailed anime background illustration of a shop or convenience store",
+        "a frame of hand drawn anime or a stylized fantasy game illustration",
+    ),
+    (
+        "Anime",
+        "anime key art, character fan art, or a stylized digital drawing",
     ),
     (
         "Anime",
@@ -26,7 +30,11 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("Paintings", "an oil painting by a fine art painter"),
     (
         "Paintings",
-        "a historical oil painting showing a rider on horseback",
+        "traditional fine art on canvas with textured painted brushwork",
+    ),
+    (
+        "Paintings",
+        "a Japanese ukiyo-e woodblock print or a traditional landscape illustration",
     ),
     (
         "Paintings",
@@ -50,12 +58,27 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ),
     ("Paintings", "a painting from a museum collection"),
     (
+        "Paintings",
+        "a traditional narrative painting with figures or animals in a landscape",
+    ),
+    (
+        "Anime",
+        "an animated film still with a detailed hand-drawn background",
+    ),
+    (
+        "Anime",
+        "an anime environment illustration with realistic perspective and lighting",
+    ),
+    (
         "Nature",
         "a landscape photograph of mountains, forests, or lakes",
     ),
     ("Nature", "a photograph of a natural landscape or coastline"),
     ("Nature", "a wildlife photograph of a wild animal"),
-    ("Photography", "a photograph of a city, street, or building"),
+    (
+        "Photography",
+        "a photograph of a real city, street, or building taken with a camera",
+    ),
     (
         "Photography",
         "a photograph of a person, pet, or ordinary objects",
@@ -174,6 +197,8 @@ pub struct Route {
     pub rating: Rating,
     pub directory: PathBuf,
     pub name: String,
+    #[serde(skip)]
+    pub name_qualifier: Option<String>,
     suitability: Use,
     pub desktop: bool,
     pub review_reason: Option<String>,
@@ -193,8 +218,8 @@ fn best(scores: &Scores) -> Option<(&str, f32, f32)> {
 pub fn needs_anime(general: &General) -> bool {
     let anime = score(&general.categories, "Anime");
     best(&general.categories).is_some_and(|(category, top, _)| {
-        let margin = if matches!(category, "Photography" | "Other") && top < -5.0 {
-            2.0
+        let margin = if matches!(category, "Photography" | "Other") && top < -6.0 {
+            3.0
         } else {
             1.2
         };
@@ -215,17 +240,40 @@ fn category(result: &Classification) -> (&str, bool) {
     };
     if let Some(anime) = &result.anime
         && needs_anime(general)
-        && (anime
+    {
+        let character = anime
             .tags
             .get("character")
-            .is_some_and(|scores| scores.values().any(|v| *v >= 0.65))
-            || (top - score(&general.categories, "Anime") < 2.0
-                && anime
-                    .tags
-                    .get("general")
-                    .is_some_and(|tags| score(tags, "1girl").max(score(tags, "1boy")) >= 0.85)))
+            .is_some_and(|tags| tags.values().any(|value| *value >= 0.65));
+        let composition = anime.tags.get("general").is_some_and(|tags| {
+            [
+                "1girl",
+                "1boy",
+                "2girls",
+                "2boys",
+                "multiple_girls",
+                "multiple_boys",
+            ]
+            .iter()
+            .any(|label| score(tags, label) >= 0.85)
+        });
+        let original = anime
+            .tags
+            .get("copyright")
+            .is_some_and(|tags| score(tags, "original") >= 0.75);
+        if character
+            || (composition && (original || top - score(&general.categories, "Anime") < 2.0))
+        {
+            return ("Anime", false);
+        }
+    }
+    if matches!(label, "Photography" | "Paintings")
+        && top - score(&general.categories, "Paintings") < 0.65
+        && DETAILS.iter().any(|(category, label, _)| {
+            *category == "Paintings" && score(&general.details, label) >= top + 0.8
+        })
     {
-        return ("Anime", false);
+        return ("Paintings", false);
     }
     (label, margin < 0.65)
 }
@@ -365,7 +413,7 @@ fn anime_path(result: &Classification, directory: &mut PathBuf) -> Option<String
         matched.sort_by(|a, b| b.1.total_cmp(a.1));
         matched
     };
-    let characters = ranked("character", 0.27);
+    let characters = ranked("character", 0.55);
     let top_name = characters.first().map(|(name, _)| folder(name));
     let first = characters
         .first()
@@ -378,18 +426,17 @@ fn anime_path(result: &Classification, directory: &mut PathBuf) -> Option<String
         .map(|(name, _)| folder(name))
         .collect();
     let copyright = ranked("copyright", 0.24);
-    let vocaloid = copyright
-        .iter()
-        .find(|(name, _)| name.as_str() == "vocaloid");
-    let franchise = vocaloid.or_else(|| {
-        copyright
-            .iter()
-            .find(|(name, _)| name.as_str() != "original")
+    let identity = copyright.first().filter(|(_, confidence)| {
+        **confidence >= 0.65
+            && copyright
+                .get(1)
+                .is_none_or(|(_, second)| **confidence - **second >= 0.12)
     });
-    let original = copyright
-        .iter()
-        .any(|(name, _)| name.as_str() == "original");
-    if let Some((franchise, _)) = franchise {
+    let franchise = identity
+        .map(|(name, _)| name.as_str())
+        .filter(|&name| name != "original");
+    let original = identity.is_some_and(|(name, _)| name.as_str() == "original");
+    if let Some(franchise) = franchise {
         directory.push(folder(franchise));
     } else {
         directory.push(if original {
@@ -416,17 +463,16 @@ fn anime_path(result: &Classification, directory: &mut PathBuf) -> Option<String
     }
 }
 
-pub fn route(result: &Classification, width: u32, height: u32, original: &str) -> Route {
+pub fn route(result: &Classification, width: u32, height: u32) -> Route {
     let (category, ambiguous) = category(result);
     let rating = rating(result, category);
     let suitability = suitability(result, width, height);
-    let mut reason = result.review_reason.clone();
-    if reason.is_none() && rating == Rating::Uncertain {
-        reason = Some("uncertain content rating".into());
-    }
-    if reason.is_none() && ambiguous && rating != Rating::Sensitive {
-        reason = Some("ambiguous category".into());
-    }
+    let needs_category_review = ambiguous || result.review_reason.is_some();
+    let reason = result
+        .review_reason
+        .clone()
+        .or_else(|| ambiguous.then(|| "ambiguous category".into()))
+        .or_else(|| (rating == Rating::Uncertain).then(|| "uncertain content rating".into()));
     let mut directory = PathBuf::from(category);
     let mut detail = None;
     let mut character = None;
@@ -453,13 +499,15 @@ pub fn route(result: &Classification, width: u32, height: u32, original: &str) -
         }
     }
 
-    if reason.is_some() {
+    if needs_category_review {
         directory = "Review".into();
     }
     if rating == Rating::Sensitive {
         directory.push("NSFW");
+    } else if rating == Rating::Uncertain && !needs_category_review {
+        directory.push("Unrated");
     }
-    if reason.is_none() {
+    if !needs_category_review {
         match suitability {
             Use::Avatar => directory.push("Avatars"),
             Use::Mobile => directory.push("Mobile"),
@@ -470,28 +518,38 @@ pub fn route(result: &Classification, width: u32, height: u32, original: &str) -
     }
 
     let (subject, setting) = describe(result, detail.as_deref());
-    let scene = scene_name(result);
-    let named_character = character.is_some();
     let first = character.unwrap_or_else(|| slug(&subject, "_", 4, 42).to_lowercase());
     let second = slug(&setting, "_", 5, 48).to_lowercase();
-    let fallback = slug(detail.as_deref().unwrap_or(original), "_", 6, 64).to_lowercase();
-    let name = if !scene.is_empty()
-        && (category == "Paintings" || (category == "Anime" && !named_character))
-    {
-        scene.to_string()
-    } else {
-        match (first.is_empty(), second.is_empty()) {
-            (false, false)
-                if first != second && !second.ends_with(&first) && !first.ends_with(&second) =>
-            {
-                format!("{first}_{second}")
-            }
-            (false, _) => first,
-            (_, false) => second,
-            _ if !fallback.is_empty() => fallback,
-            _ => "image".into(),
-        }
+    let color = result
+        .general
+        .as_ref()
+        .map_or("", |general| general.color.as_str());
+    let category_name = match category {
+        "Anime" => "illustration",
+        "Nature" => "landscape",
+        "Paintings" => "painting",
+        "Photography" => "photograph",
+        "Abstract" => "abstract_art",
+        _ => "wallpaper",
     };
+    let fallback = detail.as_deref().map_or_else(
+        || category_name.to_owned(),
+        |name| slug(name, "_", 4, 48).to_lowercase(),
+    );
+    let mut parts: Vec<_> = [first, second]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    parts.dedup();
+    if parts.is_empty() {
+        parts.push(fallback);
+    }
+    let generic = parts.len() == 1;
+    if generic && !color.is_empty() {
+        parts.insert(0, color.to_owned());
+    }
+    let name = parts.join("_");
+    let name_qualifier = (!generic && !color.is_empty()).then(|| color.to_owned());
     let desktop = rating == Rating::Safe && reason.is_none() && suitability == Use::Desktop;
     Route {
         category: category.into(),
@@ -499,6 +557,7 @@ pub fn route(result: &Classification, width: u32, height: u32, original: &str) -
         rating,
         directory,
         name,
+        name_qualifier,
         suitability,
         desktop,
         review_reason: reason,
@@ -507,22 +566,190 @@ pub fn route(result: &Classification, width: u32, height: u32, original: &str) -
 
 pub const SEMANTICS: &[(&str, &str, &str, &[&str])] = &[
     (
-        "scene",
-        "man_on_horse",
-        "a historical oil painting showing a rider on horseback",
-        &[],
+        "environment",
+        "train",
+        "the interior of a train or subway carriage",
+        &["train", "train_interior"],
     ),
     (
-        "scene",
-        "girl_in_store",
-        "a girl standing inside a convenience store behind a counter",
-        &[],
+        "environment",
+        "alley",
+        "a narrow alley between buildings",
+        &["alley"],
     ),
     (
-        "scene",
-        "",
-        "an outdoor or indoor scene with no distinctive activity",
-        &[],
+        "environment",
+        "shrine",
+        "a Japanese shrine or temple",
+        &["shrine", "torii"],
+    ),
+    (
+        "environment",
+        "street",
+        "a street with buildings or pedestrians",
+        &["street"],
+    ),
+    (
+        "environment",
+        "cafe",
+        "the interior of a cafe or restaurant",
+        &["cafe", "restaurant"],
+    ),
+    (
+        "environment",
+        "bedroom",
+        "a bedroom with a bed",
+        &["bedroom", "bed"],
+    ),
+    (
+        "environment",
+        "classroom",
+        "a school classroom with desks",
+        &["classroom"],
+    ),
+    (
+        "environment",
+        "ruins",
+        "ancient ruins or ruined buildings",
+        &["ruins"],
+    ),
+    (
+        "environment",
+        "snowy_town",
+        "a town or village covered in snow",
+        &["snowy_street"],
+    ),
+    (
+        "environment",
+        "river",
+        "a river winding through a landscape",
+        &["river"],
+    ),
+    (
+        "environment",
+        "bridge",
+        "a bridge over a river or road",
+        &["bridge"],
+    ),
+    (
+        "environment",
+        "hills",
+        "rolling hills or grassy fields",
+        &["hill", "grassland"],
+    ),
+    (
+        "environment",
+        "flower_field",
+        "a wide field of flowers",
+        &["flower_field"],
+    ),
+    (
+        "environment",
+        "waterfall",
+        "a waterfall flowing over a cliff",
+        &["waterfall"],
+    ),
+    (
+        "environment",
+        "library",
+        "a library lined with bookshelves",
+        &["library", "bookshelf"],
+    ),
+    (
+        "environment",
+        "concert",
+        "a concert stage with instruments and lights",
+        &["stage", "concert"],
+    ),
+    (
+        "subject",
+        "guitarist",
+        "a person playing an electric guitar",
+        &["electric_guitar", "playing_guitar"],
+    ),
+    (
+        "subject",
+        "swordswoman",
+        "a woman holding a sword",
+        &["holding_sword"],
+    ),
+    (
+        "subject",
+        "reader",
+        "a person reading a book",
+        &["reading", "reading_book"],
+    ),
+    (
+        "subject",
+        "portrait",
+        "a close-up portrait of a person",
+        &["face_focus", "portrait"],
+    ),
+    (
+        "subject",
+        "duo",
+        "two people together",
+        &["2girls", "2boys"],
+    ),
+    (
+        "subject",
+        "knight",
+        "a knight wearing armor",
+        &["armor", "knight"],
+    ),
+    (
+        "subject",
+        "ship",
+        "a ship or boat on the water",
+        &["ship", "boat"],
+    ),
+    (
+        "subject",
+        "blossoms",
+        "a tree covered in pink cherry blossoms",
+        &["cherry_blossoms"],
+    ),
+    (
+        "subject",
+        "lanterns",
+        "glowing lanterns",
+        &["lantern", "paper_lantern"],
+    ),
+    (
+        "subject",
+        "car",
+        "a car in the foreground",
+        &["car", "sports_car"],
+    ),
+    (
+        "subject",
+        "train",
+        "a railway train seen from outside",
+        &["train"],
+    ),
+    (
+        "subject",
+        "butterflies",
+        "butterflies in the foreground",
+        &["butterfly"],
+    ),
+    (
+        "lighting",
+        "golden_hour",
+        "the warm light of golden hour",
+        &["golden_hour"],
+    ),
+    (
+        "lighting",
+        "backlit",
+        "a subject with bright backlighting",
+        &["backlighting"],
+    ),
+    (
+        "lighting",
+        "overcast",
+        "an overcast sky and soft gray light",
+        &["overcast"],
     ),
     (
         "environment",
@@ -541,6 +768,18 @@ pub const SEMANTICS: &[(&str, &str, &str, &[&str])] = &[
         "rider",
         "a man on horseback",
         &["horseback_riding"],
+    ),
+    (
+        "subject",
+        "rider",
+        "a mounted rider on a horse in the distance",
+        &["riding_horse"],
+    ),
+    (
+        "subject",
+        "horse",
+        "a horse as the main subject",
+        &["horse"],
     ),
     ("subject", "girl", "a girl as the main subject", &["1girl"]),
     (
@@ -738,33 +977,58 @@ pub const SEMANTICS: &[(&str, &str, &str, &[&str])] = &[
 
 fn semantic(result: &Classification, group: &str, use_anime: bool) -> &'static str {
     let entries = SEMANTICS.iter().filter(|(kind, ..)| *kind == group);
+    let mut generic_tag = "";
     if use_anime && let Some(tags) = result.anime.as_ref().and_then(|a| a.tags.get("general")) {
         let matched = entries
             .clone()
+            .filter(|(_, label, ..)| !label.is_empty())
             .filter_map(|(_, label, _, keys)| {
+                // Generic count tags are weaker naming evidence than visible objects.
                 let highest = keys
                     .iter()
-                    .map(|key| score(tags, key))
+                    .map(|key| {
+                        let weight =
+                            if matches!(*key, "1girl" | "1boy" | "solo" | "indoors" | "sky") {
+                                0.72
+                            } else {
+                                1.0
+                            };
+                        score(tags, key) * weight
+                    })
                     .fold(f32::NEG_INFINITY, f32::max);
                 (highest >= 0.45).then_some((*label, highest))
             })
             .max_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((label, _)) = matched {
-            return label;
+            if !matches!(label, "room" | "sky" | "person" | "girl") {
+                return label;
+            }
+            generic_tag = label;
         }
     }
     let Some(general) = &result.general else {
-        return "";
+        return generic_tag;
     };
-    let mut ranked: Vec<_> = entries
-        .filter_map(|(_, label, prompt, _)| {
-            general.semantic.get(*prompt).map(|value| (*label, *value))
-        })
-        .collect();
+    let mut labels = BTreeMap::<&str, f32>::new();
+    for (_, label, prompt, _) in entries {
+        if let Some(value) = general.semantic.get(*prompt) {
+            labels
+                .entry(label)
+                .and_modify(|best| *best = best.max(*value))
+                .or_insert(*value);
+        }
+    }
+    let mut ranked: Vec<_> = labels.into_iter().collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
     match ranked.as_slice() {
-        [(label, score), (_, runner_up), ..] if score - runner_up >= 0.6 => label,
-        _ => "",
+        [(label, score), (_, runner_up), ..]
+            if !label.is_empty()
+                && *score >= if generic_tag.is_empty() { -9.0 } else { -7.0 }
+                && score - runner_up >= 0.6 =>
+        {
+            label
+        }
+        _ => generic_tag,
     }
 }
 
@@ -789,10 +1053,6 @@ pub fn describe(result: &Classification, detail: Option<&str>) -> (String, Strin
         format!("{lighting}_{environment}")
     };
     (subject.into(), setting)
-}
-
-pub fn scene_name(result: &Classification) -> &'static str {
-    semantic(result, "scene", false)
 }
 
 pub fn mood(result: &Classification) -> &'static str {
@@ -834,7 +1094,7 @@ mod tests {
     #[test]
     fn pixai_names_character_and_routes_sensitive_avatar() {
         let result = anime(&[("rating:e", 0.95), ("rating:g", 0.01)]);
-        let route = route(&result, 900, 1000, "../../download");
+        let route = route(&result, 900, 1000);
         assert_eq!(route.name, "miku_moonlight");
         assert_eq!(
             route.directory,
@@ -844,25 +1104,65 @@ mod tests {
     }
 
     #[test]
-    fn sends_uncertain_desktop_to_review() {
+    fn keeps_uncertain_anime_in_its_category() {
         let result = anime(&[("rating:q", 0.46), ("rating:g", 0.40)]);
-        let route = route(&result, 1920, 1080, "download");
+        let route = route(&result, 1920, 1080);
         assert_eq!(route.rating, Rating::Uncertain);
-        assert_eq!(route.directory, PathBuf::from("Review"));
+        assert_eq!(
+            route.directory,
+            PathBuf::from("Anime/Vocaloid/Hatsune-Miku/Unrated")
+        );
         assert!(!route.desktop);
     }
 
     #[test]
-    fn suggestive_score_alone_requires_review() {
+    fn suggestive_score_alone_is_unrated() {
         let result = anime(&[
             ("rating:s", 0.79),
             ("rating:g", 0.20),
             ("rating:q", 0.004),
             ("rating:e", 0.0002),
         ]);
-        let route = route(&result, 1920, 1080, "download");
+        let route = route(&result, 1920, 1080);
         assert_eq!(route.rating, Rating::Uncertain);
+        assert_eq!(
+            route.directory,
+            PathBuf::from("Anime/Vocaloid/Hatsune-Miku/Unrated")
+        );
+        assert_eq!(
+            route.review_reason.as_deref(),
+            Some("uncertain content rating")
+        );
+    }
+
+    #[test]
+    fn unrecognized_sensitive_anime_uses_shared_folder() {
+        let mut result = anime(&[("rating:e", 0.95), ("rating:g", 0.01)]);
+        if let Some(anime) = &mut result.anime {
+            anime.tags.insert(
+                "copyright".into(),
+                [("original".into(), 0.71), ("honkai_(series)".into(), 0.70)].into(),
+            );
+            anime
+                .tags
+                .insert("character".into(), [("hatsune_miku".into(), 0.31)].into());
+        }
+        let route = route(&result, 1920, 1080);
+        assert_eq!(route.directory, PathBuf::from("Anime/Unknown/NSFW"));
+        assert!(!route.desktop);
+    }
+
+    #[test]
+    fn uncertain_rating_with_ambiguous_category_stays_in_review() {
+        let mut result = Classification::default();
+        result.general = Some(General {
+            categories: [("Paintings".into(), -3.0), ("Photography".into(), -3.1)].into(),
+            ..Default::default()
+        });
+        let route = route(&result, 1920, 1080);
         assert_eq!(route.directory, PathBuf::from("Review"));
+        assert_eq!(route.review_reason.as_deref(), Some("ambiguous category"));
+        assert!(!route.desktop);
     }
 
     #[test]
@@ -873,7 +1173,7 @@ mod tests {
             ("rating:q", 0.01),
             ("rating:e", 0.01),
         ]);
-        let route = route(&result, 1920, 1080, "download");
+        let route = route(&result, 1920, 1080);
         assert!(route.desktop);
         assert_eq!(
             route.directory,

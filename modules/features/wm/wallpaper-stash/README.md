@@ -4,9 +4,9 @@ Save images from any site directly into `~/Downloads/Input`. On Apostrophe, the 
 
 At boot the service starts the lightweight watcher. Downloads stay in the inbox until external power is connected. Linux power-supply events pause and resume the watcher’s processing. Unplugging stops active model workers and downloads. In-progress file moves can finish safely. Model prefetch, text search, and wallpaper rotation also require external power. Local index commands such as `find` and `similar` work on battery.
 
-The service waits for the download to settle, reads its display dimensions, and computes a SHA-256 digest. It classifies a temporary preview and moves the original file out of the inbox. It recreates the inbox and resumes watching if the directory is removed. On a name collision it adds a six-character hash suffix and, if necessary, a counter. The SQLite move journal can recover imports interrupted between publication and indexing.
+The service waits for downloads to settle and processes up to 64 at a time, sharing model sessions across the batch. It classifies temporary previews and moves the original files out of the inbox. It recreates the inbox and resumes watching if the directory is removed. On a name collision it adds a suffix such as `_version_2`. The SQLite move journal can recover imports interrupted between publication and indexing.
 
-During a desktop session, Doty shows the new filename, thumbnail, and saved folder. **Open folder** opens the stash location. **Copy to Doty** is available for safe desktop wallpapers and copies the original bytes into `modules/backgrounds`, where the wallpaper picker looks for repository backgrounds. A copy keeps the original in the stash and preserves any existing files with the same name. Import, copy, and folder-opening failures offer **Retry**.
+During a desktop session, Doty shows the new filename, thumbnail, and saved folder for individual imports. Imports of four or more images show one summary with review and duplicate counts and an **Open Stash** action. **Open folder** opens the saved location. **Copy to Doty** is available for safe desktop wallpapers and copies the original bytes into `modules/backgrounds`, where the wallpaper picker looks for repository backgrounds. A copy keeps the original in the stash and preserves any existing files with the same name. Import, copy, and folder-opening failures offer **Retry**.
 
 ## Models and routing
 
@@ -14,9 +14,11 @@ During a desktop session, Doty shows the new filename, thumbnail, and saved fold
 - **PixAI Tagger v1.0** supplies anime characters, franchises, scene tags, and content ratings. It runs on CUDA on AC power with a CPU fallback. [PixAI model card](https://huggingface.co/pixai-labs/pixai-tagger-v1.0), [ONNX conversion](https://huggingface.co/nocturna/pixai-tagger-v1.0-onnx)
 - **Marqo NSFW 384** supplies non-anime content ratings on the CPU. It is enabled by default and can be disabled in Nix. [Marqo model card](https://huggingface.co/Marqo/nsfw-image-detection-384), [INT8 ONNX conversion](https://huggingface.co/kasimtmc/nsfw-image-detection-384-onnx)
 
-Rust builds names from the strongest scene signals and uses the download name when scene evidence is weak. For example, PixAI character and moon tags can produce `miku_moonlight.png`. A separate captioner would add open-ended descriptions. Florence-2 Base is the smallest caption-specific candidate considered here. [Florence-2 Base model card](https://huggingface.co/microsoft/Florence-2-base)
+Rust builds readable names from character, subject, setting, lighting, and color evidence. Specific scene labels can require corroborating scores. PixAI character and moon tags can produce `miku_moonlight.png`. Weak scene evidence falls back to a short category and color description. The original file format is preserved.
 
-A desktop candidate needs at least 1280 × 720. Ratios at or above 1.5 qualify by geometry, and ratios from 1.25 to 1.5 also need evidence of a wide composition. A prominent subject can qualify a square or portrait image for Avatars. Sensitive images go under NSFW, with avatars under NSFW/Avatars. Uncertain images and formats whose frames cannot all be assessed go to Review. Stash rotation uses eligible JPEG, PNG, and WebP records from the index. The Quickshell switcher lists files in `modules/backgrounds`, including images published there through **Copy to Doty**.
+Duplicate detection checks SHA-256 for byte-for-byte copies and uses a perceptual hash, brightness gradients, color layout, and aspect ratio together for likely resized or recompressed copies. New matches go to `Review/Duplicates` and stay out of wallpaper rotation. The index links a match to the existing image. For near matches within the same batch, the larger image is considered first. `duplicates` indexes older imports and reports matches without moving files. `similar` searches by semantic resemblance.
+
+A desktop candidate needs at least 1280 × 720. Ratios at or above 1.5 qualify by geometry, and ratios from 1.25 to 1.5 also need evidence of a wide composition. A prominent subject can qualify a square or portrait image for Avatars. Sensitive images go under NSFW, with avatars under NSFW/Avatars. Anime with no recognized franchise goes under Original-Characters when the tagger identifies it as original, or Unknown otherwise. A confident category with an uncertain rating gets an Unrated subfolder, and those files stay out of wallpaper rotation. Ambiguous categories and formats whose frames cannot all be assessed go to Review. Stash rotation uses eligible JPEG, PNG, and WebP records from the index. The Quickshell switcher lists files in `modules/backgrounds`, including images published there through **Copy to Doty**.
 
 Model assets download on first use and resume after an interruption. The pinned assets total about 1.4 GB. Each stage runs in a short-lived subprocess, so inference memory is released after each batch. The Nix package provides native ONNX Runtime and a pinned, patched CUDA provider. [ONNX Runtime CUDA requirements](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 
@@ -29,6 +31,7 @@ wallpaper-stash show 42
 wallpaper-stash find "hatsune miku" moonlit
 wallpaper-stash search "a foggy forest at dawn"
 wallpaper-stash similar 42
+wallpaper-stash duplicates
 wallpaper-stash undo 42
 wallpaper-stash reclassify 42
 wallpaper-stash pick Nature

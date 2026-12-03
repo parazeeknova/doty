@@ -1,3 +1,4 @@
+mod duplicates;
 mod files;
 mod index;
 mod inference;
@@ -87,7 +88,7 @@ fn path(variable: &str, fallback: PathBuf) -> PathBuf {
 }
 
 fn usage() {
-    println!("wallpaper-stash <watch|once|retry|models|list|show|find|search|similar|pick|rotate|copy|open|undo|reclassify>
+    println!("wallpaper-stash <watch|once|retry|models|list|show|find|search|similar|duplicates|pick|rotate|copy|open|undo|reclassify>
   watch               Watch the inbox and process settled downloads
   once                Process settled files and exit
   retry               Retry queued imports and report the result
@@ -96,7 +97,8 @@ fn usage() {
   show ID             Print dimensions, paths, scores, and model versions
   find TERM...        Match all metadata terms, including character names
   search TEXT         Search using SigLIP text and image embeddings
-  similar ID          Find similar images and exact SHA-256 duplicates
+  similar ID          Find semantically similar images
+  duplicates          Index the library and report exact and near duplicates
   pick [CATEGORY]     Print an eligible desktop wallpaper path
   rotate [CATEGORY]   Apply an eligible wallpaper through Doty's setter
   copy ID             Copy a safe desktop wallpaper to modules/backgrounds
@@ -139,14 +141,17 @@ fn execute() -> Result<()> {
             pipeline::download_models()?;
         }
         "__worker" => pipeline::worker(&settings, values)?,
-        "copy" | "open" | "open-dotfiles" => {
-            let image_id = if command == "open-dotfiles" {
+        "copy" | "open" | "open-dotfiles" | "open-stash" => {
+            let image_id = if matches!(command, "open-dotfiles" | "open-stash") {
                 None
             } else {
                 Some(id(values)?)
             };
             let library = wabi::dotfiles_dir().join("modules/backgrounds");
             let result = (|| -> Result<()> {
+                if command == "open-stash" {
+                    return open_folder(&settings.stash);
+                }
                 if command == "open-dotfiles" {
                     return open_folder(&library);
                 }
@@ -171,6 +176,13 @@ fn execute() -> Result<()> {
                 notices::failure(title, &format!("{error:#}"), command, image_id);
             }
             result?;
+        }
+        "duplicates" => {
+            power::watch(None)?;
+            power::require_ac()?;
+            let _lock = settings.lock()?;
+            let db = index::open(&settings.database)?;
+            index::duplicate_report(&db)?;
         }
         "list" | "show" | "find" | "search" | "similar" | "pick" | "rotate" | "undo"
         | "reclassify" => {

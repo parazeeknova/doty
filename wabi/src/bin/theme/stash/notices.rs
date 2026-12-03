@@ -172,6 +172,23 @@ pub fn imported(item: &Published, preview: Option<&Path>) {
     send(&name, &body, preview.as_deref(), &actions, false);
 }
 
+pub fn batch(saved: usize, review: usize, duplicates: usize) {
+    let mut body = format!("{saved} images saved to the stash.");
+    if review > 0 {
+        body.push_str(&format!(" {review} need review."));
+    }
+    if duplicates > 0 {
+        body.push_str(&format!(" {duplicates} duplicates kept separately."));
+    }
+    send(
+        "Wallpaper batch processed",
+        &body,
+        None,
+        &[("Open Stash", "open-stash", None)],
+        false,
+    );
+}
+
 pub fn copied(id: i64, path: &Path) {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     send(

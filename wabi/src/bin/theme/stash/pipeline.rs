@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::os::unix::fs::MetadataExt;
@@ -16,12 +16,14 @@ use serde::{Serialize, de::DeserializeOwned};
 use wabi::wallpaper::Revision;
 
 use crate::Settings;
+use crate::duplicates::Fingerprint;
 use crate::files::{self, ImageInfo};
 use crate::policy::{self, Anime, Classification, General};
 use crate::{index, inference, models, notices, power};
 
-const BATCH: usize = 20;
+const BATCH: usize = 64;
 const SETTLE: Duration = Duration::from_secs(8);
+const BATCH_GRACE: Duration = Duration::from_secs(2);
 const IDLE: Duration = Duration::from_secs(60);
 const BACKOFF: Duration = Duration::from_secs(90);
 const BAD_IMAGE_GRACE: Duration = Duration::from_secs(120);
@@ -43,6 +45,8 @@ struct Job {
     preview: PathBuf,
     info: ImageInfo,
     classification: Classification,
+    fingerprint: Option<Fingerprint>,
+    deferred_duplicate: bool,
 }
 
 struct Observed {
@@ -248,16 +252,64 @@ fn process(
 ) -> Result<()> {
     let work = tempfile::tempdir()?;
     let mut jobs = Vec::new();
+    let mut seen_hashes = HashSet::new();
     let mut stage_failed = false;
-    for (i, source) in sources.iter().enumerate() {
+    let started = Instant::now();
+    // Each decoder is limited to two ImageMagick threads. Keep concurrency
+    // bounded so a large paste does not start a decoder for every file at once.
+    let workers = thread::available_parallelism().map_or(1, |count| (count.get() / 2).clamp(1, 3));
+    let chunk_size = sources.len().div_ceil(workers).max(1);
+    let work_path = work.path();
+    let prepared = thread::scope(|scope| {
+        let workers: Vec<_> = sources
+            .chunks(chunk_size)
+            .enumerate()
+            .map(|(chunk, paths)| {
+                scope.spawn(move || {
+                    paths
+                        .iter()
+                        .enumerate()
+                        .map(|(i, source)| {
+                            let preview = work_path.join(format!("{}.png", chunk * chunk_size + i));
+                            let result = files::prepare(source, &preview).map(|(info, reason)| {
+                                let fingerprint = if reason.is_none() {
+                                    Fingerprint::read(&preview)
+                                        .map_err(|error| {
+                                            eprintln!(
+                                                "Could not fingerprint {}. {error:#}",
+                                                source.display()
+                                            )
+                                        })
+                                        .ok()
+                                } else {
+                                    None
+                                };
+                                (info, reason, fingerprint)
+                            });
+                            (preview, result)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("image preparation worker"))
+            .collect::<Vec<_>>()
+    });
+    eprintln!(
+        "Prepared {} image(s) in {:.2}s",
+        sources.len(),
+        started.elapsed().as_secs_f32()
+    );
+    for (source, (preview, result)) in sources.iter().zip(prepared) {
         power::require_ac()?;
         let observation = observed
             .get_mut(source)
             .context("candidate observation disappeared")?;
         let revision = observation.revision;
         observation.retry = Some(Instant::now() + BACKOFF);
-        let preview = work.path().join(format!("{i}.png"));
-        let (info, review_reason) = match files::prepare(source, &preview) {
+        let (info, review_reason, fingerprint) = match result {
             Ok(result) => result,
             Err(error) if error.is::<power::AcRequired>() => return Err(error),
             Err(error) => {
@@ -279,7 +331,9 @@ fn process(
             observation.retry = Some(observation.since + BAD_IMAGE_GRACE);
             continue;
         }
-        let general = if review_reason.is_none() {
+        let deferred_duplicate = !seen_hashes.insert(info.sha256.clone())
+            || index::duplicate(db, &info, None)?.is_some();
+        let general = if !deferred_duplicate && review_reason.is_none() {
             index::cached(db, &info.sha256)?
         } else {
             None
@@ -289,6 +343,8 @@ fn process(
             revision,
             info,
             preview,
+            fingerprint,
+            deferred_duplicate,
             classification: Classification {
                 general,
                 review_reason,
@@ -300,7 +356,9 @@ fn process(
     let mut general_jobs: Vec<_> = jobs
         .iter_mut()
         .filter(|job| {
-            job.classification.review_reason.is_none() && job.classification.general.is_none()
+            !job.deferred_duplicate
+                && job.classification.review_reason.is_none()
+                && job.classification.general.is_none()
         })
         .collect();
     let general_paths: Vec<_> = general_jobs.iter().map(|job| job.preview.clone()).collect();
@@ -368,23 +426,47 @@ fn process(
         }
     }
 
+    // Prefer the largest rendition as the canonical copy within this import.
+    // Byte-identical files that skipped inference run after their representative.
+    jobs.sort_by_key(|job| {
+        (
+            job.deferred_duplicate,
+            std::cmp::Reverse(u64::from(job.info.width) * u64::from(job.info.height)),
+        )
+    });
+    let summarize = sources.len() > 3;
+    let mut saved_count = 0;
+    let mut review_count = 0;
+    let mut duplicate_count = 0;
     for job in jobs {
         power::require_ac()?;
-        if needs_anime(&job) && job.classification.anime.is_none() {
-            continue;
-        }
-        if needs_marqo(&job) && job.classification.marqo_nsfw.is_none() {
-            continue;
-        }
         if Revision::read(&job.source).ok() != Some(job.revision) {
             continue;
         }
-        let stem = job
-            .source
-            .file_stem()
-            .map(|s| s.to_string_lossy())
-            .unwrap_or_default();
-        let route = policy::route(&job.classification, job.info.width, job.info.height, &stem);
+        let matched = index::duplicate(db, &job.info, job.fingerprint.as_ref())?;
+        if matched.is_none()
+            && (job.deferred_duplicate
+                || (needs_anime(&job) && job.classification.anime.is_none())
+                || (needs_marqo(&job) && job.classification.marqo_nsfw.is_none()))
+        {
+            continue;
+        }
+        let mut route = policy::route(&job.classification, job.info.width, job.info.height);
+        if let Some(matched) = &matched {
+            route.directory = "Review/Duplicates".into();
+            route.desktop = false;
+            route.review_reason = Some(format!(
+                "{} duplicate of image {}",
+                match matched.kind {
+                    crate::duplicates::Kind::Exact => "exact",
+                    crate::duplicates::Kind::Near => "near",
+                },
+                matched.existing_id
+            ));
+            if job.deferred_duplicate {
+                route.name = "wallpaper_duplicate".into();
+            }
+        }
         match index::store(
             db,
             &job.source,
@@ -392,8 +474,17 @@ fn process(
             &job.info,
             &job.classification,
             &route,
+            job.fingerprint.as_ref(),
+            matched.as_ref(),
         ) {
-            Ok(saved) => notices::imported(&saved, Some(&job.preview)),
+            Ok(saved) => {
+                saved_count += 1;
+                review_count += usize::from(saved.review && matched.is_none());
+                duplicate_count += usize::from(matched.is_some());
+                if !summarize {
+                    notices::imported(&saved, Some(&job.preview));
+                }
+            }
             Err(error) => {
                 stage_failed = true;
                 let message = format!("Could not save {}. {error:#}", job.source.display());
@@ -401,6 +492,9 @@ fn process(
                 report_failure(observed, &[job.source], &message);
             }
         }
+    }
+    if summarize && saved_count > 0 {
+        notices::batch(saved_count, review_count, duplicate_count);
     }
     if once && stage_failed {
         return Err(ReportedFailure.into());
@@ -502,7 +596,23 @@ pub fn watch(settings: &Settings, once: bool) -> Result<()> {
             .take(BATCH)
             .map(|(path, _)| path.clone())
             .collect();
-        if !candidates.is_empty() {
+        let mut batch_wait = None;
+        if !once && !candidates.is_empty() && candidates.len() < BATCH {
+            let oldest_ready = candidates
+                .iter()
+                .map(|path| observed[path].since + SETTLE)
+                .min()
+                .expect("nonempty batch");
+            batch_wait = observed
+                .values()
+                .filter(|state| !state.excluded && state.retry.is_none())
+                .map(|state| state.since + SETTLE)
+                .filter(|&ready| ready > now)
+                .max()
+                .map(|ready| ready.min(oldest_ready + BATCH_GRACE))
+                .filter(|&ready| ready > now);
+        }
+        if !candidates.is_empty() && batch_wait.is_none() {
             let _lock = settings.lock()?;
             if !power::on_ac() {
                 continue;
@@ -545,17 +655,23 @@ pub fn watch(settings: &Settings, once: bool) -> Result<()> {
             receiver.recv()?;
             continue;
         }
-        let delay = observed
-            .values()
-            .filter(|state| !state.excluded)
-            .map(|state| {
-                state
-                    .retry
-                    .unwrap_or(state.since + SETTLE)
-                    .saturating_duration_since(Instant::now())
-            })
-            .min()
-            .unwrap_or(IDLE)
+        let delay = batch_wait
+            .map_or_else(
+                || {
+                    observed
+                        .values()
+                        .filter(|state| !state.excluded)
+                        .map(|state| {
+                            state
+                                .retry
+                                .unwrap_or(state.since + SETTLE)
+                                .saturating_duration_since(Instant::now())
+                        })
+                        .min()
+                        .unwrap_or(IDLE)
+                },
+                |ready| ready.saturating_duration_since(now),
+            )
             .clamp(Duration::from_millis(150), IDLE);
         if receiver.recv_timeout(delay).is_err() && !observed.is_empty() {
             recovered = false;

@@ -10,7 +10,7 @@ const PIXAI: &str =
 const MARQO: &str =
     "kasimtmc/nsfw-image-detection-384-onnx/resolve/8a2d1b7d93d38688c6f9a38767c16acd7de4280b";
 
-pub const SIGLIP_VERSION: &str = "siglip2-base-224-int8-ba1f3b0-prompts6";
+pub const SIGLIP_VERSION: &str = "siglip2-base-224-int8-ba1f3b0-prompts8";
 pub const PIXAI_VERSION: &str = "pixai-tagger-v1.0-fp16-2d0a6a9";
 pub const MARQO_VERSION: &str = "marqo-nsfw-384-int8-8a2d1b7";
 

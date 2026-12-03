@@ -8,6 +8,7 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
+use crate::duplicates::{Fingerprint, Kind, Match};
 use crate::files::{ImageInfo, copy_verified, digest, move_verified};
 use crate::models;
 use crate::policy::{Classification, General, Route};
@@ -43,6 +44,10 @@ pub fn open(path: &Path) -> Result<Connection> {
         CREATE INDEX IF NOT EXISTS images_hash ON images(sha256);
         CREATE UNIQUE INDEX IF NOT EXISTS images_destination ON images(destination)
             WHERE state IN ('ready', 'moving', 'undoing', 'requeueing');
+        CREATE TABLE IF NOT EXISTS image_fingerprints (
+            image_id INTEGER PRIMARY KEY REFERENCES images(id),
+            data BLOB
+        );
         CREATE TABLE IF NOT EXISTS pending_siglip (
             sha256 TEXT NOT NULL,
             model TEXT NOT NULL,
@@ -107,11 +112,11 @@ pub fn excluded(db: &Connection, path: &Path, hash: &str) -> Result<bool> {
         params![path.as_os_str().as_bytes(), hash], |row| row.get(0))?)
 }
 
-fn collision_suffix(hash: &str, number: usize) -> String {
-    match number {
-        0 => String::new(),
-        1 => format!("_{}", &hash[..6]),
-        n => format!("_{}_{n}", &hash[..6]),
+fn collision_suffix(number: usize) -> String {
+    if number == 0 {
+        String::new()
+    } else {
+        format!("_version_{}", number + 1)
     }
 }
 
@@ -122,12 +127,18 @@ fn destination(db: &Connection, root: &Path, route: &Route, info: &ImageInfo) ->
         directory.canonicalize()? == directory,
         "stash directory contains a symlink"
     );
-    for number in 0.. {
-        let suffix = collision_suffix(&info.sha256, number);
-        let path = directory.join(format!("{}{suffix}.{}", route.name, info.extension));
+    let qualified = route
+        .name_qualifier
+        .as_ref()
+        .map(|color| format!("{color}_{}", route.name));
+    let candidates = std::iter::once(route.name.clone())
+        .chain(qualified)
+        .chain((1..).map(|number| format!("{}{}", route.name, collision_suffix(number))));
+    for name in candidates {
+        let path = directory.join(format!("{name}.{}", info.extension));
         let occupied: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM images WHERE destination = ? AND state IN ('ready','moving','undoing','requeueing'))",
-            [path.to_str().context("output path must be UTF-8")?], |row| row.get(0))?;
+            "SELECT EXISTS(SELECT 1 FROM images WHERE destination GLOB ? AND state IN ('ready','moving','undoing','requeueing'))",
+            [format!("*/{name}.*")], |row| row.get(0))?;
         if !occupied && path.symlink_metadata().is_err() {
             return Ok(path);
         }
@@ -142,12 +153,15 @@ pub fn store(
     info: &ImageInfo,
     result: &Classification,
     route: &Route,
+    fingerprint: Option<&Fingerprint>,
+    duplicate: Option<&Match>,
 ) -> Result<Published> {
     let destination = destination(db, root, route, info)?;
     let (subject, setting) = crate::policy::describe(result, route.detail.as_deref());
     let metadata = json!({
         "route":route,
-        "description":{"subject":subject,"setting":setting,"scene":crate::policy::scene_name(result),"mood":crate::policy::mood(result)},
+        "duplicate":duplicate,
+        "description":{"subject":subject,"setting":setting,"mood":crate::policy::mood(result)},
         "general":result.general.as_ref().map(general_scores),
         "anime":result.anime,
         "marqo_nsfw":result.marqo_nsfw,
@@ -161,7 +175,8 @@ pub fn store(
     let rating = serde_json::to_value(&route.rating)?;
     let desktop =
         route.desktop && matches!(info.extension.as_str(), "jpg" | "jpeg" | "png" | "webp");
-    db.execute(
+    let transaction = db.unchecked_transaction()?;
+    transaction.execute(
         "INSERT INTO images (sha256, original, destination, state, width, height, bytes, modified,
         format, category, rating, desktop, metadata, embedding, embedding_model)
         VALUES (?, ?, ?, 'moving', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -182,7 +197,9 @@ pub fn store(
             result.general.as_ref().map(|_| models::SIGLIP_VERSION),
         ],
     )?;
-    let id = db.last_insert_rowid();
+    let id = transaction.last_insert_rowid();
+    save_fingerprint(&transaction, id, fingerprint)?;
+    transaction.commit()?;
     finish(db, id)?;
     if let Err(error) = db.execute(
         "DELETE FROM pending_siglip WHERE sha256 = ?",
@@ -253,10 +270,7 @@ pub fn copy_to_doty(db: &Connection, id: i64, library: &Path) -> Result<PathBuf>
         "the saved image has changed"
     );
     for number in 0.. {
-        let path = library.join(format!(
-            "{stem}{}.{extension}",
-            collision_suffix(&entry.sha, number)
-        ));
+        let path = library.join(format!("{stem}{}.{extension}", collision_suffix(number)));
         if path.symlink_metadata().is_ok() {
             if digest(&path).is_ok_and(|hash| hash == entry.sha) {
                 return Ok(path);
@@ -535,6 +549,149 @@ pub fn pick(db: &Connection, category: &str, current: Option<&OsStr>) -> Result<
     same.context("no eligible desktop wallpaper in the stash")
 }
 
+fn save_fingerprint(db: &Connection, id: i64, fingerprint: Option<&Fingerprint>) -> Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO image_fingerprints VALUES (?, ?)",
+        params![id, fingerprint.map(Fingerprint::encode)],
+    )?;
+    Ok(())
+}
+
+pub fn duplicate(
+    db: &Connection,
+    info: &ImageInfo,
+    fingerprint: Option<&Fingerprint>,
+) -> Result<Option<Match>> {
+    find_duplicate(
+        db,
+        &info.sha256,
+        (info.width, info.height),
+        fingerprint,
+        i64::MAX,
+        true,
+    )
+}
+
+fn find_duplicate(
+    db: &Connection,
+    hash: &str,
+    size: (u32, u32),
+    fingerprint: Option<&Fingerprint>,
+    before: i64,
+    verify: bool,
+) -> Result<Option<Match>> {
+    let mut exact = db.prepare(
+        "SELECT id, destination FROM images WHERE state = 'ready' AND sha256 = ? AND id < ?
+        ORDER BY json_extract(metadata, '$.duplicate.kind') IS NOT NULL, id",
+    )?;
+    for row in exact.query_map(params![hash, before], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    })? {
+        let (id, path) = row?;
+        if !verify || digest(Path::new(&path)).is_ok_and(|value| value == hash) {
+            return Ok(Some(Match {
+                existing_id: id,
+                kind: Kind::Exact,
+                perceptual_distance: None,
+            }));
+        }
+    }
+    let Some(fingerprint) = fingerprint else {
+        return Ok(None);
+    };
+    let mut query = db.prepare(
+        "SELECT id, destination, width, height, data, sha256
+        FROM images JOIN image_fingerprints ON image_id = id
+        WHERE state = 'ready' AND id < ? AND data IS NOT NULL
+        AND json_extract(metadata, '$.duplicate.kind') IS NULL",
+    )?;
+    let mut best = None;
+    for row in query.query_map([before], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            (r.get::<_, u32>(2)?, r.get::<_, u32>(3)?),
+            r.get::<_, Vec<u8>>(4)?,
+            r.get::<_, String>(5)?,
+        ))
+    })? {
+        let (id, path, dimensions, data, sha) = row?;
+        if let Some(other) = Fingerprint::decode(&data)
+            && let Some(distance) = fingerprint.distance(&other, size, dimensions)
+            && best
+                .as_ref()
+                .is_none_or(|previous: &Match| previous.perceptual_distance > Some(distance))
+            && (!verify || digest(Path::new(&path)).is_ok_and(|value| value == sha))
+        {
+            best = Some(Match {
+                existing_id: id,
+                kind: Kind::Near,
+                perceptual_distance: Some(distance),
+            });
+        }
+    }
+    Ok(best)
+}
+
+pub fn duplicate_report(db: &Connection) -> Result<()> {
+    let mut pending = db.prepare("SELECT id, destination, sha256, metadata FROM images
+        LEFT JOIN image_fingerprints ON image_id = id WHERE state = 'ready' AND image_id IS NULL ORDER BY id")?;
+    let scratch = tempfile::tempdir()?;
+    let preview = scratch.path().join("preview.png");
+    for row in pending.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    })? {
+        crate::power::require_ac()?;
+        let (id, path, sha, metadata) = row?;
+        let metadata: Value = serde_json::from_str(&metadata)?;
+        if metadata
+            .pointer("/route/review_reason")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason.contains("multi-frame"))
+        {
+            save_fingerprint(db, id, None)?;
+            continue;
+        }
+        let fingerprint = match crate::files::prepare(Path::new(&path), &preview) {
+            Ok((info, None)) if info.sha256 == sha => Some(Fingerprint::read(&preview)?),
+            Err(error) if error.is::<crate::power::AcRequired>() => return Err(error),
+            _ => None,
+        };
+        save_fingerprint(db, id, fingerprint.as_ref())?;
+    }
+    let mut query = db.prepare("SELECT id, sha256, width, height, data, destination
+        FROM images LEFT JOIN image_fingerprints ON image_id = id WHERE state = 'ready' ORDER BY id")?;
+    for row in query.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            (r.get::<_, u32>(2)?, r.get::<_, u32>(3)?),
+            r.get::<_, Option<Vec<u8>>>(4)?,
+            r.get::<_, String>(5)?,
+        ))
+    })? {
+        let (id, hash, size, data, path) = row?;
+        let fingerprint = data.as_deref().and_then(Fingerprint::decode);
+        if let Some(matched) = find_duplicate(db, &hash, size, fingerprint.as_ref(), id, false)? {
+            println!(
+                "{id}\t{}\t{}\t{path}",
+                matched.existing_id,
+                if matched.kind == Kind::Exact {
+                    "exact"
+                } else {
+                    "near"
+                }
+            );
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,12 +715,21 @@ mod tests {
             modified: None,
         };
         let classification = Classification::default();
-        let route = route(&classification, 1920, 1080, "original");
-        let occupied = root.join("Review/original.jpg");
+        let route = route(&classification, 1920, 1080);
+        let occupied = root.join(format!("Review/{}.jpg", route.name));
         fs::create_dir_all(occupied.parent().unwrap())?;
         fs::write(&occupied, b"unrelated bytes")?;
 
-        store(&db, &source, &root, &info, &classification, &route)?;
+        store(
+            &db,
+            &source,
+            &root,
+            &info,
+            &classification,
+            &route,
+            None,
+            None,
+        )?;
         let stored = entry(&db, 1)?.destination;
         assert_ne!(stored, occupied);
         assert_eq!(fs::read(&stored)?, b"original bytes");
