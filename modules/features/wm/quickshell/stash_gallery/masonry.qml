@@ -8,6 +8,8 @@ Flickable {
     readonly property real position: horizontal ? contentX : contentY
     readonly property real span: horizontal ? width : height
     readonly property real cross: horizontal ? height : width
+    readonly property real maximumPosition: Math.max(0, extent - span)
+    readonly property string scrollProperty: horizontal ? "contentX" : "contentY"
     readonly property int gap: 5
     property var records: []
     property var lanes: []
@@ -21,6 +23,7 @@ Flickable {
 
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    flickDeceleration: 2000
     flickableDirection: horizontal ? Flickable.HorizontalFlick : Flickable.VerticalFlick
     contentWidth: horizontal ? Math.max(width, extent) : width
     contentHeight: horizontal ? height : Math.max(height, extent)
@@ -29,18 +32,35 @@ Flickable {
     onCrossChanged: layoutTimer.restart()
     onSpanChanged: refresh()
     onHorizontalChanged: layoutTimer.restart()
+    onDraggingChanged: if (dragging)
+        wheelScroll.stop()
 
-    WheelHandler {
-        enabled: board.horizontal
-        target: null
-        onWheel: event => {
-            if (event.angleDelta.y === 0 || event.angleDelta.x !== 0)
-                return;
-            const multiplier = event.pixelDelta.y ? 1 : 0.55;
-            const delta = event.pixelDelta.y || event.angleDelta.y;
-            board.contentX = Math.max(0, Math.min(board.contentWidth - board.width, board.contentX - multiplier * delta));
-            event.accepted = true;
+    function scrollWheel(event) {
+        const pixels = horizontal ? (event.pixelDelta.x || event.pixelDelta.y) : event.pixelDelta.y;
+        const steps = horizontal ? (event.angleDelta.x || event.angleDelta.y) : event.angleDelta.y;
+        if (maximumPosition <= 0 || (!pixels && !steps))
+            return false;
+
+        const destination = wheelScroll.running && !pixels ? wheelScroll.to : position;
+        wheelScroll.stop();
+        cancelFlick();
+        if (pixels) {
+            board[scrollProperty] = Math.max(0, Math.min(maximumPosition, position - pixels));
+        } else {
+            const distance = Math.max(48, Math.min(100, span * 0.23));
+            wheelScroll.from = position;
+            wheelScroll.to = Math.max(0, Math.min(maximumPosition, destination - steps / 120 * distance));
+            wheelScroll.start();
         }
+        return true;
+    }
+
+    NumberAnimation {
+        id: wheelScroll
+        target: board
+        property: board.scrollProperty
+        duration: 170
+        easing.type: Easing.OutCubic
     }
 
     Timer {
@@ -66,20 +86,41 @@ Flickable {
         active = ({});
     }
 
-    function replace(items) {
+    function replace(items, preservePosition) {
+        const previous = preservePosition ? position : 0;
+        let anchor = null;
+        let offset = 0;
+        if (previous > 0) {
+            for (const key of Object.keys(active)) {
+                const tile = active[key];
+                const start = horizontal ? tile.x : tile.y;
+                const end = start + (horizontal ? tile.width : tile.height);
+                if (end > previous && start < previous + span && (anchor === null || Math.abs(previous - start) < Math.abs(offset))) {
+                    anchor = key;
+                    offset = previous - start;
+                }
+            }
+        }
         records = items.slice();
         byKey = ({});
         for (const record of records)
             byKey[record.key] = record;
-        contentX = 0;
-        contentY = 0;
-        relayout();
-    }
-
-    function remove(key) {
-        records = records.filter(record => record.key !== key);
-        delete byKey[key];
-        relayout();
+        relayout(preservePosition);
+        let next = previous;
+        if (anchor !== null) {
+            for (const lane of lanes) {
+                const entry = lane.find(item => item.record.key === anchor);
+                if (entry) {
+                    next = entry.start + offset;
+                    break;
+                }
+            }
+        }
+        if (!preservePosition || next !== position || position > maximumPosition) {
+            wheelScroll.stop();
+            cancelFlick();
+            board[scrollProperty] = Math.max(0, Math.min(maximumPosition, next));
+        }
     }
 
     function setFavorite(identity, favorite) {
@@ -93,15 +134,17 @@ Flickable {
     }
 
     function append(items) {
-        records = records.concat(items);
-        for (const record of items)
+        const fresh = items.filter(record => !byKey[record.key]);
+        records = records.concat(fresh);
+        for (const record of fresh)
             byKey[record.key] = record;
-        pack(items);
+        pack(fresh);
         refresh();
     }
 
-    function relayout() {
-        clearCards();
+    function relayout(keepCards) {
+        if (!keepCards)
+            clearCards();
         const count = 2;
         tile = Math.max(1, Math.floor((cross - gap * (count - 1)) / count));
         lanes = Array.from({
@@ -137,8 +180,8 @@ Flickable {
     }
 
     function updateViewport() {
-        const start = Math.max(0, position - 150);
-        const stop = position + span + 150;
+        const start = Math.max(0, position - 220);
+        const stop = position + span + 220;
         const visible = ({});
         for (let lane = 0; lane < lanes.length; lane++) {
             const entries = lanes[lane];
@@ -155,9 +198,21 @@ Flickable {
                 const entry = entries[index];
                 const record = entry.record;
                 visible[record.key] = true;
-                if (active[record.key])
-                    continue;
                 const crossPosition = lane * (tile + gap);
+                const existing = active[record.key];
+                if (existing) {
+                    if (existing.record !== record) {
+                        existing.x = horizontal ? entry.start : crossPosition;
+                        existing.y = horizontal ? crossPosition : entry.start;
+                        existing.width = horizontal ? entry.size : tile;
+                        existing.height = horizontal ? tile : entry.size;
+                        existing.record = record;
+                        existing.thumb = record.thumb;
+                        if (record.thumb == null)
+                            thumbnailRequested(record.key);
+                    }
+                    continue;
+                }
                 active[record.key] = card.createObject(contentItem, {
                     x: horizontal ? entry.start : crossPosition,
                     y: horizontal ? crossPosition : entry.start,

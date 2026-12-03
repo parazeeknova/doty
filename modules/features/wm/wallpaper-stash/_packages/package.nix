@@ -14,6 +14,7 @@
   callPackage,
   cudaSupport ? false,
   marqo ? true,
+  camie ? true,
 }:
 let
   ortCuda = callPackage ./ort_cuda.nix { };
@@ -58,6 +59,9 @@ rustPlatform.buildRustPackage {
           "--set-default"
           "STASH_MARQO"
           (if marqo then "1" else "0")
+          "--set-default"
+          "STASH_CAMIE"
+          (if camie then "1" else "0")
         ]
         ++ lib.optionals cudaSupport [
           "--set-default"

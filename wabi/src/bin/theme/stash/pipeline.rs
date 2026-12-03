@@ -221,9 +221,9 @@ pub fn worker(settings: &Settings, args: &[String]) -> Result<()> {
     let paths: Vec<_> = args[3..].iter().map(PathBuf::from).collect();
     match args[0].as_str() {
         "models" => {
-            for stage in ["siglip-vision", "siglip-text", "pixai", "marqo"] {
+            for stage in ["siglip-vision", "siglip-text", "pixai", "marqo", "camie"] {
                 power::require_ac()?;
-                if stage != "marqo" || settings.marqo {
+                if (stage != "marqo" || settings.marqo) && (stage != "camie" || settings.camie) {
                     models::install(&settings.models, stage)?;
                 }
             }
@@ -239,8 +239,82 @@ pub fn worker(settings: &Settings, args: &[String]) -> Result<()> {
             inference::pixai(&settings.models, &paths, args[1] == "cuda")?,
         ),
         "marqo" => write_result(output, inference::marqo(&settings.models, &paths)?),
+        "camie" => write_result(output, inference::camie(&settings.models, &paths)?),
         stage => anyhow::bail!("unknown inference stage {stage}"),
     }
+}
+
+pub fn audit_ratings(settings: &Settings, db: &Connection, apply: bool) -> Result<()> {
+    power::watch(None)?;
+    power::require_ac()?;
+    let root = settings.stash.canonicalize()?;
+    let work = tempfile::tempdir()?;
+    let mut query = db.prepare(
+        "SELECT id,destination,sha256,rating,metadata FROM images
+         WHERE category='Anime' AND state='ready' AND json_type(metadata,'$.anime') = 'object'
+         AND sha256 NOT IN (SELECT sha256 FROM confirmed_ratings) ORDER BY id",
+    )?;
+    let mut rows = query.query([])?;
+    let mut images = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        let path = PathBuf::from(row.get::<_, String>(1)?);
+        let sha: String = row.get(2)?;
+        if !path.starts_with(&root) || path.canonicalize().ok().as_ref() != Some(&path) {
+            continue;
+        }
+        let preview = work.path().join(format!("{id}.png"));
+        let (info, reason) = files::prepare(&path, &preview)?;
+        if reason.is_some() || info.sha256 != sha {
+            eprintln!(
+                "Skipping changed or unreadable image {id}: {}",
+                path.display()
+            );
+            continue;
+        }
+        let stored: String = row.get(4)?;
+        let result = serde_json::from_str::<Classification>(&stored)?;
+        images.push((id, path, sha, row.get::<_, String>(3)?, preview, result));
+    }
+    drop(rows);
+    drop(query);
+    let previews: Vec<_> = images.iter().map(|entry| entry.4.clone()).collect();
+    let scores = call_worker::<f32>("marqo", &previews, false, work.path())?;
+    let transaction = apply.then(|| db.unchecked_transaction()).transpose()?;
+    for ((id, path, sha, previous, _, mut result), score) in images.into_iter().zip(scores) {
+        result.marqo_nsfw = Some(score);
+        // An automated audit can flag an image. Clearing an existing NSFW
+        // label is a review decision.
+        let legacy_nsfw = path.strip_prefix(&root).is_ok_and(|relative| {
+            relative
+                .parent()
+                .is_some_and(|folder| folder.iter().any(|part| part.eq_ignore_ascii_case("NSFW")))
+        });
+        let rating = if previous == "sensitive" || legacy_nsfw {
+            policy::Rating::Sensitive
+        } else {
+            policy::content_rating(&result, "Anime")
+        };
+        let rating = serde_json::to_value(rating)?;
+        let rating = rating.as_str().context("invalid content rating")?;
+        if rating != previous {
+            println!(
+                "{id}\t{previous} -> {rating}\t{score:.3}\t{}",
+                path.display()
+            );
+        }
+        if let Some(db) = &transaction {
+            if files::digest(&path)? != sha {
+                eprintln!("Skipping changed image {id}: {}", path.display());
+                continue;
+            }
+            index::update_content_rating(db, id, rating, score)?;
+        }
+    }
+    if let Some(transaction) = transaction {
+        transaction.commit()?;
+    }
+    Ok(())
 }
 
 fn process(
@@ -404,14 +478,13 @@ fn process(
         settings.marqo
             && job.classification.general.is_some()
             && (!needs_anime(job) || job.classification.anime.is_some())
-            && policy::primary_category(&job.classification) != "Anime"
     };
     if settings.marqo {
-        let mut other_jobs: Vec<_> = jobs.iter_mut().filter(|job| needs_marqo(job)).collect();
-        let paths: Vec<_> = other_jobs.iter().map(|job| job.preview.clone()).collect();
+        let mut rating_jobs: Vec<_> = jobs.iter_mut().filter(|job| needs_marqo(job)).collect();
+        let paths: Vec<_> = rating_jobs.iter().map(|job| job.preview.clone()).collect();
         match call_worker::<f32>("marqo", &paths, false, work.path()) {
             Ok(ratings) => {
-                for (job, result) in other_jobs.iter_mut().zip(ratings) {
+                for (job, result) in rating_jobs.iter_mut().zip(ratings) {
                     job.classification.marqo_nsfw = Some(result);
                 }
             }
@@ -420,9 +493,40 @@ fn process(
                 stage_failed = true;
                 let message = format!("Content rating failed. {error:#}");
                 eprintln!("{message}");
-                let sources: Vec<_> = other_jobs.iter().map(|job| job.source.clone()).collect();
+                let sources: Vec<_> = rating_jobs.iter().map(|job| job.source.clone()).collect();
                 report_failure(observed, &sources, &message);
             }
+        }
+    }
+
+    for job in &mut jobs {
+        if job.classification.anime.is_some() {
+            job.classification.identity = index::confirmed_identity(db, &job.info.sha256)?
+                .or_else(|| crate::identity::sidecar(&job.source));
+        }
+    }
+    if settings.camie {
+        let unresolved: Vec<_> = jobs
+            .iter_mut()
+            .filter(|job| policy::needs_identity_fallback(&job.classification))
+            .collect();
+        let paths: Vec<_> = unresolved.iter().map(|job| job.preview.clone()).collect();
+        match call_worker::<Anime>("camie", &paths, false, work.path()) {
+            Ok(evidence) => {
+                for (job, result) in unresolved.into_iter().zip(evidence) {
+                    job.classification.fallback_anime = Some(result);
+                }
+            }
+            Err(error) if error.is::<power::AcRequired>() => return Err(error),
+            Err(error) => eprintln!("Optional anime identity fallback failed: {error:#}"),
+        }
+    }
+    for job in &mut jobs {
+        if policy::needs_identity_references(&job.classification)
+            && let Some(general) = &job.classification.general
+        {
+            job.classification.identity =
+                index::reference_identity(db, &general.embedding, &job.info.sha256)?;
         }
     }
 
@@ -438,7 +542,7 @@ fn process(
     let mut saved_count = 0;
     let mut review_count = 0;
     let mut duplicate_count = 0;
-    for job in jobs {
+    for mut job in jobs {
         power::require_ac()?;
         if Revision::read(&job.source).ok() != Some(job.revision) {
             continue;
@@ -451,6 +555,7 @@ fn process(
         {
             continue;
         }
+        job.classification.confirmed_rating = index::confirmed_rating(db, &job.info.sha256)?;
         let mut route = policy::route(&job.classification, job.info.width, job.info.height);
         if let Some(matched) = &matched {
             route.directory = "Review/Duplicates".into();

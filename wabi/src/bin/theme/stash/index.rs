@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::duplicates::{Fingerprint, Kind, Match};
 use crate::files::{ImageInfo, copy_verified, digest, move_verified};
+use crate::identity::{Identity, Origin};
 use crate::models;
 use crate::policy::{Classification, General, Route};
 
@@ -55,9 +56,169 @@ pub fn open(path: &Path) -> Result<Connection> {
             embedding BLOB NOT NULL,
             PRIMARY KEY (sha256, model)
         );
+        CREATE TABLE IF NOT EXISTS confirmed_ratings (
+            sha256 TEXT PRIMARY KEY,
+            rating TEXT NOT NULL CHECK (rating IN ('safe','sensitive'))
+        );
+        CREATE TABLE IF NOT EXISTS confirmed_identities (
+            sha256 TEXT PRIMARY KEY,
+            franchise TEXT NOT NULL,
+            character TEXT
+        );
     ",
     )?;
     Ok(db)
+}
+
+pub fn confirm_identity(db: &Connection, id: i64, identity: &Identity) -> Result<()> {
+    let image = entry(db, id)?;
+    ensure!(
+        image.state == "ready" && digest(&image.destination)? == image.sha,
+        "the saved image changed"
+    );
+    let transaction = db.unchecked_transaction()?;
+    transaction.execute(
+        "INSERT INTO confirmed_identities VALUES (?, ?, ?)
+         ON CONFLICT(sha256) DO UPDATE SET franchise=excluded.franchise, character=excluded.character",
+        params![image.sha, identity.franchise, identity.character],
+    )?;
+    transaction.execute(
+        "UPDATE images SET metadata=json_set(metadata,'$.identity',json(?))
+         WHERE sha256=? AND state='ready'",
+        params![serde_json::to_string(identity)?, image.sha],
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+pub fn confirmed_identity(db: &Connection, sha: &str) -> Result<Option<Identity>> {
+    Ok(db
+        .query_row(
+            "SELECT franchise,character FROM confirmed_identities WHERE sha256=?",
+            [sha],
+            |row| {
+                Ok(Identity {
+                    franchise: row.get(0)?,
+                    character: row.get(1)?,
+                    origin: Origin::Confirmed,
+                })
+            },
+        )
+        .optional()?)
+}
+
+pub fn reference_identity(db: &Connection, target: &[f32], sha: &str) -> Result<Option<Identity>> {
+    use std::collections::HashSet;
+    let mut statement = db.prepare(
+        "SELECT c.sha256,c.franchise,c.character,i.embedding FROM confirmed_identities c
+         JOIN images i ON i.sha256=c.sha256
+         WHERE i.state='ready' AND i.embedding_model GLOB ? AND c.sha256<>?
+         ORDER BY i.id DESC",
+    )?;
+    let model = models::SIGLIP_VERSION.split("-prompts").next().unwrap();
+    let mut rows = statement.query(params![format!("{model}-prompts[0-9]*"), sha])?;
+    let norm = target.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if norm == 0.0 {
+        return Ok(None);
+    }
+    let mut seen = HashSet::new();
+    let mut matches = Vec::<(f32, String, Option<String>)>::new();
+    while let Some(row) = rows.next()? {
+        if !seen.insert(row.get::<_, String>(0)?) {
+            continue;
+        }
+        let data = row.get::<_, Vec<u8>>(3)?;
+        let embedding = vector(&data);
+        if embedding.len() != target.len() {
+            continue;
+        }
+        let other_norm = embedding.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if other_norm > 0.0 {
+            let dot = target
+                .iter()
+                .zip(embedding)
+                .map(|(a, b)| a * b)
+                .sum::<f32>();
+            matches.push((dot / (norm * other_norm), row.get(1)?, row.get(2)?));
+        }
+    }
+    matches.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+    let [
+        (best, franchise, character),
+        (second, supporting, other_character),
+        ..,
+    ] = matches.as_slice()
+    else {
+        return Ok(None);
+    };
+    if best.is_nan()
+        || *second < 0.90
+        || franchise != supporting
+        || matches
+            .iter()
+            .any(|(score, other, _)| other != franchise && second - score < 0.05)
+    {
+        return Ok(None);
+    }
+    Ok(Some(Identity {
+        franchise: franchise.clone(),
+        character: character.clone().filter(|_| character == other_character),
+        origin: Origin::References,
+    }))
+}
+
+pub fn confirmed_rating(db: &Connection, sha: &str) -> Result<Option<crate::policy::Rating>> {
+    let rating: Option<String> = db
+        .query_row(
+            "SELECT rating FROM confirmed_ratings WHERE sha256=?",
+            [sha],
+            |row| row.get(0),
+        )
+        .optional()?;
+    rating
+        .map(|value| serde_json::from_value(json!(value)).map_err(Into::into))
+        .transpose()
+}
+
+pub fn confirm_rating(db: &Connection, id: i64, rating: &str) -> Result<()> {
+    let image = entry(db, id)?;
+    ensure!(
+        image.state == "ready" && digest(&image.destination)? == image.sha,
+        "the saved image changed"
+    );
+    let transaction = db.unchecked_transaction()?;
+    transaction.execute(
+        "INSERT INTO confirmed_ratings VALUES (?, ?) ON CONFLICT(sha256) DO UPDATE SET rating=excluded.rating",
+        params![image.sha, rating],
+    )?;
+    transaction.execute(
+        "UPDATE images SET rating = ?1,
+         desktop = CASE WHEN ?1 = 'safe'
+           AND json_extract(metadata,'$.route.suitability') = 'desktop'
+           AND (json_extract(metadata,'$.route.review_reason') IS NULL
+                OR json_extract(metadata,'$.route.review_reason') = 'uncertain content rating')
+           AND format IN ('jpg','jpeg','png','webp') THEN 1 ELSE 0 END,
+         metadata = json_set(metadata, '$.confirmed_rating', ?1)
+         WHERE sha256 = ?2 AND state = 'ready'",
+        params![rating, image.sha],
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+pub fn update_content_rating(db: &Connection, id: i64, rating: &str, score: f32) -> Result<()> {
+    db.execute(
+        "UPDATE images SET rating=?1,
+         desktop = CASE WHEN ?1='safe'
+           AND json_extract(metadata,'$.route.suitability')='desktop'
+           AND (json_extract(metadata,'$.route.review_reason') IS NULL
+                OR json_extract(metadata,'$.route.review_reason')='uncertain content rating')
+           AND format IN ('jpg','jpeg','png','webp') THEN 1 ELSE 0 END,
+         metadata=json_set(metadata,'$.marqo_nsfw',?2,'$.models.marqo',?3,'$.route.rating',?1)
+         WHERE id=?4 AND state='ready' AND sha256 NOT IN (SELECT sha256 FROM confirmed_ratings)",
+        params![rating, score, models::MARQO_VERSION, id],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn bytes(vector: &[f32]) -> Vec<u8> {
@@ -120,7 +281,13 @@ fn collision_suffix(number: usize) -> String {
     }
 }
 
-fn destination(db: &Connection, root: &Path, route: &Route, info: &ImageInfo) -> Result<PathBuf> {
+fn destination(
+    db: &Connection,
+    root: &Path,
+    route: &Route,
+    result: &Classification,
+    info: &ImageInfo,
+) -> Result<PathBuf> {
     let directory = root.join(&route.directory);
     fs::create_dir_all(&directory)?;
     ensure!(
@@ -131,9 +298,36 @@ fn destination(db: &Connection, root: &Path, route: &Route, info: &ImageInfo) ->
         .name_qualifier
         .as_ref()
         .map(|color| format!("{color}_{}", route.name));
+    let stem = format!("_{}_", route.name);
+    let details: Vec<_> = crate::policy::name_details(result, &route.category)
+        .into_iter()
+        .filter(|detail| !stem.contains(&format!("_{detail}_")))
+        .collect();
+    let with_detail = details
+        .first()
+        .map(|detail| format!("{}_{detail}", route.name));
+    let fingerprint = info.sha256.get(..10).unwrap_or(&info.sha256);
+    let fallback = format!(
+        "{}_{fingerprint}",
+        with_detail.as_deref().unwrap_or(&route.name)
+    );
     let candidates = std::iter::once(route.name.clone())
+        .chain(with_detail.iter().cloned())
+        .chain(with_detail.iter().flat_map(|stem| {
+            details
+                .iter()
+                .skip(1)
+                .map(move |detail| format!("{stem}_{detail}"))
+        }))
+        .chain(
+            details
+                .iter()
+                .skip(1)
+                .map(|detail| format!("{}_{detail}", route.name)),
+        )
         .chain(qualified)
-        .chain((1..).map(|number| format!("{}{}", route.name, collision_suffix(number))));
+        .chain(std::iter::once(fallback.clone()))
+        .chain((2..).map(|number| format!("{fallback}_{number}")));
     for name in candidates {
         let path = directory.join(format!("{name}.{}", info.extension));
         let occupied: bool = db.query_row(
@@ -156,7 +350,7 @@ pub fn store(
     fingerprint: Option<&Fingerprint>,
     duplicate: Option<&Match>,
 ) -> Result<Published> {
-    let destination = destination(db, root, route, info)?;
+    let destination = destination(db, root, route, result, info)?;
     let (subject, setting) = crate::policy::describe(result, route.detail.as_deref());
     let metadata = json!({
         "route":route,
@@ -164,10 +358,14 @@ pub fn store(
         "description":{"subject":subject,"setting":setting,"mood":crate::policy::mood(result)},
         "general":result.general.as_ref().map(general_scores),
         "anime":result.anime,
+        "fallback_anime":result.fallback_anime,
+        "identity":result.identity,
         "marqo_nsfw":result.marqo_nsfw,
+        "confirmed_rating":result.confirmed_rating,
         "models": {
             "siglip":result.general.as_ref().map(|_| models::SIGLIP_VERSION),
             "pixai":result.anime.as_ref().map(|_| models::PIXAI_VERSION),
+            "camie":result.fallback_anime.as_ref().map(|_| models::CAMIE_VERSION),
             "marqo":result.marqo_nsfw.map(|_| models::MARQO_VERSION)
         }
     });
@@ -425,6 +623,8 @@ pub fn list(db: &Connection, terms: &[String]) -> Result<()> {
             "/description/mood",
             "/route/detail",
             "/route/suitability",
+            "/identity/franchise",
+            "/identity/character",
         ] {
             if let Some(value) = metadata.pointer(pointer).and_then(Value::as_str) {
                 fields.push(value);
@@ -695,7 +895,60 @@ pub fn duplicate_report(db: &Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::route;
+    use crate::policy::{Anime, route};
+
+    #[test]
+    fn name_collisions_use_scene_and_clothing_before_fingerprints() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("stash");
+        let db = open(&temp.path().join("index.sqlite3"))?;
+        let info = ImageInfo {
+            width: 4096,
+            height: 2304,
+            extension: "png".into(),
+            sha256: "0123456789abcdef".into(),
+            bytes: 1,
+            modified: None,
+        };
+        let mut classification = Classification {
+            general: Some(General {
+                categories: [("Anime".into(), -2.0)].into(),
+                color: "brown".into(),
+                semantic: [
+                    ("a street with buildings or pedestrians".into(), -4.79),
+                    ("a narrow alley between buildings".into(), -4.95),
+                    ("an urban street or skyline".into(), -6.0),
+                ]
+                .into(),
+                ..Default::default()
+            }),
+            anime: Some(Anime {
+                tags: [(
+                    "general".into(),
+                    [("1girl".into(), 0.99), ("blue_dress".into(), 0.92)].into(),
+                )]
+                .into(),
+            }),
+            ..Default::default()
+        };
+        let route = route(&classification, info.width, info.height);
+        for expected in [
+            "brown_girl.png",
+            "brown_girl_street.png",
+            "brown_girl_street_blue_dress.png",
+        ] {
+            let path = destination(&db, &root, &route, &classification, &info)?;
+            assert_eq!(path.file_name(), Some(OsStr::new(expected)));
+            fs::write(path, b"occupied")?;
+        }
+        classification.general.as_mut().unwrap().semantic.insert(
+            "the interior of a convenience store, shop, or supermarket".into(),
+            -2.0,
+        );
+        let path = destination(&db, &root, &route, &classification, &info)?;
+        assert_eq!(path.file_name(), Some(OsStr::new("brown_girl_store.png")));
+        Ok(())
+    }
 
     #[test]
     fn recovery_collision_and_undo_preserve_both_files() -> Result<()> {
@@ -732,6 +985,10 @@ mod tests {
         )?;
         let stored = entry(&db, 1)?.destination;
         assert_ne!(stored, occupied);
+        assert_eq!(
+            stored.file_stem().and_then(OsStr::to_str),
+            Some(format!("{}_{}", route.name, &info.sha256[..10]).as_str())
+        );
         assert_eq!(fs::read(&stored)?, b"original bytes");
         assert!(!source.exists());
 

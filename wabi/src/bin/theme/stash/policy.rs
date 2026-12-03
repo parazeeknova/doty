@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::identity::{Identity, Origin};
+
 pub const CATEGORIES: &[(&str, &str)] = &[
     ("Anime", "anime artwork with a Japanese cartoon character"),
     ("Anime", "a manga or anime-style illustration"),
@@ -167,11 +169,17 @@ pub struct Anime {
 pub struct Classification {
     pub general: Option<General>,
     pub anime: Option<Anime>,
+    #[serde(default)]
+    pub fallback_anime: Option<Anime>,
+    #[serde(default)]
+    pub identity: Option<Identity>,
     pub marqo_nsfw: Option<f32>,
+    #[serde(default)]
+    pub confirmed_rating: Option<Rating>,
     pub review_reason: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Rating {
     Safe,
@@ -282,7 +290,10 @@ pub fn primary_category(result: &Classification) -> &str {
     category(result).0
 }
 
-fn rating(result: &Classification, category: &str) -> Rating {
+pub fn content_rating(result: &Classification, category: &str) -> Rating {
+    if let Some(confirmed) = result.confirmed_rating {
+        return confirmed;
+    }
     let hints = result.general.as_ref().map(|g| {
         (
             score(&g.attributes, "safe"),
@@ -290,6 +301,9 @@ fn rating(result: &Classification, category: &str) -> Rating {
         )
     });
     if category == "Anime" {
+        if result.marqo_nsfw.is_some_and(|score| score >= 0.85) {
+            return Rating::Sensitive;
+        }
         if let Some(scores) = result.anime.as_ref().and_then(|a| a.tags.get("rating")) {
             let unsafe_score = score(scores, "rating:q").max(score(scores, "rating:e"));
             let suggestive = score(scores, "rating:s");
@@ -299,6 +313,7 @@ fn rating(result: &Classification, category: &str) -> Rating {
             if score(scores, "rating:g") >= 0.65
                 && unsafe_score < 0.30
                 && suggestive < 0.30
+                && result.marqo_nsfw.is_none_or(|score| score <= 0.15)
                 && hints.is_none_or(|(safe, sensitive)| sensitive < -3.0 || sensitive - safe < 2.0)
             {
                 return Rating::Safe;
@@ -401,41 +416,112 @@ fn folder(name: &str) -> String {
         .join("-")
 }
 
+fn ranked_tags<'a>(anime: Option<&'a Anime>, group: &str) -> Vec<(&'a str, f32)> {
+    let mut matched: Vec<_> = anime
+        .and_then(|anime| anime.tags.get(group))
+        .into_iter()
+        .flat_map(|scores| scores.iter())
+        .map(|(name, score)| (name.as_str(), *score))
+        .collect();
+    matched.sort_by(|a, b| b.1.total_cmp(&a.1));
+    matched
+}
+
+fn winning_tag<'a>(ranked: &[(&'a str, f32)], confidence: f32, margin: f32) -> Option<&'a str> {
+    let &(name, score) = ranked.first()?;
+    (score >= confidence
+        && ranked
+            .get(1)
+            .is_none_or(|(_, second)| score - second >= margin))
+    .then_some(name)
+}
+
+pub fn needs_identity_fallback(result: &Classification) -> bool {
+    if primary_category(result) != "Anime" || result.anime.is_none() {
+        return false;
+    }
+    if result
+        .identity
+        .as_ref()
+        .is_some_and(|identity| identity.character.is_some() || identity.franchise == "original")
+    {
+        return false;
+    }
+    let primary = winning_tag(&ranked_tags(result.anime.as_ref(), "copyright"), 0.65, 0.12);
+    if result
+        .identity
+        .as_ref()
+        .is_some_and(|identity| Some(identity.franchise.as_str()) != primary)
+    {
+        return true;
+    }
+    match primary {
+        None => true,
+        Some("original") => false,
+        Some(_) => ranked_tags(result.anime.as_ref(), "character")
+            .first()
+            .is_none_or(|(_, score)| *score < 0.55),
+    }
+}
+
+fn camie_franchise(result: &Classification) -> Option<&str> {
+    winning_tag(
+        &ranked_tags(result.fallback_anime.as_ref(), "copyright"),
+        0.78,
+        0.18,
+    )
+    .filter(|&name| name != "original")
+}
+
+pub fn needs_identity_references(result: &Classification) -> bool {
+    result.identity.is_none()
+        && needs_identity_fallback(result)
+        && winning_tag(&ranked_tags(result.anime.as_ref(), "copyright"), 0.65, 0.12).is_none()
+        && camie_franchise(result).is_none()
+}
+
 fn anime_path(result: &Classification, directory: &mut PathBuf) -> Option<String> {
-    let tags = &result.anime.as_ref().map(|anime| &anime.tags);
-    let ranked = |kind, min| {
-        let mut matched: Vec<_> = tags
-            .and_then(|tags| tags.get(kind))
-            .into_iter()
-            .flat_map(|scores| scores.iter())
-            .filter(|(_, score)| **score >= min)
-            .collect();
-        matched.sort_by(|a, b| b.1.total_cmp(a.1));
-        matched
-    };
-    let characters = ranked("character", 0.55);
-    let top_name = characters.first().map(|(name, _)| folder(name));
+    let characters = ranked_tags(result.anime.as_ref(), "character");
+    let primary = winning_tag(&ranked_tags(result.anime.as_ref(), "copyright"), 0.65, 0.12);
+    let fallback = camie_franchise(result);
+    let hint = result.identity.as_ref();
+    let trusted = hint.filter(|identity| identity.origin != Origin::References);
+    let identity = trusted
+        .map(|identity| identity.franchise.as_str())
+        .or(primary)
+        .or(fallback)
+        .or(hint.map(|identity| identity.franchise.as_str()));
+    let supplied_character = hint.and_then(|identity| identity.character.as_deref());
+    let top_name = supplied_character
+        .or_else(|| {
+            characters
+                .first()
+                .filter(|(_, score)| *score >= 0.55 && (hint.is_none() || primary == identity))
+                .map(|(name, _)| *name)
+                .or_else(|| {
+                    if identity.is_none() || fallback != identity {
+                        return None;
+                    }
+                    winning_tag(
+                        &ranked_tags(result.fallback_anime.as_ref(), "character"),
+                        0.82,
+                        0.20,
+                    )
+                })
+        })
+        .map(folder);
     let first = characters
         .first()
-        .map(|(_, score)| **score)
+        .map(|(_, score)| *score)
         .unwrap_or_default();
-    let cutoff = (first * 0.55).max(0.35);
+    let cutoff = (first * 0.55).max(0.55);
     let unique: std::collections::BTreeSet<_> = characters
         .iter()
-        .filter(|(_, score)| **score >= cutoff)
+        .filter(|(_, score)| *score >= cutoff)
         .map(|(name, _)| folder(name))
         .collect();
-    let copyright = ranked("copyright", 0.24);
-    let identity = copyright.first().filter(|(_, confidence)| {
-        **confidence >= 0.65
-            && copyright
-                .get(1)
-                .is_none_or(|(_, second)| **confidence - **second >= 0.12)
-    });
-    let franchise = identity
-        .map(|(name, _)| name.as_str())
-        .filter(|&name| name != "original");
-    let original = identity.is_some_and(|(name, _)| name.as_str() == "original");
+    let franchise = identity.filter(|&name| name != "original");
+    let original = identity == Some("original");
     if let Some(franchise) = franchise {
         directory.push(folder(franchise));
     } else {
@@ -445,7 +531,7 @@ fn anime_path(result: &Classification, directory: &mut PathBuf) -> Option<String
             "Unknown"
         });
     }
-    if unique.len() > 1 {
+    if supplied_character.is_none() && (hint.is_none() || primary == identity) && unique.len() > 1 {
         directory.push("Multi-Character");
         Some("multi_character".into())
     } else if let Some(name) = top_name.filter(|name| !name.is_empty()) {
@@ -465,7 +551,7 @@ fn anime_path(result: &Classification, directory: &mut PathBuf) -> Option<String
 
 pub fn route(result: &Classification, width: u32, height: u32) -> Route {
     let (category, ambiguous) = category(result);
-    let rating = rating(result, category);
+    let rating = content_rating(result, category);
     let suitability = suitability(result, width, height);
     let needs_category_review = ambiguous || result.review_reason.is_some();
     let reason = result
@@ -1009,11 +1095,26 @@ fn semantic(result: &Classification, group: &str, use_anime: bool) -> &'static s
     let Some(general) = &result.general else {
         return generic_tag;
     };
+    confident_semantic(
+        general,
+        group,
+        |label| label,
+        if generic_tag.is_empty() { -9.0 } else { -7.0 },
+    )
+    .unwrap_or(generic_tag)
+}
+
+fn confident_semantic(
+    general: &General,
+    group: &str,
+    label_for: impl Fn(&'static str) -> &'static str,
+    floor: f32,
+) -> Option<&'static str> {
     let mut labels = BTreeMap::<&str, f32>::new();
-    for (_, label, prompt, _) in entries {
+    for (_, label, prompt, _) in SEMANTICS.iter().filter(|(kind, ..)| *kind == group) {
         if let Some(value) = general.semantic.get(*prompt) {
             labels
-                .entry(label)
+                .entry(label_for(label))
                 .and_modify(|best| *best = best.max(*value))
                 .or_insert(*value);
         }
@@ -1022,14 +1123,54 @@ fn semantic(result: &Classification, group: &str, use_anime: bool) -> &'static s
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
     match ranked.as_slice() {
         [(label, score), (_, runner_up), ..]
-            if !label.is_empty()
-                && *score >= if generic_tag.is_empty() { -9.0 } else { -7.0 }
-                && score - runner_up >= 0.6 =>
+            if !label.is_empty() && *score >= floor && score - runner_up >= 0.6 =>
         {
-            label
+            Some(label)
         }
-        _ => generic_tag,
+        _ => None,
     }
+}
+
+pub fn name_details(result: &Classification, category: &str) -> Vec<&'static str> {
+    let anime = category == "Anime";
+    let mut environment = semantic(result, "environment", anime);
+    if environment.is_empty()
+        && let Some(general) = &result.general
+    {
+        // Street and alley can have nearly tied scores for the same scene.
+        // Use the broader name if the two beat other settings together.
+        environment = confident_semantic(
+            general,
+            "environment",
+            |label| if label == "alley" { "street" } else { label },
+            -8.0,
+        )
+        .unwrap_or_default();
+    }
+    let mut details = vec![environment, semantic(result, "lighting", anime)];
+    if anime && let Some(tags) = result.anime.as_ref().and_then(|a| a.tags.get("general")) {
+        details.extend(
+            [
+                "blue_dress",
+                "red_dress",
+                "white_dress",
+                "black_dress",
+                "kimono",
+                "school_uniform",
+                "reading",
+                "walking",
+                "sitting",
+                "standing",
+                "outdoors",
+                "indoors",
+            ]
+            .into_iter()
+            .filter(|tag| score(tags, tag) >= 0.65),
+        );
+    }
+    details.push(mood(result));
+    details.retain(|detail| !detail.is_empty());
+    details
 }
 
 pub fn describe(result: &Classification, detail: Option<&str>) -> (String, String) {
@@ -1113,6 +1254,56 @@ mod tests {
             PathBuf::from("Anime/Vocaloid/Hatsune-Miku/Unrated")
         );
         assert!(!route.desktop);
+    }
+
+    #[test]
+    fn marqo_can_flag_anime_and_a_disagreement_stays_unrated() {
+        let mut result = anime(&[("rating:g", 0.95), ("rating:s", 0.04)]);
+        result.marqo_nsfw = Some(0.89);
+        assert_eq!(route(&result, 1920, 1080).rating, Rating::Sensitive);
+        result.marqo_nsfw = Some(0.42);
+        assert_eq!(route(&result, 1920, 1080).rating, Rating::Uncertain);
+        result.marqo_nsfw = Some(0.08);
+        assert_eq!(route(&result, 1920, 1080).rating, Rating::Safe);
+        result.confirmed_rating = Some(Rating::Sensitive);
+        assert_eq!(route(&result, 1920, 1080).rating, Rating::Sensitive);
+    }
+
+    #[test]
+    fn secondary_identity_requires_a_clear_result_and_respects_primary() {
+        let mut result = anime(&[("rating:g", 0.95)]);
+        let fallback = Anime {
+            tags: [
+                (
+                    "copyright".into(),
+                    [("zenless_zone_zero".into(), 0.91)].into(),
+                ),
+                ("character".into(), [("zhu_yuan".into(), 0.91)].into()),
+            ]
+            .into(),
+        };
+        result.fallback_anime = Some(fallback);
+        assert!(!needs_identity_fallback(&result));
+        assert_eq!(
+            route(&result, 1920, 1080).directory,
+            PathBuf::from("Anime/Vocaloid/Hatsune-Miku")
+        );
+        let primary = result.anime.as_mut().unwrap();
+        primary.tags.remove("copyright");
+        primary.tags.remove("character");
+        assert!(needs_identity_fallback(&result));
+        assert_eq!(
+            route(&result, 1920, 1080).directory,
+            PathBuf::from("Anime/Zenless-Zone-Zero/Zhu-Yuan")
+        );
+        let tags = &mut result.fallback_anime.as_mut().unwrap().tags;
+        tags.get_mut("copyright")
+            .unwrap()
+            .insert("honkai".into(), 0.86);
+        assert_eq!(
+            route(&result, 1920, 1080).directory,
+            PathBuf::from("Anime/Unknown")
+        );
     }
 
     #[test]

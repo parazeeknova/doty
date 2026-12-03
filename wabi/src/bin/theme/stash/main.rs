@@ -1,6 +1,7 @@
 mod duplicates;
 mod files;
 mod gallery;
+mod identity;
 mod index;
 mod inference;
 mod models;
@@ -23,6 +24,7 @@ struct Settings {
     database: PathBuf,
     models: PathBuf,
     marqo: bool,
+    camie: bool,
     cuda: bool,
 }
 
@@ -39,6 +41,7 @@ impl Settings {
                 data.join("doty/wallpaper-stash/models"),
             ),
             marqo: env::var("STASH_MARQO").as_deref() != Ok("0"),
+            camie: env::var("STASH_CAMIE").as_deref() != Ok("0"),
             cuda: env::var_os("STASH_ORT_CUDA").is_some(),
         }
     }
@@ -89,24 +92,30 @@ fn path(variable: &str, fallback: PathBuf) -> PathBuf {
 }
 
 fn usage() {
-    println!("wallpaper-stash <watch|once|retry|models|list|show|find|search|similar|duplicates|gallery|pick|rotate|copy|open|undo|reclassify>
+    println!("wallpaper-stash <watch|once|retry|models|list|show|find|search|similar|duplicates|gallery|pick|rotate|copy|open|undo|reclassify|confirm-identity>
   watch               Watch the inbox and process settled downloads
   once                Process settled files and exit
   retry               Retry queued imports and report the result
   models              Download and verify the enabled models
+  audit-ratings [--apply]
+                     Recheck existing anime ratings with Marqo and optionally update the index
   list                List indexed images and IDs
   show ID             Print dimensions, paths, scores, and model versions
   find TERM...        Match all metadata terms, including character names
   search TEXT         Search using SigLIP text and image embeddings
   similar ID          Find semantically similar images
   duplicates          Index the library and report exact and near duplicates
-  gallery             Browse, filter avatars, and set wallpapers from the Quickshell popup
+  gallery             Browse with separate NSFW and Unrated filters and live updates in Quickshell
   pick [CATEGORY]     Print an eligible desktop wallpaper path
   rotate [CATEGORY]   Apply an eligible wallpaper through Doty's setter
   copy ID             Copy a safe desktop wallpaper to modules/backgrounds
   open ID             Open the folder containing an indexed image
   undo ID             Restore the original file name and location
-  reclassify ID       Return an image to the inbox for classification");
+  reclassify ID       Return an image to the inbox for classification
+  confirm-identity ID FRANCHISE [CHARACTER]
+                     Record a verified identity and use it as a local reference
+
+  A sidecar named image.ext.json can supply tag_string_copyright and tag_string_character.");
 }
 
 fn id(args: &[String]) -> Result<i64> {
@@ -139,6 +148,32 @@ fn execute() -> Result<()> {
             result?;
         }
         "gallery" => gallery::run(&mut settings, values)?,
+        "audit-ratings" => {
+            ensure!(
+                values.is_empty() || values == ["--apply"],
+                "use audit-ratings [--apply]"
+            );
+            let _lock = settings.lock()?;
+            pipeline::audit_ratings(
+                &settings,
+                &index::open(&settings.database)?,
+                !values.is_empty(),
+            )?;
+        }
+        "confirm-identity" => {
+            ensure!(
+                (2..=3).contains(&values.len()),
+                "provide an image ID, franchise and optional character"
+            );
+            let id = values[0].parse()?;
+            let identity = identity::Identity::new(
+                &values[1],
+                values.get(2).map(String::as_str),
+                identity::Origin::Confirmed,
+            )?;
+            let _lock = settings.lock()?;
+            index::confirm_identity(&index::open(&settings.database)?, id, &identity)?;
+        }
         "models" => {
             let _lock = settings.lock()?;
             pipeline::download_models()?;

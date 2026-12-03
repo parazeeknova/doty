@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -233,12 +234,25 @@ struct Labels {
 }
 
 fn padded(image: &RgbImage) -> RgbImage {
-    let size = 1008;
+    pad_square(
+        image,
+        1008,
+        Rgb([0, 0, 0]),
+        imageops::FilterType::CatmullRom,
+    )
+}
+
+fn pad_square(
+    image: &RgbImage,
+    size: u32,
+    color: Rgb<u8>,
+    filter: imageops::FilterType,
+) -> RgbImage {
     let ratio = f64::from(size) / f64::from(image.width().max(image.height()));
     let width = (f64::from(image.width()) * ratio).round().max(1.0) as u32;
     let height = (f64::from(image.height()) * ratio).round().max(1.0) as u32;
-    let resized = imageops::resize(image, width, height, imageops::FilterType::CatmullRom);
-    let mut square = RgbImage::from_pixel(size, size, Rgb([0, 0, 0]));
+    let resized = imageops::resize(image, width, height, filter);
+    let mut square = RgbImage::from_pixel(size, size, color);
     imageops::replace(
         &mut square,
         &resized,
@@ -246,6 +260,106 @@ fn padded(image: &RgbImage) -> RgbImage {
         i64::from((size - height) / 2),
     );
     square
+}
+
+#[derive(Deserialize)]
+struct CamieMetadata {
+    dataset_info: CamieDataset,
+}
+
+#[derive(Deserialize)]
+struct CamieDataset {
+    total_tags: usize,
+    tag_mapping: CamieTags,
+}
+
+#[derive(Deserialize)]
+struct CamieTags {
+    idx_to_tag: BTreeMap<usize, String>,
+    tag_to_category: BTreeMap<String, String>,
+}
+
+pub fn camie(dir: &Path, paths: &[PathBuf]) -> Result<Vec<Anime>> {
+    models::install(dir, "camie")?;
+    let mut session = open_session(&dir.join(models::CAMIE_MODEL), false)?;
+    let metadata: CamieMetadata =
+        serde_json::from_reader(fs::File::open(dir.join(models::CAMIE_LABELS))?)?;
+    let labels = metadata.dataset_info.tag_mapping;
+    let identities: Vec<_> = labels
+        .idx_to_tag
+        .iter()
+        .filter_map(|(&index, tag)| {
+            let category = labels.tag_to_category.get(tag)?.as_str();
+            matches!(category, "character" | "copyright").then_some((index, tag, category))
+        })
+        .collect();
+
+    let mut tag_view = |image: &RgbImage, evidence: &mut Anime| -> Result<()> {
+        let square = pad_square(
+            image,
+            512,
+            Rgb([124, 116, 104]),
+            imageops::FilterType::Lanczos3,
+        );
+        let mean = [0.485, 0.456, 0.406];
+        let std = [0.229, 0.224, 0.225];
+        let pixels: Vec<_> = (0..3)
+            .flat_map(|channel| {
+                square.pixels().map(move |rgb| {
+                    (f32::from(rgb[channel]) / 255.0 - mean[channel]) / std[channel]
+                })
+            })
+            .collect();
+        let out = session.run(ort::inputs![Tensor::from_array((
+            [1, 3, 512, 512],
+            pixels
+        ))?])?;
+        let (_, logits) = out
+            .get("refined_predictions")
+            .context("Camie output missing refined predictions")?
+            .try_extract_tensor::<f32>()?;
+        ensure!(
+            logits.len() == metadata.dataset_info.total_tags,
+            "unexpected Camie output size"
+        );
+        for &(index, tag, category) in &identities {
+            let logit = *logits.get(index).context("invalid Camie tag index")?;
+            ensure!(logit.is_finite(), "non-finite Camie prediction");
+            let probability = 1.0 / (1.0 + (-logit).exp());
+            if probability >= 0.30 {
+                evidence
+                    .tags
+                    .entry(category.into())
+                    .or_default()
+                    .entry(tag.clone())
+                    .and_modify(|previous| *previous = previous.max(probability))
+                    .or_insert(probability);
+            }
+        }
+        Ok(())
+    };
+    paths
+        .iter()
+        .map(|path| {
+            let image = load(path)?;
+            let mut evidence = Anime::default();
+            tag_view(&image, &mut evidence)?;
+            let short = image.width().min(image.height());
+            if image.width().max(image.height()) as f32 / short as f32 >= 1.4 {
+                // Wide compositions may have a small central character.
+                let crop = imageops::crop_imm(
+                    &image,
+                    (image.width() - short) / 2,
+                    (image.height() - short) / 2,
+                    short,
+                    short,
+                )
+                .to_image();
+                tag_view(&crop, &mut evidence)?;
+            }
+            Ok(evidence)
+        })
+        .collect()
 }
 
 pub fn pixai(dir: &Path, paths: &[PathBuf], cuda: bool) -> Result<Vec<Anime>> {

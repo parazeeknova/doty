@@ -18,7 +18,8 @@ ShellRoot {
     readonly property var galleryScreen: Quickshell.screens.find(screen => screen.name === screenName) ?? Quickshell.screens[0]
     property string query: ""
     property string album: ""
-    property bool sensitive: false
+    property bool showNsfw: false
+    property bool showUnrated: false
     property bool onlyFavorites: false
     property bool onlyAvatars: false
     property bool semantic: false
@@ -28,13 +29,18 @@ ShellRoot {
     property var request: null
     property int revision: 0
     property int loaded: 0
+    property int assetCount: -1
+    property bool reviewReady: false
     property bool more: false
+    property bool refreshPending: false
+    readonly property bool searching: !preferencesReady || searchDelay.running || (pending !== null && pending.offset === 0) || (listProcess.running && request !== null && request.offset === 0 && !request.refresh)
     property string message: ""
     property bool messageError: false
     property var board: null
     property var selectedForTrash: null
     property var missing: ({})
     signal closeRequested
+    signal resultsChanged
     property string runningAction: ""
     property var actionRecord: null
 
@@ -48,7 +54,7 @@ ShellRoot {
             root.closeRequested();
         }
         function refresh(): void {
-            root.reload(false);
+            root.refreshAssets();
         }
     }
 
@@ -77,7 +83,8 @@ ShellRoot {
                 const stored = JSON.parse(text);
                 query = typeof stored.query === "string" ? stored.query.slice(0, 240) : "";
                 album = typeof stored.album === "string" ? stored.album : "";
-                sensitive = stored.sensitive === true;
+                showNsfw = typeof stored.nsfw === "boolean" ? stored.nsfw : stored.sensitive === true;
+                showUnrated = stored.unrated === true;
                 onlyFavorites = stored.favorites === true;
                 onlyAvatars = stored.avatars === true;
                 semantic = query.length > 0 && stored.semantic === true;
@@ -92,7 +99,8 @@ ShellRoot {
         return JSON.stringify({
             query: query,
             album: album,
-            sensitive: sensitive,
+            nsfw: showNsfw,
+            unrated: showUnrated,
             favorites: onlyFavorites,
             avatars: onlyAvatars,
             semantic: semantic
@@ -146,8 +154,13 @@ ShellRoot {
         startList();
     }
 
+    function refreshAssets() {
+        refreshPending = true;
+        startList();
+    }
+
     function loadMore() {
-        if (more && !listProcess.running && !pending && loaded > 0) {
+        if (more && !listProcess.running && !pending && !refreshPending && loaded > 0) {
             pending = {
                 offset: loaded,
                 remember: false,
@@ -158,18 +171,34 @@ ShellRoot {
     }
 
     function startList() {
-        if (listProcess.running || !pending)
+        if (!preferencesReady || listProcess.running || searchDelay.running)
             return;
-        request = pending;
+        if (pending) {
+            request = pending;
+        } else if (refreshPending) {
+            request = {
+                offset: 0,
+                remember: false,
+                revision: revision,
+                refresh: true,
+                limit: loaded
+            };
+        } else {
+            return;
+        }
+        if (request.offset === 0)
+            refreshPending = false;
         pending = null;
         const args = {
             query: query,
             album: album,
             favorites: onlyFavorites,
             avatars: onlyAvatars,
-            sensitive: sensitive,
+            nsfw: showNsfw,
+            unrated: showUnrated,
             semantic: semantic,
             offset: request.offset,
+            limit: request.limit,
             remember: request.remember
         };
         listProcess.command = [executable, "gallery", "list", JSON.stringify(args)];
@@ -184,12 +213,17 @@ ShellRoot {
             more = page.more;
             loaded = request.offset + page.items.length;
             if (request.offset === 0) {
+                if (typeof page.total === "number")
+                    assetCount = page.total;
+                reviewReady = page.review === true;
                 albums = page.albums;
                 history = page.history;
                 if (page.status || messageError)
                     showMessage(page.status || "", false);
                 if (board)
-                    board.replace(page.items);
+                    board.replace(page.items, request.refresh === true);
+                if (!request.refresh)
+                    resultsChanged();
             } else if (board) {
                 board.append(page.items);
             }
@@ -246,6 +280,28 @@ ShellRoot {
         onTriggered: root.makeThumbs()
     }
 
+    Timer {
+        id: watchRetry
+        interval: 1500
+        onTriggered: watchProcess.running = true
+    }
+
+    Process {
+        id: watchProcess
+        command: [root.executable, "gallery", "watch"]
+        running: root.preferencesReady
+        stdout: SplitParser {
+            onRead: line => {
+                if (line === "changed")
+                    root.refreshAssets();
+            }
+        }
+        onExited: (code, status) => {
+            if (code !== 2)
+                watchRetry.restart();
+        }
+    }
+
     Process {
         id: listProcess
         stdout: StdioCollector {
@@ -297,16 +353,21 @@ ShellRoot {
             if (code !== 0) {
                 root.showMessage(actionErr.text.trim() || "Stash action failed", true);
             } else if (root.runningAction === "set" || root.runningAction === "copy") {
-                root.reload(false);
                 root.showMessage(root.runningAction === "set" ? "Wallpaper set" : "Copied to Doty", false);
+                root.refreshAssets();
             } else if (root.runningAction === "favorite" && root.board && !root.onlyFavorites) {
                 root.board.setFavorite(root.actionRecord.favorite_key, !root.actionRecord.favorite);
-            } else if (root.runningAction === "trash" && root.board && !listProcess.running) {
-                root.loaded = Math.max(0, root.loaded - 1);
-                root.board.remove(root.actionRecord.key);
+                root.refreshAssets();
+            } else if (root.runningAction === "trash") {
                 root.showMessage("Moved to Trash", false);
-            } else {
+                root.refreshAssets();
+            } else if (root.runningAction === "mark-safe" || root.runningAction === "mark-nsfw") {
+                root.showMessage(root.runningAction === "mark-safe" ? "Marked safe" : "Marked NSFW", false);
+                if (root.board)
+                    root.board.replace([]);
                 root.reload(false);
+            } else {
+                root.refreshAssets();
             }
         }
     }
@@ -319,7 +380,7 @@ ShellRoot {
             required property var modelData
             readonly property bool horizontal: theme.floatingMode
             readonly property int edgeInset: 2
-            readonly property int endInset: Math.max(0, Math.round((horizontal ? modelData.width : modelData.height) * 0.03) - edgeInset)
+            readonly property int endInset: Math.max(0, Math.round((horizontal ? modelData?.width ?? 0 : modelData?.height ?? 0) * 0.03) - edgeInset)
             property real slide: 1
             property bool closing: false
             property string attachedScreen: ""
@@ -338,7 +399,7 @@ ShellRoot {
                 leave.start();
             }
 
-            screen: modelData
+            screen: modelData ?? null
             anchors {
                 top: true
                 left: true
@@ -351,8 +412,8 @@ ShellRoot {
                 right: panel.horizontal ? panel.edgeInset : 0
                 bottom: panel.horizontal ? 0 : panel.edgeInset
             }
-            implicitWidth: Math.round(modelData.width * 0.25) + 1
-            implicitHeight: Math.round(modelData.height * 0.30) + 1
+            implicitWidth: Math.round((modelData?.width ?? 0) * 0.25) + 1
+            implicitHeight: Math.round((modelData?.height ?? 0) * 0.30) + 1
             exclusionMode: PanelWindow.ExclusionMode.Ignore
             color: "transparent"
             focusable: true
@@ -365,7 +426,7 @@ ShellRoot {
             }
 
             Component.onCompleted: {
-                attachedScreen = modelData.name;
+                attachedScreen = modelData?.name || "";
                 notifyBar("stashOpen");
                 enter.start();
             }
@@ -461,24 +522,34 @@ ShellRoot {
                             Controls.TextField {
                                 id: search
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 22
+                                Layout.preferredHeight: 26
                                 enabled: root.preferencesReady
                                 text: root.query
                                 focus: true
                                 selectByMouse: true
-                                placeholderText: "Search Stash"
+                                placeholderText: root.assetCount < 0 ? "Search stash" : "Search stash from " + root.assetCount + " assets"
                                 placeholderTextColor: Qt.alpha(theme.fg, 0.58)
                                 color: theme.fg
                                 selectionColor: theme.accent
                                 selectedTextColor: theme.bg
                                 font.family: root.fontFamily
                                 font.pixelSize: 11
-                                leftPadding: 18
-                                rightPadding: 4
+                                leftPadding: 21
+                                rightPadding: clearSearch.visible ? 23 : 4
                                 topPadding: 0
                                 bottomPadding: 1
                                 maximumLength: 240
                                 background: Item {
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        color: Qt.alpha(theme.accent, search.activeFocus ? 0.085 : 0.025)
+                                        Behavior on color {
+                                            ColorAnimation {
+                                                duration: 160
+                                            }
+                                        }
+                                    }
+
                                     Rectangle {
                                         anchors {
                                             left: parent.left
@@ -486,20 +557,72 @@ ShellRoot {
                                             bottom: parent.bottom
                                         }
                                         height: 1
-                                        color: Qt.alpha(theme.accent, search.activeFocus ? 0.8 : 0.32)
+                                        color: Qt.alpha(theme.accent, 0.30)
+                                    }
+
+                                    Item {
+                                        anchors {
+                                            left: parent.left
+                                            right: parent.right
+                                            bottom: parent.bottom
+                                        }
+                                        height: 2
+                                        clip: true
+
+                                        Rectangle {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            width: search.activeFocus ? parent.width : 0
+                                            height: 1
+                                            y: 1
+                                            color: Qt.alpha(theme.accent, 0.75)
+                                            Behavior on width {
+                                                NumberAnimation {
+                                                    duration: 185
+                                                    easing.type: Easing.OutCubic
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            visible: root.searching
+                                            width: parent.width * 0.32
+                                            height: parent.height
+                                            color: theme.accent
+                                            NumberAnimation on x {
+                                                running: root.searching
+                                                from: -search.width * 0.32
+                                                to: search.width
+                                                loops: Animation.Infinite
+                                                duration: 680
+                                                easing.type: Easing.InOutSine
+                                            }
+                                        }
                                     }
                                 }
 
                                 Text {
                                     anchors {
                                         left: parent.left
-                                        leftMargin: 1
+                                        leftMargin: 4
                                         verticalCenter: parent.verticalCenter
                                     }
                                     text: "󰍉"
                                     color: theme.accent
                                     font.family: root.fontFamily
                                     font.pixelSize: 12
+                                }
+
+                                IconButton {
+                                    id: clearSearch
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: search.text.length > 0
+                                    glyph: "󰅖"
+                                    hint: "Clear search"
+                                    onClicked: {
+                                        root.submit("");
+                                        search.forceActiveFocus();
+                                    }
                                 }
 
                                 Keys.onEscapePressed: root.dismiss()
@@ -525,7 +648,7 @@ ShellRoot {
                                 id: headerButton
                                 glyph: "󰇙"
                                 hint: "Gallery options"
-                                marked: root.sensitive || root.onlyFavorites || root.onlyAvatars || headerMenu.visible
+                                marked: root.showNsfw || !root.showUnrated || root.onlyFavorites || root.onlyAvatars || headerMenu.visible
                                 onClicked: headerMenu.open()
                             }
 
@@ -534,19 +657,32 @@ ShellRoot {
                                 parent: headerButton
                                 x: headerButton.width - width
                                 y: headerButton.height + 2
-                                width: 194
+                                width: 220
                                 delegate: ActionItem {
                                     glyph: "󰋚"
                                 }
 
                                 ActionItem {
                                     glyph: "󰈲"
-                                    text: "Show NSFW and unrated"
+                                    text: "Show NSFW"
                                     checkable: true
-                                    checked: root.sensitive
+                                    checked: root.showNsfw
                                     onTriggered: {
-                                        root.sensitive = checked;
-                                        if (!root.sensitive)
+                                        root.showNsfw = checked;
+                                        if (!checked)
+                                            masonry.replace([]);
+                                        root.reload(false);
+                                    }
+                                }
+
+                                ActionItem {
+                                    glyph: "󰋽"
+                                    text: "Show unrated (may be NSFW)"
+                                    checkable: true
+                                    checked: root.showUnrated
+                                    onTriggered: {
+                                        root.showUnrated = checked;
+                                        if (!checked)
                                             masonry.replace([]);
                                         root.reload(false);
                                     }
@@ -633,7 +769,7 @@ ShellRoot {
                                 bottomPadding: 1
                                 horizontalPadding: 3
                                 hoverEnabled: true
-                                text: key ? key.split("/").pop().replace(/-/g, " ") : "󰋩 All"
+                                text: key ? "󰉋 " + key.split("/").pop().replace(/-/g, " ") : "󰋩 All"
                                 contentItem: Text {
                                     id: label
                                     text: chip.text
@@ -663,8 +799,40 @@ ShellRoot {
                         }
 
                         Item {
+                            id: results
                             Layout.fillWidth: true
                             Layout.fillHeight: true
+                            clip: true
+
+                            Connections {
+                                target: root
+                                function onResultsChanged() {
+                                    resultAnimation.restart();
+                                }
+                            }
+
+                            ParallelAnimation {
+                                id: resultAnimation
+                                NumberAnimation {
+                                    target: results
+                                    property: "opacity"
+                                    from: 0.5
+                                    to: 1
+                                    duration: 180
+                                    easing.type: Easing.OutCubic
+                                }
+                                NumberAnimation {
+                                    target: resultOffset
+                                    property: "y"
+                                    from: 5
+                                    to: 0
+                                    duration: 180
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+                            transform: Translate {
+                                id: resultOffset
+                            }
 
                             Masonry {
                                 id: masonry
@@ -678,13 +846,40 @@ ShellRoot {
                                 onThumbnailRequested: key => root.askThumbnail(key)
                             }
 
-                            Text {
+                            MouseArea {
+                                anchors.fill: parent
+                                z: 1
+                                acceptedButtons: Qt.NoButton
+                                onWheel: event => event.accepted = masonry.scrollWheel(event)
+                            }
+
+                            Column {
                                 anchors.centerIn: parent
-                                visible: masonry.records.length === 0
-                                text: listProcess.running ? "Loading…" : (root.messageError ? "Stash unavailable" : "No matching images")
-                                font.family: root.fontFamily
-                                font.pixelSize: 13
-                                color: theme.fg_light
+                                spacing: 5
+                                opacity: masonry.records.length === 0 ? 1 : 0
+                                visible: opacity > 0
+
+                                Behavior on opacity {
+                                    NumberAnimation {
+                                        duration: 130
+                                    }
+                                }
+
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: root.searching ? "󰍉" : root.messageError ? "󰀪" : "󰋨"
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 26
+                                    color: root.messageError && !root.searching ? theme.error : theme.accent
+                                }
+
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: root.searching ? (root.query ? "Searching…" : "Loading…") : root.messageError ? "Stash unavailable" : "No matching images"
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 12
+                                    color: theme.fg_light
+                                }
                             }
                         }
 
@@ -693,7 +888,7 @@ ShellRoot {
                             visible: text.length > 0
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
-                            text: root.message || (listProcess.running && root.semantic ? "Searching images…" : "")
+                            text: root.message
                             color: root.messageError ? theme.error : Qt.alpha(theme.fg, 0.65)
                             font.family: root.fontFamily
                             font.pixelSize: 10
@@ -741,6 +936,7 @@ ShellRoot {
                                     }
                                     GalleryButton {
                                         text: "Move to Trash"
+                                        glyph: "󰆴"
                                         marked: true
                                         onClicked: {
                                             root.act("trash", root.selectedForTrash);
@@ -763,13 +959,22 @@ ShellRoot {
             id: tile
             required property var record
             property var thumb
+            property bool previewRevealed: false
+            readonly property bool previewHidden: record.rating !== "safe" && !previewRevealed
             readonly property bool showingActions: pointer.hovered || activeFocus
             property real reveal: showingActions ? 1 : 0
             clip: true
             activeFocusOnTab: true
             Keys.onEscapePressed: root.dismiss()
-            Keys.onReturnPressed: root.openInViewer(tile.record)
-            Keys.onEnterPressed: root.openInViewer(tile.record)
+            Keys.onReturnPressed: activate()
+            Keys.onEnterPressed: activate()
+
+            function activate() {
+                if (previewHidden)
+                    previewRevealed = true;
+                else
+                    root.openInViewer(record);
+            }
 
             Behavior on reveal {
                 NumberAnimation {
@@ -790,23 +995,40 @@ ShellRoot {
 
             Text {
                 anchors.centerIn: parent
-                text: "󰋩"
+                text: tile.previewHidden ? "󰈲" : image.status === Image.Error || tile.thumb === "" ? "󰋨" : "󰋩"
                 font.family: root.fontFamily
                 font.pixelSize: 20
                 color: Qt.alpha(theme.fg, 0.45)
                 visible: image.status !== Image.Ready
             }
 
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 5
+                visible: tile.previewHidden && !tile.showingActions
+                text: tile.record.rating === "sensitive" ? "NSFW" : "Unrated"
+                color: theme.fg_light
+                font.family: root.fontFamily
+                font.pixelSize: 9
+            }
+
             Image {
                 id: image
                 anchors.fill: parent
-                source: root.fileUrl(tile.thumb)
+                source: tile.previewHidden ? "" : root.fileUrl(tile.thumb)
                 asynchronous: true
+                opacity: status === Image.Ready ? 1 : 0
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: 130
+                    }
+                }
                 sourceSize: Qt.size(360, 360)
                 fillMode: Image.PreserveAspectFit
 
                 TapHandler {
-                    onTapped: root.openInViewer(tile.record)
+                    onTapped: tile.activate()
                 }
             }
 
@@ -873,8 +1095,35 @@ ShellRoot {
                     glyph: "󰸉"
                     hint: "Set wallpaper"
                     onImage: true
-                    enabled: (tile.record.in_doty || tile.record.copyable) && !actionProcess.running
+                    enabled: tile.record.rating === "safe" && (tile.record.in_doty || tile.record.copyable) && !actionProcess.running
                     onClicked: root.act("set", tile.record)
+                }
+                IconButton {
+                    id: reviewButton
+                    glyph: "󰒡"
+                    hint: "Review content rating"
+                    onImage: true
+                    visible: root.reviewReady && /^\d+$/.test(tile.record.key)
+                    enabled: !actionProcess.running
+                    onClicked: ratingMenu.open()
+
+                    GalleryMenu {
+                        id: ratingMenu
+                        parent: reviewButton
+                        y: reviewButton.height
+                        ActionItem {
+                            glyph: "󰄬"
+                            text: "Mark safe"
+                            enabled: tile.record.rating !== "safe"
+                            onTriggered: root.act("mark-safe", tile.record)
+                        }
+                        ActionItem {
+                            glyph: "󰈲"
+                            text: "Mark NSFW"
+                            enabled: tile.record.rating !== "sensitive"
+                            onTriggered: root.act("mark-nsfw", tile.record)
+                        }
+                    }
                 }
                 IconButton {
                     glyph: "󰆏"
@@ -1025,6 +1274,7 @@ ShellRoot {
         id: control
         property bool marked: false
         property string hint: ""
+        property string glyph: ""
         implicitHeight: 25
         implicitWidth: Math.max(24, label.implicitWidth + 10)
         horizontalPadding: 5
@@ -1035,7 +1285,7 @@ ShellRoot {
         contentItem: Text {
             id: label
             textFormat: Text.PlainText
-            text: control.text
+            text: control.glyph ? control.glyph + " " + control.text : control.text
             color: !control.enabled ? Qt.alpha(theme.fg, 0.40) : control.marked ? theme.accent : theme.fg
             font.family: root.fontFamily
             font.pixelSize: 11

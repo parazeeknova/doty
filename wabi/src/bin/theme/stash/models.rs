@@ -9,10 +9,12 @@ const PIXAI: &str =
     "nocturna/pixai-tagger-v1.0-onnx/resolve/2d0a6a9e85c0152212e07d0c6529bda4ccac21f4";
 const MARQO: &str =
     "kasimtmc/nsfw-image-detection-384-onnx/resolve/8a2d1b7d93d38688c6f9a38767c16acd7de4280b";
+const CAMIE: &str = "Camais03/camie-tagger-v2/resolve/7d40c1b85b86ab4f607b2caf26b1b50c99db743e";
 
 pub const SIGLIP_VERSION: &str = "siglip2-base-224-int8-ba1f3b0-prompts8";
 pub const PIXAI_VERSION: &str = "pixai-tagger-v1.0-fp16-2d0a6a9";
 pub const MARQO_VERSION: &str = "marqo-nsfw-384-int8-8a2d1b7";
+pub const CAMIE_VERSION: &str = "camie-tagger-v2-7d40c1b";
 
 pub const SIGLIP_VISION: &str = "siglip-vision.onnx";
 pub const SIGLIP_TEXT: &str = "siglip-text.onnx";
@@ -20,6 +22,8 @@ pub const SIGLIP_TOKENIZER: &str = "siglip-tokenizer.json";
 pub const PIXAI_MODEL: &str = "pixai.onnx";
 pub const PIXAI_LABELS: &str = "pixai-labels.json";
 pub const MARQO_MODEL: &str = "marqo.onnx";
+pub const CAMIE_MODEL: &str = "camie-v2.onnx";
+pub const CAMIE_LABELS: &str = "camie-v2-metadata.json";
 
 pub fn install(dir: &Path, stage: &str) -> Result<()> {
     let files = match stage {
@@ -69,6 +73,22 @@ pub fn install(dir: &Path, stage: &str) -> Result<()> {
             6_661_897,
             "20cc99a8986320972273253325975203f2a647ca0010a1ac9c869a0dbb9eb77d",
         )],
+        "camie" => &[
+            (
+                CAMIE_MODEL,
+                CAMIE,
+                "camie-tagger-v2.onnx",
+                788_983_561,
+                "ab0aaf253e3d546090001bec9bebc776c354ab6800f442ab9167af87b4a953ac",
+            ),
+            (
+                CAMIE_LABELS,
+                CAMIE,
+                "camie-tagger-v2-metadata.json",
+                7_771_946,
+                "de9f962eb0fd86b7e30d0af4e8c7990205200d70e955d8ecae60f87d14eae66b",
+            ),
+        ],
         _ => anyhow::bail!("unknown model stage {stage}"),
     };
     for &(name, repo, file, size, hash) in files {

@@ -18,7 +18,7 @@
       cfg = config.doty.wallpaperStash;
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
       stash = (if cfg.cuda then packages.wallpaper-stash-cuda else packages.wallpaper-stash).override {
-        inherit (cfg) marqo;
+        inherit (cfg) camie marqo;
       };
     in
     {
@@ -29,7 +29,10 @@
         cuda = lib.mkEnableOption "CUDA for the PixAI tagger" // {
           default = true;
         };
-        marqo = lib.mkEnableOption "Marqo content ratings for non-anime imports" // {
+        marqo = lib.mkEnableOption "Marqo content ratings, including a second rating check for anime" // {
+          default = true;
+        };
+        camie = lib.mkEnableOption "Camie v2 ONNX fallback for unresolved anime identities" // {
           default = true;
         };
         rotationInterval = lib.mkOption {

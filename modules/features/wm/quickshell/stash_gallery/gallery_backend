@@ -3,14 +3,28 @@ set -eu
 
 state_dir=${WALLPAPER_STASH_STATE:-${XDG_STATE_HOME:-"$HOME/.local/state"}/doty/wallpaper-stash}
 installed=$(command -v wallpaper-stash || true)
+fallback=$state_dir/gallery-package/bin/wallpaper-stash
 
-if [ -n "$installed" ] && "$installed" --help | grep -q '^  gallery .*filter avatars'; then
-    exec "$installed" "$@"
-fi
+for backend in "$installed" "$fallback"; do
+    if [ -x "$backend" ] && "$backend" --help | grep -q '^  gallery .*separate NSFW and Unrated'; then
+        exec "$backend" "$@"
+    fi
+done
 
-if [ -x "$state_dir/gallery-package/bin/wallpaper-stash" ]; then
-    exec "$state_dir/gallery-package/bin/wallpaper-stash" "$@"
+for backend in "$installed" "$fallback"; do
+    if [ -x "$backend" ] && "$backend" --help | grep -q '^  gallery .*live updates'; then
+        exec "$backend" "$@"
+    fi
+done
+
+if [ "${2:-}" = watch ]; then
+    exit 2
 fi
+for backend in "$installed" "$fallback"; do
+    if [ -x "$backend" ] && "$backend" --help | grep -q '^  gallery .*filter avatars'; then
+        exec "$backend" "$@"
+    fi
+done
 
 printf '%s\n' 'The installed Wallpaper Stash package needs the gallery update.' >&2
 exit 1

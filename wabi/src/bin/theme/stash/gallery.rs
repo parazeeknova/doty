@@ -1,11 +1,15 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::UNIX_EPOCH;
+use std::sync::mpsc;
+use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
+use notify::event::{AccessKind, AccessMode, ModifyKind};
+use notify::{Event, EventKind, RecursiveMode, Watcher};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -22,11 +26,24 @@ struct Request {
     query: String,
     album: String,
     sensitive: bool,
+    nsfw: bool,
+    unrated: bool,
     favorites: bool,
     avatars: bool,
     semantic: bool,
     remember: bool,
     offset: usize,
+    limit: Option<usize>,
+}
+
+impl Request {
+    fn shows_rating(&self, rating: &str) -> bool {
+        match rating {
+            "safe" => true,
+            "sensitive" => self.nsfw || self.sensitive,
+            _ => self.unrated || self.sensitive,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -58,6 +75,7 @@ struct Image {
     identity: String,
     keywords: String,
     id: Option<i64>,
+    added: (i64, i64),
 }
 
 impl Image {
@@ -105,6 +123,7 @@ impl Image {
             identity,
             keywords,
             id,
+            added: (0, 0),
         })
     }
 
@@ -315,8 +334,9 @@ fn doty_images(db: &Connection) -> (BTreeMap<String, Image>, HashSet<u64>) {
         };
         sizes.insert(metadata.len());
         if !by_hash.contains_key(&hash)
-            && let Some(image) = Image::doty(&root, path, hash.clone())
+            && let Some(mut image) = Image::doty(&root, path, hash.clone())
         {
+            image.added = (metadata.ctime(), metadata.ctime_nsec());
             by_hash.insert(hash, image);
         }
     }
@@ -343,8 +363,17 @@ fn unmanaged(root: &Path, indexed: &HashSet<PathBuf>) -> Vec<Image> {
             } else if kind.is_file()
                 && supported(&path)
                 && !indexed.contains(&path)
-                && let Some(image) = Image::new(root, path, None, None)
+                && let Ok(metadata) = entry.metadata()
+                && let Some(mut image) = Image::new(root, path, None, None)
             {
+                image.added = (metadata.ctime(), metadata.ctime_nsec());
+                if image.path.strip_prefix(root).is_ok_and(|relative| {
+                    relative
+                        .iter()
+                        .any(|part| part.eq_ignore_ascii_case("NSFW"))
+                }) {
+                    image.card.rating = "sensitive".into();
+                }
                 images.push(image);
             }
         }
@@ -507,13 +536,18 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
          coalesce(json_extract(metadata,'$.description.setting'),''),
          coalesce(json_extract(metadata,'$.description.mood'),''),
          coalesce(json_extract(metadata,'$.anime.tags.character'),''),
-         coalesce(json_extract(metadata,'$.anime.tags.copyright'),'')
+         coalesce(json_extract(metadata,'$.anime.tags.copyright'),''),
+         coalesce(json_extract(metadata,'$.identity.franchise'),''),
+         coalesce(json_extract(metadata,'$.identity.character'),'')
          FROM images WHERE state='ready' ORDER BY id DESC",
     )?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let path = PathBuf::from(row.get::<_, String>(1)?);
-        if !path.is_file() {
+        let Ok(metadata) = fs::metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_file() {
             continue;
         }
         let id = row.get(0)?;
@@ -522,13 +556,14 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
             continue;
         };
         indexed.insert(image.path.clone());
+        image.added = (metadata.ctime(), metadata.ctime_nsec());
         image.card.category = row.get(3)?;
         image.card.rating = row.get(4)?;
         image.card.width = row.get(5)?;
         image.card.height = row.get(6)?;
         image.card.copyable = row.get(7)?;
         if !terms.is_empty() {
-            for col in 8..=10 {
+            for col in [8, 9, 10, 13, 14] {
                 let term: String = row.get(col)?;
                 image.keywords.push(' ');
                 image.keywords.push_str(&term.replace('_', " "));
@@ -553,7 +588,7 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
         let Some(copy) = doty.get(&image.identity) else {
             return true;
         };
-        if image.card.rating != "safe" || !matched.insert(image.identity.clone()) {
+        if !matched.insert(image.identity.clone()) {
             return false;
         }
         image.card.in_doty = true;
@@ -562,7 +597,7 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
         image.keywords.push_str(&copy.keywords);
         true
     });
-    if request.sensitive {
+    if request.shows_rating("sensitive") || request.shows_rating("uncertain") {
         images.extend(
             unmanaged(&settings.stash, &indexed)
                 .into_iter()
@@ -590,10 +625,12 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
     let family_pattern = format!("{}-prompts[0-9]*", model_family());
     let mut albums = BTreeMap::<String, usize>::new();
     let mut results = Vec::new();
+    let mut total = 0;
     for mut image in images {
-        if !request.sensitive && image.card.rating != "safe" {
+        if !request.shows_rating(&image.card.rating) {
             continue;
         }
+        total += 1;
         image.card.favorite = favorites.contains(&image.identity);
         if request.favorites && !image.card.favorite {
             continue;
@@ -632,9 +669,7 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
             results.push((text + visual, image));
         }
     }
-    if !terms.is_empty() {
-        results.sort_by(|a, b| b.0.total_cmp(&a.0));
-    }
+    results.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.added.cmp(&a.1.added)));
     let count = results.len();
     let mut albums: Vec<_> = albums.into_iter().collect();
     albums.sort_by(|a, b| {
@@ -647,7 +682,7 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
     let cards: Vec<_> = results
         .into_iter()
         .skip(request.offset)
-        .take(PAGE_SIZE)
+        .take(request.limit.unwrap_or(PAGE_SIZE).max(PAGE_SIZE))
         .map(|(_, mut image)| {
             if !request.avatars {
                 image.fill_dimensions(db)?;
@@ -661,7 +696,7 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
         .collect::<Result<_>>()?;
     println!(
         "{}",
-        serde_json::json!({"items":cards,"albums":albums,"count":count,
+        serde_json::json!({"items":cards,"albums":albums,"count":count,"total":total,"review":true,
         "more":request.offset.saturating_add(cards.len()) < count,"history":history,"status":status})
     );
     Ok(())
@@ -681,6 +716,137 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
         dot / (aa * bb).sqrt()
     } else {
         0.0
+    }
+}
+
+fn indexed_assets(db: &Connection) -> Result<Vec<(i64, String, String, String)>> {
+    // WAL writes also come from search history and thumbnail metadata. Only
+    // a change to published assets should refresh the gallery.
+    Ok(db
+        .prepare("SELECT id,destination,sha256,rating FROM images WHERE state='ready' ORDER BY id")?
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+fn watch_gallery(settings: &Settings, db: &Connection) -> Result<()> {
+    let state = settings
+        .database
+        .parent()
+        .context("missing state directory")?
+        .canonicalize()?;
+    let database = state.join(
+        settings
+            .database
+            .file_name()
+            .context("missing index name")?,
+    );
+    let wal = database.with_extension("sqlite3-wal");
+    let stash = &settings.stash;
+    let doty = doty_root();
+    let doty = doty.canonicalize().unwrap_or(doty);
+    let (sender, receiver) = mpsc::channel();
+    let mut watcher = notify::recommended_watcher({
+        let stash = stash.clone();
+        let doty = doty.clone();
+        move |event: notify::Result<Event>| {
+            let changes = match event {
+                Ok(event) if !event.need_rescan() => {
+                    let structure = matches!(
+                        event.kind,
+                        EventKind::Create(_)
+                            | EventKind::Remove(_)
+                            | EventKind::Modify(ModifyKind::Name(_))
+                    );
+                    let written = matches!(
+                        event.kind,
+                        EventKind::Access(AccessKind::Close(AccessMode::Write))
+                    );
+                    let assets = event.paths.iter().any(|path| {
+                        (path.starts_with(&stash) || path.starts_with(&doty))
+                            && (structure || written && supported(path))
+                            || structure && (stash.starts_with(path) || doty.starts_with(path))
+                    });
+                    let index = (structure
+                        || matches!(event.kind, EventKind::Modify(ModifyKind::Data(_))))
+                        && event
+                            .paths
+                            .iter()
+                            .any(|path| path == &database || path == &wal);
+                    (assets, index)
+                }
+                _ => (true, true),
+            };
+            if changes.0 || changes.1 {
+                let _ = sender.send(changes);
+            }
+        }
+    })?;
+
+    // Include each root's parent so a Stash or backgrounds directory that
+    // appears while the popup is open can be watched as well.
+    let mut watched = BTreeMap::new();
+    let refresh_watches = |watcher: &mut notify::RecommendedWatcher,
+                           watched: &mut BTreeMap<PathBuf, (RecursiveMode, u64, u64)>|
+     -> Result<()> {
+        let mut desired = BTreeMap::from([(state.clone(), RecursiveMode::NonRecursive)]);
+        for (root, mode) in [
+            (doty.as_path(), RecursiveMode::NonRecursive),
+            (stash.as_path(), RecursiveMode::Recursive),
+        ] {
+            if let Some(parent) = root.ancestors().skip(1).find(|path| path.is_dir()) {
+                desired
+                    .entry(parent.to_owned())
+                    .or_insert(RecursiveMode::NonRecursive);
+            }
+            if root.is_dir() {
+                desired.insert(root.to_owned(), mode);
+            }
+        }
+        let mut next = BTreeMap::new();
+        for (path, mode) in desired {
+            let metadata = fs::metadata(&path)?;
+            let watch = (mode, metadata.dev(), metadata.ino());
+            if watched.remove(&path).as_ref() != Some(&watch) {
+                let _ = watcher.unwatch(&path);
+                watcher.watch(&path, mode)?;
+            }
+            next.insert(path, watch);
+        }
+        for path in watched.keys() {
+            let _ = watcher.unwatch(path);
+        }
+        *watched = next;
+        Ok(())
+    };
+    refresh_watches(&mut watcher, &mut watched)?;
+    let mut indexed = indexed_assets(db)?;
+    let mut output = io::stdout().lock();
+    writeln!(output, "changed")?;
+    output.flush()?;
+    loop {
+        let (mut assets, mut index) = receiver.recv()?;
+        std::thread::sleep(Duration::from_millis(80));
+        for (files, database) in receiver.try_iter() {
+            assets |= files;
+            index |= database;
+        }
+        if assets {
+            refresh_watches(&mut watcher, &mut watched)?;
+        }
+        let changed = if index {
+            let latest = indexed_assets(db)?;
+            let changed = indexed != latest;
+            indexed = latest;
+            changed
+        } else {
+            false
+        };
+        if assets || changed {
+            writeln!(output, "changed")?;
+            output.flush()?;
+        }
     }
 }
 
@@ -849,6 +1015,7 @@ pub fn run(settings: &mut Settings, args: &[String]) -> Result<()> {
     let db = index::open(&settings.database)?;
     prepare_db(&db)?;
     match args {
+        [action] if action == "watch" => watch_gallery(settings, &db),
         [action, query] if action == "list" => list(settings, &db, serde_json::from_str(query)?),
         [action, keys @ ..] if action == "thumbs" => thumbnails(settings, &db, keys),
         [action, key] if action == "set" => {
@@ -861,6 +1028,17 @@ pub fn run(settings: &mut Settings, args: &[String]) -> Result<()> {
             let _lock = settings.lock()?;
             let item = resolve(settings, &db, key)?;
             match action.as_str() {
+                "mark-safe" | "mark-nsfw" => {
+                    let id = item
+                        .id
+                        .context("import the image before reviewing its rating")?;
+                    let rating = if action == "mark-safe" {
+                        "safe"
+                    } else {
+                        "sensitive"
+                    };
+                    index::confirm_rating(&db, id, rating)?;
+                }
                 "favorite" => {
                     if db.execute(
                         "DELETE FROM gallery_favorites WHERE identity=?",
