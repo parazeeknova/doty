@@ -16,7 +16,7 @@ Scope {
     property string homeDir: Quickshell.env("HOME")
     property bool barEnabled: true
     property bool widgetsVisible: true
-    property bool ipcHidden: false
+    property bool ipcHidden: Quickshell.env("DOTY_BAR_START_HIDDEN") === "1"
     readonly property bool isVisible: root.barEnabled && root.widgetsVisible && !root.ipcHidden
 
     readonly property string barFont: "FiraCode Nerd Font"
@@ -66,6 +66,10 @@ Scope {
 
     Theme {
         id: theme
+    }
+
+    UpdateStatus {
+        id: updater
     }
 
     SystemClock {
@@ -239,6 +243,16 @@ Scope {
 
     IpcHandler {
         target: "bar"
+
+        function ping(): string {
+            return "pong";
+        }
+
+        function desktopReady(): string {
+            if (!root.isVisible)
+                return "hidden";
+            return Quickshell.screens.length > 0 && root.wsCountsReady ? "ready" : "starting";
+        }
 
         function onShow(): void {
             root.ipcHidden = false;
@@ -1082,6 +1096,7 @@ Scope {
                             vertical: true
                             floatingMode: theme.floatingMode
                             caffeineActive: root.caffeineActive
+                            updateStatus: updater
                             showCaffeine: !screenWrapper.isWorkspaceEmpty
                             worldClockActive: root.worldClockScreen === screenWrapper.modelData.name
                             dateHovered: leftDateMouse.containsMouse || leftPinMouse.containsMouse
@@ -1707,6 +1722,7 @@ Scope {
                             vertical: false
                             floatingMode: theme.floatingMode
                             caffeineActive: root.caffeineActive
+                            updateStatus: updater
                             showCaffeine: !screenWrapper.isWorkspaceEmpty
                             worldClockActive: root.worldClockScreen === screenWrapper.modelData.name
                             dateHovered: topDateMouse.containsMouse || topPinMouse.containsMouse

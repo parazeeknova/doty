@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+terminal_class=kitty.doty-update
+
+notify_error() {
+    printf '%s\n' "$*" >&2
+    notify-send --app-name=Doty 'Update terminal unavailable' "$*" || true
+}
+
+scratch_configured() {
+    timeout 2s pypr get scratchpads.doty_update.class 2>/dev/null |
+        grep -Fxq "$terminal_class"
+}
+
+prepare_scratchpad() {
+    local socket_dir="$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE"
+    # Match the fallback Pypr uses when its Unix socket path would be too long.
+    if ((${#socket_dir} >= 92)); then
+        socket_dir="/tmp/.pypr-$HYPRLAND_INSTANCE_SIGNATURE"
+    fi
+    local socket="$socket_dir/.pyprland.sock" listeners
+    if [[ -S $socket ]]; then
+        listeners=$(ss -xlnH) || return 1
+        # A killed Pypr daemon can leave its socket behind and refuse to restart.
+        if ! grep -Fq -- "$socket" <<<"$listeners"; then
+            rm -- "$socket" || return 1
+        fi
+    fi
+    if [[ ! -S $socket ]]; then
+        uwsm app -t service -- pypr 9>&- >/dev/null 2>&1 &
+        for _ in {1..30}; do
+            [[ -S $socket ]] && break
+            sleep 0.1
+        done
+    fi
+    [[ -S $socket ]] || return 1
+    if ! scratch_configured; then
+        timeout 5s pypr reload || return 1
+        scratch_configured
+    fi
+}
+
+scratch_address() {
+    hyprctl -j clients |
+        jq -r --arg class "$terminal_class" 'first(.[] | select(.class == $class) | .address) // empty'
+}
+
+show_terminal() {
+    local mode=$1 checkout=${2:-}
+    if [[ -z ${XDG_RUNTIME_DIR:-} || -z ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+        notify_error 'Open the Doty terminal from the Hyprland session.'
+        return 1
+    fi
+
+    local runtime="$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE"
+    exec 9>"$runtime/doty-update-terminal.lock"
+    flock -w 8 9 || return 1
+    if ! prepare_scratchpad; then
+        notify_error 'Pyprland could not load the Doty update scratchpad.'
+        return 1
+    fi
+
+    local address launcher=
+    address=$(scratch_address)
+    if [[ -z $address ]]; then
+        # Keep a reservation until Kitty exits, including slow window startup.
+        if flock -n "$runtime/doty-update-runner.lock" true; then
+            flock -n "$runtime/doty-update-runner.lock" uwsm app -- kitty \
+                --session=none --class="$terminal_class" --title 'Doty updater' "$0" run "$mode" "$checkout" 9>&- &
+            launcher=$!
+        fi
+        for _ in {1..40}; do
+            address=$(scratch_address)
+            [[ -n $address ]] && break
+            if [[ -n $launcher ]] && ! kill -0 "$launcher" 2>/dev/null; then
+                if ! wait "$launcher"; then
+                    notify_error 'Kitty could not start the Doty update terminal.'
+                    return 1
+                fi
+                return
+            fi
+            sleep 0.1
+        done
+    fi
+    if [[ -z $address ]]; then
+        notify_error 'The Doty terminal opened too slowly for Pyprland to find it.'
+        return 1
+    fi
+    timeout 5s pypr show doty_update || {
+        notify_error 'Pyprland could not show the Doty scratchpad.'
+        return 1
+    }
+}
+
+follow_transcript() {
+    local state=${XDG_STATE_HOME:-}
+    [[ $state = /* ]] || state="$HOME/.local/state"
+    local directory="$state/doty/update"
+    local pid result recorded_pid
+    pid=$(sed -n 's/^pid=//p' "$directory/status")
+    [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
+
+    if [[ -r "$directory/transcript.old.log" ]]; then
+        cat -- "$directory/transcript.old.log"
+    fi
+    tail -n +1 -F --pid="$pid" --sleep-interval=0.25 -- "$directory/transcript.log" || return
+    result=$(sed -n 's/^result=//p' "$directory/status")
+    recorded_pid=$(sed -n 's/^pid=//p' "$directory/status")
+    [[ $recorded_pid = "$pid" && $result = success ]]
+}
+
+run_terminal() {
+    local mode=$1 checkout=${2:-} status=0
+    if [[ $mode = logs ]]; then
+        follow_transcript || status=$?
+    else
+        local args=()
+        [[ $mode != switch ]] || args+=(switch)
+        (
+            cd -- "$checkout" &&
+                nix run --no-write-lock-file --no-update-lock-file .#doty -- "${args[@]}"
+        ) || status=$?
+    fi
+    if ((status != 0)); then
+        printf '\nDoty did not finish successfully (exit %s). Press Enter to close. ' "$status"
+        read -r _ || true
+    fi
+    return "$status"
+}
+
+case "${1:-}:${2:-}" in
+open:update | open:switch | open:logs) show_terminal "$2" "${3:-}" ;;
+run:update | run:switch | run:logs) run_terminal "$2" "${3:-}" ;;
+*)
+    printf 'Usage: %s open {update|switch|logs} [checkout]\n' "$0" >&2
+    exit 2
+    ;;
+esac

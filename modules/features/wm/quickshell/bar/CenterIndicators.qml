@@ -14,20 +14,24 @@ Item {
     required property color accent
     required property color hoverColor
     required property var tooltip
+    required property UpdateStatus updateStatus
     property bool showCaffeine: true
     signal activated(string indicator, Item button)
 
     readonly property int slot: 20
     readonly property var order: ["layout", "world", "caffeine"]
     property var activeOrder: []
-    readonly property var shownActiveOrder: activeOrder.filter(indicator => showCaffeine || indicator !== "caffeine")
+    readonly property var shownActiveOrder: {
+        const visibleIndicators = activeOrder.filter(indicator => showCaffeine || indicator !== "caffeine");
+        return updateStatus.running ? ["update"].concat(visibleIndicators) : visibleIndicators;
+    }
     readonly property var inactiveOrder: order.filter(indicator => (showCaffeine || indicator !== "caffeine") && !activeOrder.includes(indicator))
     readonly property int activeExtent: shownActiveOrder.length * slot
     readonly property real shownExtent: activeExtent + inactiveBlock.extent
     property bool revealHeld: false
 
-    implicitWidth: vertical ? 22 : order.length * slot
-    implicitHeight: vertical ? order.length * slot : 20
+    implicitWidth: vertical ? 22 : (order.length + (updateStatus.running ? 1 : 0)) * slot
+    implicitHeight: vertical ? (order.length + (updateStatus.running ? 1 : 0)) * slot : 20
 
     function isActive(indicator) {
         if (indicator === "layout")
@@ -131,12 +135,19 @@ Item {
         opacity: active || hit.containsMouse ? 1 : 0.48
 
         readonly property color ink: hit.containsMouse ? group.hoverColor : group.accent
+        readonly property string hint: indicator === "update" ? "Open live log" : indicator === "layout" ? "SUPER+D" : ""
         readonly property string description: {
             if (indicator === "layout")
                 return group.floatingMode ? "Floating Layout" : "Tiling Layout";
             if (indicator === "world")
                 return "World Clock";
+            if (indicator === "update")
+                return "Doty · " + group.updateStatus.phase + " · " + group.updateStatus.percent + "%";
             return group.caffeineActive ? "Caffeine: On · Allow idle lock" : "Caffeine: Off · Keep awake";
+        }
+        onDescriptionChanged: {
+            if (indicator === "update" && hit?.containsMouse)
+                group.tooltip.showFor(button, description, hint);
         }
 
         Behavior on opacity {
@@ -153,7 +164,7 @@ Item {
         }
 
         Text {
-            visible: button.indicator !== "layout"
+            visible: button.indicator === "world" || button.indicator === "caffeine"
             anchors.centerIn: parent
             text: button.indicator === "world" ? "󰇧" : ""
             font.family: group.fontFamily
@@ -162,16 +173,26 @@ Item {
             renderType: Text.NativeRendering
         }
 
+        UpdateProgressIcon {
+            visible: button.indicator === "update"
+            anchors.centerIn: parent
+            percent: group.updateStatus.percent
+            ink: button.ink
+        }
+
         MouseArea {
             id: hit
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onEntered: group.tooltip.showFor(button, button.description, button.indicator === "layout" ? "SUPER+D" : "")
+            onEntered: group.tooltip.showFor(button, button.description, button.hint)
             onExited: group.tooltip.hideFor(button)
             onClicked: {
                 group.tooltip.clearNow();
-                group.activated(button.indicator, button);
+                if (button.indicator === "update")
+                    group.updateStatus.openTranscript();
+                else
+                    group.activated(button.indicator, button);
             }
         }
 

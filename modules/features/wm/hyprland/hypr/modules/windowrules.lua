@@ -307,6 +307,17 @@ hl.window_rule({
 	border_color = colors.border_color or "rgb(a9b665)",
 })
 
+hl.window_rule({
+	name = "pypr-doty-update-scratchpad",
+	match = {
+		class = "^kitty\\.doty-update$",
+	},
+	float = true,
+	animation = "slide left",
+	border_size = 1,
+	border_color = colors.border_color or "rgb(a9b665)",
+})
+
 -- Force full opacity for QEMU/KVM/Virt-manager VMs
 hl.window_rule({
 	name = "qemu-kvm-opacity",

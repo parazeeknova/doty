@@ -88,6 +88,30 @@ Scope {
             "hint": "saved urls & quick links",
             "icon": "",
             "keywords": "bookmarks urls links saved ~"
+        },
+        {
+            "scope": "system",
+            "label": "Update system",
+            "hint": "update packages or rebuild Doty",
+            "icon": "󰚰",
+            "keywords": "update upgrade nixos rebuild doty packages maintenance system switch"
+        }
+    ]
+
+    readonly property var systemActions: [
+        {
+            "label": "Update system",
+            "hint": "refresh packages and activate the new generation",
+            "icon": "󰚰",
+            "keywords": "update upgrade packages maintenance",
+            "mode": "update"
+        },
+        {
+            "label": "Rebuild latest Doty",
+            "hint": "build and switch to the current checkout",
+            "icon": "󰑓",
+            "keywords": "rebuild doty nixos switch checkout",
+            "mode": "switch"
         }
     ]
 
@@ -110,6 +134,8 @@ Scope {
             return "search github repos...";
         if (effectiveScope === "bookmarks")
             return "search or type url to bookmark...";
+        if (effectiveScope === "system")
+            return "search system actions...";
         return "search apps & actions...";
     }
 
@@ -122,6 +148,17 @@ Scope {
         root.selectedIndex = 0;
         root.resetSearchInput("");
         root.filterApps();
+    }
+
+    function activateLauncherAction(action) {
+        if (!action.mode) {
+            root.enterScope(action.scope);
+            return;
+        }
+        const repo = Quickshell.env("WABI_DOTFILES_DIR") || root.homeDir + "/doty";
+        const checkout = Quickshell.env("DOTY_ROOT") || repo;
+        root.requestClose();
+        Quickshell.execDetached([repo + "/modules/scripts/doty-update-terminal", "open", action.mode, checkout]);
     }
 
     function goBackToRoot() {
@@ -495,6 +532,13 @@ Scope {
             } else {
                 gitRepoSearchDebounce.restart();
             }
+        } else if (scope === "system") {
+            const term = query.toLowerCase();
+            list = root.systemActions.filter(action => action.label.toLowerCase().includes(term) || action.keywords.includes(term)).map(action => ({
+                        "type": "action_mode",
+                        "data": action
+                    }));
+            root.displayList = list;
         } else if (scope === "apps") {
             if (query === "") {
                 if (root.mostUsed.length > 0) {
@@ -1549,7 +1593,7 @@ Scope {
                                             root.launchWebSearch(currentText);
                                         } else {
                                             if (selected.type === "action_mode")
-                                                root.enterScope(selected.data.scope);
+                                                root.activateLauncherAction(selected.data);
                                             else if (selected.type === "app")
                                                 root.launchApp(selected.data.name, selected.data.exec);
                                             else if (selected.type === "web_search")
@@ -1935,7 +1979,7 @@ Scope {
                                         }
                                     }
 
-                                    // 3b. Multipurpose Nested Action Mode Row (Web Search, Files, GitHub, Bookmarks)
+                                    // 3b. Launcher actions and submenus
                                     Item {
                                         visible: modelData.type === "action_mode"
                                         anchors.fill: parent
@@ -1987,7 +2031,7 @@ Scope {
                                             id: actionChevron
                                             anchors.right: parent.right
                                             anchors.verticalCenter: parent.verticalCenter
-                                            text: ""
+                                            text: modelData.type === "action_mode" && !modelData.data.mode ? "" : ""
                                             color: root.selectedIndex === index ? theme.accent : theme.secondary
                                             opacity: 0.75
                                             font.family: root.fontName
@@ -2321,7 +2365,7 @@ Scope {
                                         }
                                         onClicked: {
                                             if (modelData.type === "action_mode")
-                                                root.enterScope(modelData.data.scope);
+                                                root.activateLauncherAction(modelData.data);
                                             else if (modelData.type === "app")
                                                 root.launchApp(modelData.data.name, modelData.data.exec);
                                             else if (modelData.type === "web_search")
@@ -2392,7 +2436,7 @@ Scope {
                                 Layout.bottomMargin: 2
                                 Layout.leftMargin: 4
                                 Layout.rightMargin: 4
-                                visible: root.isBookmarkMode || root.isGitRepoMode || root.isFileSearchMode || root.isWebSearchMode || root.effectiveScope === "apps" || root.searchQuery.trim() !== ""
+                                visible: root.isBookmarkMode || root.isGitRepoMode || root.isFileSearchMode || root.isWebSearchMode || root.effectiveScope === "apps" || root.effectiveScope === "system" || root.searchQuery.trim() !== ""
 
                                 Text {
                                     text: root.isBookmarkMode ? root.bookmarks.length + " bookmarks" : (root.isGitRepoMode ? root.gitRepos.length + " repos" : (root.isFileSearchMode ? root.fileHistory.length + " recent files" : (root.isWebSearchMode ? root.webHistory.length + " histories in websearch" : ((root.searchQuery.trim() !== "" ? root.filteredApps.length : root.apps.length) + " applications found"))))

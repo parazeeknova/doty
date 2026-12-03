@@ -17,5 +17,16 @@ margin = 50
 animation = "fromTop"
 lazy = true
 
+[scratchpads.doty_update]
+# The launcher supplies the command. Pyprland adopts the window by class.
+command = ""
+class = "kitty.doty-update"
+# Leave room for the 24px left bar and the 20px top bar.
+size = "25% 95%"
+position = "32px 28px"
+animation = "fromLeft"
+lazy = true
+pinned = false
+
 [layout_center]
 margin = 60
