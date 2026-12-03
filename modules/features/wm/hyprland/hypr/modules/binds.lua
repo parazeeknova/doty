@@ -57,8 +57,14 @@ hl.bind(
 ---    Windows    ---
 ---------------------
 
-local closeWindowBind = hl.bind(mainMod .. " + SHIFT + Q", hl.dsp.window.close())
--- closeWindowBind:set_enabled(false)
+hl.bind(mainMod .. " + SHIFT + Q", function()
+	local window = hl.get_active_window()
+	if window and window.class == "kitty.doty-update" then
+		hl.dispatch(hl.dsp.exec_cmd("pypr hide doty_update"))
+	else
+		hl.dispatch(hl.dsp.window.close())
+	end
+end, { description = "Close window or hide Doty updater" })
 hl.bind(
 	mainMod .. (desktop.universal and " + CTRL + C" or " + C"),
 	hl.dsp.window.float({

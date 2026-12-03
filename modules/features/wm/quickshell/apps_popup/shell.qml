@@ -69,6 +69,30 @@ Scope {
             "keywords": "web search browser internet google duckduckgo youtube github wikipedia !"
         },
         {
+            "scope": "search",
+            "label": "Search",
+            "hint": "bookmarks, files, and GitHub repos",
+            "icon": "",
+            "keywords": "search bookmarks urls links files folders documents paths github git repos repositories code @ # ~"
+        },
+        {
+            "scope": "system",
+            "label": "Update system",
+            "hint": "update packages or rebuild Doty",
+            "icon": "󰚰",
+            "keywords": "update upgrade nixos rebuild doty packages maintenance system switch"
+        }
+    ]
+
+    readonly property var searchActions: [
+        {
+            "scope": "bookmarks",
+            "label": "Bookmarks",
+            "hint": "saved urls & quick links",
+            "icon": "",
+            "keywords": "bookmarks urls links saved ~"
+        },
+        {
             "scope": "files",
             "label": "Search Files",
             "hint": "recent & local files",
@@ -81,20 +105,6 @@ Scope {
             "hint": "browse & search repositories",
             "icon": "󰊤",
             "keywords": "github git repos repositories code #"
-        },
-        {
-            "scope": "bookmarks",
-            "label": "Bookmarks",
-            "hint": "saved urls & quick links",
-            "icon": "",
-            "keywords": "bookmarks urls links saved ~"
-        },
-        {
-            "scope": "system",
-            "label": "Update system",
-            "hint": "update packages or rebuild Doty",
-            "icon": "󰚰",
-            "keywords": "update upgrade nixos rebuild doty packages maintenance system switch"
         }
     ]
 
@@ -116,11 +126,8 @@ Scope {
     ]
 
     function scopeTitle(scope) {
-        for (var i = 0; i < launcherActions.length; i++) {
-            if (launcherActions[i].scope === scope)
-                return launcherActions[i].label;
-        }
-        return "Applications";
+        const action = launcherActions.find(entry => entry.scope === scope) || searchActions.find(entry => entry.scope === scope);
+        return action ? action.label : "Applications";
     }
 
     function scopePlaceholder() {
@@ -134,6 +141,8 @@ Scope {
             return "search github repos...";
         if (effectiveScope === "bookmarks")
             return "search or type url to bookmark...";
+        if (effectiveScope === "search")
+            return "find a search category...";
         if (effectiveScope === "system")
             return "search system actions...";
         return "search apps & actions...";
@@ -161,17 +170,10 @@ Scope {
         Quickshell.execDetached([repo + "/modules/scripts/doty-update-terminal", "open", action.mode, checkout]);
     }
 
-    function goBackToRoot() {
+    function goBack() {
         if (root.activeScope === "root" || root.directScopeMode)
             return false;
-        root.directScopeMode = false;
-        root.activeScope = "root";
-        root.searchQuery = "";
-        root.rawSearchQuery = "";
-        root.selectedActiveWindowIndex = -1;
-        root.selectedIndex = 0;
-        root.resetSearchInput("");
-        root.filterApps();
+        root.enterScope(root.searchActions.some(action => action.scope === root.activeScope) ? "search" : "root");
         return true;
     }
 
@@ -365,6 +367,10 @@ Scope {
         return item.type === "app" || item.type === "action_mode" || item.type === "web_search" || item.type === "file" || item.type === "git_repo" || item.type === "bookmark" || item.type === "add_bookmark";
     }
 
+    function resultRowHeight(item) {
+        return item.type === "header" ? 15 : (item.type === "separator" ? 5 : 22);
+    }
+
     function getActiveDisplayList() {
         return root.displayList;
     }
@@ -532,9 +538,10 @@ Scope {
             } else {
                 gitRepoSearchDebounce.restart();
             }
-        } else if (scope === "system") {
+        } else if (scope === "system" || scope === "search") {
             const term = query.toLowerCase();
-            list = root.systemActions.filter(action => action.label.toLowerCase().includes(term) || action.keywords.includes(term)).map(action => ({
+            const actions = scope === "search" ? root.searchActions : root.systemActions;
+            list = actions.filter(action => action.label.toLowerCase().includes(term) || action.keywords.includes(term)).map(action => ({
                         "type": "action_mode",
                         "data": action
                     }));
@@ -758,26 +765,13 @@ Scope {
         root.selectedIndex = 0;
     }
 
-    function selectNext() {
-        var list = root.displayList;
-        var idx = root.selectedIndex;
-        while (idx < list.length - 1) {
-            idx++;
+    function moveSelection(direction) {
+        const list = root.displayList;
+        for (let offset = 1; offset <= list.length; offset++) {
+            const idx = (root.selectedIndex + direction * offset + list.length) % list.length;
             if (isSelectableItem(list[idx])) {
                 root.selectedIndex = idx;
-                break;
-            }
-        }
-    }
-
-    function selectPrev() {
-        var list = root.displayList;
-        var idx = root.selectedIndex;
-        while (idx > 0) {
-            idx--;
-            if (isSelectableItem(list[idx])) {
-                root.selectedIndex = idx;
-                break;
+                return;
             }
         }
     }
@@ -1135,14 +1129,14 @@ Scope {
         interval: 400
         repeat: false
         onTriggered: {
+            if (!root.isGitRepoMode)
+                return;
             var query = root.searchQuery.trim();
             var gitQuery = query.startsWith("#") ? query.substring(1).trim() : query;
             if (gitQuery !== "") {
                 gitRepoSearchProc.running = false;
                 gitRepoSearchProc.command = [root.homeDir + "/.config/quickshell/apps_popup/get_github_repos", "--search-repos", gitQuery];
                 gitRepoSearchProc.running = true;
-            } else {
-                root.displayList = [];
             }
         }
     }
@@ -1193,6 +1187,8 @@ Scope {
 
         stdout: StdioCollector {
             onStreamFinished: {
+                if (!root.isGitRepoMode || root.searchQuery.trim().replace(/^#\s*/, "") !== gitRepoSearchProc.command[2])
+                    return;
                 try {
                     var results = JSON.parse(this.text) || [];
                     var list = [];
@@ -1225,13 +1221,7 @@ Scope {
                 readonly property int endStub: 8
                 readonly property int cardWidth: 256
                 readonly property int maxCardHeight: Math.min(540, Math.max(260, modelData.height - 60))
-                readonly property int cardHeight: {
-                    var spacingAndStatic = activeWindowsArea.visible ? 84 : 42;
-                    if (breadcrumbBar.visible)
-                        spacingAndStatic += 22;
-                    var contentH = !root.isLoaded ? 240 : (mainList ? mainList.contentHeight : 0);
-                    return Math.min(maxCardHeight, spacingAndStatic + Math.max(80, contentH) + (bottomRow.visible ? bottomRow.implicitHeight : 0));
-                }
+                readonly property int cardHeight: Math.min(maxCardHeight, cardContent.implicitHeight + cardContent.anchors.topMargin + cardContent.anchors.bottomMargin)
                 property real animOpacity: 0
                 property real animSlideX: -240
                 property real animSlideY: -360
@@ -1514,11 +1504,11 @@ Scope {
                         focus: true
                         Keys.onPressed: event => {
                             if (event.key === Qt.Key_Escape) {
-                                if (!root.goBackToRoot())
+                                if (!root.goBack())
                                     win.closePopup();
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Backspace && searchInput.text === "" && root.activeScope !== "root" && !root.directScopeMode) {
-                                root.goBackToRoot();
+                                root.goBack();
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Up) {
                                 if (event.modifiers & Qt.ShiftModifier) {
@@ -1532,7 +1522,7 @@ Scope {
                                     }
                                 } else {
                                     root.selectedActiveWindowIndex = -1;
-                                    root.selectPrev();
+                                    root.moveSelection(-1);
                                     mainList.positionViewAtIndex(root.selectedIndex, ListView.Contain);
                                 }
                                 event.accepted = true;
@@ -1548,7 +1538,7 @@ Scope {
                                     }
                                 } else {
                                     root.selectedActiveWindowIndex = -1;
-                                    root.selectNext();
+                                    root.moveSelection(1);
                                     mainList.positionViewAtIndex(root.selectedIndex, ListView.Contain);
                                 }
                                 event.accepted = true;
@@ -1622,14 +1612,16 @@ Scope {
                         }
 
                         ColumnLayout {
+                            id: cardContent
                             anchors.fill: parent
                             anchors.margins: 4
+                            anchors.bottomMargin: 2
                             spacing: 4
 
                             // Search Bar (Underline only)
                             Rectangle {
                                 Layout.fillWidth: true
-                                height: 16
+                                Layout.preferredHeight: 16
                                 color: "transparent"
 
                                 Text {
@@ -1710,7 +1702,7 @@ Scope {
                                 id: activeWindowsArea
 
                                 Layout.fillWidth: true
-                                height: 38
+                                Layout.preferredHeight: 38
                                 color: "transparent"
                                 visible: root.activeWindows.length > 0 && root.searchQuery === ""
 
@@ -1817,7 +1809,7 @@ Scope {
                                 id: breadcrumbBar
 
                                 Layout.fillWidth: true
-                                height: 18
+                                Layout.preferredHeight: 18
                                 visible: root.activeScope !== "root" && !root.directScopeMode
                                 color: backHover.containsMouse ? theme.bg_dark : "transparent"
                                 border.width: 0
@@ -1868,7 +1860,7 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.goBackToRoot()
+                                    onClicked: root.goBack()
                                 }
                             }
 
@@ -1879,7 +1871,7 @@ Scope {
 
                                 Rectangle {
                                     width: listContainer.width - (mainList.contentHeight > mainList.height + 1 ? 6 : 0)
-                                    height: (modelData.type === "header" ? 15 : (modelData.type === "separator" ? 5 : 22))
+                                    height: root.resultRowHeight(modelData)
                                     color: (root.isSelectableItem(modelData) && root.selectedIndex === index) ? theme.bg_dark : "transparent"
                                     radius: 0
 
@@ -2396,6 +2388,12 @@ Scope {
 
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
+                                Layout.preferredHeight: {
+                                    if (!root.isLoaded)
+                                        return 240;
+                                    const rows = root.displayList;
+                                    return rows.reduce((height, row) => height + root.resultRowHeight(row), 0) + Math.max(0, rows.length - 1) * mainList.spacing;
+                                }
                                 clip: true
 
                                 ListView {
@@ -2428,15 +2426,11 @@ Scope {
                                 }
                             }
 
-                            // Bottom Row
                             RowLayout {
-                                id: bottomRow
-
                                 Layout.fillWidth: true
-                                Layout.bottomMargin: 2
                                 Layout.leftMargin: 4
                                 Layout.rightMargin: 4
-                                visible: root.isBookmarkMode || root.isGitRepoMode || root.isFileSearchMode || root.isWebSearchMode || root.effectiveScope === "apps" || root.effectiveScope === "system" || root.searchQuery.trim() !== ""
+                                visible: root.effectiveScope !== "system" && root.effectiveScope !== "search" && (root.isBookmarkMode || root.isGitRepoMode || root.isFileSearchMode || root.isWebSearchMode || root.effectiveScope === "apps" || root.searchQuery.trim() !== "")
 
                                 Text {
                                     text: root.isBookmarkMode ? root.bookmarks.length + " bookmarks" : (root.isGitRepoMode ? root.gitRepos.length + " repos" : (root.isFileSearchMode ? root.fileHistory.length + " recent files" : (root.isWebSearchMode ? root.webHistory.length + " histories in websearch" : ((root.searchQuery.trim() !== "" ? root.filteredApps.length : root.apps.length) + " applications found"))))
