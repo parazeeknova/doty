@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls.Basic
 
 Flickable {
     id: board
@@ -30,13 +29,6 @@ Flickable {
     onCrossChanged: layoutTimer.restart()
     onSpanChanged: refresh()
     onHorizontalChanged: layoutTimer.restart()
-
-    ScrollBar.vertical: ScrollBar {
-        policy: board.horizontal ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded
-    }
-    ScrollBar.horizontal: ScrollBar {
-        policy: board.horizontal ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
-    }
 
     WheelHandler {
         enabled: board.horizontal
@@ -110,7 +102,7 @@ Flickable {
 
     function relayout() {
         clearCards();
-        const count = Math.max(1, Math.floor((cross + gap) / (horizontal ? 99 : 139)));
+        const count = 2;
         tile = Math.max(1, Math.floor((cross - gap * (count - 1)) / count));
         lanes = Array.from({
             length: count
@@ -130,9 +122,10 @@ Flickable {
             if (lane < 0)
                 break;
             const ratio = record.width > 0 && record.height > 0 ? record.width / record.height : 1;
-            // Crop the extreme panoramas and portraits while keeping the main
-            // image proportions visible in the masonry.
-            const size = Math.round(tile * Math.max(0.50, Math.min(horizontal ? 2.25 : 1.75, horizontal ? ratio : 1 / ratio)));
+            // The card fits the whole thumbnail. Keep extreme ratios from
+            // creating unusably short or oversized cards.
+            const fitted = Math.round(tile * (horizontal ? ratio : 1 / ratio));
+            const size = Math.min(3 * tile, Math.max(Math.min(54, tile), fitted));
             lanes[lane].push({
                 record: record,
                 start: ends[lane],

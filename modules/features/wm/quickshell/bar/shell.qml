@@ -938,8 +938,6 @@ Scope {
     function activateCenterIndicator(indicator, button, screen, window, vertical) {
         if (indicator === "layout") {
             Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"]);
-        } else if (indicator === "stash") {
-            root.toggleStash(screen.name);
         } else if (indicator === "caffeine") {
             Quickshell.execDetached([root.homeDir + "/.config/quickshell/brightness_popup/caffeine"]);
         } else {
@@ -1270,7 +1268,6 @@ Scope {
                             updateStatus: updater
                             showCaffeine: !screenWrapper.isWorkspaceEmpty
                             worldClockActive: root.worldClockScreen === screenWrapper.modelData.name
-                            stashOpen: screenWrapper.stashAttached
                             dateHovered: leftDateMouse.containsMouse || leftPinMouse.containsMouse
                             fontFamily: root.barFont
                             accent: theme.accent
@@ -1965,7 +1962,6 @@ Scope {
                             updateStatus: updater
                             showCaffeine: !screenWrapper.isWorkspaceEmpty
                             worldClockActive: root.worldClockScreen === screenWrapper.modelData.name
-                            stashOpen: screenWrapper.stashAttached
                             dateHovered: topDateMouse.containsMouse || topPinMouse.containsMouse
                             fontFamily: root.barFont
                             accent: theme.accent

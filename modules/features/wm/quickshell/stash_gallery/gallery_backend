@@ -4,7 +4,7 @@ set -eu
 state_dir=${WALLPAPER_STASH_STATE:-${XDG_STATE_HOME:-"$HOME/.local/state"}/doty/wallpaper-stash}
 installed=$(command -v wallpaper-stash || true)
 
-if [ -n "$installed" ] && "$installed" --help | grep -q '^  gallery '; then
+if [ -n "$installed" ] && "$installed" --help | grep -q '^  gallery .*filter avatars'; then
     exec "$installed" "$@"
 fi
 

@@ -16,11 +16,10 @@ Item {
     required property var tooltip
     required property UpdateStatus updateStatus
     property bool showCaffeine: true
-    property bool stashOpen: false
     signal activated(string indicator, Item button)
 
     readonly property int slot: 20
-    readonly property var order: ["layout", "world", "stash", "caffeine"]
+    readonly property var order: ["layout", "world", "caffeine"]
     property var activeOrder: []
     readonly property var shownActiveOrder: {
         const visibleIndicators = activeOrder.filter(indicator => showCaffeine || indicator !== "caffeine");
@@ -39,7 +38,7 @@ Item {
             return floatingMode;
         if (indicator === "world")
             return worldClockActive;
-        return indicator === "stash" || (indicator === "caffeine" && caffeineActive);
+        return caffeineActive;
     }
 
     function syncActiveOrder() {
@@ -120,7 +119,7 @@ Item {
             required property string modelData
             required property int index
             indicator: modelData
-            active: modelData !== "stash" || group.stashOpen
+            active: true
             x: group.vertical ? 0 : group.width - group.activeExtent + index * group.slot
             y: group.vertical ? group.height - group.activeExtent + index * group.slot : 0
         }
@@ -137,20 +136,12 @@ Item {
 
         readonly property color ink: hit.containsMouse ? group.hoverColor : group.accent
 
-        Rectangle {
-            anchors.fill: parent
-            visible: button.indicator === "stash" && group.stashOpen
-            color: Qt.alpha(group.accent, 0.16)
-            border.color: Qt.alpha(group.accent, 0.55)
-        }
-        readonly property string hint: indicator === "update" ? "Open live log" : indicator === "layout" ? "SUPER+D" : indicator === "stash" ? "SUPER+L" : ""
+        readonly property string hint: indicator === "update" ? "Open live log" : indicator === "layout" ? "SUPER+D" : ""
         readonly property string description: {
             if (indicator === "layout")
                 return group.floatingMode ? "Floating Layout" : "Tiling Layout";
             if (indicator === "world")
                 return "World Clock";
-            if (indicator === "stash")
-                return group.stashOpen ? "Close Wallpaper Stash" : "Wallpaper Stash";
             if (indicator === "update")
                 return "Doty · " + group.updateStatus.phase + " · " + group.updateStatus.percent + "%";
             return group.caffeineActive ? "Caffeine: On · Allow idle lock" : "Caffeine: Off · Keep awake";
@@ -174,9 +165,9 @@ Item {
         }
 
         Text {
-            visible: ["world", "stash", "caffeine"].includes(button.indicator)
+            visible: button.indicator === "world" || button.indicator === "caffeine"
             anchors.centerIn: parent
-            text: button.indicator === "world" ? "󰇧" : button.indicator === "stash" ? "󰋩" : ""
+            text: button.indicator === "world" ? "󰇧" : ""
             font.family: group.fontFamily
             font.pixelSize: 12
             color: button.ink

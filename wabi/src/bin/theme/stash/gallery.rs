@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
@@ -13,6 +14,7 @@ use crate::{Settings, files, index, models, pipeline, power};
 
 const PAGE_SIZE: usize = 72;
 const THUMB_SIZE: &str = "360x360>";
+const DOTY_ALBUM: &str = "Doty Wallpapers";
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -21,6 +23,7 @@ struct Request {
     album: String,
     sensitive: bool,
     favorites: bool,
+    avatars: bool,
     semantic: bool,
     remember: bool,
     offset: usize,
@@ -38,7 +41,15 @@ struct Card {
     favorite: bool,
     favorite_key: String,
     copyable: bool,
+    in_doty: bool,
     thumb: Option<PathBuf>,
+}
+
+#[derive(Serialize)]
+struct GalleryItem {
+    #[serde(flatten)]
+    card: Card,
+    path: PathBuf,
 }
 
 struct Image {
@@ -87,6 +98,7 @@ impl Image {
                 favorite: false,
                 favorite_key: identity.clone(),
                 copyable: false,
+                in_doty: false,
                 thumb: None,
             },
             path,
@@ -94,6 +106,25 @@ impl Image {
             keywords,
             id,
         })
+    }
+
+    fn doty(root: &Path, path: PathBuf, identity: String) -> Option<Self> {
+        let key = format!("doty:{}", path.file_name()?.to_str()?);
+        let mut image = Self::new(root, path, None, Some(&identity))?;
+        image.card.key = key;
+        image.card.album = DOTY_ALBUM.into();
+        image.card.category = DOTY_ALBUM.into();
+        image.card.rating = "safe".into();
+        image.card.in_doty = true;
+        image.keywords.push_str(" doty wallpaper");
+        Some(image)
+    }
+
+    fn fill_dimensions(&mut self, db: &Connection) -> Result<()> {
+        if self.card.width == 0 || self.card.height == 0 {
+            (self.card.width, self.card.height) = cached_dimensions(db, &self.path)?;
+        }
+        Ok(())
     }
 
     fn thumb_path(&self, cache: &Path) -> Option<PathBuf> {
@@ -119,6 +150,12 @@ fn prepare_db(db: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS gallery_searches (
              query TEXT PRIMARY KEY COLLATE NOCASE, used INTEGER NOT NULL,
              model TEXT, embedding BLOB
+         );
+         CREATE TABLE IF NOT EXISTS gallery_file_hashes (
+             path TEXT PRIMARY KEY, revision TEXT NOT NULL, sha256 TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS gallery_dimensions (
+             path TEXT PRIMARY KEY, revision TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL
          );",
     )?;
     Ok(())
@@ -144,6 +181,146 @@ fn supported(path: &Path) -> bool {
                     | "jxl"
             )
         })
+}
+
+fn doty_root() -> PathBuf {
+    wabi::dotfiles_dir().join("modules/backgrounds")
+}
+
+fn doty_format(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "jpg" | "jpeg" | "png" | "webp" | "gif"
+            )
+        })
+}
+
+fn file_revision(path: &Path) -> Result<String> {
+    let metadata = fs::symlink_metadata(path)?;
+    ensure!(metadata.is_file(), "expected a regular file");
+    Ok(format!(
+        "{}:{}:{}:{}:{}:{}:{}",
+        metadata.dev(),
+        metadata.ino(),
+        metadata.len(),
+        metadata.mtime(),
+        metadata.mtime_nsec(),
+        metadata.ctime(),
+        metadata.ctime_nsec()
+    ))
+}
+
+fn cached_digest(db: &Connection, path: &Path) -> Result<String> {
+    let revision = file_revision(path)?;
+    if let Some(hash) = db
+        .query_row(
+            "SELECT sha256 FROM gallery_file_hashes WHERE path=? AND revision=?",
+            params![path.to_str(), revision],
+            |row| row.get(0),
+        )
+        .optional()?
+    {
+        return Ok(hash);
+    }
+    let hash = files::digest(path)?;
+    db.execute(
+        "INSERT OR REPLACE INTO gallery_file_hashes VALUES (?,?,?)",
+        params![path.to_str(), revision, hash],
+    )?;
+    Ok(hash)
+}
+
+fn cached_dimensions(db: &Connection, path: &Path) -> Result<(u32, u32)> {
+    let Ok(revision) = file_revision(path) else {
+        return Ok((0, 0));
+    };
+    if let Some(dimensions) = db
+        .query_row(
+            "SELECT width,height FROM gallery_dimensions WHERE path=? AND revision=?",
+            params![path.to_str(), revision],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+    {
+        return Ok(dimensions);
+    }
+    let dimensions = read_dimensions(path).unwrap_or_default();
+    db.execute(
+        "INSERT OR REPLACE INTO gallery_dimensions VALUES (?,?,?,?)",
+        params![path.to_str(), revision, dimensions.0, dimensions.1],
+    )?;
+    Ok(dimensions)
+}
+
+fn read_dimensions(path: &Path) -> Option<(u32, u32)> {
+    let extension = path.extension()?.to_str()?;
+    let output = Command::new("magick")
+        .args([
+            "identify",
+            "-ping",
+            "-limit",
+            "thread",
+            "1",
+            "-limit",
+            "time",
+            "5",
+            "-format",
+            "%w %h %[orientation]",
+        ])
+        .arg(format!("{extension}:-[0]"))
+        .stdin(files::open(path).ok()?)
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = std::str::from_utf8(&output.stdout).ok()?;
+    let mut fields = text.split_ascii_whitespace();
+    let width = fields.next()?.parse().ok()?;
+    let height = fields.next()?.parse().ok()?;
+    match fields.next() {
+        Some("LeftTop" | "RightTop" | "RightBottom" | "LeftBottom") => Some((height, width)),
+        _ => Some((width, height)),
+    }
+}
+
+fn doty_images(db: &Connection) -> (BTreeMap<String, Image>, HashSet<u64>) {
+    let mut by_hash = BTreeMap::new();
+    let mut sizes = HashSet::new();
+    let Ok(root) = doty_root().canonicalize() else {
+        return (by_hash, sizes);
+    };
+    let Ok(entries) = fs::read_dir(&root) else {
+        return (by_hash, sizes);
+    };
+    let mut paths: Vec<_> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| doty_format(path))
+        .collect();
+    paths.sort_unstable();
+    for path in paths {
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_file() || path.to_str().is_none() {
+            continue;
+        }
+        let Ok(hash) = cached_digest(db, &path) else {
+            continue;
+        };
+        sizes.insert(metadata.len());
+        if !by_hash.contains_key(&hash)
+            && let Some(image) = Image::doty(&root, path, hash.clone())
+        {
+            by_hash.insert(hash, image);
+        }
+    }
+    (by_hash, sizes)
 }
 
 fn unmanaged(root: &Path, indexed: &HashSet<PathBuf>) -> Vec<Image> {
@@ -370,9 +547,39 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
         }
         images.push(image);
     }
+    let (doty, doty_sizes) = doty_images(db);
+    let mut matched = HashSet::new();
+    images.retain_mut(|image| {
+        let Some(copy) = doty.get(&image.identity) else {
+            return true;
+        };
+        if image.card.rating != "safe" || !matched.insert(image.identity.clone()) {
+            return false;
+        }
+        image.card.in_doty = true;
+        image.card.copyable = false;
+        image.keywords.push(' ');
+        image.keywords.push_str(&copy.keywords);
+        true
+    });
     if request.sensitive {
-        images.extend(unmanaged(&settings.stash, &indexed));
+        images.extend(
+            unmanaged(&settings.stash, &indexed)
+                .into_iter()
+                .filter(|image| {
+                    !(fs::metadata(&image.path)
+                        .is_ok_and(|metadata| doty_sizes.contains(&metadata.len()))
+                        && cached_digest(db, &image.path)
+                            .is_ok_and(|hash| doty.contains_key(&hash)))
+                }),
+        );
     }
+    let mut remaining: Vec<_> = doty
+        .into_values()
+        .filter(|image| !matched.contains(&image.identity))
+        .collect();
+    remaining.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    images.extend(remaining);
     let favorites = db
         .prepare("SELECT identity FROM gallery_favorites")?
         .query_map([], |row| row.get::<_, String>(0))?
@@ -391,8 +598,20 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
         if request.favorites && !image.card.favorite {
             continue;
         }
+        if request.avatars {
+            image.fill_dimensions(db)?;
+            if image.card.width == 0 || image.card.width > image.card.height {
+                continue;
+            }
+        }
         *albums.entry(image.card.album.clone()).or_default() += 1;
-        if !request.album.is_empty() && request.album != image.card.album {
+        if image.card.in_doty && image.card.album != DOTY_ALBUM {
+            *albums.entry(DOTY_ALBUM.into()).or_default() += 1;
+        }
+        if !request.album.is_empty()
+            && request.album != image.card.album
+            && !(request.album == DOTY_ALBUM && image.card.in_doty)
+        {
             continue;
         }
         let text = lexical(&terms, &image);
@@ -418,17 +637,28 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
     }
     let count = results.len();
     let mut albums: Vec<_> = albums.into_iter().collect();
-    albums.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    albums.sort_by(|a, b| {
+        (b.0 == DOTY_ALBUM)
+            .cmp(&(a.0 == DOTY_ALBUM))
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.0.cmp(&b.0))
+    });
     let cache = thumb_cache();
     let cards: Vec<_> = results
         .into_iter()
         .skip(request.offset)
         .take(PAGE_SIZE)
         .map(|(_, mut image)| {
+            if !request.avatars {
+                image.fill_dimensions(db)?;
+            }
             image.card.thumb = image.thumb_path(&cache).filter(|path| path.is_file());
-            image.card
+            Ok(GalleryItem {
+                card: image.card,
+                path: image.path,
+            })
         })
-        .collect();
+        .collect::<Result<_>>()?;
     println!(
         "{}",
         serde_json::json!({"items":cards,"albums":albums,"count":count,
@@ -455,6 +685,19 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
 }
 
 fn resolve(settings: &Settings, db: &Connection, key: &str) -> Result<Image> {
+    if let Some(name) = key.strip_prefix("doty:") {
+        let name = Path::new(name);
+        ensure!(
+            matches!(name.components().next(), Some(Component::Normal(_)))
+                && name.components().count() == 1,
+            "invalid Doty wallpaper path"
+        );
+        let root = doty_root().canonicalize()?;
+        let path = root.join(name);
+        ensure!(doty_format(&path), "unsupported Doty wallpaper format");
+        let hash = cached_digest(db, &path)?;
+        return Image::doty(&root, path, hash).context("invalid Doty wallpaper");
+    }
     let (path, id, sha) = if let Some(relative) = key.strip_prefix("file:") {
         let relative = Path::new(relative);
         ensure!(
@@ -549,6 +792,56 @@ fn thumbnails(settings: &Settings, db: &Connection, keys: &[String]) -> Result<(
     Ok(())
 }
 
+fn apply_wallpaper(settings: &Settings, db: &Connection, item: &Image) -> Result<PathBuf> {
+    let path = {
+        let _lock = settings.lock()?;
+        if item.card.in_doty {
+            item.path.clone()
+        } else {
+            let id = item
+                .id
+                .context("import the image before setting it as wallpaper")?;
+            let (doty, _) = doty_images(db);
+            if let Some(copy) = doty.get(&item.identity) {
+                ensure!(
+                    files::digest(&item.path)? == item.identity,
+                    "the saved image has changed"
+                );
+                let eligible: bool = db.query_row(
+                    "SELECT rating = 'safe' FROM images WHERE id=? AND state='ready'",
+                    [id],
+                    |row| row.get(0),
+                )?;
+                ensure!(eligible, "only safe images can be selected from Stash");
+                copy.path.clone()
+            } else {
+                index::copy_to_doty(db, id, &doty_root())?
+            }
+        }
+    };
+    let status = Command::new(wabi::dotfiles_dir().join("modules/scripts/set_wallpaper"))
+        .arg("--commit")
+        .arg(&path)
+        .status()
+        .context("could not launch the wallpaper setter")?;
+    ensure!(status.success(), "wallpaper setter failed");
+
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| wabi::home_dir().join(".config"));
+    let watcher = config.join("quickshell/wallpaper_switcher/wallpaper_thumb_watcher");
+    if let Err(error) = Command::new(watcher)
+        .args(["--once", "--no-clean"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        eprintln!("Could not start the wallpaper watcher: {error}");
+    }
+    Ok(path)
+}
+
 pub fn run(settings: &mut Settings, args: &[String]) -> Result<()> {
     if settings.stash.exists() {
         settings.stash = settings.stash.canonicalize()?;
@@ -558,6 +851,12 @@ pub fn run(settings: &mut Settings, args: &[String]) -> Result<()> {
     match args {
         [action, query] if action == "list" => list(settings, &db, serde_json::from_str(query)?),
         [action, keys @ ..] if action == "thumbs" => thumbnails(settings, &db, keys),
+        [action, key] if action == "set" => {
+            let item = resolve(settings, &db, key)?;
+            let path = apply_wallpaper(settings, &db, &item)?;
+            println!("{}", path.display());
+            Ok(())
+        }
         [action, key] => {
             let _lock = settings.lock()?;
             let item = resolve(settings, &db, key)?;

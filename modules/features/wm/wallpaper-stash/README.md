@@ -24,11 +24,11 @@ Model assets download on first use and resume after an interruption. The pinned 
 
 ## Stash gallery
 
-Press **Super+L** or click **Wallpaper Stash** in the bar’s center controls. The gallery opens beside the left bar at 25% screen width in tiling mode and below the top bar in floating mode. Albums come from the Stash folders. The visibility filter includes NSFW, unrated, and unindexed files when enabled.
+Press **Super+L** to open the gallery. The gallery opens beside the left bar at 25% screen width in tiling mode and below the top bar in floating mode. Albums come from the Stash folders and Doty’s wallpaper library. Byte-identical images shared by both libraries appear once, and the Doty Wallpapers album still includes them. A Doty badge marks images already in that library. The header menu controls bookmarks, square and portrait images, and NSFW visibility. It includes NSFW, unrated, and unindexed files when that filter is enabled. The gallery remembers the last search, album, and filter settings.
 
 Typing matches names, folders, and tags with typo tolerance. Press **Enter** to rank images by visual similarity to a natural-language query and add the query to recent searches. Visual queries use the local SigLIP text model and reuse saved query embeddings. On battery, uncached queries still have text matches. The gallery loads thumbnails near the viewport and stores them locally.
 
-Hover a card and open its top-right menu to favorite it, copy an eligible wallpaper to Doty, or move the image to the desktop Trash. Favorites and recent searches stay in the local Stash index.
+Click a card to open the original in imv, sized to the current monitor. Hover a card for on-image actions to bookmark it, copy an eligible wallpaper to Doty, set it as the wallpaper, or move it to the desktop Trash. Setting a Stash wallpaper publishes it to Doty, applies it, and refreshes the wallpaper watcher in the background. Bookmarks and recent searches stay in the local Stash index.
 
 ## Commands
 

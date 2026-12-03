@@ -100,7 +100,7 @@ fn usage() {
   search TEXT         Search using SigLIP text and image embeddings
   similar ID          Find semantically similar images
   duplicates          Index the library and report exact and near duplicates
-  gallery             Browse and manage Stash from the Quickshell popup
+  gallery             Browse, filter avatars, and set wallpapers from the Quickshell popup
   pick [CATEGORY]     Print an eligible desktop wallpaper path
   rotate [CATEGORY]   Apply an eligible wallpaper through Doty's setter
   copy ID             Copy a safe desktop wallpaper to modules/backgrounds

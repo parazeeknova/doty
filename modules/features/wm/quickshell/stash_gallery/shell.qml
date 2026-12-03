@@ -5,16 +5,22 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
+import "media_viewer.js" as MediaViewer
 
 ShellRoot {
     id: root
     readonly property string executable: Quickshell.env("DOTY_STASH_COMMAND") || decodeURIComponent(Qt.resolvedUrl("gallery_backend").toString().replace(/^file:\/\//, ""))
     readonly property string fontFamily: "FiraCode Nerd Font"
+    readonly property string stateDirectory: Quickshell.env("WALLPAPER_STASH_STATE") || (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/doty/wallpaper-stash"
+    property bool preferencesReady: false
+    property string savedPreferences: ""
     property string screenName: Quickshell.env("QS_STASH_SCREEN")
+    readonly property var galleryScreen: Quickshell.screens.find(screen => screen.name === screenName) ?? Quickshell.screens[0]
     property string query: ""
     property string album: ""
     property bool sensitive: false
     property bool onlyFavorites: false
+    property bool onlyAvatars: false
     property bool semantic: false
     property var albums: []
     property var history: []
@@ -49,7 +55,57 @@ ShellRoot {
     Component.onCompleted: {
         if (!screenName)
             screenName = Hyprland.focusedMonitor?.name || Quickshell.screens[0]?.name || "";
+    }
+
+    FileView {
+        id: preferences
+        path: root.stateDirectory + "/gallery-preferences.json"
+        printErrors: false
+        atomicWrites: true
+        blockWrites: true
+        onLoaded: root.restorePreferences(text())
+        onLoadFailed: root.restorePreferences("")
+        onSaved: root.savedPreferences = root.preferencesText()
+        onSaveFailed: root.showMessage("Could not save gallery preferences", true)
+    }
+
+    function restorePreferences(text) {
+        if (preferencesReady)
+            return;
+        if (text) {
+            try {
+                const stored = JSON.parse(text);
+                query = typeof stored.query === "string" ? stored.query.slice(0, 240) : "";
+                album = typeof stored.album === "string" ? stored.album : "";
+                sensitive = stored.sensitive === true;
+                onlyFavorites = stored.favorites === true;
+                onlyAvatars = stored.avatars === true;
+                semantic = query.length > 0 && stored.semantic === true;
+            } catch (error) {}
+        }
+        savedPreferences = preferencesText();
+        preferencesReady = true;
         reload(false);
+    }
+
+    function preferencesText() {
+        return JSON.stringify({
+            query: query,
+            album: album,
+            sensitive: sensitive,
+            favorites: onlyFavorites,
+            avatars: onlyAvatars,
+            semantic: semantic
+        });
+    }
+
+    function savePreferences() {
+        if (!preferencesReady)
+            return;
+        const text = preferencesText();
+        if (text === savedPreferences)
+            return;
+        preferences.setText(text + "\n");
     }
 
     function dismiss() {
@@ -63,12 +119,22 @@ ShellRoot {
         return path ? "file://" + path.split("/").map(encodeURIComponent).join("/") : "";
     }
 
+    function openInViewer(record) {
+        if (record.path) {
+            Quickshell.execDetached(MediaViewer.commandFor(record.path, record.width, record.height, galleryScreen, false));
+            closeRequested();
+        }
+    }
+
     function showMessage(text, error) {
         message = text || "";
         messageError = error;
     }
 
     function reload(remember) {
+        if (!preferencesReady)
+            return;
+        savePreferences();
         revision++;
         loaded = 0;
         more = false;
@@ -100,6 +166,7 @@ ShellRoot {
             query: query,
             album: album,
             favorites: onlyFavorites,
+            avatars: onlyAvatars,
             sensitive: sensitive,
             semantic: semantic,
             offset: request.offset,
@@ -119,7 +186,8 @@ ShellRoot {
             if (request.offset === 0) {
                 albums = page.albums;
                 history = page.history;
-                showMessage(page.status || "", false);
+                if (page.status || messageError)
+                    showMessage(page.status || "", false);
                 if (board)
                     board.replace(page.items);
             } else if (board) {
@@ -228,8 +296,9 @@ ShellRoot {
         onExited: (code, status) => {
             if (code !== 0) {
                 root.showMessage(actionErr.text.trim() || "Stash action failed", true);
-            } else if (root.runningAction === "copy") {
-                root.showMessage("Copied to Doty", false);
+            } else if (root.runningAction === "set" || root.runningAction === "copy") {
+                root.reload(false);
+                root.showMessage(root.runningAction === "set" ? "Wallpaper set" : "Copied to Doty", false);
             } else if (root.runningAction === "favorite" && root.board && !root.onlyFavorites) {
                 root.board.setFavorite(root.actionRecord.favorite_key, !root.actionRecord.favorite);
             } else if (root.runningAction === "trash" && root.board && !listProcess.running) {
@@ -243,15 +312,14 @@ ShellRoot {
     }
 
     Variants {
-        model: {
-            const screen = Quickshell.screens.find(entry => entry.name === root.screenName);
-            return screen ? [screen] : Quickshell.screens.slice(0, 1);
-        }
+        model: root.galleryScreen ? [root.galleryScreen] : []
 
         delegate: PanelWindow {
             id: panel
             required property var modelData
             readonly property bool horizontal: theme.floatingMode
+            readonly property int edgeInset: 2
+            readonly property int endInset: Math.max(0, Math.round((horizontal ? modelData.width : modelData.height) * 0.03) - edgeInset)
             property real slide: 1
             property bool closing: false
             property string attachedScreen: ""
@@ -265,6 +333,7 @@ ShellRoot {
                 if (closing)
                     return;
                 closing = true;
+                root.savePreferences();
                 enter.stop();
                 leave.start();
             }
@@ -277,13 +346,13 @@ ShellRoot {
                 bottom: !panel.horizontal
             }
             margins {
-                top: panel.horizontal ? 19 : 2
-                left: panel.horizontal ? 2 : 23
-                right: panel.horizontal ? 2 : 0
-                bottom: panel.horizontal ? 0 : 2
+                top: panel.horizontal ? 19 : panel.edgeInset
+                left: panel.horizontal ? panel.edgeInset : 23
+                right: panel.horizontal ? panel.edgeInset : 0
+                bottom: panel.horizontal ? 0 : panel.edgeInset
             }
-            implicitWidth: Math.round(modelData.width * 0.25)
-            implicitHeight: Math.round(modelData.height * 0.30)
+            implicitWidth: Math.round(modelData.width * 0.25) + 1
+            implicitHeight: Math.round(modelData.height * 0.30) + 1
             exclusionMode: PanelWindow.ExclusionMode.Ignore
             color: "transparent"
             focusable: true
@@ -338,13 +407,35 @@ ShellRoot {
                 onCleared: panel.closePanel()
             }
 
+            Repeater {
+                model: 2
+
+                Rectangle {
+                    required property int index
+                    readonly property real span: (panel.endInset + 1) * (1 - panel.slide)
+                    readonly property real alongEdge: index === 0 ? panel.endInset + 1 - span : panel.endInset + (panel.horizontal ? viewport.width : viewport.height) - 1
+
+                    x: panel.horizontal ? alongEdge : 0
+                    y: panel.horizontal ? 0 : alongEdge
+                    width: panel.horizontal ? span : 1
+                    height: panel.horizontal ? 1 : span
+                    color: theme.accent
+                    opacity: 1 - panel.slide
+                }
+            }
+
             Item {
                 id: viewport
-                anchors.fill: parent
+                x: panel.horizontal ? panel.endInset : 1
+                y: panel.horizontal ? 1 : panel.endInset
+                width: panel.width - (panel.horizontal ? 2 * panel.endInset : 1)
+                height: panel.height - (panel.horizontal ? 1 : 2 * panel.endInset)
                 clip: true
 
                 Rectangle {
                     anchors.fill: parent
+                    anchors.leftMargin: panel.horizontal ? 0 : -1
+                    anchors.topMargin: panel.horizontal ? -1 : 0
                     color: theme.popupBgColor
                     enabled: !panel.closing
                     opacity: 1 - panel.slide * 0.45
@@ -353,12 +444,15 @@ ShellRoot {
                         y: panel.horizontal ? -panel.slide * viewport.height : 0
                     }
                     Keys.onEscapePressed: root.dismiss()
-                    border.color: Qt.alpha(theme.accent, 0.26)
+                    border.width: 1
+                    border.color: theme.accent
+                    radius: 0
+                    antialiasing: false
 
                     ColumnLayout {
                         anchors.fill: parent
-                        anchors.margins: 8
-                        spacing: 5
+                        anchors.margins: 6
+                        spacing: 4
 
                         RowLayout {
                             Layout.fillWidth: true
@@ -367,7 +461,9 @@ ShellRoot {
                             Controls.TextField {
                                 id: search
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 27
+                                Layout.preferredHeight: 22
+                                enabled: root.preferencesReady
+                                text: root.query
                                 focus: true
                                 selectByMouse: true
                                 placeholderText: "Search Stash"
@@ -376,85 +472,130 @@ ShellRoot {
                                 selectionColor: theme.accent
                                 selectedTextColor: theme.bg
                                 font.family: root.fontFamily
-                                font.pixelSize: 12
-                                leftPadding: 7
-                                rightPadding: 7
+                                font.pixelSize: 11
+                                leftPadding: 18
+                                rightPadding: 4
+                                topPadding: 0
+                                bottomPadding: 1
                                 maximumLength: 240
-                                background: Rectangle {
-                                    color: theme.bg_dark
-                                    border.color: search.activeFocus ? theme.accent : Qt.alpha(theme.fg, 0.15)
+                                background: Item {
+                                    Rectangle {
+                                        anchors {
+                                            left: parent.left
+                                            right: parent.right
+                                            bottom: parent.bottom
+                                        }
+                                        height: 1
+                                        color: Qt.alpha(theme.accent, search.activeFocus ? 0.8 : 0.32)
+                                    }
                                 }
+
+                                Text {
+                                    anchors {
+                                        left: parent.left
+                                        leftMargin: 1
+                                        verticalCenter: parent.verticalCenter
+                                    }
+                                    text: "󰍉"
+                                    color: theme.accent
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 12
+                                }
+
                                 Keys.onEscapePressed: root.dismiss()
                                 onTextEdited: {
                                     root.query = text;
                                     root.semantic = false;
                                     root.revision++;
-                                    if (root.pending)
-                                        root.pending = null;
+                                    root.more = false;
+                                    root.pending = null;
                                     searchDelay.restart();
                                 }
                                 onAccepted: root.submit(text)
+                                onEnabledChanged: if (enabled)
+                                    forceActiveFocus()
                                 Controls.ToolTip.visible: hovered
                                 Controls.ToolTip.delay: 650
                                 Controls.ToolTip.text: "Enter to search by description"
-                                Component.onCompleted: forceActiveFocus()
+                                Component.onCompleted: if (enabled)
+                                    forceActiveFocus()
                             }
 
-                            GalleryButton {
-                                text: "󰋚"
-                                hint: "Recent searches"
-                                enabled: root.history.length > 0
-                                onClicked: historyMenu.visible = !historyMenu.visible
+                            IconButton {
+                                id: headerButton
+                                glyph: "󰇙"
+                                hint: "Gallery options"
+                                marked: root.sensitive || root.onlyFavorites || root.onlyAvatars || headerMenu.visible
+                                onClicked: headerMenu.open()
                             }
 
-                            GalleryButton {
-                                text: "󰓎"
-                                hint: "Favorites"
-                                marked: root.onlyFavorites
-                                onClicked: {
-                                    root.onlyFavorites = !root.onlyFavorites;
-                                    root.album = "";
-                                    root.reload(false);
+                            GalleryMenu {
+                                id: headerMenu
+                                parent: headerButton
+                                x: headerButton.width - width
+                                y: headerButton.height + 2
+                                width: 194
+                                delegate: ActionItem {
+                                    glyph: "󰋚"
                                 }
-                            }
 
-                            GalleryButton {
-                                text: "󰈲"
-                                hint: root.sensitive ? "Hide NSFW and unrated images" : "Show NSFW and unrated images"
-                                marked: root.sensitive
-                                onClicked: {
-                                    root.sensitive = !root.sensitive;
-                                    root.album = "";
-                                    if (!root.sensitive)
-                                        masonry.replace([]);
-                                    root.reload(false);
+                                ActionItem {
+                                    glyph: "󰈲"
+                                    text: "Show NSFW and unrated"
+                                    checkable: true
+                                    checked: root.sensitive
+                                    onTriggered: {
+                                        root.sensitive = checked;
+                                        if (!root.sensitive)
+                                            masonry.replace([]);
+                                        root.reload(false);
+                                    }
                                 }
-                            }
 
-                            GalleryButton {
-                                text: "󰅖"
-                                hint: "Close"
-                                onClicked: root.closeRequested()
-                            }
-                        }
+                                ActionItem {
+                                    glyph: "󰃀"
+                                    text: "Bookmarks only"
+                                    checkable: true
+                                    checked: root.onlyFavorites
+                                    onTriggered: {
+                                        root.onlyFavorites = checked;
+                                        root.reload(false);
+                                    }
+                                }
 
-                        ListView {
-                            id: historyMenu
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Math.min(count, 4) * 27
-                            visible: false
-                            clip: true
-                            model: root.history
-                            delegate: GalleryButton {
-                                required property string modelData
-                                width: historyMenu.width
-                                height: 27
-                                text: modelData
-                                onClicked: {
-                                    search.text = modelData;
-                                    historyMenu.visible = false;
-                                    search.forceActiveFocus();
-                                    root.submit(modelData);
+                                ActionItem {
+                                    glyph: "󰀄"
+                                    text: "Avatars only"
+                                    checkable: true
+                                    checked: root.onlyAvatars
+                                    onTriggered: {
+                                        root.onlyAvatars = checked;
+                                        root.reload(false);
+                                    }
+                                }
+
+                                GalleryMenu {
+                                    id: recentMenu
+                                    title: "Recent searches"
+                                    width: 210
+                                    enabled: root.history.length > 0
+                                    Instantiator {
+                                        model: root.history
+                                        delegate: ActionItem {
+                                            required property string modelData
+                                            glyph: "󰍉"
+                                            text: modelData
+                                            onTriggered: root.submit(modelData)
+                                        }
+                                        onObjectAdded: (index, object) => recentMenu.insertItem(index, object)
+                                        onObjectRemoved: (index, object) => recentMenu.removeItem(object)
+                                    }
+                                }
+
+                                ActionItem {
+                                    glyph: "󰅖"
+                                    text: "Close"
+                                    onTriggered: root.closeRequested()
                                 }
                             }
                         }
@@ -462,13 +603,13 @@ ShellRoot {
                         ListView {
                             id: chips
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 22
+                            Layout.preferredHeight: 17
                             Layout.minimumWidth: 0
                             orientation: ListView.Horizontal
                             boundsBehavior: Flickable.StopAtBounds
                             clip: true
-                            spacing: 4
-                            model: [["", 0]].concat(root.albums)
+                            spacing: 6
+                            model: [["", 0]].concat(root.album && !root.albums.some(entry => entry[0] === root.album) ? [[root.album, 0]] : []).concat(root.albums)
 
                             WheelHandler {
                                 target: null
@@ -481,25 +622,44 @@ ShellRoot {
                                 }
                             }
 
-                            delegate: GalleryButton {
+                            delegate: Controls.Button {
+                                id: chip
                                 required property var modelData
                                 readonly property string key: modelData[0]
-                                width: implicitWidth
+                                readonly property bool selected: root.album === key
+                                width: label.implicitWidth + 6
                                 height: chips.height
-                                marked: root.album === key
-                                text: key ? key.split("/").pop().replace(/-/g, " ") : "All"
-                                hint: key ? key.replace("/", " · ") + " · " + modelData[1] : "All albums"
+                                topPadding: 0
+                                bottomPadding: 1
+                                horizontalPadding: 3
+                                hoverEnabled: true
+                                text: key ? key.split("/").pop().replace(/-/g, " ") : "󰋩 All"
+                                contentItem: Text {
+                                    id: label
+                                    text: chip.text
+                                    textFormat: Text.PlainText
+                                    color: chip.selected || chip.hovered ? theme.accent : theme.fg_light
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 10
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                                background: Item {
+                                    Rectangle {
+                                        anchors {
+                                            left: parent.left
+                                            right: parent.right
+                                            bottom: parent.bottom
+                                        }
+                                        visible: chip.selected || chip.activeFocus
+                                        height: 1
+                                        color: theme.accent
+                                    }
+                                }
                                 onClicked: {
                                     root.album = key;
                                     root.reload(false);
                                 }
                             }
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 1
-                            color: Qt.alpha(theme.accent, 0.18)
                         }
 
                         Item {
@@ -599,18 +759,33 @@ ShellRoot {
     Component {
         id: thumbnailCard
 
-        Rectangle {
+        FocusScope {
             id: tile
             required property var record
             property var thumb
-            readonly property bool showingActions: pointer.hovered || activeFocus || menuButton.activeFocus || actionMenu.visible
-            color: theme.bg_dark
+            readonly property bool showingActions: pointer.hovered || activeFocus
+            property real reveal: showingActions ? 1 : 0
             clip: true
             activeFocusOnTab: true
             Keys.onEscapePressed: root.dismiss()
+            Keys.onReturnPressed: root.openInViewer(tile.record)
+            Keys.onEnterPressed: root.openInViewer(tile.record)
+
+            Behavior on reveal {
+                NumberAnimation {
+                    duration: 145
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                color: theme.bg_dark
+            }
 
             HoverHandler {
                 id: pointer
+                cursorShape: Qt.PointingHandCursor
             }
 
             Text {
@@ -628,75 +803,126 @@ ShellRoot {
                 source: root.fileUrl(tile.thumb)
                 asynchronous: true
                 sourceSize: Qt.size(360, 360)
-                fillMode: Image.PreserveAspectCrop
+                fillMode: Image.PreserveAspectFit
+
+                TapHandler {
+                    onTapped: root.openInViewer(tile.record)
+                }
             }
 
             Rectangle {
                 anchors.fill: parent
                 color: "transparent"
-                border.color: tile.showingActions ? theme.accent : Qt.alpha(theme.fg, 0.10)
+                border.color: Qt.alpha(theme.accent, tile.reveal)
+            }
+
+            Rectangle {
+                anchors {
+                    bottom: parent.bottom
+                    left: parent.left
+                    right: parent.right
+                }
+                height: Math.min(38, tile.height * 0.48)
+                opacity: tile.reveal
+                gradient: Gradient {
+                    GradientStop {
+                        position: 0
+                        color: "transparent"
+                    }
+                    GradientStop {
+                        position: 1
+                        color: Qt.alpha(theme.bg_dark, 0.94)
+                    }
+                }
             }
 
             Text {
-                id: caption
                 anchors {
                     left: parent.left
                     right: parent.right
                     bottom: parent.bottom
-                    margins: 5
+                    margins: 6
                 }
-                visible: tile.showingActions
-                padding: 4
+                opacity: tile.reveal
+                transform: Translate {
+                    y: (1 - tile.reveal) * 5
+                }
                 textFormat: Text.PlainText
                 text: tile.record.title
                 color: theme.fg
-                style: Text.Outline
-                styleColor: theme.bg_dark
                 font.family: root.fontFamily
                 font.pixelSize: 11
                 elide: Text.ElideRight
             }
 
-            GalleryButton {
-                id: menuButton
+            Row {
                 anchors {
                     top: parent.top
                     right: parent.right
                     margins: 4
                 }
-                visible: tile.showingActions
-                text: "󰇙"
-                hint: "Image actions"
-                onClicked: actionMenu.open()
+                spacing: 2
+                opacity: tile.reveal
+                visible: opacity > 0
+                enabled: tile.showingActions
+                transform: Translate {
+                    y: (1 - tile.reveal) * -4
+                }
+
+                IconButton {
+                    glyph: "󰸉"
+                    hint: "Set wallpaper"
+                    onImage: true
+                    enabled: (tile.record.in_doty || tile.record.copyable) && !actionProcess.running
+                    onClicked: root.act("set", tile.record)
+                }
+                IconButton {
+                    glyph: "󰆏"
+                    visible: !tile.record.in_doty
+                    hint: tile.record.copyable ? "Copy to Doty" : "Copy requires a safe desktop wallpaper"
+                    onImage: true
+                    enabled: tile.record.copyable && !actionProcess.running
+                    onClicked: root.act("copy", tile.record)
+                }
+                IconButton {
+                    glyph: tile.record.favorite ? "󰃀" : "󰃃"
+                    hint: tile.record.favorite ? "Remove bookmark" : "Bookmark image"
+                    onImage: true
+                    marked: tile.record.favorite
+                    enabled: !actionProcess.running
+                    onClicked: root.act("favorite", tile.record)
+                }
+                IconButton {
+                    glyph: "󰆴"
+                    hint: "Move to Trash"
+                    onImage: true
+                    enabled: !actionProcess.running
+                    onClicked: root.selectedForTrash = tile.record
+                }
             }
 
-            Controls.Menu {
-                id: actionMenu
-                parent: menuButton
-                popupType: Controls.Popup.Item
-                x: menuButton.width - width
-                y: menuButton.height + 3
-                width: 148
-                padding: 3
-                background: Rectangle {
-                    color: theme.bg_dark
-                    border.color: theme.accent
+            Text {
+                id: dotyBadge
+                visible: tile.record.in_doty === true
+                anchors {
+                    top: parent.top
+                    left: parent.left
+                    margins: 5
                 }
-                ActionItem {
-                    text: "Copy to Doty"
-                    enabled: tile.record.copyable && !actionProcess.running
-                    onTriggered: root.act("copy", tile.record)
+                text: "󰄬 Doty"
+                color: theme.fg
+                style: Text.Outline
+                styleColor: theme.bg_dark
+                font.family: root.fontFamily
+                font.pixelSize: 10
+                Accessible.name: "Already in Doty"
+
+                HoverHandler {
+                    id: badgePointer
                 }
-                ActionItem {
-                    text: tile.record.favorite ? "Unfavorite" : "Favorite"
-                    enabled: !actionProcess.running
-                    onTriggered: root.act("favorite", tile.record)
-                }
-                ActionItem {
-                    text: "Move to Trash"
-                    enabled: !actionProcess.running
-                    onTriggered: root.selectedForTrash = tile.record
-                }
+                Controls.ToolTip.visible: badgePointer.hovered
+                Controls.ToolTip.delay: 450
+                Controls.ToolTip.text: "Already in Doty"
             }
 
             Text {
@@ -706,7 +932,7 @@ ShellRoot {
                     right: parent.right
                     margins: 5
                 }
-                text: "󰓎"
+                text: "󰃀"
                 color: theme.accent
                 style: Text.Outline
                 styleColor: theme.bg_dark
@@ -716,19 +942,83 @@ ShellRoot {
         }
     }
 
+    component GalleryMenu: Controls.Menu {
+        popupType: Controls.Popup.Item
+        padding: 2
+        background: Rectangle {
+            color: theme.bg_dark
+            border.width: 1
+            border.color: theme.accent
+            radius: 0
+        }
+    }
+
     component ActionItem: Controls.MenuItem {
         id: entry
-        implicitHeight: 24
-        contentItem: Text {
-            text: entry.text
-            color: entry.enabled ? theme.fg : Qt.alpha(theme.fg, 0.42)
-            font.family: root.fontFamily
-            font.pixelSize: 11
-            verticalAlignment: Text.AlignVCenter
+        property string glyph: ""
+        implicitHeight: 21
+        padding: 5
+        contentItem: RowLayout {
+            spacing: 6
+            Text {
+                color: entry.enabled ? theme.accent : Qt.alpha(theme.fg, 0.42)
+                text: entry.glyph
+                font.family: root.fontFamily
+                font.pixelSize: 11
+            }
+            Text {
+                Layout.fillWidth: true
+                text: entry.text
+                textFormat: Text.PlainText
+                color: entry.enabled ? theme.fg : Qt.alpha(theme.fg, 0.42)
+                font.family: root.fontFamily
+                font.pixelSize: 10
+                elide: Text.ElideRight
+            }
+            Text {
+                visible: entry.checkable || entry.subMenu !== null
+                color: theme.accent
+                text: entry.checkable ? entry.checked ? "󰄬" : "" : "󰅂"
+                font.family: root.fontFamily
+                font.pixelSize: 11
+            }
         }
+        indicator: null
+        arrow: null
         background: Rectangle {
             color: entry.highlighted ? theme.bg_light : "transparent"
         }
+    }
+
+    component IconButton: Controls.Button {
+        id: iconControl
+        required property string glyph
+        required property string hint
+        property bool marked: false
+        property bool onImage: false
+        implicitWidth: 21
+        implicitHeight: 21
+        padding: 0
+        hoverEnabled: true
+        Accessible.name: hint
+
+        contentItem: Text {
+            text: iconControl.glyph
+            style: iconControl.onImage ? Text.Outline : Text.Normal
+            styleColor: theme.bg_dark
+            color: !iconControl.enabled ? Qt.alpha(theme.fg, 0.40) : iconControl.marked || iconControl.hovered ? theme.accent : theme.fg
+            font.family: root.fontFamily
+            font.pixelSize: 12
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            color: !iconControl.onImage && (iconControl.hovered || iconControl.activeFocus) ? theme.bg_light : "transparent"
+        }
+
+        Controls.ToolTip.visible: hovered
+        Controls.ToolTip.delay: 450
+        Controls.ToolTip.text: hint
     }
 
     component GalleryButton: Controls.Button {
