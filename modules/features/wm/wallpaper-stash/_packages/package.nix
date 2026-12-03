@@ -6,6 +6,7 @@
   sqlite,
   systemd,
   xdg-utils,
+  glib,
   curl,
   imagemagick,
   libnotify,
@@ -45,6 +46,7 @@ rustPlatform.buildRustPackage {
           ":"
           (lib.makeBinPath [
             curl
+            glib
             imagemagick
             libnotify
             systemd

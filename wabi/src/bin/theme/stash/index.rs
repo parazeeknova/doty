@@ -60,11 +60,11 @@ pub fn open(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-fn bytes(vector: &[f32]) -> Vec<u8> {
+pub(crate) fn bytes(vector: &[f32]) -> Vec<u8> {
     vector.iter().flat_map(|f| f.to_le_bytes()).collect()
 }
 
-fn vector(bytes: &[u8]) -> Vec<f32> {
+pub(crate) fn vector(bytes: &[u8]) -> Vec<f32> {
     bytes
         .chunks_exact(4)
         .map(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]]))

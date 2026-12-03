@@ -1,5 +1,6 @@
 mod duplicates;
 mod files;
+mod gallery;
 mod index;
 mod inference;
 mod models;
@@ -88,7 +89,7 @@ fn path(variable: &str, fallback: PathBuf) -> PathBuf {
 }
 
 fn usage() {
-    println!("wallpaper-stash <watch|once|retry|models|list|show|find|search|similar|duplicates|pick|rotate|copy|open|undo|reclassify>
+    println!("wallpaper-stash <watch|once|retry|models|list|show|find|search|similar|duplicates|gallery|pick|rotate|copy|open|undo|reclassify>
   watch               Watch the inbox and process settled downloads
   once                Process settled files and exit
   retry               Retry queued imports and report the result
@@ -99,6 +100,7 @@ fn usage() {
   search TEXT         Search using SigLIP text and image embeddings
   similar ID          Find semantically similar images
   duplicates          Index the library and report exact and near duplicates
+  gallery             Browse and manage Stash from the Quickshell popup
   pick [CATEGORY]     Print an eligible desktop wallpaper path
   rotate [CATEGORY]   Apply an eligible wallpaper through Doty's setter
   copy ID             Copy a safe desktop wallpaper to modules/backgrounds
@@ -136,6 +138,7 @@ fn execute() -> Result<()> {
             }
             result?;
         }
+        "gallery" => gallery::run(&mut settings, values)?,
         "models" => {
             let _lock = settings.lock()?;
             pipeline::download_models()?;
