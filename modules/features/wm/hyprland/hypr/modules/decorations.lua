@@ -10,7 +10,6 @@ else
 	colors = {
 		active_border = "rgba(ddc7a1ee)",
 		inactive_border = "rgba(595959aa)",
-		shadow_color = "0xee1a1a1a",
 	}
 end
 
@@ -61,9 +60,8 @@ hl.config({
 
 		shadow = {
 			enabled = false,
-			range = 6,
-			render_power = 2,
-			color = tonumber(colors.shadow_color) or 0xee1a1a1a,
+			color = "rgba(00000000)",
+			color_inactive = "rgba(00000000)",
 		},
 
 		blur = {

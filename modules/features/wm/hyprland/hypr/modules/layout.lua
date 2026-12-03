@@ -80,10 +80,6 @@ local colors = {}
 local colors_status, c = pcall(require, "modules.colors")
 if colors_status then
 	colors = c
-else
-	colors = {
-		shadow_color = "0xee1a1a1a",
-	}
 end
 
 if hl.plugin.hyprglass then
