@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use wabi::state_file::atomic_write;
 use wabi::wallpaper::{
-    Revision, is_video, outline, supports_outline, thumbnail_cache, wallpaper_hash,
+    Revision, is_video, outline, stash_index, supports_outline, thumbnail_cache, wallpaper_hash,
 };
 
 const PREVIEW_SIZE: &str = "440x248";
@@ -136,6 +136,14 @@ fn scan_wallpapers(dirs: &[PathBuf]) -> BTreeMap<PathBuf, Wallpaper> {
 
         for entry in entries.flatten() {
             if let Some(wallpaper) = resolve_image(entry.path()) {
+                wallpapers.insert(wallpaper.path.clone(), wallpaper);
+            }
+        }
+    }
+
+    if let Ok(paths) = stash_index::desktop_paths(&stash_index::database_path()) {
+        for path in paths {
+            if let Some(wallpaper) = resolve_image(path) {
                 wallpapers.insert(wallpaper.path.clone(), wallpaper);
             }
         }

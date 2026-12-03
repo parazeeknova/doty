@@ -1,0 +1,244 @@
+mod files;
+mod index;
+mod inference;
+mod models;
+mod notices;
+mod pipeline;
+mod policy;
+
+use std::env;
+use std::fs::{self, File, OpenOptions};
+use std::path::PathBuf;
+use std::process::Command;
+
+use anyhow::{Context, Result, bail, ensure};
+use wabi::wallpaper::stash_index::database_path;
+
+struct Settings {
+    inbox: PathBuf,
+    stash: PathBuf,
+    database: PathBuf,
+    models: PathBuf,
+    marqo: bool,
+    cuda: bool,
+}
+
+impl Settings {
+    fn read() -> Self {
+        let home = wabi::home_dir();
+        let data = path("XDG_DATA_HOME", home.join(".local/share"));
+        Self {
+            inbox: path("WALLPAPER_STASH_INPUT", home.join("Downloads/Input")),
+            stash: path("WALLPAPER_STASH_OUTPUT", home.join("Pictures/Stash")),
+            database: database_path(),
+            models: path(
+                "WALLPAPER_STASH_MODELS",
+                data.join("doty/wallpaper-stash/models"),
+            ),
+            marqo: env::var("STASH_MARQO").as_deref() != Ok("0"),
+            cuda: env::var_os("STASH_ORT_CUDA").is_some(),
+        }
+    }
+
+    fn lock(&self) -> Result<File> {
+        let directory = self.database.parent().context("missing state directory")?;
+        fs::create_dir_all(directory)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(directory.join("pipeline.lock"))?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    fn initialize(&mut self) -> Result<()> {
+        for directory in [&self.inbox, &self.stash] {
+            ensure!(
+                directory.is_absolute(),
+                "inbox and stash must be absolute paths"
+            );
+            fs::create_dir_all(directory)?;
+        }
+        self.inbox = self.inbox.canonicalize()?;
+        self.stash = self.stash.canonicalize()?;
+        ensure!(
+            !self.inbox.starts_with(&self.stash) && !self.stash.starts_with(&self.inbox),
+            "inbox and stash must be separate directory trees"
+        );
+        for category in [
+            "Anime",
+            "Paintings",
+            "Nature",
+            "Photography",
+            "Abstract",
+            "Other",
+            "Review",
+        ] {
+            fs::create_dir_all(self.stash.join(category))?;
+        }
+        Ok(())
+    }
+}
+
+fn path(variable: &str, fallback: PathBuf) -> PathBuf {
+    env::var_os(variable).map(PathBuf::from).unwrap_or(fallback)
+}
+
+fn usage() {
+    println!("wallpaper-stash <watch|once|retry|models|list|show|find|search|similar|pick|rotate|copy|open|undo|reclassify>
+  watch               Watch the inbox and process settled downloads
+  once                Process settled files and exit
+  retry               Retry queued imports and report the result
+  models              Download and verify the enabled models
+  list                List indexed images and IDs
+  show ID             Print dimensions, paths, scores, and model versions
+  find TERM...        Match all metadata terms, including character names
+  search TEXT         Search using SigLIP text and image embeddings
+  similar ID          Find similar images and exact SHA-256 duplicates
+  pick [CATEGORY]     Print an eligible desktop wallpaper path
+  rotate [CATEGORY]   Apply an eligible wallpaper through Doty's setter
+  copy ID             Copy a safe desktop wallpaper to modules/backgrounds
+  open ID             Open the folder containing an indexed image
+  undo ID             Restore the original file name and location
+  reclassify ID       Return an image to the inbox for classification");
+}
+
+fn id(args: &[String]) -> Result<i64> {
+    ensure!(args.len() == 1, "provide exactly one image ID");
+    Ok(args[0].parse()?)
+}
+
+fn execute() -> Result<()> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let command = args.first().map_or("--help", String::as_str);
+    let values = args.get(1..).unwrap_or_default();
+    let mut settings = Settings::read();
+    match command {
+        "--help" | "-h" | "help" => usage(),
+        "watch" | "once" | "retry" => {
+            let result = settings
+                .initialize()
+                .and_then(|()| pipeline::watch(&settings, command != "watch"));
+            if let Err(error) = &result
+                && !error.is::<pipeline::ReportedFailure>()
+            {
+                notices::failure(
+                    "Wallpaper import failed",
+                    &format!("{error:#}"),
+                    "retry",
+                    None,
+                );
+            }
+            result?;
+        }
+        "models" => {
+            let _lock = settings.lock()?;
+            for stage in ["siglip-vision", "siglip-text", "pixai", "marqo"] {
+                if stage != "marqo" || settings.marqo {
+                    models::install(&settings.models, stage)?;
+                }
+            }
+        }
+        "__worker" => pipeline::worker(&settings, values)?,
+        "copy" | "open" | "open-dotfiles" => {
+            let image_id = if command == "open-dotfiles" {
+                None
+            } else {
+                Some(id(values)?)
+            };
+            let library = wabi::dotfiles_dir().join("modules/backgrounds");
+            let result = (|| -> Result<()> {
+                if command == "open-dotfiles" {
+                    return open_folder(&library);
+                }
+                let id = image_id.context("missing image ID")?;
+                let db = index::open(&settings.database)?;
+                if command == "copy" {
+                    let path = index::copy_to_doty(&db, id, &library)?;
+                    notices::copied(id, &path);
+                    println!("{}", path.display());
+                } else {
+                    let path = index::saved_path(&db, id)?;
+                    open_folder(path.parent().context("missing wallpaper folder")?)?;
+                }
+                Ok(())
+            })();
+            if let Err(error) = &result {
+                let title = if command == "copy" {
+                    "Could not copy wallpaper"
+                } else {
+                    "Could not open wallpaper folder"
+                };
+                notices::failure(title, &format!("{error:#}"), command, image_id);
+            }
+            result?;
+        }
+        "list" | "show" | "find" | "search" | "similar" | "pick" | "rotate" | "undo"
+        | "reclassify" => {
+            let db = index::open(&settings.database)?;
+            match command {
+                "list" | "find" => index::list(&db, values)?,
+                "show" => index::show(&db, id(values)?)?,
+                "search" => {
+                    let _lock = settings.lock()?;
+                    let text = values.join(" ");
+                    ensure!(!text.trim().is_empty(), "provide a text query");
+                    let embedding = inference::text_embedding(&settings.models, &text)?;
+                    index::nearest(&db, &embedding, models::SIGLIP_VERSION, None)?;
+                }
+                "similar" => index::similar(&db, id(values)?)?,
+                "pick" | "rotate" => {
+                    ensure!(values.len() <= 1, "provide at most one category");
+                    let current =
+                        wabi::read_trimmed(&wabi::home_dir().join(".cache/last_wallpaper"));
+                    let path = index::pick(
+                        &db,
+                        values.first().map_or("", String::as_str),
+                        current.as_deref().map(std::ffi::OsStr::new),
+                    )?;
+                    if command == "rotate" {
+                        let setter = wabi::dotfiles_dir().join("modules/scripts/set_wallpaper");
+                        ensure!(
+                            Command::new(setter)
+                                .arg("--commit")
+                                .arg(&path)
+                                .status()?
+                                .success(),
+                            "wallpaper setter failed"
+                        );
+                    }
+                    println!("{}", path.display());
+                }
+                _ => {
+                    let _lock = settings.lock()?;
+                    index::recover(&db)?;
+                    index::restore(&db, id(values)?, command == "reclassify")?;
+                }
+            }
+        }
+        _ => bail!("unknown command {command}; run wallpaper-stash --help"),
+    }
+    Ok(())
+}
+
+fn open_folder(folder: &std::path::Path) -> Result<()> {
+    ensure!(
+        folder.is_dir(),
+        "folder is unavailable: {}",
+        folder.display()
+    );
+    ensure!(
+        Command::new("xdg-open").arg(folder).status()?.success(),
+        "file manager could not open {}",
+        folder.display()
+    );
+    Ok(())
+}
+
+fn main() {
+    if let Err(error) = execute() {
+        eprintln!("wallpaper-stash: {error:#}");
+        std::process::exit(1);
+    }
+}

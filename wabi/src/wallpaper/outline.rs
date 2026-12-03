@@ -1,6 +1,7 @@
 //! Build wallpaper transition maps. Outline maps store signed distance and
 //! stroke/reveal timing as RGB. Colony maps store a 16-bit arrival time in RG.
 
+use super::models::{lock_install, notify_model};
 use super::{Revision, supports_outline, wallpaper_hash};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
@@ -87,13 +88,7 @@ fn installed_model(dir: &Path) -> Option<PathBuf> {
 
 pub fn install_model(automatic: bool) -> io::Result<()> {
     let dir = model_dir();
-    fs::create_dir_all(&dir)?;
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(dir.join(".install.lock"))?;
-    lock.lock()?;
+    let _lock = lock_install(&dir)?;
     if installed_model(&dir).is_some() {
         return Ok(());
     }
@@ -145,14 +140,6 @@ pub fn install_model(automatic: bool) -> io::Result<()> {
         );
     }
     result
-}
-
-fn notify_model(title: &str, body: &str) -> bool {
-    Command::new("notify-send")
-        .args(["--app-name=Doty", "--icon=image-x-generic", title, body])
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
 }
 
 fn download_model(dir: &Path) -> io::Result<()> {

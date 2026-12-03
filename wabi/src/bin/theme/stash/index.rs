@@ -1,0 +1,581 @@
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+
+use crate::files::{ImageInfo, copy_verified, digest, move_verified};
+use crate::models;
+use crate::policy::{Classification, General, Route};
+
+pub fn open(path: &Path) -> Result<Connection> {
+    fs::create_dir_all(path.parent().context("missing database directory")?)?;
+    let db = Connection::open(path)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    db.execute_batch(
+        "
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = FULL;
+        CREATE TABLE IF NOT EXISTS images (
+            id INTEGER PRIMARY KEY,
+            sha256 TEXT NOT NULL,
+            original BLOB NOT NULL,
+            destination TEXT NOT NULL,
+            state TEXT NOT NULL,
+            width INTEGER NOT NULL,
+            height INTEGER NOT NULL,
+            bytes INTEGER NOT NULL,
+            modified INTEGER,
+            format TEXT NOT NULL,
+            category TEXT NOT NULL,
+            rating TEXT NOT NULL,
+            desktop INTEGER NOT NULL,
+            metadata TEXT NOT NULL,
+            embedding BLOB,
+            embedding_model TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS images_state_category ON images(state, category, desktop);
+        CREATE INDEX IF NOT EXISTS images_hash ON images(sha256);
+        CREATE UNIQUE INDEX IF NOT EXISTS images_destination ON images(destination)
+            WHERE state IN ('ready', 'moving', 'undoing', 'requeueing');
+        CREATE TABLE IF NOT EXISTS pending_siglip (
+            sha256 TEXT NOT NULL,
+            model TEXT NOT NULL,
+            scores TEXT NOT NULL,
+            embedding BLOB NOT NULL,
+            PRIMARY KEY (sha256, model)
+        );
+    ",
+    )?;
+    Ok(db)
+}
+
+fn bytes(vector: &[f32]) -> Vec<u8> {
+    vector.iter().flat_map(|f| f.to_le_bytes()).collect()
+}
+
+fn vector(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .chunks_exact(4)
+        .map(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]]))
+        .collect()
+}
+
+pub fn cached(db: &Connection, hash: &str) -> Result<Option<General>> {
+    let row = db
+        .query_row(
+            "SELECT scores, embedding FROM pending_siglip WHERE sha256 = ? AND model = ?",
+            params![hash, models::SIGLIP_VERSION],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
+        )
+        .optional()?;
+    row.map(|(json, embedding)| -> Result<General> {
+        let mut general: General = serde_json::from_str(&json)?;
+        general.embedding = vector(&embedding);
+        Ok(general)
+    })
+    .transpose()
+}
+
+fn general_scores(general: &General) -> Value {
+    json!({
+        "categories":general.categories, "details":general.details, "attributes":general.attributes,
+        "semantic":general.semantic, "color":general.color, "embedding":[]
+    })
+}
+
+pub fn cache(db: &Connection, hash: &str, general: &General) -> Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO pending_siglip VALUES (?, ?, ?, ?)",
+        params![
+            hash,
+            models::SIGLIP_VERSION,
+            general_scores(general).to_string(),
+            bytes(&general.embedding)
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn excluded(db: &Connection, path: &Path, hash: &str) -> Result<bool> {
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM images WHERE original = ? AND sha256 = ? AND state IN ('undone','moving','undoing','requeueing'))",
+        params![path.as_os_str().as_bytes(), hash], |row| row.get(0))?)
+}
+
+fn collision_suffix(hash: &str, number: usize) -> String {
+    match number {
+        0 => String::new(),
+        1 => format!("_{}", &hash[..6]),
+        n => format!("_{}_{n}", &hash[..6]),
+    }
+}
+
+fn destination(db: &Connection, root: &Path, route: &Route, info: &ImageInfo) -> Result<PathBuf> {
+    let directory = root.join(&route.directory);
+    fs::create_dir_all(&directory)?;
+    ensure!(
+        directory.canonicalize()? == directory,
+        "stash directory contains a symlink"
+    );
+    for number in 0.. {
+        let suffix = collision_suffix(&info.sha256, number);
+        let path = directory.join(format!("{}{suffix}.{}", route.name, info.extension));
+        let occupied: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM images WHERE destination = ? AND state IN ('ready','moving','undoing','requeueing'))",
+            [path.to_str().context("output path must be UTF-8")?], |row| row.get(0))?;
+        if !occupied && path.symlink_metadata().is_err() {
+            return Ok(path);
+        }
+    }
+    unreachable!()
+}
+
+pub fn store(
+    db: &Connection,
+    from: &Path,
+    root: &Path,
+    info: &ImageInfo,
+    result: &Classification,
+    route: &Route,
+) -> Result<Published> {
+    let destination = destination(db, root, route, info)?;
+    let (subject, setting) = crate::policy::describe(result, route.detail.as_deref());
+    let metadata = json!({
+        "route":route,
+        "description":{"subject":subject,"setting":setting,"mood":crate::policy::mood(result)},
+        "general":result.general.as_ref().map(general_scores),
+        "anime":result.anime,
+        "marqo_nsfw":result.marqo_nsfw,
+        "models": {
+            "siglip":result.general.as_ref().map(|_| models::SIGLIP_VERSION),
+            "pixai":result.anime.as_ref().map(|_| models::PIXAI_VERSION),
+            "marqo":result.marqo_nsfw.map(|_| models::MARQO_VERSION)
+        }
+    });
+    let embedding = result.general.as_ref().map(|g| bytes(&g.embedding));
+    let rating = serde_json::to_value(&route.rating)?;
+    let desktop =
+        route.desktop && matches!(info.extension.as_str(), "jpg" | "jpeg" | "png" | "webp");
+    db.execute(
+        "INSERT INTO images (sha256, original, destination, state, width, height, bytes, modified,
+        format, category, rating, desktop, metadata, embedding, embedding_model)
+        VALUES (?, ?, ?, 'moving', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params![
+            info.sha256,
+            from.as_os_str().as_bytes(),
+            destination.to_str(),
+            info.width,
+            info.height,
+            i64::try_from(info.bytes)?,
+            info.modified.map(i64::try_from).transpose()?,
+            info.extension,
+            route.category,
+            rating.as_str(),
+            desktop,
+            metadata.to_string(),
+            embedding,
+            result.general.as_ref().map(|_| models::SIGLIP_VERSION),
+        ],
+    )?;
+    let id = db.last_insert_rowid();
+    finish(db, id)?;
+    if let Err(error) = db.execute(
+        "DELETE FROM pending_siglip WHERE sha256 = ?",
+        [&info.sha256],
+    ) {
+        eprintln!("Could not clear cached SigLIP results for image {id}: {error}");
+    }
+    println!("[{id}] {}", destination.display());
+    Ok(Published {
+        id,
+        destination,
+        desktop,
+        review: route.review_reason.is_some(),
+    })
+}
+
+pub struct Published {
+    pub id: i64,
+    pub destination: PathBuf,
+    pub desktop: bool,
+    pub review: bool,
+}
+
+fn published(db: &Connection, id: i64) -> Result<Published> {
+    Ok(db.query_row(
+        "SELECT destination, desktop, json_extract(metadata, '$.route.review_reason') IS NOT NULL
+         FROM images WHERE id = ? AND state = 'ready'",
+        [id],
+        |row| {
+            Ok(Published {
+                id,
+                destination: PathBuf::from(row.get::<_, String>(0)?),
+                desktop: row.get(1)?,
+                review: row.get(2)?,
+            })
+        },
+    )?)
+}
+
+pub fn saved_path(db: &Connection, id: i64) -> Result<PathBuf> {
+    Ok(published(db, id)
+        .context("image is no longer in the stash")?
+        .destination)
+}
+
+pub fn copy_to_doty(db: &Connection, id: i64, library: &Path) -> Result<PathBuf> {
+    let item = published(db, id).context("image is no longer in the stash")?;
+    ensure!(
+        item.desktop,
+        "only safe desktop wallpapers can be copied to Doty"
+    );
+    let entry = entry(db, id)?;
+    let library = library
+        .canonicalize()
+        .context("Doty's modules/backgrounds directory is unavailable")?;
+    let stem = entry
+        .destination
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .context("missing image name")?;
+    let extension = entry
+        .destination
+        .extension()
+        .and_then(OsStr::to_str)
+        .context("missing image extension")?;
+    ensure!(
+        digest(&entry.destination)? == entry.sha,
+        "the saved image has changed"
+    );
+    for number in 0.. {
+        let path = library.join(format!(
+            "{stem}{}.{extension}",
+            collision_suffix(&entry.sha, number)
+        ));
+        if path.symlink_metadata().is_ok() {
+            if digest(&path).is_ok_and(|hash| hash == entry.sha) {
+                return Ok(path);
+            }
+            continue;
+        }
+        match copy_verified(&entry.destination, &path, &entry.sha) {
+            Ok(()) => return Ok(path),
+            Err(error)
+                if error.chain().any(|cause| {
+                    cause
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|cause| cause.kind() == std::io::ErrorKind::AlreadyExists)
+                }) =>
+            {
+                if digest(&path).is_ok_and(|hash| hash == entry.sha) {
+                    return Ok(path);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!()
+}
+
+#[derive(Debug)]
+struct Entry {
+    original: PathBuf,
+    destination: PathBuf,
+    state: String,
+    sha: String,
+}
+
+fn entry(db: &Connection, id: i64) -> Result<Entry> {
+    Ok(db.query_row(
+        "SELECT original, destination, state, sha256 FROM images WHERE id = ?",
+        [id],
+        |row| {
+            Ok(Entry {
+                original: PathBuf::from(OsString::from_vec(row.get(0)?)),
+                destination: PathBuf::from(row.get::<_, String>(1)?),
+                state: row.get(2)?,
+                sha: row.get(3)?,
+            })
+        },
+    )?)
+}
+
+fn finish(db: &Connection, id: i64) -> Result<()> {
+    let Entry {
+        original,
+        destination,
+        state,
+        sha,
+    } = entry(db, id)?;
+    let (from, to, next) = match state.as_str() {
+        "moving" => (&original, &destination, "ready"),
+        "undoing" => (&destination, &original, "undone"),
+        "requeueing" => (&destination, &original, "requeued"),
+        _ => return Ok(()),
+    };
+    if let Err(err) = move_verified(from, to, &sha) {
+        let still_original = digest(from).ok().as_deref() == Some(&sha);
+        let occupied = to.symlink_metadata().is_ok() && digest(to).ok().as_deref() != Some(&sha);
+        if (state == "moving" && occupied && still_original)
+            || (state == "moving" && !to.exists() && !still_original)
+        {
+            db.execute("UPDATE images SET state = 'cancelled' WHERE id = ?", [id])?;
+        } else if state != "moving" && occupied && still_original {
+            db.execute("UPDATE images SET state = 'ready' WHERE id = ?", [id])?;
+        }
+        return Err(err);
+    }
+    db.execute(
+        "UPDATE images SET state = ? WHERE id = ?",
+        params![next, id],
+    )?;
+    Ok(())
+}
+
+pub fn recover(db: &Connection) -> Result<Vec<Published>> {
+    let mut query = db.prepare(
+        "SELECT id, state = 'moving' FROM images WHERE state IN ('moving','undoing','requeueing')",
+    )?;
+    let entries = query
+        .query_map([], |row| Ok((row.get(0)?, row.get::<_, bool>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut recovered = Vec::new();
+    for (id, importing) in entries {
+        match finish(db, id) {
+            Ok(()) if importing => recovered.push(published(db, id)?),
+            Ok(()) => (),
+            Err(error) => eprintln!("Move {id} is pending: {error:#}"),
+        }
+    }
+    Ok(recovered)
+}
+
+pub fn restore(db: &Connection, id: i64, reclassify: bool) -> Result<()> {
+    let image = entry(db, id)?;
+    if reclassify && image.state == "undone" {
+        ensure!(
+            digest(&image.original)? == image.sha,
+            "restored input has changed"
+        );
+        db.execute("UPDATE images SET state = 'requeued' WHERE id = ?", [id])?;
+        return Ok(());
+    }
+    ensure!(
+        image.state == "ready",
+        "image {id} is in state {}",
+        image.state
+    );
+    ensure!(
+        image.original.symlink_metadata().is_err(),
+        "original path already exists"
+    );
+    ensure!(
+        digest(&image.destination)? == image.sha,
+        "indexed image has changed"
+    );
+    db.execute(
+        "UPDATE images SET state = ? WHERE id = ?",
+        params![if reclassify { "requeueing" } else { "undoing" }, id],
+    )?;
+    finish(db, id)?;
+    println!("{}", image.original.display());
+    Ok(())
+}
+
+pub fn list(db: &Connection, terms: &[String]) -> Result<()> {
+    let mut query = db.prepare("SELECT id, destination, category, rating, metadata FROM images WHERE state = 'ready' ORDER BY id DESC")?;
+    let rows = query.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+        ))
+    })?;
+    let needles: Vec<_> = terms.iter().map(|s| s.to_lowercase()).collect();
+    for row in rows {
+        let (id, path, category, rating, metadata) = row?;
+        let metadata: Value = serde_json::from_str(&metadata)?;
+        let mut fields = vec![path.as_str(), category.as_str(), rating.as_str()];
+        for pointer in [
+            "/general/color",
+            "/description/subject",
+            "/description/setting",
+            "/description/mood",
+            "/route/detail",
+            "/route/suitability",
+        ] {
+            if let Some(value) = metadata.pointer(pointer).and_then(Value::as_str) {
+                fields.push(value);
+            }
+        }
+        if let Some(groups) = metadata.pointer("/anime/tags").and_then(Value::as_object) {
+            fields.extend(
+                groups
+                    .values()
+                    .filter_map(Value::as_object)
+                    .flat_map(|tags| tags.keys().map(String::as_str)),
+            );
+        }
+        let haystack = fields.join(" ").to_lowercase();
+        if needles.iter().all(|s| {
+            haystack.contains(s)
+                || haystack.contains(&s.replace(' ', "_"))
+                || haystack.contains(&s.replace(' ', "-"))
+        }) {
+            println!("{id}\t{category}\t{rating}\t{path}");
+        }
+    }
+    Ok(())
+}
+
+pub fn show(db: &Connection, id: i64) -> Result<()> {
+    let value: String = db.query_row("SELECT json_object('id',id,'sha256',sha256,'destination',destination,
+        'state',state,'width',width,'height',height,'bytes',bytes,'modified',modified,'format',format,
+        'created_at',created_at,'classification',json(metadata)) FROM images WHERE id = ?", [id], |row| row.get(0))?;
+    let mut value: Value = serde_json::from_str(&value)?;
+    value["original"] = json!(entry(db, id)?.original.to_string_lossy());
+    println!("{}", serde_json::to_string_pretty(&value)?);
+    Ok(())
+}
+
+pub fn similar(db: &Connection, id: i64) -> Result<()> {
+    let existing = entry(db, id)?;
+    let (embedding, model): (Vec<u8>, String) = db
+        .query_row(
+            "SELECT embedding, embedding_model FROM images WHERE id = ?",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .context("image has no embedding")?;
+    nearest(db, &vector(&embedding), &model, Some((id, &existing.sha)))
+}
+
+pub fn nearest(
+    db: &Connection,
+    target: &[f32],
+    model: &str,
+    exclude: Option<(i64, &str)>,
+) -> Result<()> {
+    let mut query = db.prepare(
+        "SELECT id, destination, embedding, sha256 FROM images
+        WHERE state = 'ready' AND embedding_model = ?",
+    )?;
+    let target_norm = target.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let mut ranked = Vec::new();
+    for row in query.query_map([model], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Vec<u8>>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    })? {
+        let (id, path, data, sha) = row?;
+        if exclude.is_some_and(|(source, _)| id == source) {
+            continue;
+        }
+        let embedding = vector(&data);
+        if embedding.len() != target.len() {
+            continue;
+        }
+        let norm = embedding.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if norm > 0.0 && target_norm > 0.0 {
+            let similarity = embedding
+                .iter()
+                .zip(target)
+                .map(|(a, b)| a * b)
+                .sum::<f32>()
+                / (norm * target_norm);
+            ranked.push((
+                similarity,
+                id,
+                path,
+                exclude.is_some_and(|(_, original)| original == sha),
+            ));
+        }
+    }
+    ranked.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+    for (score, id, path, duplicate) in ranked.into_iter().take(20) {
+        let label = if duplicate { "exact" } else { "semantic" };
+        println!("{id}\t{score:.4}\t{label}\t{path}");
+    }
+    Ok(())
+}
+
+pub fn pick(db: &Connection, category: &str, current: Option<&OsStr>) -> Result<PathBuf> {
+    let mut query = db.prepare(
+        "SELECT destination FROM images WHERE state = 'ready' AND desktop = 1
+        AND (? = '' OR category = ? COLLATE NOCASE) ORDER BY RANDOM()",
+    )?;
+    let paths = query.query_map([category, category], |r| {
+        r.get::<_, String>(0).map(PathBuf::from)
+    })?;
+    let mut same = None;
+    for path in paths {
+        let path = path?;
+        if !path.is_file() {
+            continue;
+        }
+        if Some(path.as_os_str()) != current {
+            return Ok(path);
+        }
+        same = Some(path);
+    }
+    same.context("no eligible desktop wallpaper in the stash")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::route;
+
+    #[test]
+    fn recovery_collision_and_undo_preserve_both_files() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("stash");
+        let input = temp.path().join("input");
+        fs::create_dir(&input)?;
+        let source = input.join("original.jpg");
+        fs::write(&source, b"original bytes")?;
+        let db = open(&temp.path().join("state/index.sqlite3"))?;
+        let info = ImageInfo {
+            width: 1920,
+            height: 1080,
+            extension: "jpg".into(),
+            sha256: digest(&source)?,
+            bytes: 14,
+            modified: None,
+        };
+        let classification = Classification::default();
+        let route = route(&classification, 1920, 1080, "original");
+        let occupied = root.join("Review/original.jpg");
+        fs::create_dir_all(occupied.parent().unwrap())?;
+        fs::write(&occupied, b"unrelated bytes")?;
+
+        store(&db, &source, &root, &info, &classification, &route)?;
+        let stored = entry(&db, 1)?.destination;
+        assert_ne!(stored, occupied);
+        assert_eq!(fs::read(&stored)?, b"original bytes");
+        assert!(!source.exists());
+
+        // Simulate a process exit after the move and before the SQLite update.
+        db.execute("UPDATE images SET state = 'moving' WHERE id = 1", [])?;
+        recover(&db)?;
+        assert_eq!(entry(&db, 1)?.state, "ready");
+
+        restore(&db, 1, false)?;
+        assert_eq!(fs::read(&source)?, b"original bytes");
+        assert_eq!(fs::read(&occupied)?, b"unrelated bytes");
+        assert!(excluded(&db, &source, &info.sha256)?);
+        restore(&db, 1, true)?;
+        assert!(!excluded(&db, &source, &info.sha256)?);
+        Ok(())
+    }
+}

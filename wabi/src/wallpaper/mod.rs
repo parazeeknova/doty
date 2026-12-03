@@ -4,7 +4,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+pub mod models;
 pub mod outline;
+pub mod stash_index;
 
 pub fn thumbnail_cache() -> PathBuf {
     std::env::var_os("WALLPAPER_THUMB_CACHE")

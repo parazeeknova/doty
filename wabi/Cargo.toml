@@ -7,7 +7,32 @@ edition = "2024"
 members = ["notifications/helpers"]
 resolver = "3"
 
+[features]
+wallpaper-stash = [
+  "dep:anyhow",
+  "dep:image",
+  "dep:notify",
+  "dep:ort",
+  "dep:sha2",
+  "dep:tokenizers",
+]
+
 [dependencies]
+anyhow = { version = "1", optional = true }
+image = { version = "0.25", default-features = false, features = [
+  "png",
+], optional = true }
+notify = { version = "8", optional = true }
+ort = { version = "=2.0.0-rc.12", default-features = false, features = [
+  "std",
+  "load-dynamic",
+  "api-24",
+  "cuda",
+], optional = true }
+sha2 = { version = "0.10", optional = true }
+tokenizers = { version = "0.22", default-features = false, features = [
+  "fancy-regex",
+], optional = true }
 libc = "0.2"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
@@ -222,3 +247,8 @@ path = "src/bin/virtualization/vm.rs"
 [[bin]]
 name = "windholes"
 path = "src/bin/virtualization/windholes.rs"
+
+[[bin]]
+name = "wallpaper-stash"
+path = "src/bin/theme/stash/main.rs"
+required-features = ["wallpaper-stash"]
