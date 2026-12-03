@@ -510,6 +510,13 @@ hl.bind(
 hl.bind(mainMod .. " + R", hl.dsp.exec_cmd("~/.config/quickshell/bar/toggle_widgets"))
 
 -- Lock screen
+hl.bind(
+	mainMod .. " + L",
+	hl.dsp.exec_cmd(
+		"quickshell -c bar ipc call bar stashToggle || quickshell -c stash_gallery ipc call stash_gallery close || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --no-duplicate -c stash_gallery"
+	),
+	{ description = "Wallpaper Stash gallery" }
+)
 hl.bind(mainMod .. " + SHIFT + L", hl.dsp.exec_cmd("hyprlock -c ~/.config/hypr/hyprlock.conf"))
 
 -- Color picker (also registers the color in the media popup history)

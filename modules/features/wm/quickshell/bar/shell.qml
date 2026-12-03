@@ -34,6 +34,7 @@ Scope {
     property bool sysTrayExpanded: false
     property bool caffeineActive: false
     property string worldClockScreen: ""
+    property string stashGalleryScreen: ""
 
     // Network status (polled via nmcli --rescan no + /proc/net/wireless dBm formula)
     property bool netWifiConnected: false
@@ -282,6 +283,21 @@ Scope {
         function worldClockClose(screen: string): void {
             if (root.worldClockScreen === screen)
                 root.worldClockScreen = "";
+        }
+
+        function stashToggle(): void {
+            root.toggleStash(Hyprland.focusedMonitor?.name || Quickshell.screens[0]?.name || "");
+        }
+
+        function stashOpen(screen: string): void {
+            root.stashGalleryScreen = screen;
+            root.closeAllTooltips();
+            trayOptionsPopup.closePopup();
+        }
+
+        function stashClose(screen: string): void {
+            if (root.stashGalleryScreen === screen)
+                root.stashGalleryScreen = "";
         }
 
         function trayClose(): void {
@@ -913,9 +929,17 @@ Scope {
         Quickshell.execDetached(["sh", "-c", 'quickshell -c world_clock_popup ipc call world_clock_popup close || exec env QS_WORLD_SCREEN="$1" QS_WORLD_ANCHOR="$2" QS_LAYOUT_MODE="$3" quickshell -c world_clock_popup', "world-clock", screen.name, String(Math.round(anchor)), theme.floatingMode ? "floating" : "tiling"]);
     }
 
+    function toggleStash(screenName) {
+        root.closeAllTooltips();
+        trayOptionsPopup.closePopup();
+        Quickshell.execDetached(["sh", "-c", 'quickshell -c stash_gallery ipc call stash_gallery close || exec env QS_STASH_SCREEN="$1" QS_LAYOUT_MODE="$2" quickshell --no-duplicate -c stash_gallery', "stash-gallery", screenName, theme.floatingMode ? "floating" : "tiling"]);
+    }
+
     function activateCenterIndicator(indicator, button, screen, window, vertical) {
         if (indicator === "layout") {
             Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"]);
+        } else if (indicator === "stash") {
+            root.toggleStash(screen.name);
         } else if (indicator === "caffeine") {
             Quickshell.execDetached([root.homeDir + "/.config/quickshell/brightness_popup/caffeine"]);
         } else {
@@ -966,7 +990,8 @@ Scope {
                 }
                 readonly property bool isWorkspacePill: root.wsCountsReady && (theme.floatingMode ? ((root.workspaceWindowCounts[screenWrapper.activeWsId] || 0) === 0) : ((root.workspaceTiledCounts[screenWrapper.activeWsId] || 0) === 0))
                 readonly property bool isBarHovered: theme.floatingMode ? topBarHover.hovered : leftBarHover.hovered
-                readonly property bool isWorkspaceEmpty: root.wallpaperSwitcherOpen || (screenWrapper.isWorkspacePill && !screenWrapper.isBarHovered && !root.sysTrayExpanded && !trayOptionsPopup.isOpen)
+                readonly property bool stashAttached: root.stashGalleryScreen === modelData.name
+                readonly property bool isWorkspaceEmpty: !stashAttached && (root.wallpaperSwitcherOpen || (screenWrapper.isWorkspacePill && !screenWrapper.isBarHovered && !root.sysTrayExpanded && !trayOptionsPopup.isOpen))
                 onIsWorkspaceEmptyChanged: {
                     leftTooltip.clearNow();
                     topTooltip.clearNow();
@@ -1245,6 +1270,7 @@ Scope {
                             updateStatus: updater
                             showCaffeine: !screenWrapper.isWorkspaceEmpty
                             worldClockActive: root.worldClockScreen === screenWrapper.modelData.name
+                            stashOpen: screenWrapper.stashAttached
                             dateHovered: leftDateMouse.containsMouse || leftPinMouse.containsMouse
                             fontFamily: root.barFont
                             accent: theme.accent
@@ -1939,6 +1965,7 @@ Scope {
                             updateStatus: updater
                             showCaffeine: !screenWrapper.isWorkspaceEmpty
                             worldClockActive: root.worldClockScreen === screenWrapper.modelData.name
+                            stashOpen: screenWrapper.stashAttached
                             dateHovered: topDateMouse.containsMouse || topPinMouse.containsMouse
                             fontFamily: root.barFont
                             accent: theme.accent

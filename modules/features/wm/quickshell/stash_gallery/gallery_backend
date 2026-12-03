@@ -1,0 +1,16 @@
+#!/usr/bin/env sh
+set -eu
+
+state_dir=${WALLPAPER_STASH_STATE:-${XDG_STATE_HOME:-"$HOME/.local/state"}/doty/wallpaper-stash}
+installed=$(command -v wallpaper-stash || true)
+
+if [ -n "$installed" ] && "$installed" --help | grep -q '^  gallery '; then
+    exec "$installed" "$@"
+fi
+
+if [ -x "$state_dir/gallery-package/bin/wallpaper-stash" ]; then
+    exec "$state_dir/gallery-package/bin/wallpaper-stash" "$@"
+fi
+
+printf '%s\n' 'The installed Wallpaper Stash package needs the gallery update.' >&2
+exit 1

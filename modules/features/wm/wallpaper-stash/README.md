@@ -22,6 +22,14 @@ A desktop candidate needs at least 1280 × 720. Ratios at or above 1.5 qualify b
 
 Model assets download on first use and resume after an interruption. The pinned assets total about 1.4 GB. Each stage runs in a short-lived subprocess, so inference memory is released after each batch. The Nix package provides native ONNX Runtime and a pinned, patched CUDA provider. [ONNX Runtime CUDA requirements](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 
+## Stash gallery
+
+Press **Super+L** or click **Wallpaper Stash** in the bar’s center controls. The gallery opens beside the left bar at 25% screen width in tiling mode and below the top bar in floating mode. Albums come from the Stash folders. The visibility filter includes NSFW, unrated, and unindexed files when enabled.
+
+Typing matches names, folders, and tags with typo tolerance. Press **Enter** to rank images by visual similarity to a natural-language query and add the query to recent searches. Visual queries use the local SigLIP text model and reuse saved query embeddings. On battery, uncached queries still have text matches. The gallery loads thumbnails near the viewport and stores them locally.
+
+Hover a card and open its top-right menu to favorite it, copy an eligible wallpaper to Doty, or move the image to the desktop Trash. Favorites and recent searches stay in the local Stash index.
+
 ## Commands
 
 ```sh
