@@ -2,14 +2,14 @@
   "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "matugen",
   "vars": {
-    "bg": "#17130b",
-    "bg_dark": "#241f17",
-    "bg_light": "#4e4639",
-    "fg": "#ece1d4",
-    "fg_light": "#d1c5b4",
-    "accent": "#edc06c",
-    "secondary": "#dac3a0",
-    "tertiary": "#b3cea6",
+    "bg": "#15130c",
+    "bg_dark": "#222017",
+    "bg_light": "#4a4739",
+    "fg": "#e8e2d4",
+    "fg_light": "#cdc6b4",
+    "accent": "#d9c76f",
+    "secondary": "#d0c7a2",
+    "tertiary": "#a8d0b4",
     "error": "#ffb4ab"
   },
   "colors": {

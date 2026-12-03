@@ -3,22 +3,22 @@
 * {
   all: unset;
   font-family: "FiraCode Nerd Font", monospace;
-  color: #ece1d4;
+  color: #e8e2d4;
   font-weight: bold;
   font-size: 9pt;
 }
 
 .window {
   border-radius: 0px;
-  background-color: #17130b;
-  border: solid 2px #4e4639;
+  background-color: #15130c;
+  border: solid 2px #4a4739;
   margin: 2px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
 }
 
 tabs {
   padding: 0.4rem 0.6rem;
-  border-bottom: 1px solid #4e4639;
+  border-bottom: 1px solid #4a4739;
 }
 
 tabs > tab {
@@ -27,18 +27,18 @@ tabs > tab {
 }
 
 .tab-label {
-  color: #d1c5b4;
+  color: #cdc6b4;
   transition: all 0.15s ease-in-out;
 }
 
 tabs > tab:checked > .tab-label,
 tabs > tab:active > .tab-label {
-  color: #edc06c;
-  border-bottom: 2px solid #edc06c;
+  color: #d9c76f;
+  border-bottom: 2px solid #d9c76f;
 }
 
 tabs > tab:hover > .tab-label {
-  color: #ece1d4;
+  color: #e8e2d4;
 }
 
 .page {
@@ -48,7 +48,7 @@ tabs > tab:hover > .tab-label {
 .image-label {
   font-size: 8pt;
   padding: 0.2rem 0.1rem 0.1rem 0.1rem;
-  color: #ece1d4;
+  color: #e8e2d4;
   font-weight: 500;
 }
 
@@ -56,17 +56,17 @@ flowboxchild > .card,
 button > .card {
   transition: all 0.15s ease-in-out;
   border: solid 1px transparent;
-  border-color: #241f17;
+  border-color: #222017;
   border-radius: 0px;
-  background-color: #241f17;
+  background-color: #222017;
   padding: 3px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
 }
 
 flowboxchild:hover > .card,
 button:hover > .card {
-  background-color: #4e4639;
-  border-color: #4e4639;
+  background-color: #4a4739;
+  border-color: #4a4739;
 }
 
 flowboxchild:active > .card,
@@ -74,8 +74,8 @@ flowboxchild:selected > .card,
 button:active > .card,
 button:selected > .card,
 button:focus > .card {
-  border: solid 1px #edc06c;
-  background-color: #4e4639;
+  border: solid 1px #d9c76f;
+  background-color: #4a4739;
 }
 
 .image {
@@ -85,25 +85,25 @@ button:focus > .card {
 .region-button {
   padding: 0.4rem 0.8rem;
   border-radius: 0px;
-  background-color: #edc06c;
-  color: #17130b;
+  background-color: #d9c76f;
+  color: #15130c;
   font-weight: bold;
   transition: all 0.15s ease-in-out;
 }
 
 .region-button:not(:disabled):hover,
 .region-button:not(:disabled):focus {
-  background-color: #dac3a0;
-  color: #241f17;
+  background-color: #d0c7a2;
+  color: #222017;
 }
 
 .region-button:disabled {
-  background-color: #4e4639;
-  color: #d1c5b4;
+  background-color: #4a4739;
+  color: #cdc6b4;
   opacity: 0.6;
 }
 
 .restore-button {
   padding: 0.3rem;
-  color: #d1c5b4;
+  color: #cdc6b4;
 }

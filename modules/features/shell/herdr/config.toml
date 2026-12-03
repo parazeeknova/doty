@@ -7,21 +7,21 @@ onboarding = false
 name = "catppuccin"
 
 [theme.custom]
-sidebar_bg = "#241f17"
-active_row_bg = "#4e4639"
-selection_bg = "#4e4639"
-surface_dim = "#241f17"
-panel_bg = "#17130b"
-accent = "#edc06c"
-blue = "#edc06c"
-mauve = "#edc06c"
+sidebar_bg = "#222017"
+active_row_bg = "#4a4739"
+selection_bg = "#4a4739"
+surface_dim = "#222017"
+panel_bg = "#15130c"
+accent = "#d9c76f"
+blue = "#d9c76f"
+mauve = "#d9c76f"
 red = "#ffb4ab"
-green = "#edc06c"
-yellow = "#b3cea6"
-peach = "#dac3a0"
+green = "#d9c76f"
+yellow = "#a8d0b4"
+peach = "#d0c7a2"
 
 [ui]
-accent = "#edc06c"
+accent = "#d9c76f"
 pane_gaps = false
 pane_borders = false
 pane_outer_borders = false

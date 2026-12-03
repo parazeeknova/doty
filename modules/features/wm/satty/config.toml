@@ -54,16 +54,16 @@ fallback = [
 ]
 
 [color-palette]
-palette = ["#edc06c", "#dac3a0", "#b3cea6", "#ffb4ab", "#d1c5b4", "#4e4639"]
+palette = ["#d9c76f", "#d0c7a2", "#a8d0b4", "#ffb4ab", "#cdc6b4", "#4a4739"]
 
 custom = [
-  "#edc06c",
-  "#dac3a0",
-  "#b3cea6",
+  "#d9c76f",
+  "#d0c7a2",
+  "#a8d0b4",
   "#ffb4ab",
-  "#d1c5b4",
-  "#4e4639",
-  "#ece1d4",
-  "#17130b",
-  "#241f17",
+  "#cdc6b4",
+  "#4a4739",
+  "#e8e2d4",
+  "#15130c",
+  "#222017",
 ]
