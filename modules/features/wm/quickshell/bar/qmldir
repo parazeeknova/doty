@@ -1,0 +1,9 @@
+BarTooltip 1.0 bar_tooltip.qml
+CenterIndicators 1.0 center_indicators.qml
+LayoutModeIcon 1.0 layout_mode_icon.qml
+TrayArrow 1.0 tray_arrow.qml
+TrayOptionsPopup 1.0 tray_options_popup.qml
+UpdateProgressIcon 1.0 update_progress_icon.qml
+UpdateStatus 1.0 update_status.qml
+VpnIcon 1.0 vpn_icon.qml
+Theme 1.0 Theme.qml

@@ -15,12 +15,11 @@ Item {
     required property bool captureEnabled
     required property real planeWidth
     required property real vanishingY
-    signal chosen()
+    signal chosen
 
     readonly property var client: window?.lastIpcObject
     readonly property var dimensions: client?.size ?? [1600, 900]
-    readonly property real windowScale: Math.min(planeWidth / Math.max(1, dimensions[0]),
-                                                 (height - 30) / Math.max(1, dimensions[1]))
+    readonly property real windowScale: Math.min(planeWidth / Math.max(1, dimensions[0]), (height - 30) / Math.max(1, dimensions[1]))
     readonly property bool hovered: hit.containsMouse
     readonly property bool previewReady: preview.item?.hasContent ?? false
     readonly property string appIcon: {
@@ -35,15 +34,29 @@ Item {
         height: Math.max(24, card.dimensions[1] * card.windowScale)
         x: card.width - width - (card.hovered ? 27 : 19)
         y: (card.height - height) / 2
-        Behavior on x { NumberAnimation { duration: 210; easing.type: Easing.OutCubic } }
+        Behavior on x {
+            NumberAnimation {
+                duration: 210
+                easing.type: Easing.OutCubic
+            }
+        }
 
         transform: Rotation {
             origin.x: plane.width
             origin.y: card.vanishingY - plane.y
-            axis { x: 0; y: 1; z: 0 }
+            axis {
+                x: 0
+                y: 1
+                z: 0
+            }
             angle: card.hovered ? -24 : -47
             distanceToPlane: 1500
-            Behavior on angle { NumberAnimation { duration: 210; easing.type: Easing.OutCubic } }
+            Behavior on angle {
+                NumberAnimation {
+                    duration: 210
+                    easing.type: Easing.OutCubic
+                }
+            }
         }
 
         Item {
@@ -95,9 +108,18 @@ Item {
                     anchors.fill: parent
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
-                        GradientStop { position: 0; color: Qt.alpha(card.theme.bg_dark, card.hovered ? 0.07 : 0.21) }
-                        GradientStop { position: 0.7; color: "transparent" }
-                        GradientStop { position: 1; color: Qt.alpha(card.theme.fg, 0.08) }
+                        GradientStop {
+                            position: 0
+                            color: Qt.alpha(card.theme.bg_dark, card.hovered ? 0.07 : 0.21)
+                        }
+                        GradientStop {
+                            position: 0.7
+                            color: "transparent"
+                        }
+                        GradientStop {
+                            position: 1
+                            color: Qt.alpha(card.theme.fg, 0.08)
+                        }
                     }
                 }
             }

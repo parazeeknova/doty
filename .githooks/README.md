@@ -22,10 +22,11 @@ passes. It preserves unstaged edits and stops if formatting overlaps them.
 theme formats, generated data, and encrypted YAML retain their structure.
 
 Use snake_case for source filenames, Wabi preset filenames, and Quickshell
-directories and helpers. Use PascalCase for reusable QML components so Qt
-discovers them. Quickshell loads `shell.qml` as its entry point. Cargo manifests
-and upstream loader files follow their external filename conventions. Existing
-Wabi command names and preset IDs keep their spellings.
+directories, helpers, and QML files. Register reusable components under their
+PascalCase type names in the local `qmldir`. The shared theme uses `Theme.qml`,
+and Quickshell loads `shell.qml` as its entry point. Cargo manifests and upstream
+loader files follow their external filename conventions. Existing Wabi command
+names and preset IDs keep their spellings.
 
 ## Notification helpers
 

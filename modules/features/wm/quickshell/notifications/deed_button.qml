@@ -21,9 +21,7 @@ Item {
             topMargin: button.rule
             leftMargin: button.leftRule ? button.rule : 0
         }
-        color: button.hot
-            ? Qt.rgba(button.themeObj.accent.r, button.themeObj.accent.g, button.themeObj.accent.b, 0.22)
-            : "transparent"
+        color: button.hot ? Qt.rgba(button.themeObj.accent.r, button.themeObj.accent.g, button.themeObj.accent.b, 0.22) : "transparent"
 
         Behavior on color {
             ColorAnimation {

@@ -62,12 +62,10 @@ pub fn naming_error(path: &Path) -> Option<&'static str> {
         }) {
             return Some("Quickshell directories must use snake_case");
         }
-        if extension(path) == "qml" && name(path) != "shell.qml" {
+        if extension(path) == "qml" && name(path) != "Theme.qml" {
             let stem = name(path).trim_end_matches(".qml");
-            if !stem.starts_with(|ch: char| ch.is_ascii_uppercase())
-                || !stem.bytes().all(|byte| byte.is_ascii_alphanumeric())
-            {
-                return Some("QML components must use PascalCase so Qt can discover their types");
+            if !snake_case(stem) {
+                return Some("Quickshell QML filenames must use snake_case");
             }
         }
         if name(path)

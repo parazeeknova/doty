@@ -28,7 +28,7 @@ PanelWindow {
     property var menuStack: []
     readonly property var currentMenu: menuStack.length > 0 ? menuStack[menuStack.length - 1] : (trayItem && trayItem.hasMenu ? trayItem.menu : null)
 
-    signal menuClosed()
+    signal menuClosed
 
     function openFor(screenObj, itemObj, posAlongBar) {
         if (!itemObj)
@@ -448,94 +448,90 @@ PanelWindow {
                             width: menuFlick.contentHeight > menuFlick.height + 1 ? (parent.width - 6) : parent.width
                             spacing: 1
 
-                        Repeater {
-                            model: menuOpener.children
+                            Repeater {
+                                model: menuOpener.children
 
-                            delegate: Rectangle {
-                                id: entryRow
-                                required property var modelData
-                                required property int index
+                                delegate: Rectangle {
+                                    id: entryRow
+                                    required property var modelData
+                                    required property int index
 
-                                width: parent.width
-                                height: modelData.isSeparator ? 5 : 18
-                                color: (!modelData.isSeparator && modelData.enabled && (entryMouse.containsMouse || index === popup.selectedIndex))
-                                    ? Qt.rgba(themeObj.accent.r, themeObj.accent.g, themeObj.accent.b, 0.18)
-                                    : "transparent"
+                                    width: parent.width
+                                    height: modelData.isSeparator ? 5 : 18
+                                    color: (!modelData.isSeparator && modelData.enabled && (entryMouse.containsMouse || index === popup.selectedIndex)) ? Qt.rgba(themeObj.accent.r, themeObj.accent.g, themeObj.accent.b, 0.18) : "transparent"
 
-                                Rectangle {
-                                    visible: modelData.isSeparator
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    height: 1
-                                    color: themeObj.accent
-                                    opacity: 0.16
-                                }
-
-                                Row {
-                                    visible: !modelData.isSeparator
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 4
-                                    anchors.rightMargin: 4
-                                    spacing: 6
-
-                                    Item {
-                                        width: 12
-                                        height: 12
+                                    Rectangle {
+                                        visible: modelData.isSeparator
                                         anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        height: 1
+                                        color: themeObj.accent
+                                        opacity: 0.16
+                                    }
 
-                                        Image {
-                                            anchors.fill: parent
-                                            source: modelData.icon
-                                            visible: modelData.icon !== ""
-                                            fillMode: Image.PreserveAspectFit
+                                    Row {
+                                        visible: !modelData.isSeparator
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 4
+                                        anchors.rightMargin: 4
+                                        spacing: 6
+
+                                        Item {
+                                            width: 12
+                                            height: 12
+                                            anchors.verticalCenter: parent.verticalCenter
+
+                                            Image {
+                                                anchors.fill: parent
+                                                source: modelData.icon
+                                                visible: modelData.icon !== ""
+                                                fillMode: Image.PreserveAspectFit
+                                            }
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: modelData.checkState === Qt.Checked ? "✓" : ""
+                                                color: themeObj.accent
+                                                font.family: popup.barFont
+                                                font.pixelSize: 8
+                                                font.bold: true
+                                                visible: modelData.icon === "" && (modelData.buttonType === 1 || modelData.buttonType === 2)
+                                            }
                                         }
 
                                         Text {
-                                            anchors.centerIn: parent
-                                            text: modelData.checkState === Qt.Checked ? "✓" : ""
+                                            width: parent.width - (modelData.hasChildren ? 30 : 18)
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: String(modelData.text || "").replace(/&/g, "")
+                                            color: modelData.enabled ? ((entryMouse.containsMouse || index === popup.selectedIndex) ? themeObj.accent : themeObj.fg_light) : themeObj.secondary
+                                            font.family: popup.barFont
+                                            font.pixelSize: 8
+                                            elide: Text.ElideRight
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        Text {
+                                            visible: modelData.hasChildren === true
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: ""
                                             color: themeObj.accent
                                             font.family: popup.barFont
                                             font.pixelSize: 8
-                                            font.bold: true
-                                            visible: modelData.icon === "" && (modelData.buttonType === 1 || modelData.buttonType === 2)
+                                            renderType: Text.NativeRendering
                                         }
                                     }
 
-                                    Text {
-                                        width: parent.width - (modelData.hasChildren ? 30 : 18)
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: String(modelData.text || "").replace(/&/g, "")
-                                        color: modelData.enabled
-                                            ? ((entryMouse.containsMouse || index === popup.selectedIndex) ? themeObj.accent : themeObj.fg_light)
-                                            : themeObj.secondary
-                                        font.family: popup.barFont
-                                        font.pixelSize: 8
-                                        elide: Text.ElideRight
-                                        renderType: Text.NativeRendering
+                                    MouseArea {
+                                        id: entryMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: modelData.enabled && !modelData.isSeparator
+                                        cursorShape: (modelData.enabled && !modelData.isSeparator) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                        onClicked: popup.activateEntry(modelData)
                                     }
-
-                                    Text {
-                                        visible: modelData.hasChildren === true
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: ""
-                                        color: themeObj.accent
-                                        font.family: popup.barFont
-                                        font.pixelSize: 8
-                                        renderType: Text.NativeRendering
-                                    }
-                                }
-
-                                MouseArea {
-                                    id: entryMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: modelData.enabled && !modelData.isSeparator
-                                    cursorShape: (modelData.enabled && !modelData.isSeparator) ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                    onClicked: popup.activateEntry(modelData)
                                 }
                             }
                         }
-                    }
                     }
 
                     Rectangle {

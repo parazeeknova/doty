@@ -60,7 +60,7 @@ Rectangle {
         id: cardHover
     }
 
-    // Whole-card click / right-click for Active notifications (matches Toast.qml)
+    // Whole-card click / right-click for Active notifications (matches toast.qml)
     MouseArea {
         id: bodyMouse
         anchors.fill: parent
@@ -103,7 +103,7 @@ Rectangle {
             width: parent.width
             spacing: 7
 
-            // Left icon / glyph / monogram slot (Toast.qml style)
+            // Left icon / glyph / monogram slot (toast.qml style)
             Rectangle {
                 id: iconSlot
                 visible: card.showLeftSlot
@@ -311,7 +311,7 @@ Rectangle {
                     }
                 }
 
-                // Action chips (Active cards, matching Toast.qml DeedButton style)
+                // Action chips (Active cards, matching toast.qml DeedButton style)
                 Flow {
                     width: parent.width
                     spacing: 4
