@@ -64,8 +64,8 @@ local all_sinks = ObjectManager({
 local loudness_om = ObjectManager({
 	Interest({
 		type = "node",
-		Constraint({ "media.class", "=", "Audio/Sink" }),
-		Constraint({ "node.name", "#", "doty.loudness.*" }),
+		Constraint({ "media.class", "=", "Audio/Sink", type = "pw" }),
+		Constraint({ "node.name", "#", "doty.loudness.*", type = "pw" }),
 	}),
 })
 
@@ -446,27 +446,37 @@ local function sync_loudness_level(sink_node)
 	if not name then
 		return
 	end
+	local filter_name = "doty.loudness." .. name
 	local loud_node = loudness_nodes[name]
+		or loudness_om:lookup({ Constraint({ "node.name", "=", filter_name, type = "pw" }) })
+		or nodes:lookup({ Constraint({ "node.name", "=", filter_name, type = "pw" }) })
 	if not loud_node then
 		return
 	end
+	loudness_nodes[name] = loud_node
 	local ref_db = compute_contour_db(sink_node)
 	local rounded = math.floor(ref_db + 0.5)
 	if loudness_ref_db[name] == rounded then
 		return
 	end
-	loudness_ref_db[name] = rounded
-	loud_node:set_params(
-		"Props",
-		Pod.Object({
-			"Spa:Pod:Object:Param:Props",
+	local ok, err = pcall(function()
+		loud_node:set_params(
 			"Props",
-			params = Pod.Struct({
-				"loud:volume",
-				Pod.Float(ref_db),
-			}),
-		})
-	)
+			Pod.Object({
+				"Spa:Pod:Object:Param:Props",
+				"Props",
+				params = Pod.Struct({
+					"loud:volume",
+					Pod.Float(ref_db),
+				}),
+			})
+		)
+	end)
+	if not ok then
+		log:warning("Failed to update dynamic loudness volume for " .. name .. ": " .. tostring(err))
+		return
+	end
+	loudness_ref_db[name] = rounded
 	local info = applied[name]
 	if info then
 		metadata:set(
@@ -1153,7 +1163,7 @@ loudness_om:connect("object-added", function(_, lnode)
 		return
 	end
 	loudness_nodes[target_name] = lnode
-	local sink_node = nodes:lookup({ Constraint({ "node.name", "=", target_name }) })
+	local sink_node = nodes:lookup({ Constraint({ "node.name", "=", target_name, type = "pw" }) })
 	if sink_node then
 		sync_loudness_level(sink_node)
 	end
