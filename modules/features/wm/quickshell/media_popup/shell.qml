@@ -32,8 +32,6 @@ Scope {
     property string filterText: ""
     property string activeTag: ""
     property int expandedAssetId: -1
-    property var previewAsset: null
-    property string previewOcrText: ""
     property int currentPage: 0
     property string tagDraft: ""
     property var tagSuggestions: []
@@ -163,9 +161,54 @@ Scope {
         root.tagSuggestions = [];
     }
 
-    function closePreview() {
-        root.previewAsset = null;
-        root.previewOcrText = "";
+    function viewerSizeForAsset(asset, screenObj) {
+        var scrW = (screenObj && screenObj.width > 0) ? screenObj.width : 1920;
+        var scrH = (screenObj && screenObj.height > 0) ? screenObj.height : 1080;
+        var maxW = Math.round(scrW * 0.80);
+        var maxH = Math.round(scrH * 0.82);
+        var w = Number(asset && asset.width || 0);
+        var h = Number(asset && asset.height || 0);
+        if (w <= 0 || h <= 0) {
+            return {
+                "width": Math.round(scrW * 0.65),
+                "height": Math.round(scrH * 0.65)
+            };
+        }
+
+        var down = Math.min(1.0, maxW / w, maxH / h);
+        var outW = w * down;
+        var outH = h * down;
+
+        var targetLongEdge = Math.min(520, maxW, maxH);
+        if (Math.max(outW, outH) < targetLongEdge) {
+            var up = Math.min(targetLongEdge / Math.max(outW, outH), maxW / outW, maxH / outH);
+            outW *= up;
+            outH *= up;
+        }
+
+        var minEdge = 160;
+        outW = Math.max(Math.min(maxW, minEdge), Math.min(maxW, Math.round(outW)));
+        outH = Math.max(Math.min(maxH, minEdge), Math.min(maxH, Math.round(outH)));
+
+        return {
+            "width": outW,
+            "height": outH
+        };
+    }
+
+    function openInViewer(asset, screenObj) {
+        if (!asset || asset.deleted || !asset.source_path)
+            return;
+
+        var dims = viewerSizeForAsset(asset, screenObj);
+        var appId = "media-preview-" + dims.width + "x" + dims.height;
+        var quotedPath = "'" + String(asset.source_path).replace(/'/g, "'\\''") + "'";
+        var progCmd = (asset.type === "recording") ? ("mpv --wayland-app-id=" + appId + " --loop " + quotedPath) : ("imv -i " + appId + " -W " + dims.width + " -H " + dims.height + " " + quotedPath);
+        var luaDispatch = "hl.dsp.exec_cmd(" + JSON.stringify(progCmd) + ", { float = true, size = { " + dims.width + ", " + dims.height + " }, center = true })";
+        var resizeDispatch = "hl.dsp.window.resize({ x = " + dims.width + ", y = " + dims.height + ", relative = false, window = \"class:^" + appId + "$\" })";
+        var centerDispatch = "hl.dsp.window.center({ window = \"class:^" + appId + "$\" })";
+        Quickshell.execDetached(["sh", "-c", "hyprctl dispatch \"$1\" >/dev/null && for _ in $(seq 1 25); do sleep 0.04; if hyprctl clients -j | grep -Fq \"\\\"class\\\": \\\"$2\\\"\"; then hyprctl dispatch \"$3\" >/dev/null; hyprctl dispatch \"$4\" >/dev/null; break; fi; done", "media-viewer", luaDispatch, appId, resizeDispatch, centerDispatch]);
+        root.requestClose();
     }
 
     function activateFocusItem() {
@@ -250,7 +293,6 @@ Scope {
                 var asset = assetsOnPage[root.focusIndex];
                 if (!asset.deleted) {
                     Quickshell.execDetached(["sh", "-c", "echo -n '" + asset.source_path + "' | wl-copy && notify-send -t 1000 -a 'Media' 'Copied path to clipboard'"]);
-                    root.closePreview();
                     root.requestClose();
                 }
             }
@@ -328,18 +370,9 @@ Scope {
         root.updateStatus();
     }
 
-    onFilterTextChanged: {
-        currentPage = 0;
-        closePreview();
-    }
-    onActiveTagChanged: {
-        currentPage = 0;
-        closePreview();
-    }
-    onAssetsChanged: {
-        currentPage = 0;
-        closePreview();
-    }
+    onFilterTextChanged: currentPage = 0
+    onActiveTagChanged: currentPage = 0
+    onAssetsChanged: currentPage = 0
     Component.onCompleted: {
         updateStatus();
     }
@@ -730,7 +763,7 @@ Scope {
                         opacity: win.animOpacity
                         color: theme.popupBgColor // Matching background color of other popups
                         border.width: 1
-                        border.color: (root.previewAsset !== null || root.previewOcrText !== "") ? "#504945" : theme.accent
+                        border.color: theme.accent
                         radius: 0
                         antialiasing: false
                         focus: true
@@ -741,13 +774,6 @@ Scope {
                                 return;
                             }
 
-                            if (root.previewAsset !== null || root.previewOcrText !== "") {
-                                if (event.key === Qt.Key_Escape || event.key === Qt.Key_Q) {
-                                    root.closePreview();
-                                    event.accepted = true;
-                                }
-                                return;
-                            }
                             if (event.key === Qt.Key_Escape) {
                                 win.closePopup();
                                 event.accepted = true;
@@ -806,7 +832,7 @@ Scope {
                                 if (root.focusSection === root.sectionHistoryGrid) {
                                     var assetsOnPage = root.filteredAssets().slice(root.currentPage * 20, (root.currentPage + 1) * 20);
                                     if (root.focusIndex >= 0 && root.focusIndex < assetsOnPage.length) {
-                                        root.previewAsset = assetsOnPage[root.focusIndex];
+                                        root.openInViewer(assetsOnPage[root.focusIndex], win.modelData);
                                         event.accepted = true;
                                         return;
                                     }
@@ -822,39 +848,15 @@ Scope {
                             forceActiveFocus();
                         }
 
-                        Connections {
-                            target: root
-                            function onPreviewAssetChanged() {
-                                if (root.previewAsset === null && root.previewOcrText === "") {
-                                    mainContainer.forceActiveFocus();
-                                }
-                            }
-                            function onPreviewOcrTextChanged() {
-                                if (root.previewAsset === null && root.previewOcrText === "") {
-                                    mainContainer.forceActiveFocus();
-                                }
-                            }
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            propagateComposedEvents: true
-                            onPressed: function (mouse) {
-                                root.closePreview();
-                                mouse.accepted = false;
-                            }
-                        }
-
                         HyprlandFocusGrab {
                             active: !win.isClosing
-                            windows: (root.previewAsset !== null || root.previewOcrText !== "") && previewLoader.item ? [win, previewLoader.item] : [win]
+                            windows: [win]
                             onCleared: win.closePopup()
                         }
 
                         Column {
                             id: mainLayout
 
-                            opacity: (root.previewAsset !== null || root.previewOcrText !== "") ? 0.65 : 1
                             anchors.top: parent.top
                             anchors.left: parent.left
                             anchors.right: parent.right
@@ -2238,14 +2240,13 @@ Scope {
                                                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                                                         onClicked: function (mouse) {
                                                             if (mouse.button === Qt.RightButton) {
-                                                                root.previewAsset = modelData;
+                                                                root.openInViewer(modelData, win.modelData);
                                                                 return;
                                                             }
                                                             if (modelData.deleted)
                                                                 return;
 
                                                             Quickshell.execDetached(["sh", "-c", "echo -n '" + modelData.source_path + "' | wl-copy && notify-send -t 1000 -a 'Media' 'Copied path to clipboard'"]);
-                                                            root.closePreview();
                                                             win.closePopup();
                                                         }
                                                     }
@@ -2282,7 +2283,6 @@ Scope {
                                                 enabled: root.currentPage > 0
                                                 onClicked: {
                                                     root.currentPage--;
-                                                    root.closePreview();
                                                 }
                                             }
                                         }
@@ -2306,7 +2306,6 @@ Scope {
                                                 enabled: (root.currentPage + 1) * 20 < root.filteredAssets().length
                                                 onClicked: {
                                                     root.currentPage++;
-                                                    root.closePreview();
                                                 }
                                             }
                                         }
@@ -2385,11 +2384,7 @@ Scope {
                                                 MouseArea {
                                                     anchors.fill: parent
                                                     acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                                    onClicked: function (mouse) {
-                                                        if (mouse.button === Qt.RightButton) {
-                                                            root.previewOcrText = modelData.detail;
-                                                            return;
-                                                        }
+                                                    onClicked: {
                                                         if (root.expandedOcrIndex === index)
                                                             root.expandedOcrIndex = -1;
                                                         else
@@ -2489,18 +2484,6 @@ Scope {
                                 }
                             }
                         }
-                    }
-                }
-
-                Loader {
-                    id: previewLoader
-
-                    active: root.previewAsset !== null || root.previewOcrText !== ""
-                    source: "preview_window.qml"
-                    onLoaded: {
-                        item.rootObj = root;
-                        item.winObj = win;
-                        item.themeObj = theme;
                     }
                 }
             }

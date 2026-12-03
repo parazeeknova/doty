@@ -43,28 +43,28 @@
 // access compositor internals like hymission does; scoped so libstdc++
 // headers (parsed later) are unaffected
 #define private public
-#include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/SharedDefs.hpp>
+#include <hyprland/src/config/ConfigManager.hpp>
+#include <hyprland/src/config/ConfigValue.hpp>
+#include <hyprland/src/config/supplementary/executor/Executor.hpp>
 #include <hyprland/src/desktop/DesktopTypes.hpp>
-#include <hyprland/src/desktop/view/window/Window.hpp>
-#include <hyprland/src/desktop/view/window/WindowMetadata.hpp>
-#include <hyprland/src/workspace/HLWorkspace.hpp>
-#include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/GlobalWindowController.hpp>
-#include <hyprland/src/layout/LayoutManager.hpp>
-#include <hyprland/src/layout/space/Space.hpp>
-#include <hyprland/src/layout/algorithm/Algorithm.hpp>
-#include <hyprland/src/layout/algorithm/tiled/scrolling/ScrollingAlgorithm.hpp>
-#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/desktop/state/WindowState.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/desktop/view/window/WindowMetadata.hpp>
+#include <hyprland/src/devices/IPointer.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/helpers/Color.hpp>
 #include <hyprland/src/helpers/memory/Memory.hpp>
-#include <hyprland/src/config/ConfigValue.hpp>
-#include <hyprland/src/config/ConfigManager.hpp>
-#include <hyprland/src/config/supplementary/executor/Executor.hpp>
-#include <hyprland/src/devices/IPointer.hpp>
+#include <hyprland/src/layout/LayoutManager.hpp>
+#include <hyprland/src/layout/algorithm/Algorithm.hpp>
+#include <hyprland/src/layout/algorithm/tiled/scrolling/ScrollingAlgorithm.hpp>
+#include <hyprland/src/layout/space/Space.hpp>
+#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/output/Monitor.hpp>
+#include <hyprland/src/plugins/PluginAPI.hpp>
+#include <hyprland/src/workspace/HLWorkspace.hpp>
 #undef private
 
 #include <hyprutils/math/Box.hpp>
@@ -77,40 +77,41 @@ SP<IPC::Socket1::SCommand> g_hyprCmd;
 bool g_floating = false;
 
 struct SRowSnap {
-    Desktop::View::CWindow* win = nullptr; // raw + liveness-checked, never dereferenced blindly
-    float    rowSize = 1.F;
+    Desktop::View::CWindow *win =
+        nullptr; // raw + liveness-checked, never dereferenced blindly
+    float rowSize = 1.F;
 };
 
 struct SColSnap {
-    float             width = 0.6F;
+    float width = 0.6F;
     std::vector<SRowSnap> rows;
 };
 
 struct SWsSnap {
-    PHLWORKSPACE          ws;
+    PHLWORKSPACE ws;
     std::vector<SColSnap> cols;
-    double                offset = 0.0;
+    double offset = 0.0;
 };
 
 std::vector<SWsSnap> g_snap;
-std::unordered_map<Desktop::View::CWindow*, CBox> g_floatGeoms;
-std::unordered_map<std::string, CBox>            g_floatGeomsByClass;
-std::vector<Desktop::View::CWindow*> g_nativeFloating; // floating before us: never touch
+std::unordered_map<Desktop::View::CWindow *, CBox> g_floatGeoms;
+std::unordered_map<std::string, CBox> g_floatGeomsByClass;
+std::vector<Desktop::View::CWindow *>
+    g_nativeFloating; // floating before us: never touch
 PHLWINDOW g_focusBefore;
 PHLWINDOW g_lastFocusedWindow;
 
-bool isNative(Desktop::View::CWindow* raw) {
-    return std::find(g_nativeFloating.begin(), g_nativeFloating.end(), raw) != g_nativeFloating.end();
+bool isNative(Desktop::View::CWindow *raw) {
+    return std::find(g_nativeFloating.begin(), g_nativeFloating.end(), raw) !=
+           g_nativeFloating.end();
 }
 
 std::string homeDir() {
-    const char* h = getenv("HOME");
+    const char *h = getenv("HOME");
     return h ? h : "/home/parazeeknova";
 }
 
-std::string statePath() {
-    return homeDir() + "/.cache/hypr_layout_mode";
-}
+std::string statePath() { return homeDir() + "/.cache/hypr_layout_mode"; }
 
 std::string geomsPath() {
     return homeDir() + "/.cache/hypr_float_geometries.json";
@@ -122,7 +123,7 @@ void saveGeometriesToDisk() {
         return;
     f << "{\n";
     bool first = true;
-    for (const auto& [cls, box] : g_floatGeomsByClass) {
+    for (const auto &[cls, box] : g_floatGeomsByClass) {
         if (cls.empty() || box.width <= 10 || box.height <= 10)
             continue;
         if (!first)
@@ -168,7 +169,7 @@ void loadGeometriesFromDisk() {
     }
 }
 
-CBox clampToMonitor(const CBox& box, const PHLWINDOW& w) {
+CBox clampToMonitor(const CBox &box, const PHLWINDOW &w) {
     if (box.width <= 10 || box.height <= 10)
         return box;
     auto mon = w ? w->m_monitor.lock() : nullptr;
@@ -183,7 +184,7 @@ CBox clampToMonitor(const CBox& box, const PHLWINDOW& w) {
     const double monW = mon->m_size.x;
     const double monH = mon->m_size.y;
 
-    res.width  = std::clamp(res.width, 150.0, monW);
+    res.width = std::clamp(res.width, 150.0, monW);
     res.height = std::clamp(res.height, 100.0, monH);
 
     if (res.x + res.width < monX + 40 || res.x > monX + monW - 40)
@@ -194,7 +195,7 @@ CBox clampToMonitor(const CBox& box, const PHLWINDOW& w) {
     return res;
 }
 
-void saveWindowGeom(const PHLWINDOW& w) {
+void saveWindowGeom(const PHLWINDOW &w) {
     if (!w || !w->mapped())
         return;
     const auto ws = w->m_workspace;
@@ -206,7 +207,7 @@ void saveWindowGeom(const PHLWINDOW& w) {
     if (!t || !t->floating())
         return;
     const std::string cls = w->metadata().appID();
-    if (cls.empty())
+    if (cls.empty() || cls.rfind("media-preview-", 0) == 0)
         return;
     const auto box = t->position();
     if (box.width <= 50 || box.height <= 50)
@@ -214,9 +215,10 @@ void saveWindowGeom(const PHLWINDOW& w) {
 
     const auto it = g_floatGeomsByClass.find(cls);
     if (it != g_floatGeomsByClass.end()) {
-        const auto& old = it->second;
+        const auto &old = it->second;
         if (std::abs(old.x - box.x) < 1 && std::abs(old.y - box.y) < 1 &&
-            std::abs(old.width - box.width) < 1 && std::abs(old.height - box.height) < 1) {
+            std::abs(old.width - box.width) < 1 &&
+            std::abs(old.height - box.height) < 1) {
             g_floatGeoms[w.get()] = box;
             return;
         }
@@ -227,11 +229,15 @@ void saveWindowGeom(const PHLWINDOW& w) {
     saveGeometriesToDisk();
 }
 
-void applyWindowGeom(const PHLWINDOW& w) {
+void applyWindowGeom(const PHLWINDOW &w) {
     if (!w || !w->mapped())
         return;
     const auto t = w->layoutTarget();
     if (!t || !t->floating())
+        return;
+
+    const std::string cls = w->metadata().appID();
+    if (cls.rfind("media-preview-", 0) == 0)
         return;
 
     const auto git = g_floatGeoms.find(w.get());
@@ -240,7 +246,6 @@ void applyWindowGeom(const PHLWINDOW& w) {
         return;
     }
 
-    const std::string cls = w->metadata().appID();
     if (!cls.empty()) {
         const auto cit = g_floatGeomsByClass.find(cls);
         if (cit != g_floatGeomsByClass.end()) {
@@ -251,21 +256,22 @@ void applyWindowGeom(const PHLWINDOW& w) {
     }
 }
 
-inline void asyncExec(const std::string& cmd) {
+inline void asyncExec(const std::string &cmd) {
     if (Config::Supplementary::executor())
         Config::Supplementary::executor()->spawnRaw(cmd);
 }
 
-Layout::Tiled::CScrollingAlgorithm* scrollingFor(const PHLWORKSPACE& ws) {
+Layout::Tiled::CScrollingAlgorithm *scrollingFor(const PHLWORKSPACE &ws) {
     if (!ws || !ws->m_space)
         return nullptr;
     const auto algo = ws->m_space->algorithm();
     if (!algo || !algo->tiledAlgo())
         return nullptr;
-    return dynamic_cast<Layout::Tiled::CScrollingAlgorithm*>(algo->tiledAlgo().get());
+    return dynamic_cast<Layout::Tiled::CScrollingAlgorithm *>(
+        algo->tiledAlgo().get());
 }
 
-bool qualifies(const PHLWINDOW& w) {
+bool qualifies(const PHLWINDOW &w) {
     if (!w || !w->mapped() || w->isFloating())
         return false;
     const auto ws = w->m_workspace;
@@ -278,18 +284,18 @@ bool qualifies(const PHLWINDOW& w) {
     return true;
 }
 
-bool alive(Desktop::View::CWindow* raw) {
+bool alive(Desktop::View::CWindow *raw) {
     if (!raw)
         return false;
-    for (const auto& w : Desktop::windowState()->windows()) {
+    for (const auto &w : Desktop::windowState()->windows()) {
         if (w.get() == raw)
             return true;
     }
     return false;
 }
 
-PHLWINDOW findWin(Desktop::View::CWindow* raw) {
-    for (const auto& w : Desktop::windowState()->windows()) {
+PHLWINDOW findWin(Desktop::View::CWindow *raw) {
+    for (const auto &w : Desktop::windowState()->windows()) {
         if (w.get() == raw)
             return w;
     }
@@ -312,7 +318,7 @@ bool glassEnabled() {
 // doesn't exist (crashed the compositor at boot when hyprbars loads after
 // us). getConfigValue() returns a safe optional-style reply instead.
 template <typename T>
-void setConfigValue(const std::string& name, const T& value) {
+void setConfigValue(const std::string &name, const T &value) {
     if (!Config::mgr())
         return;
     const auto reply = Config::mgr()->getConfigValue(name);
@@ -320,39 +326,41 @@ void setConfigValue(const std::string& name, const T& value) {
         return; // key not registered (plugin not loaded yet) — skip silently
     if (*reply.type != typeid(T))
         return;
-    *rc<T*>(*reply.dataptr) = value;
+    *rc<T *>(*reply.dataptr) = value;
 }
 
 void syncBarTheme() {
     const bool glass = glassEnabled();
-    setConfigValue<Config::BOOL>("plugin:hyprbars:bar_blur", static_cast<Config::BOOL>(glass ? 1 : 0));
-    setConfigValue<Config::INTEGER>("plugin:hyprbars:bar_color", static_cast<Config::INTEGER>(glass ? 0xA619120C : 0xFF19120C));
+    setConfigValue<Config::BOOL>("plugin:hyprbars:bar_blur",
+                                 static_cast<Config::BOOL>(glass ? 1 : 0));
+    setConfigValue<Config::INTEGER>(
+        "plugin:hyprbars:bar_color",
+        static_cast<Config::INTEGER>(glass ? 0xA619120C : 0xFF19120C));
 }
 
 // Title bars live only in floating mode. Individual window floating and
 // fullscreen states are handled per-window by hyprbars natively.
 // In layoutmode, bars stay globally enabled in floating mode except when
-// the hymission overview is open (overview hides them so tiles aren't cluttered).
+// the hymission overview is open (overview hides them so tiles aren't
+// cluttered).
 bool overviewActive() {
     if (!IPC::Socket1::sock())
         return false;
-    const std::string reply = IPC::Socket1::sock()->invoke("hymission-overview-state");
+    const std::string reply =
+        IPC::Socket1::sock()->invoke("hymission-overview-state");
     return reply.find("\"active\":true") != std::string::npos;
 }
 
-bool barsShouldBeOn() {
-    return g_floating && !overviewActive();
-}
+bool barsShouldBeOn() { return g_floating && !overviewActive(); }
 
 void setBars(bool on) {
-    setConfigValue<Config::BOOL>("plugin:hyprbars:enabled", static_cast<Config::BOOL>(on ? 1 : 0));
+    setConfigValue<Config::BOOL>("plugin:hyprbars:enabled",
+                                 static_cast<Config::BOOL>(on ? 1 : 0));
     syncBarTheme();
 }
 
 // recompute bars from the current context (mode + fullscreen + overview)
-void refreshBars() {
-    setBars(barsShouldBeOn());
-}
+void refreshBars() { setBars(barsShouldBeOn()); }
 
 void persistMode() {
     std::ofstream f(statePath(), std::ios::trunc);
@@ -368,7 +376,7 @@ void toFloating() {
     g_focusBefore = Desktop::focusState()->window();
 
     // remember natively-floating windows so the way back never tiles them
-    for (const auto& w : Desktop::windowState()->windows()) {
+    for (const auto &w : Desktop::windowState()->windows()) {
         if (!w->isFloating() || !w->mapped())
             continue;
         const auto ws = w->m_workspace;
@@ -381,22 +389,23 @@ void toFloating() {
 
     // collect affected workspaces first (stable order by id for determinism)
     std::vector<PHLWORKSPACE> workspaces;
-    for (const auto& w : Desktop::windowState()->windows()) {
+    for (const auto &w : Desktop::windowState()->windows()) {
         if (!qualifies(w))
             continue;
         const auto ws = w->m_workspace;
-        if (std::find(workspaces.begin(), workspaces.end(), ws) == workspaces.end())
+        if (std::find(workspaces.begin(), workspaces.end(), ws) ==
+            workspaces.end())
             workspaces.push_back(ws);
     }
 
-    for (const auto& ws : workspaces) {
-        auto* sc = scrollingFor(ws);
+    for (const auto &ws : workspaces) {
+        auto *sc = scrollingFor(ws);
         if (!sc)
             continue;
         SWsSnap s;
-        s.ws     = ws;
+        s.ws = ws;
         s.offset = sc->m_scrollingData->controller->getOffset();
-        for (const auto& col : sc->m_scrollingData->columns) {
+        for (const auto &col : sc->m_scrollingData->columns) {
             SColSnap c;
             c.width = col->getColumnWidth();
             for (size_t i = 0; i < col->targetDatas.size(); ++i) {
@@ -415,9 +424,9 @@ void toFloating() {
             g_snap.push_back(std::move(s));
     }
 
-    for (const auto& s : g_snap) {
-        for (const auto& c : s.cols) {
-            for (const auto& r : c.rows) {
+    for (const auto &s : g_snap) {
+        for (const auto &c : s.cols) {
+            for (const auto &r : c.rows) {
                 auto w = findWin(r.win);
                 if (!w || !qualifies(w))
                     continue;
@@ -428,14 +437,16 @@ void toFloating() {
     }
 
     if (g_focusBefore && alive(g_focusBefore.get()))
-        Desktop::focusState()->fullWindowFocus(g_focusBefore, Desktop::FOCUS_REASON_OTHER);
+        Desktop::focusState()->fullWindowFocus(g_focusBefore,
+                                               Desktop::FOCUS_REASON_OTHER);
 
     g_floating = true;
     persistMode();
     refreshBars();
 
     // Asynchronously switch Waybar variant, update mako dock, and notify user
-    const std::string switchCmd = homeDir() + "/doty/modules/scripts/layout_mode_switch floating";
+    const std::string switchCmd =
+        homeDir() + "/doty/modules/scripts/layout_mode_switch floating";
     asyncExec(switchCmd);
 }
 
@@ -447,22 +458,23 @@ void toTiling() {
     // bars off first so retiled windows never flash them
     setBars(false);
 
-    for (const auto& w : Desktop::windowState()->windows()) {
+    for (const auto &w : Desktop::windowState()->windows()) {
         saveWindowGeom(w);
     }
 
-    const auto focusWin = [](const PHLWINDOW& w) {
+    const auto focusWin = [](const PHLWINDOW &w) {
         if (w)
-            Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_OTHER);
+            Desktop::focusState()->fullWindowFocus(w,
+                                                   Desktop::FOCUS_REASON_OTHER);
     };
 
     // 1. retile snapshot windows in saved order, focusing each predecessor
     // so the layout inserts the next window right after it.
     PHLWINDOW lastRetiled;
-    for (const auto& s : g_snap) {
+    for (const auto &s : g_snap) {
         lastRetiled.reset();
-        for (const auto& c : s.cols) {
-            for (const auto& r : c.rows) {
+        for (const auto &c : s.cols) {
+            for (const auto &r : c.rows) {
                 auto w = findWin(r.win);
                 if (!w || !w->isFloating())
                     continue;
@@ -476,7 +488,9 @@ void toTiling() {
     }
     // newcomers (opened while floating): tile after everything else.
     // Natively-floating windows (predating our float) are left alone.
-    for (const auto& w : std::vector<PHLWINDOW>(Desktop::windowState()->windows().begin(), Desktop::windowState()->windows().end())) {
+    for (const auto &w :
+         std::vector<PHLWINDOW>(Desktop::windowState()->windows().begin(),
+                                Desktop::windowState()->windows().end())) {
         if (!w->isFloating() || !w->mapped())
             continue;
         const auto ws = w->m_workspace;
@@ -502,13 +516,13 @@ void toTiling() {
 
     // 2. write exact column widths back (unitless tape fractions — exact,
     // no gap math, no converge loop).
-    for (const auto& s : g_snap) {
+    for (const auto &s : g_snap) {
         if (!s.ws)
             continue;
-        auto* sc = scrollingFor(s.ws);
+        auto *sc = scrollingFor(s.ws);
         if (!sc)
             continue;
-        for (const auto& c : s.cols) {
+        for (const auto &c : s.cols) {
             if (c.rows.empty())
                 continue;
             auto w = findWin(c.rows[0].win);
@@ -533,14 +547,16 @@ void toTiling() {
     Desktop::globalWindowController()->updateAllWindowsDecorations();
 
     if (g_focusBefore && alive(g_focusBefore.get()))
-        Desktop::focusState()->fullWindowFocus(g_focusBefore, Desktop::FOCUS_REASON_OTHER);
+        Desktop::focusState()->fullWindowFocus(g_focusBefore,
+                                               Desktop::FOCUS_REASON_OTHER);
 
     g_snap.clear();
     g_floating = false;
     persistMode();
 
     // Asynchronously switch Waybar variant, update mako dock, and notify user
-    const std::string switchCmd = homeDir() + "/doty/modules/scripts/layout_mode_switch tiling";
+    const std::string switchCmd =
+        homeDir() + "/doty/modules/scripts/layout_mode_switch tiling";
     asyncExec(switchCmd);
 }
 
@@ -550,8 +566,11 @@ void toggle() {
             toTiling();
         else
             toFloating();
-    } catch (const std::exception& e) {
-        const std::string cmd = std::string("notify-send -u critical -a \"Layout\" \"Toggle failed\" \"") + e.what() + "\" 2>/dev/null";
+    } catch (const std::exception &e) {
+        const std::string cmd =
+            std::string(
+                "notify-send -u critical -a \"Layout\" \"Toggle failed\" \"") +
+            e.what() + "\" 2>/dev/null";
         asyncExec(cmd);
     }
 }
@@ -582,13 +601,14 @@ void onWindowOpen(PHLWINDOW w) {
     }
 }
 
-int luaToggle(lua_State*) {
+int luaToggle(lua_State *) {
     toggle();
     return 0;
 }
 
-IPC::Socket1::SResponse hyprctlLayoutmode(const IPC::Socket1::SRequest& request) {
-    const auto& args = request.command;
+IPC::Socket1::SResponse
+hyprctlLayoutmode(const IPC::Socket1::SRequest &request) {
+    const auto &args = request.command;
     // exact=false passes the remainder in various shapes ("toggle",
     // "layoutmode toggle", ...), so match leniently
     if (args.find("toggle") != std::string::npos)
@@ -598,15 +618,15 @@ IPC::Socket1::SResponse hyprctlLayoutmode(const IPC::Socket1::SRequest& request)
     else if (args.find("syncoverview") != std::string::npos)
         refreshBars();
     if (g_floating)
-        return "{\"text\":\"F\",\"class\":\"floating\",\"tooltip\":\"Floating layout — click to tile\"}\n";
-    return "{\"text\":\"T\",\"class\":\"tiling\",\"tooltip\":\"Tiling layout — click to float\"}\n";
+        return "{\"text\":\"F\",\"class\":\"floating\",\"tooltip\":\"Floating "
+               "layout — click to tile\"}\n";
+    return "{\"text\":\"T\",\"class\":\"tiling\",\"tooltip\":\"Tiling layout — "
+           "click to float\"}\n";
 }
 
 } // namespace
 
-APICALL EXPORT std::string PLUGIN_API_VERSION() {
-    return HYPRLAND_API_VERSION;
-}
+APICALL EXPORT std::string PLUGIN_API_VERSION() { return HYPRLAND_API_VERSION; }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     g_handle = handle;
@@ -620,74 +640,103 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         g_floating = (mode == "floating");
     }
 
-    if (!HyprlandAPI::addLuaFunction(g_handle, "layoutmode", "toggle", luaToggle)) {
-        HyprlandAPI::addNotification(g_handle, "[layoutmode] failed to register lua function", CHyprColor(1.F, 0.3F, 0.3F, 1.F), 5000);
-        return {"layoutmode", "Global tiling/floating toggle", "parazeeknova",  "0.2.1"};
+    if (!HyprlandAPI::addLuaFunction(g_handle, "layoutmode", "toggle",
+                                     luaToggle)) {
+        HyprlandAPI::addNotification(
+            g_handle, "[layoutmode] failed to register lua function",
+            CHyprColor(1.F, 0.3F, 0.3F, 1.F), 5000);
+        return {"layoutmode", "Global tiling/floating toggle", "parazeeknova",
+                "0.2.1"};
     }
 
-    g_hyprCmd = HyprlandAPI::registerHyprCtlCommand(g_handle, IPC::Socket1::SCommand{
-                                                                  .name  = "layoutmode",
-                                                                  .match = IPC::Socket1::COMMAND_MATCH_PREFIX,
-                                                                  .handler = hyprctlLayoutmode,
-                                                              });
+    g_hyprCmd = HyprlandAPI::registerHyprCtlCommand(
+        g_handle, IPC::Socket1::SCommand{
+                      .name = "layoutmode",
+                      .match = IPC::Socket1::COMMAND_MATCH_PREFIX,
+                      .handler = hyprctlLayoutmode,
+                  });
     if (!g_hyprCmd)
-        HyprlandAPI::addNotification(g_handle, "[layoutmode] failed to register hyprctl command", CHyprColor(1.F, 0.3F, 0.3F, 1.F), 5000);
+        HyprlandAPI::addNotification(
+            g_handle, "[layoutmode] failed to register hyprctl command",
+            CHyprColor(1.F, 0.3F, 0.3F, 1.F), 5000);
 
-    static const auto openListener = Event::bus()->m_events.window.open.listen([](PHLWINDOW w) { onWindowOpen(w); });
+    static const auto openListener = Event::bus()->m_events.window.open.listen(
+        [](PHLWINDOW w) { onWindowOpen(w); });
     (void)openListener;
 
-    static const auto updateRulesListener = Event::bus()->m_events.window.updateRules.listen([](PHLWINDOW w) {
-        if (!w || !w->isFloating() || w->metadata().appID().empty())
-            return;
-        if (g_floatGeoms.find(w.get()) == g_floatGeoms.end())
-            applyWindowGeom(w);
-    });
+    static const auto updateRulesListener =
+        Event::bus()->m_events.window.updateRules.listen([](PHLWINDOW w) {
+            if (!w || !w->isFloating() || w->metadata().appID().empty())
+                return;
+            if (g_floatGeoms.find(w.get()) == g_floatGeoms.end())
+                applyWindowGeom(w);
+        });
     (void)updateRulesListener;
 
-    static const auto floatingListener = Event::bus()->m_events.window.floating.listen([](PHLWINDOW w) {
-        if (w && w->isFloating())
-            applyWindowGeom(w);
-    });
+    static const auto floatingListener =
+        Event::bus()->m_events.window.floating.listen([](PHLWINDOW w) {
+            if (w && w->isFloating())
+                applyWindowGeom(w);
+        });
     (void)floatingListener;
 
-    static const auto closeListener = Event::bus()->m_events.window.close.listen([](PHLWINDOW w) {
-        saveWindowGeom(w);
-        refreshBars();
-    });
+    static const auto closeListener =
+        Event::bus()->m_events.window.close.listen([](PHLWINDOW w) {
+            saveWindowGeom(w);
+            if (w) {
+                g_floatGeoms.erase(w.get());
+                g_nativeFloating.erase(std::remove(g_nativeFloating.begin(),
+                                                   g_nativeFloating.end(),
+                                                   w.get()),
+                                       g_nativeFloating.end());
+                if (g_lastFocusedWindow == w)
+                    g_lastFocusedWindow.reset();
+            }
+            refreshBars();
+        });
     (void)closeListener;
 
-    static const auto fsListener = Event::bus()->m_events.window.fullscreen.listen([]() { refreshBars(); });
+    static const auto fsListener =
+        Event::bus()->m_events.window.fullscreen.listen(
+            []() { refreshBars(); });
     (void)fsListener;
 
-    static const auto wsListener = Event::bus()->m_events.workspace.active.listen([]() { refreshBars(); });
+    static const auto wsListener =
+        Event::bus()->m_events.workspace.active.listen([]() { refreshBars(); });
     (void)wsListener;
 
-    static const auto winActiveListener = Event::bus()->m_events.window.active.listen([](PHLWINDOW w, Desktop::eFocusReason) {
-        if (g_lastFocusedWindow && alive(g_lastFocusedWindow.get()))
-            saveWindowGeom(g_lastFocusedWindow);
-        g_lastFocusedWindow = w;
-        refreshBars();
-    });
+    static const auto winActiveListener =
+        Event::bus()->m_events.window.active.listen(
+            [](PHLWINDOW w, Desktop::eFocusReason) {
+                if (g_lastFocusedWindow && alive(g_lastFocusedWindow.get()))
+                    saveWindowGeom(g_lastFocusedWindow);
+                g_lastFocusedWindow = w;
+                refreshBars();
+            });
     (void)winActiveListener;
 
-    static const auto mouseButtonListener = Event::bus()->m_events.input.mouse.button.listen([](const IPointer::SButtonEvent& e, Event::SCallbackInfo&) {
-        if (e.state == 0) {
-            const auto active = Desktop::focusState()->window();
-            if (active)
-                saveWindowGeom(active);
-        }
-    });
+    static const auto mouseButtonListener =
+        Event::bus()->m_events.input.mouse.button.listen(
+            [](const IPointer::SButtonEvent &e, Event::SCallbackInfo &) {
+                if (e.state == 0) {
+                    const auto active = Desktop::focusState()->window();
+                    if (active)
+                        saveWindowGeom(active);
+                }
+            });
     (void)mouseButtonListener;
 
     // hyprbars may load after us; re-sync bars on every config reload
-    static const auto cfgListener = Event::bus()->m_events.config.reloaded.listen([]() { refreshBars(); });
+    static const auto cfgListener =
+        Event::bus()->m_events.config.reloaded.listen([]() { refreshBars(); });
     (void)cfgListener;
 
-    return {"layoutmode", "Global tiling/floating toggle", "parazeeknova",  "0.2.1"};
+    return {"layoutmode", "Global tiling/floating toggle", "parazeeknova",
+            "0.2.1"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
-    for (const auto& w : Desktop::windowState()->windows()) {
+    for (const auto &w : Desktop::windowState()->windows()) {
         saveWindowGeom(w);
     }
     if (g_hyprCmd) {
