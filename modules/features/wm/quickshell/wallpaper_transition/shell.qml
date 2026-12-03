@@ -40,7 +40,7 @@ ShellRoot {
         property: "progress"
         from: 0
         to: 1
-        duration: 1100
+        duration: Quickshell.env("DOTY_WALLPAPER_PREVIEW") === "1" ? 520 : 1100
         onFinished: handoff.running = true
     }
 

@@ -100,7 +100,7 @@ fn already_displayed(outputs: &str, path: &Path) -> bool {
     })
 }
 
-fn show_transition(path: &Path, field: &Path, outline: bool) -> io::Result<bool> {
+fn show_transition(path: &Path, field: &Path, outline: bool, preview: bool) -> io::Result<bool> {
     let config = wabi::quickshell_dir().join("wallpaper_transition/shell.qml");
     if !config.is_file() || path.to_str().is_none() || field.to_str().is_none() {
         return Ok(false);
@@ -110,6 +110,7 @@ fn show_transition(path: &Path, field: &Path, outline: bool) -> io::Result<bool>
         .arg(config)
         .env("DOTY_WALLPAPER_IMAGE", path)
         .env("DOTY_WALLPAPER_FIELD", field)
+        .env("DOTY_WALLPAPER_PREVIEW", if preview { "1" } else { "0" })
         .env(
             "DOTY_WALLPAPER_MODE",
             if outline { "outline" } else { "colonies" },
@@ -137,12 +138,14 @@ fn show_image(path: &Path, action: Action, previous: &[u8], current: &[u8]) -> i
     }
 
     let animate = !matches!(action, Action::Restore | Action::Refresh);
-    if animate && action != Action::Preview && supports_outline(path) {
+    if animate && supports_outline(path) {
         let cache = thumbnail_cache();
+        let preview = action == Action::Preview;
         let result = match outline::cached_outline(&cache, path) {
-            Some(field) => show_transition(path, &field, true),
+            Some(field) => show_transition(path, &field, true, preview),
+            None if preview => Ok(false),
             None => outline::prepare_colonies(&cache, path)
-                .and_then(|field| show_transition(path, &field, false)),
+                .and_then(|field| show_transition(path, &field, false, false)),
         };
         match result {
             Ok(true) => {
