@@ -1,0 +1,52 @@
+{
+  lib,
+  runCommand,
+  imagemagick,
+  nixos-icons,
+  colors,
+}:
+let
+  # The console palette is rendered by wabi from the same colors as the desktop.
+  background = builtins.elemAt colors 0;
+  accent = builtins.elemAt colors 2;
+  foreground = builtins.elemAt colors 7;
+  surface = builtins.elemAt colors 8;
+  rgb =
+    color:
+    lib.concatMapStringsSep ", "
+      (offset: toString (lib.fromHexString (builtins.substring offset 2 color) / 255.0))
+      [
+        0
+        2
+        4
+      ];
+in
+runCommand "doty-plymouth-theme" { nativeBuildInputs = [ imagemagick ]; } ''
+  dest="$out/share/plymouth/themes/doty"
+  mkdir -p "$dest"
+  cd "$dest"
+
+  cat > doty.plymouth <<EOF
+  [Plymouth Theme]
+  Name=Doty
+  Description=Doty disk unlock and boot progress
+  ModuleName=script
+
+  [script]
+  ImageDir=$dest
+  ScriptFile=$dest/doty.script
+  EOF
+
+  substitute ${./doty.script} doty.script \
+    --replace-fail @background@ '${rgb background}' \
+    --replace-fail @foreground@ '${rgb foreground}'
+
+  magick ${nixos-icons}/share/icons/hicolor/128x128/apps/nix-snowflake-white.png \
+    -resize 92x92 -fill '#${accent}' -colorize 100 -define png:color-type=6 logo.png
+  magick -size 360x48 xc:none -fill '#${surface}' -stroke '#${accent}' -strokewidth 1 \
+    -draw 'roundrectangle 1,1 358,46 13,13' -define png:color-type=6 field.png
+  magick -size 260x4 xc:none -fill '#${surface}' \
+    -draw 'roundrectangle 0,0 259,3 2,2' -define png:color-type=6 track.png
+  magick -size 260x4 xc:none -fill '#${accent}' \
+    -draw 'roundrectangle 0,0 259,3 2,2' -define png:color-type=6 fill.png
+''

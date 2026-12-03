@@ -1,0 +1,131 @@
+Window.SetBackgroundTopColor(@background@);
+Window.SetBackgroundBottomColor(@background@);
+
+logoImage = Image("logo.png");
+fieldImage = Image("field.png");
+trackImage = Image("track.png");
+fillImage = Image("fill.png");
+placeholderImage = Image.Text("Disk passphrase", @foreground@, 0.78, "DejaVu Sans 13");
+
+logo = Sprite(logoImage);
+field = Sprite(fieldImage);
+track = Sprite(trackImage);
+fill = Sprite();
+promptLabel = Sprite();
+entry = Sprite();
+messageLabel = Sprite();
+asking = 0;
+prompt = "";
+message = "";
+promptImage = NULL;
+entryImage = NULL;
+messageImage = NULL;
+fillWidth = 0;
+
+fun center(sprite, picture, x, y, z) {
+    sprite.SetPosition(x - picture.GetWidth() / 2, y - picture.GetHeight() / 2, z);
+}
+
+fun label(text, size, maxWidth) {
+    picture = Image.Text(text, @foreground@, 1, "DejaVu Sans " + size);
+    if (picture.GetWidth() > maxWidth) {
+        picture = picture.Scale(maxWidth, picture.GetHeight() * maxWidth / picture.GetWidth());
+    }
+    return picture;
+}
+
+fun refresh() {
+    x = Window.GetX() + Window.GetWidth() / 2;
+    y = Window.GetY() + Window.GetHeight() / 2;
+    center(logo, logoImage, x, y - 88, 1);
+
+    asking = global.asking;
+    question = asking && global.prompt != "";
+    logo.SetOpacity(!asking);
+    field.SetOpacity(asking);
+    entry.SetOpacity(asking);
+    promptLabel.SetOpacity(question);
+    track.SetOpacity(!asking);
+    fill.SetOpacity(!asking && global.fillWidth > 0);
+
+    if (asking) {
+        center(field, fieldImage, x, y, 1);
+        center(entry, global.entryImage, x, y, 2);
+        if (question) {
+            center(promptLabel, global.promptImage, x, y - 50, 2);
+        }
+    } else {
+        center(track, trackImage, x, y + 30, 1);
+        fill.SetPosition(x - trackImage.GetWidth() / 2, y + 28, 2);
+    }
+
+    showStatus = global.message != "" && (!asking || question);
+    messageLabel.SetOpacity(showStatus);
+    if (showStatus) {
+        center(messageLabel, global.messageImage, x, y + 83, 2);
+    }
+}
+
+fun updateEntry(picture) {
+    global.asking = 1;
+    global.entryImage = picture;
+    entry.SetImage(picture);
+}
+
+fun displayPassword(text, count) {
+    global.prompt = "";
+    if (count <= 0) {
+        updateEntry(placeholderImage);
+    } else {
+        dots = "";
+        for (i = 0; i < count && i < 32; i++) {
+            dots += "•";
+        }
+        updateEntry(label(dots, 14, 312));
+    }
+}
+
+fun displayQuestion(text, answer) {
+    if (global.prompt != text) {
+        global.prompt = text;
+        global.promptImage = label(text, 13, Window.GetWidth() - 40);
+        promptLabel.SetImage(global.promptImage);
+    }
+    updateEntry(label(answer + " ", 13, 312));
+}
+
+fun displayNormal() {
+    global.asking = 0;
+}
+
+fun showMessage(text) {
+    global.message = text;
+    global.messageImage = label(text, 11, Window.GetWidth() - 40);
+    messageLabel.SetImage(global.messageImage);
+}
+
+fun hideMessage(text) {
+    if (global.message == text) {
+        global.message = "";
+    }
+}
+
+fun bootProgress(duration, fraction) {
+    if (fraction > 1) {
+        fraction = 1;
+    }
+    width = Math.Int(trackImage.GetWidth() * fraction);
+    if (width > global.fillWidth) {
+        global.fillWidth = width;
+        fill.SetImage(fillImage.Scale(width, trackImage.GetHeight()));
+    }
+}
+
+Plymouth.SetRefreshFunction(refresh);
+Plymouth.SetDisplayPasswordFunction(displayPassword);
+Plymouth.SetDisplayQuestionFunction(displayQuestion);
+Plymouth.SetDisplayNormalFunction(displayNormal);
+Plymouth.SetDisplayMessageFunction(showMessage);
+Plymouth.SetHideMessageFunction(hideMessage);
+Plymouth.SetBootProgressFunction(bootProgress);
+refresh();

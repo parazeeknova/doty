@@ -13,6 +13,7 @@
     {
       imports = [
         self.nixosModules.apostropheHardware
+        self.nixosModules.apostropheBootSplash
         self.nixosModules.apostropheStorage
         self.nixosModules.apostropheSecrets
         self.nixosModules.apostropheWindows
@@ -51,6 +52,7 @@
       ];
 
       # -- Boot --
+      boot.loader.timeout = 1;
       boot.loader.systemd-boot.enable = false;
       boot.loader.limine.enable = true;
       boot.loader.limine.efiInstallAsRemovable = false;
@@ -59,7 +61,10 @@
         autoGenerateKeys = true;
         autoEnrollKeys.enable = false;
       };
-      boot.loader.limine.extraConfig = builtins.readFile ../../../modules/features/wm/theming/limine-theme.conf;
+      boot.loader.limine.extraConfig = ''
+        quiet: yes
+        ${builtins.readFile ../../../modules/features/wm/theming/limine-theme.conf}
+      '';
       boot.loader.efi.canTouchEfiVariables = true;
       # BORE keeps interactive work responsive during parallel builds. The
       # v3 target matches Alder Lake's AVX2 instruction set.
@@ -196,7 +201,10 @@
         description = "Record battery drain and hardware residency across sleep";
         wantedBy = [ "sleep.target" ];
         before = [ "sleep.target" ];
-        path = [ pkgs.util-linux pkgs.systemd ];
+        path = [
+          pkgs.util-linux
+          pkgs.systemd
+        ];
         unitConfig.StopWhenUnneeded = true;
         serviceConfig = {
           Type = "oneshot";
