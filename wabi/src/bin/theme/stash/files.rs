@@ -1,15 +1,17 @@
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use wabi::wallpaper::{Revision, models::sha256};
+
+use crate::power;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ImageInfo {
@@ -103,6 +105,7 @@ fn png_has_animation(path: &Path) -> Result<bool> {
 }
 
 pub fn prepare(path: &Path, preview: &Path) -> Result<(ImageInfo, Option<String>)> {
+    power::require_ac()?;
     let meta = fs::symlink_metadata(path)?;
     ensure!(meta.is_file(), "expected a regular file");
     let mut info = ImageInfo {
@@ -141,7 +144,10 @@ pub fn prepare(path: &Path, preview: &Path) -> Result<(ImageInfo, Option<String>
         }
         .to_ascii_lowercase();
         let input = open(path)?;
-        let output = Command::new("magick")
+        let mut stdout = tempfile::tempfile()?;
+        let mut stderr = tempfile::tempfile()?;
+        let mut decoder = Command::new("magick");
+        decoder
             .args([
                 "-regard-warnings",
                 "-limit",
@@ -190,18 +196,26 @@ pub fn prepare(path: &Path, preview: &Path) -> Result<(ImageInfo, Option<String>
             ])
             .arg(preview)
             .stdin(Stdio::from(input))
-            .output()
+            .stdout(Stdio::from(stdout.try_clone()?))
+            .stderr(Stdio::from(stderr.try_clone()?));
+        let status = power::run(&mut decoder, Duration::from_secs(35), "image preview")
             .context("running ImageMagick")?;
-        ensure!(
-            output.status.success(),
-            "image decode failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-                .trim()
-                .chars()
-                .take(180)
-                .collect::<String>()
-        );
-        let dimensions = String::from_utf8(output.stdout)?;
+        if !status.success() {
+            stderr.rewind()?;
+            let mut message = Vec::new();
+            stderr.take(512).read_to_end(&mut message)?;
+            bail!(
+                "image decode failed: {}",
+                String::from_utf8_lossy(&message)
+                    .trim()
+                    .chars()
+                    .take(180)
+                    .collect::<String>()
+            );
+        }
+        stdout.rewind()?;
+        let mut dimensions = String::new();
+        stdout.take(128).read_to_string(&mut dimensions)?;
         let (width, height) = dimensions
             .split_once(' ')
             .context("missing image dimensions")?;
@@ -210,10 +224,11 @@ pub fn prepare(path: &Path, preview: &Path) -> Result<(ImageInfo, Option<String>
         ensure!(info.width > 0 && info.height > 0, "empty image");
         Ok(unassessed.then(|| "multi-frame format requires manual review".into()))
     })();
-    Ok((
-        info,
-        inspect.unwrap_or_else(|error| Some(format!("{error:#}"))),
-    ))
+    match inspect {
+        Err(error) if error.is::<power::AcRequired>() => Err(error),
+        Err(error) => Ok((info, Some(format!("{error:#}")))),
+        Ok(review) => Ok((info, review)),
+    }
 }
 
 fn rename_noclobber(from: &Path, to: &Path) -> io::Result<bool> {
@@ -302,7 +317,6 @@ fn publish_copy(
     hash: &str,
     revision: Revision,
 ) -> Result<()> {
-    use std::io::Seek;
     source.rewind()?;
     let source_metadata = source.metadata()?;
     let parent = to.parent().context("destination has no parent")?;

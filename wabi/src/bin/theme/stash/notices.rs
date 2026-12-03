@@ -3,6 +3,7 @@ use std::fs;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use serde_json::json;
 
@@ -101,15 +102,18 @@ fn thumbnail(id: i64, preview: &Path) -> Option<PathBuf> {
     let directory = wabi::wallpaper::thumbnail_cache().join("stash-notices");
     fs::create_dir_all(&directory).ok()?;
     let path = directory.join(format!("{id}.jpg"));
-    let status = Command::new("magick")
-        .args(["-limit", "thread", "1"])
-        .arg(preview)
-        .args(["-thumbnail", "384x256>", "-strip"])
-        .arg(&path)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok()?;
+    let status = crate::power::run(
+        Command::new("magick")
+            .args(["-limit", "thread", "1"])
+            .arg(preview)
+            .args(["-thumbnail", "384x256>", "-strip"])
+            .arg(&path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+        Duration::from_secs(10),
+        "notification thumbnail",
+    )
+    .ok()?;
     if !status.success() {
         return None;
     }

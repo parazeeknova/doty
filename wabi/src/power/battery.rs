@@ -38,7 +38,7 @@ fn supplies() -> impl Iterator<Item = PathBuf> {
         .map(|entry| entry.path())
 }
 
-fn ac_online() -> Option<bool> {
+pub fn ac_online() -> Option<bool> {
     let mut found = false;
     for path in supplies() {
         let kind = read_trimmed(&path.join("type"));

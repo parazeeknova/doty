@@ -5,6 +5,7 @@ mod models;
 mod notices;
 mod pipeline;
 mod policy;
+mod power;
 
 use std::env;
 use std::fs::{self, File, OpenOptions};
@@ -122,6 +123,7 @@ fn execute() -> Result<()> {
                 .and_then(|()| pipeline::watch(&settings, command != "watch"));
             if let Err(error) = &result
                 && !error.is::<pipeline::ReportedFailure>()
+                && !error.is::<power::AcRequired>()
             {
                 notices::failure(
                     "Wallpaper import failed",
@@ -134,11 +136,7 @@ fn execute() -> Result<()> {
         }
         "models" => {
             let _lock = settings.lock()?;
-            for stage in ["siglip-vision", "siglip-text", "pixai", "marqo"] {
-                if stage != "marqo" || settings.marqo {
-                    models::install(&settings.models, stage)?;
-                }
-            }
+            pipeline::download_models()?;
         }
         "__worker" => pipeline::worker(&settings, values)?,
         "copy" | "open" | "open-dotfiles" => {
@@ -184,11 +182,14 @@ fn execute() -> Result<()> {
                     let _lock = settings.lock()?;
                     let text = values.join(" ");
                     ensure!(!text.trim().is_empty(), "provide a text query");
-                    let embedding = inference::text_embedding(&settings.models, &text)?;
+                    let embedding = pipeline::text_embedding(&text)?;
                     index::nearest(&db, &embedding, models::SIGLIP_VERSION, None)?;
                 }
                 "similar" => index::similar(&db, id(values)?)?,
                 "pick" | "rotate" => {
+                    if command == "rotate" && !power::on_ac() {
+                        return Ok(());
+                    }
                     ensure!(values.len() <= 1, "provide at most one category");
                     let current =
                         wabi::read_trimmed(&wabi::home_dir().join(".cache/last_wallpaper"));
