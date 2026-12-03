@@ -147,7 +147,7 @@ pub fn store(
     let (subject, setting) = crate::policy::describe(result, route.detail.as_deref());
     let metadata = json!({
         "route":route,
-        "description":{"subject":subject,"setting":setting,"mood":crate::policy::mood(result)},
+        "description":{"subject":subject,"setting":setting,"scene":crate::policy::scene_name(result),"mood":crate::policy::mood(result)},
         "general":result.general.as_ref().map(general_scores),
         "anime":result.anime,
         "marqo_nsfw":result.marqo_nsfw,
@@ -406,6 +406,7 @@ pub fn list(db: &Connection, terms: &[String]) -> Result<()> {
         for pointer in [
             "/general/color",
             "/description/subject",
+            "/description/scene",
             "/description/setting",
             "/description/mood",
             "/route/detail",
@@ -465,11 +466,14 @@ pub fn nearest(
 ) -> Result<()> {
     let mut query = db.prepare(
         "SELECT id, destination, embedding, sha256 FROM images
-        WHERE state = 'ready' AND embedding_model = ?",
+        WHERE state = 'ready' AND (embedding_model = ? OR embedding_model GLOB ?)",
     )?;
     let target_norm = target.iter().map(|v| v * v).sum::<f32>().sqrt();
     let mut ranked = Vec::new();
-    for row in query.query_map([model], |r| {
+    // Prompt revisions change classification scores but use the same encoders.
+    let base_model = model.split_once("-prompts").map_or(model, |(base, _)| base);
+    let compatible_models = format!("{base_model}-prompts[0-9]*");
+    for row in query.query_map(params![base_model, compatible_models], |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, String>(1)?,

@@ -8,10 +8,30 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("Anime", "a manga or anime-style illustration"),
     ("Anime", "an anime landscape background drawing"),
     (
+        "Anime",
+        "a detailed anime background illustration of a shop or convenience store",
+    ),
+    (
+        "Anime",
+        "a digitally rendered anime scene with a small stylized character in a realistic interior",
+    ),
+    (
+        "Anime",
+        "an anime screenshot or video game scene with a cel-shaded character",
+    ),
+    (
         "Paintings",
         "a traditional painting with visible brushstrokes",
     ),
     ("Paintings", "an oil painting by a fine art painter"),
+    (
+        "Paintings",
+        "a historical oil painting showing a rider on horseback",
+    ),
+    (
+        "Paintings",
+        "a painted historical scene or seascape on canvas",
+    ),
     (
         "Paintings",
         "a watercolor or digitally painted illustration",
@@ -172,7 +192,14 @@ fn best(scores: &Scores) -> Option<(&str, f32, f32)> {
 
 pub fn needs_anime(general: &General) -> bool {
     let anime = score(&general.categories, "Anime");
-    best(&general.categories).is_some_and(|(_, top, _)| top - anime < 1.2)
+    best(&general.categories).is_some_and(|(category, top, _)| {
+        let margin = if matches!(category, "Photography" | "Other") && top < -5.0 {
+            2.0
+        } else {
+            1.2
+        };
+        top - anime < margin
+    })
 }
 
 fn score(scores: &Scores, key: &str) -> f32 {
@@ -180,20 +207,23 @@ fn score(scores: &Scores, key: &str) -> f32 {
 }
 
 fn category(result: &Classification) -> (&str, bool) {
-    let Some((label, top, margin)) = result.general.as_ref().and_then(|g| best(&g.categories))
-    else {
+    let Some(general) = &result.general else {
         return ("Other", true);
     };
-    if label != "Anime"
-        && let Some(anime) = &result.anime
-        && result
-            .general
-            .as_ref()
-            .is_some_and(|g| top - score(&g.categories, "Anime") < 1.1)
-        && anime
+    let Some((label, top, margin)) = best(&general.categories) else {
+        return ("Other", true);
+    };
+    if let Some(anime) = &result.anime
+        && needs_anime(general)
+        && (anime
             .tags
             .get("character")
             .is_some_and(|scores| scores.values().any(|v| *v >= 0.65))
+            || (top - score(&general.categories, "Anime") < 2.0
+                && anime
+                    .tags
+                    .get("general")
+                    .is_some_and(|tags| score(tags, "1girl").max(score(tags, "1boy")) >= 0.85)))
     {
         return ("Anime", false);
     }
@@ -215,7 +245,7 @@ fn rating(result: &Classification, category: &str) -> Rating {
         if let Some(scores) = result.anime.as_ref().and_then(|a| a.tags.get("rating")) {
             let unsafe_score = score(scores, "rating:q").max(score(scores, "rating:e"));
             let suggestive = score(scores, "rating:s");
-            if unsafe_score >= 0.55 || suggestive >= 0.70 {
+            if unsafe_score >= 0.55 {
                 return Rating::Sensitive;
             }
             if score(scores, "rating:g") >= 0.65
@@ -440,19 +470,27 @@ pub fn route(result: &Classification, width: u32, height: u32, original: &str) -
     }
 
     let (subject, setting) = describe(result, detail.as_deref());
+    let scene = scene_name(result);
+    let named_character = character.is_some();
     let first = character.unwrap_or_else(|| slug(&subject, "_", 4, 42).to_lowercase());
     let second = slug(&setting, "_", 5, 48).to_lowercase();
     let fallback = slug(detail.as_deref().unwrap_or(original), "_", 6, 64).to_lowercase();
-    let name = match (first.is_empty(), second.is_empty()) {
-        (false, false)
-            if first != second && !second.ends_with(&first) && !first.ends_with(&second) =>
-        {
-            format!("{first}_{second}")
+    let name = if !scene.is_empty()
+        && (category == "Paintings" || (category == "Anime" && !named_character))
+    {
+        scene.to_string()
+    } else {
+        match (first.is_empty(), second.is_empty()) {
+            (false, false)
+                if first != second && !second.ends_with(&first) && !first.ends_with(&second) =>
+            {
+                format!("{first}_{second}")
+            }
+            (false, _) => first,
+            (_, false) => second,
+            _ if !fallback.is_empty() => fallback,
+            _ => "image".into(),
         }
-        (false, _) => first,
-        (_, false) => second,
-        _ if !fallback.is_empty() => fallback,
-        _ => "image".into(),
     };
     let desktop = rating == Rating::Safe && reason.is_none() && suitability == Use::Desktop;
     Route {
@@ -468,6 +506,43 @@ pub fn route(result: &Classification, width: u32, height: u32, original: &str) -
 }
 
 pub const SEMANTICS: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "scene",
+        "man_on_horse",
+        "a historical oil painting showing a rider on horseback",
+        &[],
+    ),
+    (
+        "scene",
+        "girl_in_store",
+        "a girl standing inside a convenience store behind a counter",
+        &[],
+    ),
+    (
+        "scene",
+        "",
+        "an outdoor or indoor scene with no distinctive activity",
+        &[],
+    ),
+    (
+        "environment",
+        "store",
+        "the interior of a convenience store, shop, or supermarket",
+        &["shop", "convenience_store", "store"],
+    ),
+    (
+        "environment",
+        "coast",
+        "a shoreline beside the sea",
+        &["shore", "coast"],
+    ),
+    (
+        "subject",
+        "rider",
+        "a man on horseback",
+        &["horseback_riding"],
+    ),
+    ("subject", "girl", "a girl as the main subject", &["1girl"]),
     (
         "environment",
         "rooftop",
@@ -716,6 +791,10 @@ pub fn describe(result: &Classification, detail: Option<&str>) -> (String, Strin
     (subject.into(), setting)
 }
 
+pub fn scene_name(result: &Classification) -> &'static str {
+    semantic(result, "scene", false)
+}
+
 pub fn mood(result: &Classification) -> &'static str {
     semantic(result, "mood", false)
 }
@@ -771,6 +850,19 @@ mod tests {
         assert_eq!(route.rating, Rating::Uncertain);
         assert_eq!(route.directory, PathBuf::from("Review"));
         assert!(!route.desktop);
+    }
+
+    #[test]
+    fn suggestive_score_alone_requires_review() {
+        let result = anime(&[
+            ("rating:s", 0.79),
+            ("rating:g", 0.20),
+            ("rating:q", 0.004),
+            ("rating:e", 0.0002),
+        ]);
+        let route = route(&result, 1920, 1080, "download");
+        assert_eq!(route.rating, Rating::Uncertain);
+        assert_eq!(route.directory, PathBuf::from("Review"));
     }
 
     #[test]
