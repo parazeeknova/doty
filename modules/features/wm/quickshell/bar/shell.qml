@@ -9,6 +9,7 @@ import Quickshell.Services.Pipewire
 import Quickshell.Services.SystemTray
 import Quickshell.Services.UPower
 import Quickshell.Wayland
+import Quickshell.Widgets
 
 Scope {
     id: root
@@ -479,12 +480,13 @@ Scope {
         return baseVol;
     }
 
-    function audioText(): string {
+    function audioParts() {
         var sink = root.activeAudioSink;
-        if (!sink || !sink.audio)
-            return "";
-        if (sink.audio.muted)
-            return "";
+        if (!sink || !sink.audio || sink.audio.muted)
+            return {
+                pct: "",
+                icon: ""
+            };
 
         var vol = root.effectiveAudioPercent();
         var bonus = root.activeAudioOverdriveBonus();
@@ -513,23 +515,47 @@ Scope {
         }
 
         if (isBt)
-            return icon + "";
-        return volStr + " " + icon;
+            return {
+                pct: "",
+                icon: icon + ""
+            };
+        return {
+            pct: volStr,
+            icon: icon
+        };
+    }
+
+    function audioPercentText(): string {
+        return root.audioParts().pct;
+    }
+
+    function audioIconText(): string {
+        return root.audioParts().icon;
+    }
+
+    function audioText(): string {
+        var parts = root.audioParts();
+        return parts.pct !== "" ? (parts.pct + " " + parts.icon) : parts.icon;
     }
 
     function audioTooltipName(): string {
         var sink = root.activeAudioSink;
+        var base = "";
         if (!sink || !sink.audio)
-            return "Audio · Unavailable";
-        if (sink.audio.muted)
-            return "Volume · Muted";
-        var vol = root.effectiveAudioPercent();
-        var bonus = root.activeAudioOverdriveBonus();
-        if (vol > 100)
-            return "Volume · " + vol + "% (Overdrive)";
-        if (bonus > 0)
-            return "Volume · " + vol + "% (+" + bonus + "% Overdrive)";
-        return "Volume · " + vol + "%";
+            base = "Audio · Unavailable";
+        else if (sink.audio.muted)
+            base = "Volume · Muted";
+        else {
+            var vol = root.effectiveAudioPercent();
+            var bonus = root.activeAudioOverdriveBonus();
+            if (vol > 100)
+                base = "Volume · " + vol + "% (Overdrive)";
+            else if (bonus > 0)
+                base = "Volume · " + vol + "% (+" + bonus + "% Overdrive)";
+            else
+                base = "Volume · " + vol + "%";
+        }
+        return root.mediaPlaying ? (base + " · " + root.mediaTooltipName()) : base;
     }
 
     // Battery helper (matches format-full: "" and format-plugged: "")
@@ -690,6 +716,126 @@ Scope {
         onTriggered: {
             if (!vpnStatusProc.running)
                 vpnStatusProc.running = true;
+        }
+    }
+
+    // Active playing media metadata & album art (near volume indicator)
+    property bool mediaPlaying: false
+    property string mediaTitle: ""
+    property string mediaArtist: ""
+    property string mediaPlayer: ""
+    property string mediaArtUrl: ""
+
+    function refreshMediaStatus() {
+        if (!mediaStatusProc.running)
+            mediaStatusProc.running = true;
+    }
+
+    function toggleMediaPlayPause() {
+        Quickshell.execDetached(["playerctl", "play-pause"]);
+        mediaQuickRefreshTimer.restart();
+    }
+
+    function mediaTooltipName(): string {
+        if (!root.mediaPlaying)
+            return "Media";
+        var label = root.mediaTitle !== "" ? root.mediaTitle : "Now Playing";
+        if (root.mediaArtist !== "")
+            label += " · " + root.mediaArtist;
+        if (root.mediaPlayer !== "")
+            label += " (" + root.mediaPlayer + ")";
+        return label;
+    }
+
+    Process {
+        id: mediaStatusProc
+        command: [root.homeDir + "/.config/quickshell/volume_popup/get_audio_status"]
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    var data = JSON.parse(text);
+                    var m = data ? data.media : null;
+                    if (m && m.status === "Playing" && m.art_url && String(m.art_url).trim() !== "") {
+                        root.mediaPlaying = true;
+                        root.mediaTitle = m.title || "";
+                        root.mediaArtist = m.artist || "";
+                        root.mediaPlayer = m.player || "";
+                        root.mediaArtUrl = String(m.art_url).trim();
+                    } else {
+                        root.mediaPlaying = false;
+                        root.mediaTitle = "";
+                        root.mediaArtist = "";
+                        root.mediaPlayer = "";
+                        root.mediaArtUrl = "";
+                    }
+                } catch (_) {
+                    root.mediaPlaying = false;
+                    root.mediaTitle = "";
+                    root.mediaArtist = "";
+                    root.mediaPlayer = "";
+                    root.mediaArtUrl = "";
+                }
+            }
+        }
+    }
+
+    FileView {
+        id: currentMediaSourceFile
+        path: "file:///tmp/quickshell_current_media_player"
+        watchChanges: true
+        onFileChanged: root.refreshMediaStatus()
+    }
+
+    Timer {
+        id: mediaQuickRefreshTimer
+        interval: 180
+        repeat: false
+        onTriggered: root.refreshMediaStatus()
+    }
+
+    Timer {
+        interval: 2000
+        repeat: true
+        running: true
+        triggeredOnStart: true
+        onTriggered: root.refreshMediaStatus()
+    }
+
+    Component {
+        id: mediaArtCircleComp
+
+        Item {
+            anchors.fill: parent
+
+            ClippingRectangle {
+                anchors.centerIn: parent
+                width: 12
+                height: 12
+                radius: 6
+                border.width: 0
+                color: "transparent"
+
+                Image {
+                    id: mediaArtImage
+                    anchors.fill: parent
+                    source: root.mediaArtUrl
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    cache: !root.mediaArtUrl.startsWith("file://")
+                    smooth: true
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "󰎆"
+                    color: theme.accent
+                    font.family: root.barFont
+                    font.pixelSize: 8
+                    visible: mediaArtImage.status !== Image.Ready
+                    renderType: Text.NativeRendering
+                }
+            }
         }
     }
 
@@ -1370,34 +1516,102 @@ Scope {
                             // pulseaudio (rotate 270, padding: 4px 0)
                             Item {
                                 id: leftAudioBox
+                                readonly property string pctText: root.audioPercentText()
+                                readonly property color textColor: root.isAudioOverdrive() ? theme.error : (leftAudioMouse.containsMouse ? theme.fg : theme.accent)
                                 width: 22
-                                height: Math.ceil(leftAudioText.implicitWidth) + 7
+                                height: Math.ceil(leftAudioCol.implicitHeight) + 7
 
-                                Text {
-                                    id: leftAudioText
-                                    Behavior on color {
-                                        ColorAnimation {
-                                            duration: 110
+                                Column {
+                                    id: leftAudioCol
+                                    anchors.centerIn: parent
+                                    spacing: (root.mediaPlaying && root.mediaArtUrl !== "") ? 5 : 3
+
+                                    Item {
+                                        visible: leftAudioBox.pctText !== ""
+                                        width: 22
+                                        height: visible ? Math.ceil(leftAudioPctText.implicitWidth) : 0
+
+                                        Text {
+                                            id: leftAudioPctText
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 110
+                                                }
+                                            }
+                                            anchors.centerIn: parent
+                                            rotation: 90
+                                            text: leftAudioBox.pctText
+                                            color: leftAudioBox.textColor
+                                            font.family: root.barFont
+                                            font.pointSize: root.barFontPointSize
+                                            font.hintingPreference: Font.PreferVerticalHinting
+                                            renderType: Text.NativeRendering
                                         }
                                     }
-                                    anchors.centerIn: parent
-                                    rotation: 90
-                                    text: root.audioText()
-                                    color: root.isAudioOverdrive() ? theme.error : (leftAudioMouse.containsMouse ? theme.fg : theme.accent)
-                                    font.family: root.barFont
-                                    font.pointSize: root.barFontPointSize
-                                    font.hintingPreference: Font.PreferVerticalHinting
-                                    renderType: Text.NativeRendering
+
+                                    Loader {
+                                        readonly property bool hasArt: root.mediaPlaying && root.mediaArtUrl !== ""
+                                        width: 22
+                                        height: hasArt ? 12 : 0
+                                        opacity: hasArt ? 1 : 0
+                                        visible: height > 0
+                                        clip: true
+                                        sourceComponent: mediaArtCircleComp
+
+                                        Behavior on height {
+                                            enabled: root.barAnimEnabled
+                                            NumberAnimation {
+                                                duration: 180
+                                                easing.type: Easing.InOutCubic
+                                            }
+                                        }
+
+                                        Behavior on opacity {
+                                            enabled: root.barAnimEnabled
+                                            NumberAnimation {
+                                                duration: 150
+                                                easing.type: Easing.InOutCubic
+                                            }
+                                        }
+                                    }
+
+                                    Item {
+                                        width: 22
+                                        height: Math.ceil(leftAudioIconText.implicitWidth)
+
+                                        Text {
+                                            id: leftAudioIconText
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 110
+                                                }
+                                            }
+                                            anchors.centerIn: parent
+                                            rotation: 90
+                                            text: root.audioIconText()
+                                            color: leftAudioBox.textColor
+                                            font.family: root.barFont
+                                            font.pointSize: root.barFontPointSize + 2.0
+                                            font.hintingPreference: Font.PreferVerticalHinting
+                                            renderType: Text.NativeRendering
+                                        }
+                                    }
                                 }
 
                                 MouseArea {
                                     id: leftAudioMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                                     cursorShape: Qt.PointingHandCursor
                                     onEntered: leftTooltip.showFor(leftAudioBox, root.audioTooltipName(), "SUPER+SHIFT+M")
                                     onExited: leftTooltip.hideFor(leftAudioBox)
-                                    onClicked: root.togglePopup("volume_popup", "close")
+                                    onClicked: mouse => {
+                                        if ((mouse.button === Qt.RightButton || mouse.button === Qt.MiddleButton) && root.mediaPlaying)
+                                            root.toggleMediaPlayPause();
+                                        else
+                                            root.togglePopup("volume_popup", "close");
+                                    }
                                     onWheel: wheel => {
                                         if (wheel.angleDelta.y > 0)
                                             Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", "up"]);
@@ -1984,34 +2198,90 @@ Scope {
                             // pulseaudio (padding: 0 4px)
                             Item {
                                 id: topAudioBox
-                                width: Math.ceil(topAudioText.implicitWidth) + 8
+                                readonly property string pctText: root.audioPercentText()
+                                readonly property color textColor: root.isAudioOverdrive() ? theme.error : (topAudioMouse.containsMouse ? theme.fg : theme.accent)
+                                width: Math.ceil(topAudioRow.implicitWidth) + 8
                                 height: 20
 
-                                Text {
-                                    id: topAudioText
-                                    Behavior on color {
-                                        ColorAnimation {
-                                            duration: 110
+                                Row {
+                                    id: topAudioRow
+                                    anchors.centerIn: parent
+                                    spacing: (root.mediaPlaying && root.mediaArtUrl !== "") ? 5 : 3
+
+                                    Text {
+                                        visible: topAudioBox.pctText !== ""
+                                        Behavior on color {
+                                            ColorAnimation {
+                                                duration: 110
+                                            }
+                                        }
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.verticalCenterOffset: 1
+                                        text: topAudioBox.pctText
+                                        color: topAudioBox.textColor
+                                        font.family: root.barFont
+                                        font.pointSize: root.barFontPointSize
+                                        font.hintingPreference: Font.PreferVerticalHinting
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    Loader {
+                                        readonly property bool hasArt: root.mediaPlaying && root.mediaArtUrl !== ""
+                                        width: hasArt ? 12 : 0
+                                        height: 20
+                                        opacity: hasArt ? 1 : 0
+                                        visible: width > 0
+                                        clip: true
+                                        sourceComponent: mediaArtCircleComp
+
+                                        Behavior on width {
+                                            enabled: root.barAnimEnabled
+                                            NumberAnimation {
+                                                duration: 180
+                                                easing.type: Easing.InOutCubic
+                                            }
+                                        }
+
+                                        Behavior on opacity {
+                                            enabled: root.barAnimEnabled
+                                            NumberAnimation {
+                                                duration: 150
+                                                easing.type: Easing.InOutCubic
+                                            }
                                         }
                                     }
-                                    anchors.centerIn: parent
-                                    anchors.verticalCenterOffset: 1
-                                    text: root.audioText()
-                                    color: root.isAudioOverdrive() ? theme.error : (topAudioMouse.containsMouse ? theme.fg : theme.accent)
-                                    font.family: root.barFont
-                                    font.pointSize: root.barFontPointSize
-                                    font.hintingPreference: Font.PreferVerticalHinting
-                                    renderType: Text.NativeRendering
+
+                                    Text {
+                                        Behavior on color {
+                                            ColorAnimation {
+                                                duration: 110
+                                            }
+                                        }
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.verticalCenterOffset: 1
+                                        text: root.audioIconText()
+                                        color: topAudioBox.textColor
+                                        font.family: root.barFont
+                                        font.pointSize: root.barFontPointSize + 2.0
+                                        font.hintingPreference: Font.PreferVerticalHinting
+                                        renderType: Text.NativeRendering
+                                    }
                                 }
 
                                 MouseArea {
                                     id: topAudioMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                                     cursorShape: Qt.PointingHandCursor
                                     onEntered: topTooltip.showFor(topAudioBox, root.audioTooltipName(), "SUPER+SHIFT+M")
                                     onExited: topTooltip.hideFor(topAudioBox)
-                                    onClicked: root.togglePopup("volume_popup", "close")
+                                    onClicked: mouse => {
+                                        if ((mouse.button === Qt.RightButton || mouse.button === Qt.MiddleButton) && root.mediaPlaying)
+                                            root.toggleMediaPlayPause();
+                                        else
+                                            root.togglePopup("volume_popup", "close");
+                                    }
                                     onWheel: wheel => {
                                         if (wheel.angleDelta.y > 0)
                                             Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", "up"]);
