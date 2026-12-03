@@ -66,14 +66,6 @@ fn osd(label: &str, kind: &str, timeout: &str) {
 }
 
 fn low_alert(capacity: u8) {
-    let _ = Command::new("notify-send")
-        .args([
-            "--urgency=critical",
-            "--icon=battery-caution",
-            "Low battery",
-            &format!("{capacity}% remaining. Plug in to keep working."),
-        ])
-        .status();
     if let Some(sound) = std::env::var_os("DOTY_BATTERY_LOW_SOUND") {
         let _ = Command::new("pw-play").arg(sound).status();
     }

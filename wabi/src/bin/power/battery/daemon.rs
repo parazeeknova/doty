@@ -63,14 +63,6 @@ impl Source {
             Self::Battery
         }
     }
-
-    fn label(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Ac => ("AC connected", "battery-charging"),
-            Self::Battery => ("On battery", "battery"),
-            Self::Low => ("Low battery", "battery-low"),
-        }
-    }
 }
 
 struct Preset {
@@ -262,19 +254,6 @@ fn main() -> io::Result<()> {
                 let preset = settings.preset(current);
                 if source != Some(current) {
                     applied = AppliedPreset::default();
-                    if source.is_some() {
-                        let (label, icon) = current.label();
-                        let _ = Command::new("notify-send")
-                            .args([
-                                "Battery Automations",
-                                &format!("{label} · {}% · {}", battery.capacity, preset.profile),
-                                "-i",
-                                icon,
-                                "-t",
-                                "3000",
-                            ])
-                            .status();
-                    }
                     source = Some(current);
                 }
                 applied.apply(&preset);
