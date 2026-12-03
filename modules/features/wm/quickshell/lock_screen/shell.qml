@@ -12,7 +12,9 @@ ShellRoot {
     property string response: ""
     property string feedback: ""
     property bool authenticated: false
-    property real progress: 0
+    property real entrance: 0
+    property real exitProgress: 0
+    signal focusRequested
     readonly property string home: Quickshell.env("HOME")
     readonly property string wallpaperPath: wallpaperState.text().trim()
     readonly property url wallpaper: /\.(avif|bmp|gif|jpe?g|jxl|png|webp)$/i.test(wallpaperPath) && wallpaperPath.startsWith("/") ? "file://" + wallpaperPath.split("/").map(encodeURIComponent).join("/") : ""
@@ -38,6 +40,15 @@ ShellRoot {
     SystemClock {
         id: clock
         precision: SystemClock.Minutes
+    }
+
+    IpcHandler {
+        target: "lockscreen"
+
+        function refocus(): void {
+            if (sessionLock.secure)
+                root.focusRequested();
+        }
     }
 
     PamContext {
@@ -68,13 +79,21 @@ ShellRoot {
     }
 
     NumberAnimation {
+        id: lockAnimation
+        target: root
+        property: "entrance"
+        to: 1
+        duration: 360
+        easing.type: Easing.OutCubic
+    }
+
+    NumberAnimation {
         id: unlockAnimation
         target: root
-        property: "progress"
-        from: 0
+        property: "exitProgress"
         to: 1
-        duration: 430
-        easing.type: Easing.OutCubic
+        duration: 240
+        easing.type: Easing.InOutQuad
         onFinished: {
             sessionLock.locked = false;
             Qt.callLater(Qt.quit);
@@ -85,18 +104,30 @@ ShellRoot {
         id: sessionLock
         locked: true
 
+        onSecureStateChanged: if (secure)
+            lockAnimation.start()
+
         surface: WlSessionLockSurface {
             color: "#15130c"
 
             LockView {
+                id: view
                 anchors.fill: parent
                 wallpaper: root.wallpaper
                 time: clock.date
-                progress: root.progress
+                entrance: root.entrance
+                exitProgress: root.exitProgress
                 busy: pam.active || root.authenticated
                 feedback: root.feedback
                 onSubmitted: value => root.submit(value)
                 onClearFeedback: root.feedback = ""
+
+                Connections {
+                    target: root
+                    function onFocusRequested(): void {
+                        view.refocus();
+                    }
+                }
             }
         }
     }

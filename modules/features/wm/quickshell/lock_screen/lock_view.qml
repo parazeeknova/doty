@@ -3,23 +3,36 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell.Services.Mpris
 
-Item {
+FocusScope {
     id: root
 
     property url wallpaper
     property date time: new Date()
-    property real progress: 0
+    property real entrance: 1
+    property real exitProgress: 0
     property bool busy: false
     property string feedback: ""
     signal submitted(string value)
     signal clearFeedback
 
     readonly property bool shaders: GraphicsInfo.api !== GraphicsInfo.Software
+    readonly property real contentOpacity: entrance * (1 - exitProgress)
+    readonly property bool windowActive: Window.window?.active ?? false
     readonly property int clockSize: Math.max(48, Math.round(Math.min(width * 0.21, height * 0.34, 420)))
     readonly property MprisPlayer player: {
         const players = Mpris.players.values;
         return players.find(player => player.playbackState === MprisPlaybackState.Playing) ?? players.find(player => player.playbackState === MprisPlaybackState.Paused) ?? null;
     }
+
+    focus: true
+
+    function refocus(): void {
+        // Set this window's focus item even if the Wayland seat has not re-entered yet.
+        password.forceActiveFocus(Qt.ActiveWindowFocusReason);
+    }
+
+    onWindowActiveChanged: if (windowActive)
+        refocus()
 
     Theme {
         id: theme
@@ -28,6 +41,7 @@ Item {
     Item {
         id: backdrop
         anchors.fill: parent
+        opacity: root.entrance
 
         Rectangle {
             anchors.fill: parent
@@ -54,7 +68,14 @@ Item {
             sourceSize.width: Math.min(3840, Math.ceil(root.width * Screen.devicePixelRatio))
             sourceSize.height: Math.min(2160, Math.ceil(root.height * Screen.devicePixelRatio))
             asynchronous: true
-            visible: status === Image.Ready
+            opacity: status === Image.Ready ? 1 : 0
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: 230
+                    easing.type: Easing.OutCubic
+                }
+            }
         }
 
         Rectangle {
@@ -105,10 +126,8 @@ Item {
         id: clock
         width: digits.width + 12
         height: digits.height + 12
-        x: (root.width - width) / 2
-        y: (root.height - height) / 2 - root.height * 0.44 * root.progress
-        scale: 1 - root.progress * 0.88
-        opacity: 1 - Math.max(0, (root.progress - 0.72) / 0.28)
+        anchors.centerIn: parent
+        opacity: root.contentOpacity
 
         Item {
             id: clockText
@@ -130,52 +149,67 @@ Item {
 
         GlassSurface {
             shape: clockText
-            sampleRect: Qt.vector4d((clock.x + clock.width * (1 - clock.scale) / 2) / Math.max(1, root.width), (clock.y + clock.height * (1 - clock.scale) / 2) / Math.max(1, root.height), clock.width * clock.scale / Math.max(1, root.width), clock.height * clock.scale / Math.max(1, root.height))
+            sampleRect: Qt.vector4d(clock.x / Math.max(1, root.width), clock.y / Math.max(1, root.height), clock.width / Math.max(1, root.width), clock.height / Math.max(1, root.height))
         }
     }
 
     Item {
         id: control
         readonly property bool enteringPassword: password.length > 0 || root.busy || root.feedback !== ""
+        readonly property bool showingMedia: root.player !== null && !enteringPassword
+        readonly property int passwordWidth: Math.min(width, 292)
 
-        width: Math.max(44, Math.min(root.width - 32, 218))
-        height: 42
+        width: Math.max(42, Math.min(root.width - 32, 424))
+        height: 104
         anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.max(22, (root.height - clock.height) / 2 - height - Math.min(root.height * 0.065, 80))
-        opacity: 1 - Math.min(1, root.progress * 2.6)
+        y: Math.max(16, clock.y - height - Math.min(root.height * 0.05, 72))
+        opacity: root.contentOpacity
 
         Item {
             id: badge
-            width: root.player ? control.width : height
-            height: control.height
-            anchors.horizontalCenter: parent.horizontalCenter
-            visible: !control.enteringPassword
-            z: 1
+            width: control.enteringPassword ? control.passwordWidth : (control.showingMedia ? control.width : 42)
+            height: control.enteringPassword ? 54 : (control.showingMedia ? control.height : 42)
+            anchors.centerIn: parent
+            clip: true
+
+            Behavior on width {
+                NumberAnimation {
+                    duration: 250
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            Behavior on height {
+                NumberAnimation {
+                    duration: 250
+                    easing.type: Easing.OutCubic
+                }
+            }
 
             Rectangle {
                 id: badgeShape
                 anchors.fill: parent
-                radius: height / 2
+                radius: Math.min(height / 2, 23)
                 color: root.shaders ? "white" : theme.bg_light
             }
 
             GlassSurface {
                 shape: badgeShape
-                sampleRect: Qt.vector4d((control.x + badge.x) / Math.max(1, root.width), control.y / Math.max(1, root.height), badge.width / Math.max(1, root.width), badge.height / Math.max(1, root.height))
+                sampleRect: Qt.vector4d((control.x + badge.x) / Math.max(1, root.width), (control.y + badge.y) / Math.max(1, root.height), badge.width / Math.max(1, root.width), badge.height / Math.max(1, root.height))
             }
 
             Rectangle {
                 anchors.fill: parent
-                radius: height / 2
-                color: "#66050911"
-                border.color: "#50ffffff"
+                radius: badgeShape.radius
+                color: "#77050911"
+                border.color: root.feedback === "" ? "#50ffffff" : theme.error
             }
 
             Canvas {
                 anchors.centerIn: parent
                 width: 16
                 height: 16
-                visible: !root.player
+                visible: !root.player && !control.enteringPassword
 
                 onPaint: {
                     const ctx = getContext("2d");
@@ -195,62 +229,81 @@ Item {
             }
 
             LockMedia {
-                anchors.fill: parent
-                anchors.margins: 5
+                anchors.centerIn: parent
+                width: control.width - 24
+                height: control.height - 24
                 player: root.player
-                visible: root.player !== null
-            }
-        }
+                enabled: control.showingMedia
+                visible: opacity > 0
+                opacity: enabled ? 1 : 0
+                z: 1
+                onInteracted: password.forceActiveFocus(Qt.MouseFocusReason)
 
-        TextInput {
-            id: password
-            anchors.fill: parent
-            verticalAlignment: TextInput.AlignVCenter
-            horizontalAlignment: TextInput.AlignLeft
-            clip: true
-            opacity: control.enteringPassword ? 1 : 0
-            focus: true
-            readOnly: root.busy
-            color: "#f6f7ff"
-            font.family: "Noto Sans"
-            font.pixelSize: 18
-            font.letterSpacing: 4
-            echoMode: TextInput.Password
-            inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
-            passwordMaskDelay: 0
-            selectByMouse: false
-            cursorVisible: control.enteringPassword && activeFocus && !root.busy
-            Accessible.name: "Password"
-
-            onActiveFocusChanged: if (!activeFocus)
-                clear()
-            onTextEdited: if (root.feedback !== "")
-                root.clearFeedback()
-            onAccepted: {
-                if (length === 0 || root.busy)
-                    return;
-                const value = text;
-                clear();
-                root.submitted(value);
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: 130
+                    }
+                }
             }
 
-            Keys.onEscapePressed: {
-                clear();
-                root.clearFeedback();
-            }
-        }
+            TextInput {
+                id: password
+                anchors.centerIn: parent
+                width: Math.max(10, control.passwordWidth - 36)
+                height: 54
+                verticalAlignment: TextInput.AlignVCenter
+                horizontalAlignment: TextInput.AlignLeft
+                clip: true
+                opacity: control.enteringPassword ? 1 : 0
+                focus: true
+                readOnly: root.busy
+                color: "#f6f7ff"
+                font.family: "FiraCode Nerd Font"
+                font.pixelSize: 18
+                font.letterSpacing: 4
+                echoMode: TextInput.Password
+                inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                passwordMaskDelay: 0
+                selectByMouse: false
+                cursorVisible: control.enteringPassword && activeFocus && !root.busy && length > 0
+                Accessible.name: "Password"
 
-        Text {
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            visible: root.busy || (root.feedback !== "" && password.length === 0)
-            text: root.busy ? "Unlocking…" : root.feedback
-            textFormat: Text.PlainText
-            color: root.busy ? password.color : theme.error
-            style: Text.Outline
-            styleColor: "#be11131b"
-            font.family: "Noto Sans"
-            font.pixelSize: 13
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: 135
+                    }
+                }
+
+                onActiveFocusChanged: if (!activeFocus)
+                    clear()
+                onTextEdited: if (root.feedback !== "")
+                    root.clearFeedback()
+                onAccepted: {
+                    if (length === 0 || root.busy)
+                        return;
+                    const value = text;
+                    clear();
+                    root.submitted(value);
+                }
+
+                Keys.onEscapePressed: {
+                    clear();
+                    root.clearFeedback();
+                }
+            }
+
+            Text {
+                anchors.left: password.left
+                anchors.right: password.right
+                anchors.verticalCenter: parent.verticalCenter
+                visible: root.busy || (root.feedback !== "" && password.length === 0)
+                text: root.busy ? "Unlocking…" : root.feedback
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: root.busy ? password.color : theme.error
+                font.family: password.font.family
+                font.pixelSize: 12
+            }
         }
     }
 }

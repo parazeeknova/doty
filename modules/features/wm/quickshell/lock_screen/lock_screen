@@ -1,10 +1,17 @@
 #!/bin/sh
 set -eu
 
+config="$(dirname -- "$0")/shell.qml"
+if [ "${1:-}" = wake ]; then
+    hyprctl dispatch 'hl.dsp.dpms({ action = "enable" })' || true
+    timeout 2s quickshell --path "$config" ipc call lockscreen refocus >/dev/null 2>&1 || true
+    exit 0
+fi
+
 if [ ! -r /etc/pam.d/doty-lock ]; then
     pidof hyprlock >/dev/null || exec hyprlock
     exit 0
 fi
 
 export QS_DISABLE_FILE_WATCHER=1
-exec quickshell --no-duplicate --path "$(dirname -- "$0")/shell.qml"
+exec quickshell --no-duplicate --path "$config"
