@@ -176,5 +176,8 @@
   ],
   "editor.roundedSelection": false,
   "workbench.experimental.modernUI": false,
-  "workbench.editor.titleScrollbarVisibility": "hidden"
+  "workbench.editor.titleScrollbarVisibility": "hidden",
+  "workbench.tips.enabled": false,
+  "chat.tips.enabled": false,
+  "react-native-tools.showUserTips": false
 }
