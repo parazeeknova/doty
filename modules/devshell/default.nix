@@ -3,6 +3,15 @@
     { pkgs, ... }:
     {
       packages.doty =
+        let
+          src = pkgs.lib.fileset.toSource {
+            root = ../../wabi;
+            fileset = pkgs.lib.fileset.unions [
+              ../../wabi/rebuild.rs
+              ../../wabi/launcher
+            ];
+          };
+        in
         pkgs.runCommandCC "doty"
           {
             nativeBuildInputs = [
@@ -12,12 +21,16 @@
           }
           ''
             mkdir -p "$out/bin"
-            rustc --edition=2024 -C opt-level=2 ${../../wabi/rebuild.rs} -o "$out/bin/doty"
+            rustc --edition=2024 -C opt-level=2 ${src}/rebuild.rs -o "$out/bin/doty"
             wrapProgram "$out/bin/doty" --prefix PATH : ${
               pkgs.lib.makeBinPath [
                 pkgs.git
                 pkgs.tack
                 pkgs.nix-output-monitor
+                pkgs.coreutils
+                pkgs.libnotify
+                pkgs.systemd
+                pkgs.util-linux
               ]
             }
           '';

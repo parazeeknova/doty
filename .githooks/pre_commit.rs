@@ -224,6 +224,9 @@ fn context_paths(entries: &Index, rules: &BTreeMap<Rule, Vec<PathBuf>>) -> BTree
         .keys()
         .filter(|path| {
             (rules.contains_key(&Rule::Wabi) && path.starts_with("wabi"))
+                || (rules.contains_key(&Rule::Rebuild)
+                    && (path.as_path() == Path::new("wabi/rebuild.rs")
+                        || path.starts_with("wabi/launcher")))
                 || (rules.contains_key(&Rule::Hook) && path.starts_with(".githooks"))
                 || (rules
                     .get(&Rule::Qml)
@@ -483,7 +486,10 @@ fn run() -> Result<i32> {
     {
         rules.entry(Rule::Wabi).or_default();
     }
-    if originals.contains_key(Path::new("wabi/rebuild.rs")) {
+    if changed
+        .iter()
+        .any(|path| path == Path::new("wabi/rebuild.rs") || path.starts_with("wabi/launcher"))
+    {
         rules.entry(Rule::Rebuild).or_default();
     }
     if entries.contains_key(Path::new(".githooks/pre_commit.rs"))

@@ -5,10 +5,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
 use std::time::{Duration, Instant};
 
+#[path = "launcher/desktop.rs"]
+mod desktop;
+#[path = "launcher/progress.rs"]
+mod progress;
+
 const LOCKFILE: &str = ".tack/pins.lock.json";
 const SYSTEM: &str = ".#nixosConfigurations.apostrophe.config.system.build.toplevel";
 const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
-const GENERATIONS_TO_KEEP: usize = 12;
+const GENERATIONS_TO_KEEP: usize = 18;
 const APP_UPDATERS: &[(&str, &[&str])] = &[
     (
         "modules/features/applications/flea/release.json",
@@ -39,7 +44,9 @@ const HELP: &str = "Doty · Apostrophe
   doty boot                 Build and stage for the next reboot
   doty switch               Build and activate the current checkout
   doty apps                 Refresh standalone applications
-  doty doctor               Report failed system and user services
+  doty doctor               Check services and desktop readiness, show last update
+  doty status               Show progress or the result of the last update
+  doty restart-bar          Restart only the bar and wait for readiness
 
 Update options:
   --build-only              Build without activating
@@ -65,6 +72,8 @@ enum Action {
     Switch,
     Apps,
     Doctor,
+    Status,
+    RestartBar,
 }
 
 struct Options {
@@ -110,6 +119,8 @@ impl Options {
                         "switch" => Some(Action::Switch),
                         "apps" => Some(Action::Apps),
                         "doctor" => Some(Action::Doctor),
+                        "status" => Some(Action::Status),
+                        "restart-bar" => Some(Action::RestartBar),
                         _ if arg.starts_with('-') => return Err(format!("Unknown option {arg}")),
                         _ => {
                             pins.push(arg);
@@ -151,6 +162,7 @@ impl Options {
 }
 
 fn step(message: &str) {
+    progress::log(format!("doty  {message}\n").as_bytes());
     if io::stdout().is_terminal()
         && env::var_os("NO_COLOR").is_none()
         && env::var("TERM").as_deref() != Ok("dumb")
@@ -162,9 +174,8 @@ fn step(message: &str) {
 }
 
 fn run(command: &mut Command, label: &str) -> Result {
-    let status = command
-        .status()
-        .map_err(|err| format!("{label} could not run ({err})"))?;
+    let status =
+        progress::status_of(command).map_err(|err| format!("{label} could not run ({err})"))?;
     if status.success() {
         Ok(())
     } else {
@@ -172,7 +183,7 @@ fn run(command: &mut Command, label: &str) -> Result {
     }
 }
 
-fn update_output(mut command: Command, label: &str) -> Result<Output> {
+fn update_output(command: Command, label: &str) -> Result<Output> {
     let start = Instant::now();
     let interactive = io::stdout().is_terminal()
         && env::var_os("NO_COLOR").is_none()
@@ -181,7 +192,7 @@ fn update_output(mut command: Command, label: &str) -> Result<Output> {
     let output = std::thread::scope(|scope| {
         let (send, receive) = std::sync::mpsc::channel();
         scope.spawn(move || {
-            let _ = send.send(command.output());
+            let _ = send.send(progress::capture(command));
         });
         loop {
             match receive.recv_timeout(Duration::from_secs(2)) {
@@ -379,12 +390,17 @@ fn tack(action: &str, pins: &[String], allow_api_fallback: bool) -> Result<bool>
 }
 
 fn build(options: &Options, git_dir: &Path) -> Result<PathBuf> {
-    step("Building Apostrophe");
+    progress::phase(55, "Building the system and Hyprland plugins");
+    step("Building Apostrophe and its pinned Hyprland plugins");
     let out_link = git_dir.join("doty-result");
-    let monitored = io::stderr().is_terminal()
+    let monitored = !progress::active()
+        && io::stderr().is_terminal()
         && env::var_os("NO_COLOR").is_none()
         && env::var("TERM").as_deref() != Ok("dumb");
     let mut args = vec!["build", "--no-write-lock-file", "--no-update-lock-file"];
+    if progress::active() {
+        args.push("--print-build-logs");
+    }
     if options.impure {
         args.push("--impure");
     }
@@ -395,7 +411,7 @@ fn build(options: &Options, git_dir: &Path) -> Result<PathBuf> {
 
     let mut command = Command::new(if monitored { "nom" } else { "nix" });
     command.args(&args).arg("--out-link").arg(&out_link);
-    match command.status() {
+    match progress::status_of(&mut command) {
         Ok(status) if status.success() => {}
         Err(err) if monitored && err.kind() == io::ErrorKind::NotFound => {
             run(
@@ -450,6 +466,34 @@ fn activate(action: Action, system: &Path) -> Result {
         && booted != updated
     {
         step("Restart to run the new kernel");
+    }
+    Ok(())
+}
+
+fn deploy_system(action: Action, system: &Path) -> Result {
+    let previous_hyprland = fs::canonicalize("/run/current-system/sw/bin/Hyprland").ok();
+    let boot = action == Action::Boot;
+    progress::phase(
+        80,
+        if boot {
+            "Staging the next boot"
+        } else {
+            "Activating the system"
+        },
+    );
+    activate(action, system)?;
+    progress::activated(
+        if boot { "boot" } else { "switch" },
+        system,
+        Path::new(SYSTEM_PROFILE),
+    );
+    if !boot
+        && let Some(previous) = previous_hyprland
+        && let Ok(next) = fs::canonicalize(system.join("sw/bin/Hyprland"))
+        && previous != next
+    {
+        progress::require_session_restart();
+        step("Log out and back in to load the new Hyprland and plugins");
     }
     Ok(())
 }
@@ -529,6 +573,7 @@ impl UpdateFile {
 }
 
 fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
+    progress::phase(20, "Checking update inputs");
     let pins = UpdateFile::open(LOCKFILE, false)?
         .ok_or("The Tack lockfile has local changes. Use doty build to validate them")?;
     let mut files = vec![pins];
@@ -546,7 +591,11 @@ fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
         }
     }
 
-    let refreshed =
+    if !app_updaters.is_empty() {
+        progress::phase(35, "Refreshing standalone apps");
+    }
+    let refreshed = update_apps(&app_updaters).and_then(|()| {
+        progress::phase(52, "Refreshing flake and Hyprland pins");
         tack("update", &options.pins, options.action == Action::Maintain).and_then(|ready| {
             if !ready {
                 let pins = &mut files[0];
@@ -555,8 +604,9 @@ fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
                     pins.restore()?;
                 }
             }
-            update_apps(&app_updaters)
-        });
+            Ok(())
+        })
+    });
     for file in &mut files {
         file.candidate = read_update_file(file.path)?;
     }
@@ -579,6 +629,8 @@ fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
         }
     };
 
+    progress::target(&system);
+    progress::phase(70, "Recording validated changes");
     for file in &changed {
         file.verify()?;
     }
@@ -667,7 +719,7 @@ fn update_apps(updaters: &[&str]) -> Result {
 
     step("Checking standalone releases");
     // Several updaters edit the same Nix file. Serialize those writes.
-    for updater in updaters {
+    for (index, updater) in updaters.iter().enumerate() {
         let program = Path::new("wabi/target/release").join(updater);
         let name = match *updater {
             "update_flea" => "Flea",
@@ -680,7 +732,9 @@ fn update_apps(updaters: &[&str]) -> Result {
             "update_t3code" => "T3 Code",
             _ => updater,
         };
-        let output = update_output(Command::new(program), &format!("Checking {name}"))?;
+        let title = format!("Checking {name}");
+        progress::phase(36 + (index * 15 / updaters.len()) as u8, &title);
+        let output = update_output(Command::new(program), &title)?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         if !output.status.success() {
@@ -782,25 +836,24 @@ fn clean_up(system: &Path) -> Result {
         .map_err(|err| format!("Could not list old system generations ({err})"))?;
     if expired.is_empty() {
         step("No old system generations to prune");
-        return Ok(());
+    } else {
+        step(&format!("Pruning {} old system generations", expired.len()));
+        run(
+            Command::new("sudo")
+                .args([
+                    "-n",
+                    "--",
+                    "/run/current-system/sw/bin/nix-env",
+                    "--profile",
+                    SYSTEM_PROFILE,
+                    "--delete-generations",
+                ])
+                .args(expired),
+            "Generation cleanup",
+        )?;
+        // Regenerate the signed Limine menu before collecting pruned closures.
+        activate(Action::Boot, system)?;
     }
-
-    step(&format!("Pruning {} old system generations", expired.len()));
-    run(
-        Command::new("sudo")
-            .args([
-                "-n",
-                "--",
-                "/run/current-system/sw/bin/nix-env",
-                "--profile",
-                SYSTEM_PROFILE,
-                "--delete-generations",
-            ])
-            .args(expired),
-        "Generation cleanup",
-    )?;
-    // Regenerate the signed Limine menu before collecting pruned closures.
-    activate(Action::Boot, system)?;
     step("Collecting unreferenced Nix store paths");
     run(
         Command::new("sudo").args([
@@ -815,43 +868,128 @@ fn clean_up(system: &Path) -> Result {
 }
 
 fn maintain(options: &Options, git_dir: &Path) -> Result {
-    let system = update(options, git_dir)?;
-    let activation = activate(Action::Switch, &system);
-    let npm = if activation.is_ok() {
-        step("Refreshing managed global npm packages");
-        run(
-            &mut Command::new(system.join("sw/bin/npm-update-globals")),
-            "Global npm update",
+    let current_npm = fs::canonicalize("/run/current-system/sw/bin/npm-update-globals").ok();
+    step("Refreshing managed npm packages alongside the standalone app and system build steps");
+    let (system, npm) = std::thread::scope(|scope| {
+        let npm = scope.spawn(|| {
+            run(
+                Command::new("npm-update-globals").stdin(std::process::Stdio::null()),
+                "Global npm update",
+            )
+        });
+        let system = update(options, git_dir);
+        (
+            system,
+            npm.join()
+                .unwrap_or_else(|_| Err("Global npm updater stopped unexpectedly".into())),
         )
+    });
+    if let Err(error) = &npm {
+        step(error);
+    }
+    let system = system?;
+    progress::target(&system);
+    let activation = deploy_system(Action::Switch, &system);
+    let npm = if activation.is_ok() {
+        let helper = system.join("sw/bin/npm-update-globals");
+        if fs::canonicalize(&helper).ok() != current_npm {
+            progress::phase(86, "Syncing the new generation's npm packages");
+            step("The declared npm updater changed. Refreshing with the new generation");
+            run(
+                &mut Command::new(helper),
+                "Global npm update for the new generation",
+            )
+        } else {
+            if npm.is_err() {
+                progress::phase(86, "Refreshing managed npm packages");
+            }
+            npm
+        }
     } else {
         Ok(())
     };
+    if activation.is_ok() && npm.is_ok() {
+        progress::phase(92, "Checking services and desktop readiness");
+    }
     let health = diagnose();
-    activation.and(npm).and(health)?;
+    let desktop = desktop::diagnose();
+    activation.and(npm).and(health).and(desktop)?;
+    progress::phase(96, "Cleaning up old generations");
     clean_up(&system)?;
     println!("      {}", system.display());
     Ok(())
 }
 
 fn execute(options: Options) -> Result {
-    let root = checkout()?;
-    env::set_current_dir(&root)
-        .map_err(|err| format!("Could not enter the Doty checkout ({err})"))?;
-    let git_dir = PathBuf::from(git(&["rev-parse", "--absolute-git-dir"])?.trim_end_matches('\n'));
-    let _lock = lock_checkout(&git_dir)?;
+    match options.action {
+        Action::Status => return progress::show(),
+        Action::RestartBar => return desktop::restart_bar(),
+        Action::Doctor => {
+            let services = diagnose();
+            let readiness = desktop::diagnose();
+            let update = progress::show();
+            return services.and(readiness).and(update);
+        }
+        _ => {}
+    }
+    let tracked = match options.action {
+        Action::Maintain => Some("maintenance"),
+        Action::Update => Some("update"),
+        Action::Apps => Some("apps"),
+        Action::Switch => Some("switch"),
+        _ => None,
+    };
+    let setup = (|| {
+        let root = checkout()?;
+        env::set_current_dir(&root)
+            .map_err(|err| format!("Could not enter the Doty checkout ({err})"))?;
+        let git_dir =
+            PathBuf::from(git(&["rev-parse", "--absolute-git-dir"])?.trim_end_matches('\n'));
+        let lock = lock_checkout(&git_dir)?;
+        if let Some(action) = tracked {
+            progress::start(action, &root)?;
+        }
+        Ok::<_, String>((git_dir, lock))
+    })();
+    let (git_dir, _lock) = setup.inspect_err(|error| {
+        if options.action == Action::Switch {
+            progress::notify("Doty switch failed", error);
+        }
+    })?;
+    let result = execute_in_checkout(options, &git_dir);
+    if tracked.is_some() {
+        progress::finish(&result);
+    }
+    result
+}
+
+fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
     let start = Instant::now();
     let needs_sudo = matches!(
         options.action,
         Action::Maintain | Action::Boot | Action::Switch
     ) || (options.action == Action::Update && options.deploy != Action::Build);
+    if needs_sudo {
+        progress::phase(5, "Authorizing system changes");
+    }
     let _sudo = needs_sudo.then(SudoSession::start).transpose()?;
-
+    if progress::active() && options.action != Action::Apps {
+        progress::phase(9, "Checking free disk space");
+        progress::check_space(needs_sudo)?;
+    }
+    let _inhibitor = if progress::active() {
+        progress::phase(12, "Acquiring sleep inhibitor");
+        Some(progress::Inhibitor::acquire()?)
+    } else {
+        None
+    };
     match options.action {
         Action::Check => {
             tack("look", &options.pins, false)?;
         }
-        Action::Maintain => maintain(&options, &git_dir)?,
+        Action::Maintain => maintain(&options, git_dir)?,
         Action::Apps => {
+            progress::phase(35, "Refreshing standalone apps");
             let updaters: Vec<_> = APP_UPDATERS
                 .iter()
                 .flat_map(|(_, names)| *names)
@@ -859,19 +997,22 @@ fn execute(options: Options) -> Result {
                 .collect();
             update_apps(&updaters)?;
         }
-        Action::Doctor => diagnose()?,
+        Action::Doctor | Action::Status | Action::RestartBar => unreachable!(),
         action => {
             let system = if action == Action::Update {
-                update(&options, &git_dir)?
+                update(&options, git_dir)?
             } else {
-                build(&options, &git_dir)?
+                build(&options, git_dir)?
             };
+            progress::target(&system);
             let deploy = if action == Action::Update {
                 options.deploy
             } else {
                 action
             };
-            activate(deploy, &system)?;
+            if deploy != Action::Build {
+                deploy_system(deploy, &system)?;
+            }
             println!("      {}", system.display());
         }
     }
