@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -10,14 +12,19 @@ Scope {
     id: root
 
     property string homeDir: Quickshell.env("HOME")
-    // State properties
     property var rawEntries: []
     property var filteredEntries: []
     property string searchQuery: ""
     property int selectedIndex: 0
-    property int activeWindow: 0 // 0 = main popup, 1 = external preview popup
+    property int activeWindow: 0 // 0 = main popup, 1 = preview pane
     property string currentPreviewText: ""
     property string previewDirectory: ""
+    property bool preserveNextSelection: false
+
+    readonly property string selectedEntry: (filteredEntries && selectedIndex >= 0 && selectedIndex < filteredEntries.length) ? filteredEntries[selectedIndex] : ""
+    readonly property string fontName: "FiraCode Nerd Font"
+
+    signal requestClose
 
     function imagePreview(id) {
         if (!previewDirectory || !/^\d+$/.test(id))
@@ -25,31 +32,27 @@ Scope {
         return "file://" + previewDirectory + "/" + id + ".png";
     }
 
-    function openEntry() {
-        var entry = filteredEntries[selectedIndex];
+    function copyEntry(entry) {
         if (!entry)
             return;
-        openProc.entryText = entry;
+        copyProc.entryText = entry;
+        copyProc.running = true;
+    }
+
+    function openEntry() {
+        if (!selectedEntry)
+            return;
+        openProc.entryText = selectedEntry;
         openProc.running = true;
     }
-    // Theme tokens (Gruvbox Material Dark)
-    readonly property color colorBgDark: "#e61d2021"
-    // Sleek dark background
-    readonly property color colorBgCell: theme.bg_dark
-    // Item cell bg
-    readonly property color colorBgActive: "#504945"
-    // Selected cell bg
-    readonly property color colorBorder: theme.accent
-    // Accent border
-    readonly property color colorText: theme.accent
-    // Foreground text
-    readonly property color colorTextMuted: "#a89984"
-    // Muted text
-    readonly property color colorHover: "#665c54"
-    // Hover cell bg
-    readonly property string fontName: "FiraCode Nerd Font"
 
-    signal requestClose
+    function deleteEntry(entry) {
+        if (!entry)
+            return;
+        root.preserveNextSelection = true;
+        deleteProc.entryText = entry;
+        deleteProc.running = true;
+    }
 
     function refreshClipboard() {
         root.previewDirectory = "";
@@ -60,58 +63,60 @@ Scope {
     function getPreviewType(entry) {
         if (!entry)
             return "text";
-
         if (entry.indexOf("[[ binary data") !== -1)
             return "image";
-
         return "text";
     }
 
     function getEntryId(entry) {
         if (!entry)
             return "";
-
-        var parts = entry.split("\t");
-        return parts[0];
+        return entry.split("\t")[0];
     }
 
     function getEntryText(entry) {
         if (!entry)
             return "";
-
         var parts = entry.split("\t");
         if (parts.length > 1)
             return parts.slice(1).join("\t").trim();
-
         return entry;
-    }
-
-    function hasPreview(entry) {
-        if (!entry)
-            return false;
-
-        var text = getEntryText(entry);
-        var type = getPreviewType(entry);
-        if (type === "image")
-            return true;
-
-        if (isFile(text))
-            return true;
-
-        if (text.length > 80)
-            return true;
-
-        return false;
     }
 
     function isFile(text) {
         if (!text)
             return false;
-
         var trimmed = text.trim();
-        if (trimmed.startsWith("/") || trimmed.startsWith("file://"))
-            return true;
+        return trimmed.startsWith("/") || trimmed.startsWith("file://");
+    }
 
+    function isUrl(text) {
+        if (!text)
+            return false;
+        return /^https?:\/\/\S+$/i.test(text.trim());
+    }
+
+    function entryKindIcon(entry) {
+        if (getPreviewType(entry) === "image")
+            return "󰋩";
+        var txt = getEntryText(entry);
+        if (isFile(txt))
+            return "󰈔";
+        if (isUrl(txt))
+            return "󰖟";
+        return "󰅍";
+    }
+
+    function hasPreview(entry) {
+        if (!entry)
+            return false;
+        var text = getEntryText(entry);
+        if (getPreviewType(entry) === "image")
+            return true;
+        if (isFile(text))
+            return true;
+        if (text.length > 80)
+            return true;
         return false;
     }
 
@@ -119,25 +124,23 @@ Scope {
         var trimmed = text.trim();
         if (trimmed.startsWith("file://"))
             return trimmed.substring(7);
-
         return trimmed;
     }
 
     function getLineCount(text) {
         if (!text)
             return 0;
-
         return text.split("\n").length;
     }
 
     function getWordCount(text) {
         if (!text)
             return 0;
-
         return text.split(/\s+/).filter(Boolean).length;
     }
 
-    function filterEntries() {
+    function filterEntries(preserveSelection) {
+        var prev = selectedIndex;
         if (searchQuery.trim() === "") {
             filteredEntries = rawEntries;
         } else {
@@ -150,34 +153,30 @@ Scope {
             }
             filteredEntries = temp;
         }
-        selectedIndex = 0;
+        if (preserveSelection && filteredEntries.length > 0)
+            selectedIndex = Math.max(0, Math.min(prev, filteredEntries.length - 1));
+        else
+            selectedIndex = 0;
     }
 
     function updatePreviewText() {
         decodeTextProc.running = false;
-        if (root.filteredEntries && root.filteredEntries.length > root.selectedIndex) {
-            var entry = root.filteredEntries[root.selectedIndex];
-            var type = root.getPreviewType(entry);
-            if (type === "text" && root.hasPreview(entry)) {
-                decodeTextProc.entryText = entry;
+        if (root.selectedEntry) {
+            var type = root.getPreviewType(root.selectedEntry);
+            if (type === "text" && root.hasPreview(root.selectedEntry)) {
+                decodeTextProc.entryText = root.selectedEntry;
                 decodeTextProc.running = true;
             } else {
-                root.currentPreviewText = root.getEntryText(entry);
+                root.currentPreviewText = root.getEntryText(root.selectedEntry);
             }
         } else {
             root.currentPreviewText = "";
         }
     }
 
-    onSelectedIndexChanged: {
-        updatePreviewText();
-    }
-    onFilteredEntriesChanged: {
-        updatePreviewText();
-    }
-    Component.onCompleted: {
-        refreshClipboard();
-    }
+    onSelectedIndexChanged: updatePreviewText()
+    onFilteredEntriesChanged: updatePreviewText()
+    Component.onCompleted: refreshClipboard()
 
     Theme {
         id: theme
@@ -191,18 +190,17 @@ Scope {
         target: "clipboard_popup"
     }
 
-    // Run the image decoding helper script
     Process {
         id: decodeScript
 
         command: ["wabi-desktop", "clipboard", "previews"]
+        running: false
+
         stdout: StdioCollector {
             onStreamFinished: root.previewDirectory = this.text.trim()
         }
-        running: false
     }
 
-    // Query list of clipboard entries
     Process {
         id: cliphistListProc
 
@@ -218,19 +216,20 @@ Scope {
                     if (line !== "")
                         temp.push(line);
                 }
+                var preserve = root.preserveNextSelection;
+                root.preserveNextSelection = false;
                 root.rawEntries = temp;
-                root.filterEntries();
+                root.filterEntries(preserve);
             }
         }
     }
 
-    // Copy selected entry
     Process {
         id: copyProc
 
         property string entryText: ""
 
-        command: ["wabi-desktop", "clipboard", "copy", entryText]
+        command: ["bash", "-c", "set -o pipefail; wabi-desktop clipboard decode \"$1\" | wl-copy", "clipboard-copy", entryText]
         running: false
         onExited: function (code) {
             if (code === 0)
@@ -240,15 +239,17 @@ Scope {
 
     Process {
         id: openProc
+
         property string entryText: ""
+
         command: ["wabi-desktop", "clipboard", "open", entryText]
+        running: false
         onExited: function (code) {
             if (code === 0)
                 root.requestClose();
         }
     }
 
-    // Delete selected entry
     Process {
         id: deleteProc
 
@@ -256,23 +257,17 @@ Scope {
 
         command: ["wabi-desktop", "clipboard", "delete", entryText]
         running: false
-        onExited: {
-            root.refreshClipboard();
-        }
+        onExited: root.refreshClipboard()
     }
 
-    // Wipe all clipboard entries
     Process {
         id: wipeProc
 
         command: ["wabi-desktop", "clipboard", "wipe"]
         running: false
-        onExited: {
-            root.refreshClipboard();
-        }
+        onExited: root.refreshClipboard()
     }
 
-    // Decode text for preview
     Process {
         id: decodeTextProc
 
@@ -282,13 +277,10 @@ Scope {
         running: false
 
         stdout: StdioCollector {
-            onStreamFinished: {
-                root.currentPreviewText = this.text;
-            }
+            onStreamFinished: root.currentPreviewText = this.text
         }
     }
 
-    // Render Window on each Screen
     Variants {
         model: Quickshell.screens
 
@@ -299,41 +291,41 @@ Scope {
                 required property var modelData
                 property bool isClosing: false
                 readonly property int endStub: 8
-                readonly property int cardWidth: showPreview ? 528 : 200
-                readonly property int cardHeight: 260
-                property real animSlideX: -200
-                property real animSlideY: -280
+                readonly property int mainWidth: 200
+                readonly property int previewWidth: 320
+                readonly property int paneGap: 8
+                readonly property int cardWidth: showPreview ? (mainWidth + paneGap + previewWidth) : mainWidth
+                readonly property int cardHeight: Math.min(310, modelData.height - (theme.floatingMode ? 48 : 64))
+                property real animSlideX: -cardWidth
+                property real animSlideY: -cardHeight
                 property real animProgress: 0
                 property real animOpacity: 0
-                readonly property bool showPreview: root.filteredEntries && root.filteredEntries.length > root.selectedIndex ? root.hasPreview(root.filteredEntries[root.selectedIndex]) : false
+                readonly property bool showPreview: root.selectedEntry !== "" ? root.hasPreview(root.selectedEntry) : false
 
                 function closePopup() {
                     if (isClosing)
                         return;
 
                     isClosing = true;
+                    introAnim.stop();
                     exitAnim.start();
                 }
 
                 function handleUp() {
                     if (root.activeWindow === 1) {
                         previewScrollView.ScrollBar.vertical.decrease();
-                    } else {
-                        if (root.selectedIndex > 0) {
-                            root.selectedIndex--;
-                            listView.positionViewAtIndex(root.selectedIndex, ListView.Contain);
-                        }
+                    } else if (root.selectedIndex > 0) {
+                        root.selectedIndex--;
+                        listView.positionViewAtIndex(root.selectedIndex, ListView.Contain);
                     }
                 }
 
                 function handleDown() {
                     if (root.activeWindow === 1) {
                         previewScrollView.ScrollBar.vertical.increase();
-                    } else {
-                        if (root.selectedIndex < root.filteredEntries.length - 1) {
-                            root.selectedIndex++;
-                            listView.positionViewAtIndex(root.selectedIndex, ListView.Contain);
-                        }
+                    } else if (root.selectedIndex < root.filteredEntries.length - 1) {
+                        root.selectedIndex++;
+                        listView.positionViewAtIndex(root.selectedIndex, ListView.Contain);
                     }
                 }
 
@@ -342,10 +334,7 @@ Scope {
                 }
 
                 function handleReturn() {
-                    if (root.filteredEntries.length > 0) {
-                        copyProc.entryText = root.filteredEntries[root.selectedIndex];
-                        copyProc.running = true;
-                    }
+                    root.copyEntry(root.selectedEntry);
                 }
 
                 function handleTab() {
@@ -366,6 +355,7 @@ Scope {
                 color: "transparent"
                 implicitWidth: cardWidth + 1
                 implicitHeight: theme.floatingMode ? (cardHeight + 1) : (cardHeight + 2 * endStub)
+
                 Component.onCompleted: {
                     win.animSlideX = -win.cardWidth;
                     win.animSlideY = -Math.max(120, win.cardHeight);
@@ -410,7 +400,6 @@ Scope {
                     item: cardViewport
                 }
 
-                // Slide & Fade Animations
                 ParallelAnimation {
                     id: introAnim
 
@@ -493,17 +482,10 @@ Scope {
                     }
                 }
 
-                // Click outside or focus loss to close
                 HyprlandFocusGrab {
                     active: !win.isClosing
                     windows: [win]
-                    onCleared: {
-                        console.log("clipboard_popup: focus grab cleared, closing popup");
-                        win.closePopup();
-                    }
-                    onActiveChanged: {
-                        console.log("clipboard_popup: focus grab active status changed to:", active);
-                    }
+                    onCleared: win.closePopup()
                 }
 
                 // Full-bar seam lines extending from popup corners along the bar edge
@@ -532,11 +514,12 @@ Scope {
                     opacity: win.animOpacity
                 }
 
+                // Bridges the top-bar seam across the gap between preview and main cards in floating mode
                 Rectangle {
                     visible: theme.floatingMode && win.showPreview
-                    x: cardViewport.x + 319
+                    x: cardViewport.x + win.previewWidth - 1
                     y: 0
-                    width: 10
+                    width: win.paneGap + 2
                     height: 1
                     color: theme.accent
                     opacity: win.animOpacity * win.animProgress
@@ -557,457 +540,792 @@ Scope {
                         x: theme.floatingMode ? 0 : win.animSlideX
                         y: theme.floatingMode ? win.animSlideY : 0
 
-                // Main Container (list card): left in tiling, right in floating
-                Rectangle {
-                    id: mainContainer
-
-                    anchors.left: theme.floatingMode ? undefined : parent.left
-                    anchors.right: theme.floatingMode ? parent.right : undefined
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    anchors.leftMargin: theme.floatingMode ? 0 : -1
-                    anchors.topMargin: theme.floatingMode ? -1 : 0
-                    width: theme.floatingMode ? 200 : 201
-                    opacity: (root.activeWindow === 0) ? win.animOpacity : win.animOpacity * 0.4
-                    color: theme.popupBgColor
-                    border.width: 1
-                    border.color: theme.accent
-                    radius: 0
-                    focus: true
-                    Keys.onPressed: event => {
-                        if (event.key === Qt.Key_Tab) {
-                            win.handleTab();
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Up) {
-                            win.handleUp();
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Down) {
-                            win.handleDown();
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Escape) {
-                            win.handleEscape();
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            if (event.modifiers & Qt.ShiftModifier)
-                                root.openEntry();
-                            else
-                                win.handleReturn();
-                            event.accepted = true;
-                        }
-                    }
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 4
-                        spacing: 4
-
-                        // Search Bar (Underline only, matching rofi inputbar)
+                        // Main Container (list card): left in tiling, right in floating
                         Rectangle {
-                            Layout.fillWidth: true
-                            height: 16
-                            color: "transparent"
+                            id: mainContainer
 
-                            TextInput {
-                                id: searchInput
+                            anchors.left: theme.floatingMode ? undefined : parent.left
+                            anchors.right: theme.floatingMode ? parent.right : undefined
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.leftMargin: theme.floatingMode ? 0 : -1
+                            anchors.topMargin: theme.floatingMode ? -1 : 0
+                            width: theme.floatingMode ? win.mainWidth : (win.mainWidth + 1)
+                            opacity: (root.activeWindow === 0) ? win.animOpacity : win.animOpacity * 0.5
+                            color: theme.popupBgColor
+                            border.width: 1
+                            border.color: theme.accent
+                            radius: 0
+                            focus: true
 
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: 120
+                                }
+                            }
+
+                            Keys.onPressed: event => {
+                                if (event.key === Qt.Key_Tab) {
+                                    win.handleTab();
+                                    event.accepted = true;
+                                } else if (event.key === Qt.Key_Up || (event.key === Qt.Key_P && (event.modifiers & Qt.ControlModifier))) {
+                                    win.handleUp();
+                                    event.accepted = true;
+                                } else if (event.key === Qt.Key_Down || (event.key === Qt.Key_N && (event.modifiers & Qt.ControlModifier))) {
+                                    win.handleDown();
+                                    event.accepted = true;
+                                } else if (event.key === Qt.Key_Escape) {
+                                    win.handleEscape();
+                                    event.accepted = true;
+                                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                    if (event.modifiers & Qt.ShiftModifier)
+                                        root.openEntry();
+                                    else
+                                        win.handleReturn();
+                                    event.accepted = true;
+                                }
+                            }
+
+                            ColumnLayout {
                                 anchors.fill: parent
-                                anchors.bottomMargin: 2
-                                verticalAlignment: TextInput.AlignVCenter
-                                color: theme.accent
-                                font.family: root.fontName
-                                font.pointSize: 8
-                                focus: root.activeWindow === 0
-                                Keys.onPressed: event => {
-                                    if (event.key === Qt.Key_Tab) {
-                                        win.handleTab();
-                                        event.accepted = true;
-                                    } else if (event.key === Qt.Key_Up) {
-                                        win.handleUp();
-                                        event.accepted = true;
-                                    } else if (event.key === Qt.Key_Down) {
-                                        win.handleDown();
-                                        event.accepted = true;
-                                    } else if (event.key === Qt.Key_Escape) {
-                                        win.handleEscape();
-                                        event.accepted = true;
-                                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                                        if (event.modifiers & Qt.ShiftModifier)
-                                            root.openEntry();
-                                        else
-                                            win.handleReturn();
-                                        event.accepted = true;
-                                    } else if (event.key === Qt.Key_Delete) {
-                                        if (root.filteredEntries.length > 0) {
-                                            deleteProc.entryText = root.filteredEntries[root.selectedIndex];
-                                            deleteProc.running = true;
-                                        }
-                                        event.accepted = true;
-                                    }
-                                }
-                                onTextChanged: {
-                                    root.searchQuery = text.toLowerCase();
-                                    root.filterEntries();
-                                }
+                                anchors.margins: 6
+                                anchors.leftMargin: theme.floatingMode ? 6 : 7
+                                anchors.topMargin: theme.floatingMode ? 7 : 6
+                                spacing: 5
 
-                                Text {
-                                    text: "search..."
-                                    color: theme.secondary
-                                    font.family: root.fontName
-                                    font.pointSize: 8
-                                    visible: searchInput.text === ""
-                                    anchors.fill: parent
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                            }
-
-                            // Underline
-                            Rectangle {
-                                anchors.bottom: parent.bottom
-                                width: parent.width
-                                height: 1
-                                color: (root.activeWindow === 0 && searchInput.activeFocus) ? theme.accent : theme.secondary
-                            }
-                        }
-
-                        // List view
-                        ListView {
-                            id: listView
-
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            model: root.filteredEntries
-                            spacing: 2
-
-                            delegate: Rectangle {
-                                property string previewType: root.getPreviewType(modelData)
-                                property string entryId: root.getEntryId(modelData)
-                                property string entryText: root.getEntryText(modelData)
-
-                                width: listView.width
-                                height: previewType === "image" ? 40 : 16
-                                color: (root.selectedIndex === index) ? theme.bg_dark : "transparent"
-                                radius: 0
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onEntered: {
-                                        root.selectedIndex = index;
-                                    }
-                                    onClicked: {
-                                        copyProc.entryText = modelData;
-                                        copyProc.running = true;
-                                    }
-                                }
-
+                                // Header
                                 RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 4
-                                    anchors.rightMargin: 4
-                                    spacing: 4
+                                    Layout.fillWidth: true
+                                    spacing: 6
 
-                                    // Preview (Text or Image)
-                                    Rectangle {
+                                    Text {
+                                        text: "󰅌"
+                                        color: theme.accent
+                                        font.family: root.fontName
+                                        font.pixelSize: 11
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    Text {
+                                        text: "clipboard"
+                                        color: theme.accent
+                                        font.family: root.fontName
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        renderType: Text.NativeRendering
                                         Layout.fillWidth: true
-                                        Layout.fillHeight: true
-                                        color: "transparent"
+                                    }
 
-                                        // Image preview
-                                        Image {
-                                            visible: previewType === "image"
-                                            anchors.fill: parent
-                                            fillMode: Image.PreserveAspectFit
-                                            horizontalAlignment: Image.AlignLeft
-                                            source: root.imagePreview(entryId)
-                                            cache: false
+                                    Text {
+                                        text: root.filteredEntries.length + " items"
+                                        font.family: root.fontName
+                                        font.pixelSize: 8
+                                        color: Qt.alpha(theme.accent, 0.72)
+                                        renderType: Text.NativeRendering
+                                    }
+                                }
+
+                                // Search Bar (icon + placeholder + clear + animated underline)
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 20
+                                    color: "transparent"
+
+                                    Text {
+                                        id: searchIcon
+
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 3
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.verticalCenterOffset: -1
+                                        width: 12
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: ""
+                                        color: (root.activeWindow === 0 && searchInput.activeFocus && searchInput.text !== "") ? theme.accent : Qt.alpha(theme.accent, 0.65)
+                                        font.family: root.fontName
+                                        font.pointSize: 7.5
+                                        renderType: Text.NativeRendering
+
+                                        Behavior on color {
+                                            ColorAnimation {
+                                                duration: 150
+                                                easing.type: Easing.OutQuad
+                                            }
+                                        }
+                                    }
+
+                                    TextInput {
+                                        id: searchInput
+
+                                        anchors.left: searchIcon.right
+                                        anchors.leftMargin: 5
+                                        anchors.right: clearSearchBtn.visible ? clearSearchBtn.left : parent.right
+                                        anchors.rightMargin: clearSearchBtn.visible ? 4 : 0
+                                        anchors.top: parent.top
+                                        anchors.bottom: parent.bottom
+                                        anchors.bottomMargin: 2
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        color: theme.accent
+                                        selectionColor: Qt.alpha(theme.accent, 0.3)
+                                        selectedTextColor: theme.accent
+                                        font.family: root.fontName
+                                        font.pointSize: 8
+                                        focus: root.activeWindow === 0
+                                        clip: true
+                                        onTextChanged: {
+                                            root.searchQuery = text.toLowerCase();
+                                            root.filterEntries(false);
+                                        }
+                                        Keys.onPressed: event => {
+                                            if (event.key === Qt.Key_Tab) {
+                                                win.handleTab();
+                                                event.accepted = true;
+                                            } else if (event.key === Qt.Key_Up || (event.key === Qt.Key_P && (event.modifiers & Qt.ControlModifier))) {
+                                                win.handleUp();
+                                                event.accepted = true;
+                                            } else if (event.key === Qt.Key_Down || (event.key === Qt.Key_N && (event.modifiers & Qt.ControlModifier))) {
+                                                win.handleDown();
+                                                event.accepted = true;
+                                            } else if (event.key === Qt.Key_Escape) {
+                                                win.handleEscape();
+                                                event.accepted = true;
+                                            } else if (event.key === Qt.Key_U && (event.modifiers & Qt.ControlModifier)) {
+                                                searchInput.text = "";
+                                                event.accepted = true;
+                                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                                if (event.modifiers & Qt.ShiftModifier)
+                                                    root.openEntry();
+                                                else
+                                                    win.handleReturn();
+                                                event.accepted = true;
+                                            } else if (event.key === Qt.Key_Delete) {
+                                                root.deleteEntry(root.selectedEntry);
+                                                event.accepted = true;
+                                            }
                                         }
 
-                                        // Text preview (Lowercase matching rofi)
                                         Text {
-                                            visible: previewType === "text"
-                                            anchors.fill: parent
-                                            text: entryText.toLowerCase()
-                                            color: (root.selectedIndex === index) ? theme.accent : theme.secondary
+                                            text: "search clipboard..."
+                                            color: Qt.alpha(theme.accent, 0.55)
                                             font.family: root.fontName
                                             font.pointSize: 8
-                                            elide: Text.ElideRight
-                                            wrapMode: Text.NoWrap
+                                            visible: searchInput.text === ""
+                                            anchors.fill: parent
                                             verticalAlignment: Text.AlignVCenter
+                                            elide: Text.ElideRight
                                             renderType: Text.NativeRendering
                                         }
                                     }
 
-                                    // Indicator showing a preview is available
+                                    Rectangle {
+                                        id: clearSearchBtn
+
+                                        visible: searchInput.text !== ""
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 2
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.verticalCenterOffset: -1
+                                        width: 14
+                                        height: 14
+                                        color: clearSearchMouse.containsMouse ? Qt.alpha(theme.accent, 0.15) : "transparent"
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰅖"
+                                            color: clearSearchMouse.containsMouse ? theme.accent : Qt.alpha(theme.accent, 0.65)
+                                            font.family: root.fontName
+                                            font.pixelSize: 9
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        MouseArea {
+                                            id: clearSearchMouse
+
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                searchInput.text = "";
+                                                searchInput.forceActiveFocus();
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.bottom: parent.bottom
+                                        width: parent.width
+                                        height: 1
+                                        color: (root.activeWindow === 0 && searchInput.activeFocus) ? theme.accent : Qt.alpha(theme.accent, 0.4)
+
+                                        Behavior on color {
+                                            ColorAnimation {
+                                                duration: 150
+                                                easing.type: Easing.OutQuad
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Entries list + empty state
+                                Item {
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+
+                                    ListView {
+                                        id: listView
+
+                                        anchors.fill: parent
+                                        clip: true
+                                        model: root.filteredEntries
+                                        spacing: 2
+                                        visible: root.filteredEntries.length > 0
+
+                                        delegate: Rectangle {
+                                            id: entryCard
+
+                                            required property var modelData
+                                            required property int index
+                                            readonly property bool isSelected: root.selectedIndex === entryCard.index
+                                            readonly property string previewType: root.getPreviewType(entryCard.modelData)
+                                            readonly property string entryId: root.getEntryId(entryCard.modelData)
+                                            readonly property string entryText: root.getEntryText(entryCard.modelData)
+                                            readonly property bool previewAvailable: root.hasPreview(entryCard.modelData)
+
+                                            width: listView.width
+                                            height: previewType === "image" ? 42 : Math.max(21, Math.ceil(entryLabel.implicitHeight) + 8)
+                                            color: isSelected ? Qt.alpha(theme.accent, 0.12) : "transparent"
+                                            border.width: 0
+                                            radius: 0
+
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: 100
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onEntered: root.selectedIndex = entryCard.index
+                                                onClicked: root.copyEntry(entryCard.modelData)
+                                            }
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 4
+                                                anchors.rightMargin: 4
+                                                spacing: 5
+
+                                                // Kind icon for text/file/url entries
+                                                Text {
+                                                    visible: entryCard.previewType === "text"
+                                                    text: root.entryKindIcon(entryCard.modelData)
+                                                    color: entryCard.isSelected ? theme.accent : Qt.alpha(theme.accent, 0.6)
+                                                    font.family: root.fontName
+                                                    font.pixelSize: 9
+                                                    renderType: Text.NativeRendering
+                                                    Layout.alignment: Qt.AlignTop
+                                                    Layout.topMargin: 5
+                                                }
+
+                                                // Image thumbnail or text preview
+                                                Item {
+                                                    Layout.fillWidth: true
+                                                    Layout.fillHeight: true
+
+                                                    Rectangle {
+                                                        visible: entryCard.previewType === "image"
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        anchors.left: parent.left
+                                                        width: Math.min(parent.width, 64)
+                                                        height: parent.height - 4
+                                                        color: Qt.alpha(theme.bg_dark, 0.75)
+                                                        border.width: 1
+                                                        border.color: Qt.alpha(theme.accent, entryCard.isSelected ? 0.55 : 0.25)
+
+                                                        Image {
+                                                            id: thumbImg
+
+                                                            anchors.fill: parent
+                                                            anchors.margins: 2
+                                                            fillMode: Image.PreserveAspectFit
+                                                            source: root.imagePreview(entryCard.entryId)
+                                                            cache: false
+                                                        }
+
+                                                        Text {
+                                                            visible: thumbImg.status !== Image.Ready
+                                                            anchors.centerIn: parent
+                                                            text: "󰋩"
+                                                            color: Qt.alpha(theme.accent, 0.55)
+                                                            font.family: root.fontName
+                                                            font.pixelSize: 12
+                                                            renderType: Text.NativeRendering
+                                                        }
+                                                    }
+
+                                                    Text {
+                                                        visible: entryCard.previewType === "image"
+                                                        anchors.left: parent.left
+                                                        anchors.leftMargin: 70
+                                                        anchors.right: parent.right
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: "image #" + entryCard.entryId
+                                                        color: entryCard.isSelected ? theme.accent : Qt.alpha(theme.accent, 0.72)
+                                                        font.family: root.fontName
+                                                        font.pixelSize: 8
+                                                        elide: Text.ElideRight
+                                                        renderType: Text.NativeRendering
+                                                    }
+
+                                                    Text {
+                                                        id: entryLabel
+
+                                                        visible: entryCard.previewType === "text"
+                                                        anchors.left: parent.left
+                                                        anchors.right: parent.right
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: entryCard.entryText.toLowerCase()
+                                                        color: entryCard.isSelected ? theme.accent : Qt.alpha(theme.accent, 0.72)
+                                                        font.family: root.fontName
+                                                        font.pixelSize: 9
+                                                        elide: Text.ElideRight
+                                                        wrapMode: Text.Wrap
+                                                        maximumLineCount: 3
+                                                        renderType: Text.NativeRendering
+
+                                                        Behavior on color {
+                                                            ColorAnimation {
+                                                                duration: 100
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Inline delete icon on selected row
+                                                Item {
+                                                    visible: entryCard.isSelected
+                                                    Layout.preferredWidth: 14
+                                                    Layout.preferredHeight: 14
+                                                    Layout.alignment: entryCard.previewType === "image" ? Qt.AlignVCenter : Qt.AlignTop
+                                                    Layout.topMargin: entryCard.previewType === "image" ? 0 : 3
+
+                                                    Text {
+                                                        anchors.centerIn: parent
+                                                        text: "󰆴"
+                                                        color: delEntryMouse.containsMouse ? theme.error : Qt.alpha(theme.accent, 0.65)
+                                                        font.family: root.fontName
+                                                        font.pixelSize: 9
+                                                        renderType: Text.NativeRendering
+                                                    }
+
+                                                    MouseArea {
+                                                        id: delEntryMouse
+
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onEntered: root.selectedIndex = entryCard.index
+                                                        onClicked: root.deleteEntry(entryCard.modelData)
+                                                    }
+                                                }
+
+                                                // Preview indicator
+                                                Text {
+                                                    text: "󰍜"
+                                                    color: entryCard.isSelected ? theme.accent : Qt.alpha(theme.accent, 0.55)
+                                                    font.family: root.fontName
+                                                    font.pixelSize: 9
+                                                    visible: entryCard.previewAvailable
+                                                    renderType: Text.NativeRendering
+                                                    Layout.alignment: entryCard.previewType === "image" ? Qt.AlignVCenter : Qt.AlignTop
+                                                    Layout.topMargin: entryCard.previewType === "image" ? 0 : 5
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Empty state
+                                    Column {
+                                        anchors.centerIn: parent
+                                        spacing: 6
+                                        visible: root.filteredEntries.length === 0
+
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            text: "󰅌"
+                                            color: Qt.alpha(theme.accent, 0.6)
+                                            font.family: root.fontName
+                                            font.pixelSize: 18
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            text: root.rawEntries.length === 0 ? "clipboard is empty" : "no matching entries"
+                                            color: Qt.alpha(theme.accent, 0.65)
+                                            font.family: root.fontName
+                                            font.pixelSize: 9
+                                            renderType: Text.NativeRendering
+                                        }
+                                    }
+                                }
+
+                                // Subtle divider + bottom actions
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    height: 1
+                                    color: Qt.alpha(theme.accent, 0.16)
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: 2
+                                    Layout.rightMargin: 2
+                                    spacing: 6
+
                                     Text {
-                                        text: "󰍜"
-                                        color: (root.selectedIndex === index) ? theme.accent : theme.secondary
+                                        text: win.showPreview ? "tab: preview" : "del: remove"
                                         font.family: root.fontName
-                                        font.pointSize: 8
-                                        visible: root.hasPreview(modelData)
+                                        font.pixelSize: 8
+                                        color: Qt.alpha(theme.accent, 0.55)
                                         renderType: Text.NativeRendering
-                                        Layout.alignment: Qt.AlignVCenter
+                                    }
+
+                                    Item {
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Item {
+                                        visible: root.rawEntries.length > 0
+                                        Layout.preferredWidth: clearAllRow.implicitWidth
+                                        Layout.preferredHeight: clearAllRow.implicitHeight
+
+                                        Row {
+                                            id: clearAllRow
+
+                                            spacing: 4
+
+                                            Text {
+                                                text: "󰃢"
+                                                font.family: root.fontName
+                                                font.pixelSize: 9
+                                                color: clearAllMouseArea.containsMouse ? theme.error : Qt.alpha(theme.accent, 0.65)
+                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+
+                                            Text {
+                                                text: "clear all"
+                                                font.family: root.fontName
+                                                font.pixelSize: 8
+                                                color: clearAllMouseArea.containsMouse ? theme.error : Qt.alpha(theme.accent, 0.72)
+                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: clearAllMouseArea
+
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: wipeProc.running = true
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        // Bottom Row (total items & clear all)
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.bottomMargin: 2
-                            Layout.leftMargin: 4
-                            Layout.rightMargin: 4
-
-                            Text {
-                                text: root.filteredEntries.length + " items"
-                                font.family: root.fontName
-                                font.pointSize: 8
-                                font.italic: true
-                                color: theme.secondary
-                                renderType: Text.NativeRendering
-                            }
-
-                            Item {
-                                Layout.fillWidth: true
-                            }
-
-                            Text {
-                                text: "clear all"
-                                font.family: root.fontName
-                                font.pointSize: 8
-                                color: clearAllMouseArea.containsMouse ? "#fb4934" : theme.secondary
-                                renderType: Text.NativeRendering
-
-                                MouseArea {
-                                    id: clearAllMouseArea
-
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onClicked: {
-                                        wipeProc.running = true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Behavior on opacity {
-                        NumberAnimation {
-                            duration: 100
-                        }
-                    }
-                }
-
-                // Preview Container: right in tiling, left in floating
-                Rectangle {
-                    id: previewContainer
-
-                    anchors.right: theme.floatingMode ? undefined : parent.right
-                    anchors.left: theme.floatingMode ? parent.left : undefined
-                    anchors.top: parent.top
-                    anchors.topMargin: theme.floatingMode ? -1 : 0
-                    height: Math.min(260, previewLayout.implicitHeight + 8) + (theme.floatingMode ? 1 : 0)
-                    width: 320
-                    opacity: win.showPreview ? ((root.activeWindow === 1) ? win.animOpacity : win.animOpacity * 0.6) : 0
-                    visible: opacity > 0
-                    color: theme.popupBgColor
-                    border.width: 1
-                    border.color: theme.accent
-                    radius: 0
-
-                    ColumnLayout {
-                        id: previewLayout
-
-                        anchors.fill: parent
-                        anchors.margins: 4
-                        spacing: 3
-
-                        // Header (Title & Meta)
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 4
-
-                            Text {
-                                text: "󰈈 Preview"
-                                color: theme.accent
-                                font.family: root.fontName
-                                font.pointSize: 7.5
-                                font.bold: true
-                                renderType: Text.NativeRendering
-                            }
-
-                            Item {
-                                Layout.fillWidth: true
-                            }
-
-                            Text {
-                                text: {
-                                    var entry = root.filteredEntries[root.selectedIndex];
-                                    if (!entry)
-                                        return "";
-
-                                    var type = root.getPreviewType(entry);
-                                    if (type === "image")
-                                        return "Image";
-
-                                    var text = root.getEntryText(entry);
-                                    if (root.isFile(text))
-                                        return "File";
-
-                                    return "Text (" + text.length + " chars)";
-                                }
-                                color: theme.secondary
-                                font.family: root.fontName
-                                font.pointSize: 7.5
-                                renderType: Text.NativeRendering
-                            }
-                        }
-
-                        // Content Preview Area
+                        // Preview Container: right in tiling, left in floating
                         Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: {
-                                var entry = root.filteredEntries[root.selectedIndex];
-                                if (!entry)
-                                    return 20;
+                            id: previewContainer
 
-                                var type = root.getPreviewType(entry);
-                                if (type === "image")
-                                    return 120;
-
-                                return Math.min(212, Math.max(40, previewText.implicitHeight + 8));
-                            }
-                            color: theme.bg_dark
+                            anchors.right: theme.floatingMode ? undefined : parent.right
+                            anchors.left: theme.floatingMode ? parent.left : undefined
+                            anchors.top: parent.top
+                            anchors.topMargin: theme.floatingMode ? -1 : 0
+                            height: Math.min(win.cardHeight, previewLayout.implicitHeight + 12) + (theme.floatingMode ? 1 : 0)
+                            width: win.previewWidth
+                            opacity: win.showPreview ? ((root.activeWindow === 1) ? win.animOpacity : win.animOpacity * 0.85) : 0
+                            visible: opacity > 0
+                            color: theme.popupBgColor
+                            border.width: 1
+                            border.color: (root.activeWindow === 1) ? theme.accent : Qt.alpha(theme.accent, 0.65)
                             radius: 0
-                            clip: true
 
-                            // 1. Image Preview
-                            Image {
-                                anchors.fill: parent
-                                anchors.margins: 2
-                                fillMode: Image.PreserveAspectFit
-                                horizontalAlignment: Image.AlignHCenter
-                                verticalAlignment: Image.AlignVCenter
-                                visible: (root.filteredEntries && root.filteredEntries.length > root.selectedIndex) ? (root.getPreviewType(root.filteredEntries[root.selectedIndex]) === "image") : false
-                                source: {
-                                    var entry = root.filteredEntries[root.selectedIndex];
-                                    if (!entry)
-                                        return "";
-
-                                    return root.imagePreview(root.getEntryId(entry));
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: 120
                                 }
-                                cache: false
                             }
 
-                            // 2. Text Preview Scrollable
-                            ScrollView {
-                                id: previewScrollView
+                            Behavior on border.color {
+                                ColorAnimation {
+                                    duration: 120
+                                }
+                            }
+
+                            ColumnLayout {
+                                id: previewLayout
 
                                 anchors.fill: parent
-                                anchors.margins: 2
-                                clip: true
-                                visible: (root.filteredEntries && root.filteredEntries.length > root.selectedIndex) ? (root.getPreviewType(root.filteredEntries[root.selectedIndex]) === "text") : false
+                                anchors.margins: 6
+                                anchors.topMargin: theme.floatingMode ? 7 : 6
+                                spacing: 5
 
-                                Text {
-                                    id: previewText
+                                // Header (Title & Type)
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
 
-                                    width: previewContainer.width - 12
-                                    text: root.currentPreviewText
-                                    color: theme.fg
-                                    font.family: root.fontName
-                                    font.pointSize: 7.5
-                                    wrapMode: Text.WrapAnywhere
-                                    renderType: Text.NativeRendering
+                                    Text {
+                                        text: "󰈈"
+                                        color: theme.accent
+                                        font.family: root.fontName
+                                        font.pixelSize: 10
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    Text {
+                                        text: "preview"
+                                        color: theme.accent
+                                        font.family: root.fontName
+                                        font.pixelSize: 9
+                                        font.bold: true
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    Item {
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Text {
+                                        text: {
+                                            if (!root.selectedEntry)
+                                                return "";
+                                            if (root.getPreviewType(root.selectedEntry) === "image")
+                                                return "image";
+                                            var text = root.getEntryText(root.selectedEntry);
+                                            if (root.isFile(text))
+                                                return "file";
+                                            return text.length + " chars";
+                                        }
+                                        color: Qt.alpha(theme.accent, 0.72)
+                                        font.family: root.fontName
+                                        font.pixelSize: 8
+                                        renderType: Text.NativeRendering
+                                    }
                                 }
-                            }
-                        }
 
-                        // Actions / Option Buttons Row
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
+                                // Content Preview Area
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: {
+                                        if (!root.selectedEntry)
+                                            return 20;
+                                        if (root.getPreviewType(root.selectedEntry) === "image")
+                                            return Math.min(180, win.cardHeight - 60);
+                                        return Math.min(win.cardHeight - 60, Math.max(44, previewText.implicitHeight + 12));
+                                    }
+                                    color: Qt.alpha(theme.bg_dark, 0.72)
+                                    border.width: 1
+                                    border.color: Qt.alpha(theme.accent, 0.18)
+                                    radius: 0
+                                    clip: true
 
-                            // Info label
-                            Text {
-                                text: {
-                                    var entry = root.filteredEntries[root.selectedIndex];
-                                    if (!entry)
-                                        return "";
+                                    // 1. Image Preview
+                                    Image {
+                                        anchors.fill: parent
+                                        anchors.margins: 4
+                                        fillMode: Image.PreserveAspectFit
+                                        horizontalAlignment: Image.AlignHCenter
+                                        verticalAlignment: Image.AlignVCenter
+                                        visible: root.selectedEntry !== "" && root.getPreviewType(root.selectedEntry) === "image"
+                                        source: root.selectedEntry !== "" ? root.imagePreview(root.getEntryId(root.selectedEntry)) : ""
+                                        cache: false
+                                    }
 
-                                    var text = root.getEntryText(entry);
-                                    if (root.isFile(text))
-                                        return "File path";
+                                    // 2. Text Preview Scrollable
+                                    ScrollView {
+                                        id: previewScrollView
 
-                                    var lines = root.getLineCount(text);
-                                    var words = root.getWordCount(text);
-                                    return lines + " lines, " + words + " words";
+                                        anchors.fill: parent
+                                        anchors.margins: 4
+                                        clip: true
+                                        visible: root.selectedEntry !== "" && root.getPreviewType(root.selectedEntry) === "text"
+
+                                        Text {
+                                            id: previewText
+
+                                            width: previewContainer.width - 24
+                                            text: root.currentPreviewText
+                                            color: Qt.alpha(theme.accent, 0.92)
+                                            font.family: root.fontName
+                                            font.pixelSize: 9
+                                            wrapMode: Text.WrapAnywhere
+                                            renderType: Text.NativeRendering
+                                        }
+                                    }
                                 }
-                                color: theme.secondary
-                                font.family: root.fontName
-                                font.pointSize: 7.5
-                                renderType: Text.NativeRendering
-                            }
 
-                            Item {
-                                Layout.fillWidth: true
-                            }
+                                // Actions / Meta Row
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
 
-                            // "go to location" for files
-                            Text {
-                                text: "go to location"
-                                font.family: root.fontName
-                                font.pointSize: 7.5
-                                font.bold: true
-                                color: fileLocMouse.containsMouse ? theme.accent : theme.secondary
-                                visible: (root.filteredEntries && root.filteredEntries.length > root.selectedIndex) ? root.isFile(root.getEntryText(root.filteredEntries[root.selectedIndex])) : false
+                                    Text {
+                                        text: {
+                                            if (!root.selectedEntry)
+                                                return "";
+                                            var text = root.getEntryText(root.selectedEntry);
+                                            if (root.getPreviewType(root.selectedEntry) === "image")
+                                                return "png thumbnail";
+                                            if (root.isFile(text))
+                                                return "file path";
+                                            return root.getLineCount(text) + " lines • " + root.getWordCount(text) + " words";
+                                        }
+                                        color: Qt.alpha(theme.accent, 0.65)
+                                        font.family: root.fontName
+                                        font.pixelSize: 8
+                                        renderType: Text.NativeRendering
+                                    }
 
-                                MouseArea {
-                                    id: fileLocMouse
+                                    Item {
+                                        Layout.fillWidth: true
+                                    }
 
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onClicked: {
-                                        var entry = root.filteredEntries[root.selectedIndex];
-                                        if (entry) {
-                                            var path = root.cleanFilePath(root.getEntryText(entry));
-                                            Quickshell.execDetached(["xdg-open", path]);
+                                    // "open" for files or URLs or images
+                                    Item {
+                                        visible: root.selectedEntry !== "" && (root.getPreviewType(root.selectedEntry) === "image" || root.isFile(root.getEntryText(root.selectedEntry)) || root.isUrl(root.getEntryText(root.selectedEntry)))
+                                        Layout.preferredWidth: openBtnRow.implicitWidth
+                                        Layout.preferredHeight: openBtnRow.implicitHeight
+
+                                        Row {
+                                            id: openBtnRow
+
+                                            spacing: 3
+
+                                            Text {
+                                                text: "󰏌"
+                                                font.family: root.fontName
+                                                font.pixelSize: 9
+                                                color: openBtnMouse.containsMouse ? theme.accent : Qt.alpha(theme.accent, 0.72)
+                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+
+                                            Text {
+                                                text: "open"
+                                                font.family: root.fontName
+                                                font.pixelSize: 8
+                                                font.bold: openBtnMouse.containsMouse
+                                                color: openBtnMouse.containsMouse ? theme.accent : Qt.alpha(theme.accent, 0.72)
+                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: openBtnMouse
+
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.openEntry()
+                                        }
+                                    }
+
+                                    // "location" for files
+                                    Item {
+                                        visible: root.selectedEntry !== "" && root.isFile(root.getEntryText(root.selectedEntry))
+                                        Layout.preferredWidth: fileLocRow.implicitWidth
+                                        Layout.preferredHeight: fileLocRow.implicitHeight
+
+                                        Row {
+                                            id: fileLocRow
+
+                                            spacing: 3
+
+                                            Text {
+                                                text: "󰉋"
+                                                font.family: root.fontName
+                                                font.pixelSize: 9
+                                                color: fileLocMouse.containsMouse ? theme.accent : Qt.alpha(theme.accent, 0.72)
+                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+
+                                            Text {
+                                                text: "location"
+                                                font.family: root.fontName
+                                                font.pixelSize: 8
+                                                font.bold: fileLocMouse.containsMouse
+                                                color: fileLocMouse.containsMouse ? theme.accent : Qt.alpha(theme.accent, 0.72)
+                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: fileLocMouse
+
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (root.selectedEntry) {
+                                                    var path = root.cleanFilePath(root.getEntryText(root.selectedEntry));
+                                                    Quickshell.execDetached(["xdg-open", path]);
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // "copy" button
+                                    Item {
+                                        Layout.preferredWidth: copyBtnRow.implicitWidth
+                                        Layout.preferredHeight: copyBtnRow.implicitHeight
+
+                                        Row {
+                                            id: copyBtnRow
+
+                                            spacing: 3
+
+                                            Text {
+                                                text: "󰆏"
+                                                font.family: root.fontName
+                                                font.pixelSize: 9
+                                                color: copyBtnMouse.containsMouse ? theme.accent : Qt.alpha(theme.accent, 0.78)
+                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+
+                                            Text {
+                                                text: "copy"
+                                                font.family: root.fontName
+                                                font.pixelSize: 8
+                                                font.bold: true
+                                                color: copyBtnMouse.containsMouse ? theme.accent : Qt.alpha(theme.accent, 0.78)
+                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: copyBtnMouse
+
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.copyEntry(root.selectedEntry)
                                         }
                                     }
                                 }
                             }
-
-                            // "copy" button
-                            Text {
-                                text: "copy"
-                                font.family: root.fontName
-                                font.pointSize: 7.5
-                                font.bold: true
-                                color: copyBtnMouse.containsMouse ? theme.accent : theme.secondary
-
-                                MouseArea {
-                                    id: copyBtnMouse
-
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onClicked: {
-                                        var entry = root.filteredEntries[root.selectedIndex];
-                                        if (entry) {
-                                            copyProc.entryText = entry;
-                                            copyProc.running = true;
-                                        }
-                                    }
-                                }
-                            }
                         }
-                    }
-
-                    Behavior on opacity {
-                        NumberAnimation {
-                            duration: 100
-                        }
-                    }
-                }
                     }
                 }
             }

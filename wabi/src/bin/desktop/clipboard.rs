@@ -284,7 +284,6 @@ pub fn run(args: &[String]) -> Result {
             let data = cliphist("decode", entry)?;
             let mime = data_type(&data)?;
             copy(&data, &mime, false)?;
-            notify("Clipboard", "Entry copied");
             Ok(())
         }
         [action, entry] if action == "delete" => {
