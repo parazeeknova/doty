@@ -2,7 +2,7 @@
   "github.copilot.nextEditSuggestions.enabled": true,
   "chat.commandCenter.enabled": false,
   "workbench.layoutControl.enabled": false,
-  "workbench.activityBar.location": "bottom",
+  "workbench.activityBar.location": "hidden",
   "workbench.startupEditor": "none",
   "workbench.sideBar.location": "right",
   "editor.fontSize": 12,
@@ -173,5 +173,14 @@
     "**/.gitea/workflows/*.yaml",
     "**/.forgejo/workflows/*.yml",
     "**/.forgejo/workflows/*.yaml"
-  ]
+  ],
+  "workbench.experimental.modernUI": false,
+  "workbench.modernUIFrostedGlass": false,
+  "workbench.modernUIFrostedGlassOpacity": 100,
+  "workbench.welcomePage.walkthroughs.openOnInstall": false,
+  "workbench.welcomePage.experimentalOnboarding": false,
+  "accessibility.verbosity.newSessionWelcome": false,
+  "go.showWelcome": false,
+  "material-icon-theme.showWelcomeMessage": false,
+  "editor.roundedSelection": false
 }
