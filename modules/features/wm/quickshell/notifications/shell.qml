@@ -483,6 +483,8 @@ Scope {
         }
 
         var hints = n.hints || {};
+        if (!img)
+            img = NotificationHelpers.invoke("imagePath", [hints["image-path"] || ""]);
         var raw = {
             app: NotificationHelpers.invoke("bounded", [n.appName, NotificationHelpers.limits.appName]),
             summary: NotificationHelpers.invoke("bounded", [n.summary, NotificationHelpers.limits.summary]),

@@ -354,6 +354,33 @@ fn screenshot(mode: &str) -> Result<Option<Vec<u8>>> {
     Ok(Some(image))
 }
 
+fn notify_screenshot(path: &Path) {
+    let Ok(path) = path.canonicalize() else {
+        notify("Screenshot saved", "Copied to clipboard");
+        return;
+    };
+    let Some(path) = path.to_str() else {
+        notify("Screenshot saved", "Copied to clipboard");
+        return;
+    };
+    let actions = serde_json::json!([
+        { "label": "Open image", "argv": ["xdg-open", path] },
+        {
+            "label": "Copy to clipboard",
+            "argv": ["wabi-desktop", "clipboard", "paste-file", "--copy-only", path]
+        }
+    ]);
+    send_notification(
+        "Screenshot saved",
+        "Copied to clipboard",
+        "10000",
+        &[
+            format!("string:image-path:{path}"),
+            format!("string:doty-actions:{actions}"),
+        ],
+    );
+}
+
 fn ocr(image: &[u8]) -> Result {
     let lang = std::env::var("WABI_OCR_LANGS").unwrap_or_else(|_| "eng".into());
     let result = with_input(
@@ -486,7 +513,7 @@ pub fn run(args: &[String]) -> Result {
             pending.persist_noclobber(&target)?;
             register_asset("screenshot", &target)?;
             copy(&fs::read(&target)?, "image/png", false)?;
-            notify("Screenshot saved", "Copied to clipboard");
+            notify_screenshot(&target);
             Ok(())
         }
         _ => Err("Use capture region, window, screen, ocr, qr, or color".into()),

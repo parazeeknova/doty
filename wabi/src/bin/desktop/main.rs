@@ -188,8 +188,14 @@ fn copy(data: &[u8], mime: &str, sensitive: bool) -> Result {
 }
 
 fn notify(title: &str, body: &str) {
+    send_notification(title, body, "2200", &[]);
+}
+
+fn send_notification(title: &str, body: &str, timeout_ms: &str, hints: &[String]) {
     if let Ok(mut child) = Command::new("notify-send")
-        .args(["-a", "Wabi", "-t", "2200", "--", title, body])
+        .args(["-a", "Wabi", "-t", timeout_ms])
+        .args(hints.iter().map(|hint| format!("--hint={hint}")))
+        .args(["--", title, body])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

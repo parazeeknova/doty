@@ -140,13 +140,14 @@ Item {
     }
 
     readonly property bool hasThumb: rawThumbUrl !== "" || resolvedIconUrl !== ""
+    readonly property bool screenshotPreview: row.app === "Wabi" && row.summary === "Screenshot saved" && rawThumbUrl !== ""
     readonly property bool wallpaperPreview: row.app === "Doty Wallpaper" && rawThumbUrl !== ""
     readonly property string glyphText: String(row.glyph || "")
     readonly property string badgeChar: {
         var src = String(row.source || row.app || "N").trim();
         return src ? src.charAt(0).toUpperCase() : "N";
     }
-    readonly property bool showLeftSlot: !glyphLed && (hasThumb || glyphText !== "" || !anonymous)
+    readonly property bool showLeftSlot: !screenshotPreview && !glyphLed && (hasThumb || glyphText !== "" || !anonymous)
 
     readonly property color accentBorderColor: {
         if (card.critical)
@@ -387,7 +388,7 @@ Item {
                             id: thumbImg
                             anchors.fill: parent
                             visible: card.rawThumbUrl !== "" || card.resolvedIconUrl !== ""
-                            source: card.rawThumbUrl !== "" ? card.rawThumbUrl : card.resolvedIconUrl
+                            source: !iconSlot.visible ? "" : card.rawThumbUrl !== "" ? card.rawThumbUrl : card.resolvedIconUrl
                             fillMode: Image.PreserveAspectCrop
                             asynchronous: true
                             smooth: true
@@ -668,6 +669,16 @@ Item {
                             }
                         }
                     }
+                }
+
+                Image {
+                    visible: card.screenshotPreview && status !== Image.Error
+                    width: parent.width
+                    height: 140
+                    source: card.screenshotPreview ? card.rawThumbUrl : ""
+                    sourceSize: Qt.size(560, 280)
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
                 }
             }
 
