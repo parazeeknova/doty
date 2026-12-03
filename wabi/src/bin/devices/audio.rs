@@ -69,8 +69,77 @@ struct SourceInfo {
 struct AppInfo {
     index: serde_json::Value,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    site: Option<String>,
     volume: i64,
     muted: bool,
+}
+
+fn app_info(stream: &serde_json::Value) -> Option<AppInfo> {
+    let properties = &stream["properties"];
+    if is_internal_filter_node(stream) || properties["media.name"] == "pulsesink probe" {
+        return None;
+    }
+
+    let property = |key: &str| {
+        properties[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let app = property("application.name");
+    let media = property("media.name");
+    let browser = matches!(
+        property("application.process.binary"),
+        Some(
+            "zen"
+                | "zen-bin"
+                | "firefox"
+                | "firefox-bin"
+                | "chromium"
+                | "chrome"
+                | "vivaldi"
+                | "brave"
+        )
+    );
+    let (site, label) = if browser {
+        let title = media.unwrap_or_default();
+        let service = title.rsplit_once(" | ").map_or(title, |(_, site)| site);
+        if service.eq_ignore_ascii_case("YouTube Music") {
+            (Some("youtube_music"), Some("YouTube Music"))
+        } else if service.eq_ignore_ascii_case("YouTube") || title.ends_with(" - YouTube") {
+            (Some("youtube"), Some("YouTube"))
+        } else if service.eq_ignore_ascii_case("Reddit")
+            || title.ends_with(" - Reddit")
+            || title.rsplit_once(" : r/").is_some_and(|(_, subreddit)| {
+                !subreddit.is_empty()
+                    && subreddit
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            })
+        {
+            (Some("reddit"), Some("Reddit"))
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
+    let name = label.or(app).or(media).unwrap_or("Audio Stream");
+    let title = media.filter(|value| {
+        browser && !value.eq_ignore_ascii_case(name) && !value.eq_ignore_ascii_case("AudioStream")
+    });
+
+    Some(AppInfo {
+        index: stream["index"].clone(),
+        name: name.to_string(),
+        title: title.map(str::to_string),
+        site: site.map(str::to_string),
+        volume: parse_volume(&stream["volume"]),
+        muted: stream["mute"].as_bool().unwrap_or(false),
+    })
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -660,32 +729,12 @@ fn main() {
 
     // Process Apps
     let apps_raw = get_pactl_json("sink-inputs");
-    let mut apps = Vec::new();
-
-    if let Some(apps_arr) = apps_raw.as_array() {
-        for a in apps_arr {
-            if is_internal_filter_node(a) || a["properties"]["media.name"] == "pulsesink probe" {
-                continue;
-            }
-            let vol = parse_volume(a.get("volume").unwrap_or(&serde_json::Value::Null));
-            let index = a.get("index").cloned().unwrap_or(serde_json::Value::Null);
-            let muted = a.get("mute").and_then(|v| v.as_bool()).unwrap_or(false);
-
-            let props = a.get("properties").and_then(|p| p.as_object());
-            let app_name = props
-                .and_then(|p| p.get("application.name").or_else(|| p.get("media.name")))
-                .and_then(|v| v.as_str())
-                .unwrap_or("Audio Stream")
-                .to_string();
-
-            apps.push(AppInfo {
-                index,
-                name: app_name,
-                volume: vol,
-                muted,
-            });
-        }
-    }
+    let apps = apps_raw
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(app_info)
+        .collect();
 
     // Fallbacks
     if default_sink.is_none() && !sinks.is_empty() {
@@ -980,6 +1029,54 @@ mod tests {
         assert!(!bt_entry.active);
         assert!(bt_entry.is_bluetooth);
         assert_eq!(bt_entry.icon, "audio-input-microphone-bluetooth");
+    }
+
+    #[test]
+    fn distinguishes_browser_streams_without_changing_their_slider_ids() {
+        for (index, title, name, site, tab_title) in [
+            (
+                1,
+                "Example thread : r/Gentoo",
+                "Reddit",
+                Some("reddit"),
+                Some("Example thread : r/Gentoo"),
+            ),
+            (
+                2,
+                "YouTube Music",
+                "YouTube Music",
+                Some("youtube_music"),
+                None,
+            ),
+            (
+                3,
+                "Example clip - YouTube",
+                "YouTube",
+                Some("youtube"),
+                Some("Example clip - YouTube"),
+            ),
+            (
+                4,
+                "Example podcast",
+                "Twilight",
+                None,
+                Some("Example podcast"),
+            ),
+        ] {
+            let stream = json!({
+                "index": index,
+                "properties": {
+                    "application.name": "Twilight",
+                    "application.process.binary": "zen",
+                    "media.name": title,
+                },
+            });
+            let app = app_info(&stream).unwrap();
+            assert_eq!(app.index, index);
+            assert_eq!(app.name, name);
+            assert_eq!(app.site.as_deref(), site);
+            assert_eq!(app.title.as_deref(), tab_title);
+        }
     }
 
     #[test]

@@ -79,6 +79,10 @@ Scope {
         precision: SystemClock.Minutes
     }
 
+    WeatherFeed {
+        id: weather
+    }
+
     FileView {
         path: root.homeDir + "/.cache/caffeine-active"
         watchChanges: true
@@ -1073,7 +1077,7 @@ Scope {
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        height: screenWrapper.isWorkspaceEmpty ? 44 + pinIndicatorsExtent : leftWin.height
+                        height: screenWrapper.isWorkspaceEmpty ? leftCenterTimePin.height + pinIndicatorsExtent : leftWin.height
                         color: screenWrapper.barBgColor
                         clip: true
 
@@ -1202,7 +1206,7 @@ Scope {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left
                             anchors.right: parent.right
-                            height: 44
+                            height: 44 + (weather.available ? 23 : 0)
                             color: screenWrapper.activeHighlightColor
                             opacity: screenWrapper.isWorkspaceEmpty ? 0 : 1
                             visible: opacity > 0
@@ -1216,7 +1220,9 @@ Scope {
                             }
 
                             Column {
-                                anchors.centerIn: parent
+                                anchors.top: parent.top
+                                anchors.topMargin: 4
+                                anchors.horizontalCenter: parent.horizontalCenter
                                 spacing: 0
 
                                 Repeater {
@@ -1246,12 +1252,21 @@ Scope {
                                 }
                             }
 
+                            WeatherLabel {
+                                feed: weather
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 3
+                                vertical: true
+                                color: theme.bg
+                            }
+
                             MouseArea {
                                 id: leftDateMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onEntered: leftTooltip.showFor(leftCenterDate, "Notifications", "SUPER+SHIFT+N")
+                                onEntered: leftTooltip.showFor(leftCenterDate, "Notifications", weather.tooltip || "SUPER+SHIFT+N")
                                 onExited: leftTooltip.hideFor(leftCenterDate)
                                 onClicked: root.togglePopup("notif_popup", "toggle")
                             }
@@ -1283,7 +1298,7 @@ Scope {
                             anchors.verticalCenterOffset: leftBarBody.pinIndicatorsExtent / 2
                             anchors.left: parent.left
                             anchors.right: parent.right
-                            height: 44
+                            height: 44 + (weather.available ? 23 : 0)
                             color: screenWrapper.activeHighlightColor
                             opacity: screenWrapper.isWorkspaceEmpty ? 1 : 0
                             visible: opacity > 0
@@ -1298,7 +1313,9 @@ Scope {
                             }
 
                             Column {
-                                anchors.centerIn: parent
+                                anchors.top: parent.top
+                                anchors.topMargin: 4
+                                anchors.horizontalCenter: parent.horizontalCenter
                                 spacing: 0
 
                                 Repeater {
@@ -1328,12 +1345,21 @@ Scope {
                                 }
                             }
 
+                            WeatherLabel {
+                                feed: weather
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 3
+                                vertical: true
+                                color: theme.bg
+                            }
+
                             MouseArea {
                                 id: leftPinMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onEntered: leftTooltip.showFor(leftCenterTimePin, "System Monitor", "")
+                                onEntered: leftTooltip.showFor(leftCenterTimePin, "System Monitor", weather.tooltip)
                                 onExited: leftTooltip.hideFor(leftCenterTimePin)
                                 onClicked: root.togglePopup("sysmon_popup", "close", "QS_CENTER_PIN=1")
                             }
@@ -1931,13 +1957,20 @@ Scope {
                                     }
                                 }
                                 anchors.centerIn: parent
-                                anchors.verticalCenterOffset: 1
+                                anchors.verticalCenterOffset: weather.available ? -4 : 1
                                 text: root.pad2(sysClock.date.getDate()) + "/" + root.pad2(sysClock.date.getMonth() + 1) + "/" + root.pad2(sysClock.date.getFullYear() % 100)
                                 color: topDateMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg
                                 font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
+                                font.pointSize: weather.available ? 6.6 : root.barFontPointSize
                                 font.hintingPreference: Font.PreferVerticalHinting
                                 renderType: Text.NativeRendering
+                            }
+
+                            WeatherLabel {
+                                feed: weather
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                anchors.bottom: parent.bottom
+                                color: theme.bg
                             }
 
                             MouseArea {
@@ -1945,7 +1978,7 @@ Scope {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onEntered: topTooltip.showFor(topDateBox, "Notifications", "SUPER+SHIFT+N")
+                                onEntered: topTooltip.showFor(topDateBox, "Notifications", weather.tooltip || "SUPER+SHIFT+N")
                                 onExited: topTooltip.hideFor(topDateBox)
                                 onClicked: root.togglePopup("notif_popup", "toggle")
                             }
@@ -1999,13 +2032,20 @@ Scope {
                                     }
                                 }
                                 anchors.centerIn: parent
-                                anchors.verticalCenterOffset: 1
+                                anchors.verticalCenterOffset: weather.available ? -4 : 1
                                 text: root.format12Hour(sysClock.date) + ":" + root.pad2(sysClock.date.getMinutes()) + " " + root.formatAmPm(sysClock.date)
                                 color: topPinMouse.containsMouse ? screenWrapper.activeHoverTextColor : theme.bg
                                 font.family: root.barFont
-                                font.pointSize: root.barFontPointSize
+                                font.pointSize: weather.available ? 6.6 : root.barFontPointSize
                                 font.hintingPreference: Font.PreferVerticalHinting
                                 renderType: Text.NativeRendering
+                            }
+
+                            WeatherLabel {
+                                feed: weather
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                anchors.bottom: parent.bottom
+                                color: theme.bg
                             }
 
                             MouseArea {
@@ -2013,7 +2053,7 @@ Scope {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onEntered: topTooltip.showFor(topCenterTimePin, "System Monitor", "")
+                                onEntered: topTooltip.showFor(topCenterTimePin, "System Monitor", weather.tooltip)
                                 onExited: topTooltip.hideFor(topCenterTimePin)
                                 onClicked: root.togglePopup("sysmon_popup", "close", "QS_CENTER_PIN=1")
                             }

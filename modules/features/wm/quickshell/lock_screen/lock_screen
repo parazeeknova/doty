@@ -14,4 +14,61 @@ if [ ! -r /etc/pam.d/doty-lock ]; then
 fi
 
 export QS_DISABLE_FILE_WATCHER=1
-exec quickshell --no-duplicate --path "$config"
+unset DOTY_LOCK_CAPTURE_DIR DOTY_LOCK_CAPTURE_OUTPUTS
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    exec quickshell --no-duplicate --path "$config"
+fi
+
+umask 077
+exec 9>"$XDG_RUNTIME_DIR/doty-lock.lock"
+flock -n 9 || exit 0
+
+if ! capture_dir=$(mktemp -d "$XDG_RUNTIME_DIR/doty-lock.XXXXXX"); then
+    exec quickshell --no-duplicate --path "$config"
+fi
+
+clean_snapshots() {
+    for directory in "$capture_dir/soft" "$capture_dir/blur" "$capture_dir"; do
+        [ -d "$directory" ] || continue
+        for frame in "$directory"/*.jpg; do
+            [ ! -f "$frame" ] || rm -- "$frame"
+        done
+        rmdir -- "$directory"
+    done
+}
+trap clean_snapshots EXIT
+trap 'exit 1' HUP INT TERM
+
+if ! mkdir -- "$capture_dir/soft" "$capture_dir/blur"; then
+    quickshell --no-duplicate --path "$config"
+    exit $?
+fi
+
+# Capture active outputs in parallel so lock and pre-sleep requests share a short wait.
+outputs=$(timeout -k 0.1s 0.4s hyprctl -j monitors | jq -r '.[] | select(.dpmsStatus == true) | .name') || outputs=
+while IFS= read -r output; do
+    case "$output" in
+    '' | *[!a-zA-Z0-9_.-]*) continue ;;
+    esac
+    (
+        # Precompute the blur levels once so the animation can blend textures.
+        timeout -k 0.1s 0.7s grim -s 0.5 -t ppm -o "$output" - |
+            timeout -k 0.1s 0.9s magick -limit thread 2 ppm:- -virtual-pixel edge -quality 85 \
+                -blur 0x1.5 -write "$capture_dir/$output.jpg" \
+                -blur 0x5 -write "$capture_dir/soft/$output.jpg" \
+                -blur 0x13 "$capture_dir/blur/$output.jpg"
+    ) 2>/dev/null &
+done <<EOF
+$outputs
+EOF
+wait
+
+DOTY_LOCK_CAPTURE_DIR=$capture_dir
+DOTY_LOCK_CAPTURE_OUTPUTS=$(for frame in "$capture_dir"/*.jpg; do
+    file=${frame##*/}
+    if [ -s "$frame" ] && [ -s "$capture_dir/soft/$file" ] && [ -s "$capture_dir/blur/$file" ]; then
+        printf '%s\n' "$file"
+    fi
+done)
+export DOTY_LOCK_CAPTURE_DIR DOTY_LOCK_CAPTURE_OUTPUTS
+quickshell --no-duplicate --path "$config"

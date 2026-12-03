@@ -7,3 +7,5 @@ UpdateProgressIcon 1.0 update_progress_icon.qml
 UpdateStatus 1.0 update_status.qml
 VpnIcon 1.0 vpn_icon.qml
 Theme 1.0 Theme.qml
+WeatherFeed 1.0 weather_feed.qml
+WeatherLabel 1.0 weather_label.qml

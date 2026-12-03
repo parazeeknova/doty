@@ -398,8 +398,19 @@ fn reply(output: &mut impl Write, data: &Reply<'_>) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
+    let mode = env::args().nth(1);
+    if mode.as_deref() == Some("--local-weather") {
+        let root = zone_root();
+        let zone = local_zone(root);
+        let city = read_catalog(root)
+            .into_iter()
+            .find(|city| city.zone == zone)
+            .unwrap_or_else(|| city_for(&zone));
+        wabi::print_json(&weather::local(city));
+        return Ok(());
+    }
     let mut app = App::new()?;
-    if env::args().nth(1).as_deref() == Some("--weather") {
+    if mode.as_deref() == Some("--weather") {
         let reading = weather::current(app.cities().skip(1));
         wabi::print_json(&reading);
         return Ok(());

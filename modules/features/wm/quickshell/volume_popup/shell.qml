@@ -2022,9 +2022,47 @@ Scope {
                                             width: parent.width
                                             spacing: 2
 
+                                            RowLayout {
+                                                width: parent.width
+                                                spacing: 5
+
+                                                Text {
+                                                    visible: !!modelData.site
+                                                    text: modelData.site === "reddit" ? "\uf1a1" : modelData.site === "youtube_music" ? "\uf144" : "\uf16a"
+                                                    color: modelData.site === "reddit" ? "#ff764f" : "#ff666e"
+                                                    font.family: "FiraCode Nerd Font"
+                                                    font.pixelSize: 11
+                                                }
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: modelData.name
+                                                    textFormat: Text.PlainText
+                                                    elide: Text.ElideRight
+                                                    color: theme.accent
+                                                    font.family: "FiraCode Nerd Font"
+                                                    font.pixelSize: 9
+                                                    font.bold: true
+                                                    renderType: Text.NativeRendering
+                                                }
+
+                                                Text {
+                                                    text: modelData.volume + "%"
+                                                    color: theme.accent
+                                                    font.family: "FiraCode Nerd Font"
+                                                    font.pixelSize: 8
+                                                    renderType: Text.NativeRendering
+                                                }
+                                            }
+
                                             Text {
-                                                text: modelData.name.substring(0, 20) + " (" + modelData.volume + "%)"
+                                                width: parent.width
+                                                visible: text.length > 0
+                                                text: modelData.title || ""
+                                                textFormat: Text.PlainText
+                                                elide: Text.ElideRight
                                                 color: theme.accent
+                                                opacity: 0.68
                                                 font.family: "FiraCode Nerd Font"
                                                 font.pixelSize: 8
                                                 renderType: Text.NativeRendering
