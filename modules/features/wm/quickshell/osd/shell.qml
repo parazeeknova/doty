@@ -265,7 +265,7 @@ Scope {
         if (lower.includes("battery"))
             return theme.tertiary;
 
-        return theme.fg;
+        return theme.accent;
     }
 
     function defaultState() {
@@ -581,400 +581,462 @@ Scope {
 
                 required property var modelData
                 property bool isShown: root.visibleNow
-                property real animTopMargin: -50
+                property real animSlideX: -240
+                property real animSlideY: -120
+                property real animProgress: 0
                 property real animOpacity: 0
+
+                readonly property string lowerMsg: root.message.toLowerCase()
+                readonly property bool isPercent: root.getPercentage(root.message) !== -1
+                readonly property bool isMutedMsg: lowerMsg.includes("mute")
+                readonly property color iconTone: root.getIconColor(root.message)
+                readonly property color cardTone: (root.kind === "bad" || root.isOverdriveVolume(root.message) || isMutedMsg) ? theme.error : (root.kind === "warn" ? theme.tertiary : theme.accent)
+                readonly property int endStub: 8
+                readonly property int cardWidth: isPercent ? 218 : Math.max(128, Math.min(280, Math.ceil(fallbackIcon.implicitWidth + (fallbackIcon.visible ? 6 : 0) + fallbackLabel.implicitWidth) + 24))
+                readonly property int cardHeight: Math.ceil(mainLayout.implicitHeight) + 16
 
                 onIsShownChanged: {
                     if (isShown) {
+                        var wasClosing = exitAnim.running;
                         exitAnim.stop();
+                        if (!wasClosing) {
+                            win.animSlideX = -win.cardWidth;
+                            win.animSlideY = -win.cardHeight;
+                            win.animProgress = 0;
+                            win.animOpacity = 0;
+                        }
                         introAnim.start();
                     } else {
                         introAnim.stop();
                         exitAnim.start();
                     }
                 }
-                screen: modelData
-                color: "transparent"
-                exclusionMode: PanelWindow.ExclusionMode.Ignore
-                WlrLayershell.namespace: "osd"
-                visible: root.visibleNow || exitAnim.running
-                implicitWidth: (root.getPercentage(root.message) !== -1) ? 200 : (fallbackLabel.implicitWidth + (fallbackIcon.visible ? fallbackIcon.implicitWidth + 6 : 0) + 18)
-                implicitHeight: mainLayout.implicitHeight + 12
+
                 Component.onCompleted: {
                     if (root.visibleNow) {
-                        animTopMargin = theme.floatingMode ? 30 : 5;
+                        animSlideX = 0;
+                        animSlideY = 0;
+                        animProgress = 1;
                         animOpacity = 1;
+                    } else {
+                        animSlideX = -win.cardWidth;
+                        animSlideY = -win.cardHeight;
+                        animProgress = 0;
+                        animOpacity = 0;
                     }
                 }
 
+                screen: modelData
+                color: "transparent"
+                focusable: false
+                exclusionMode: PanelWindow.ExclusionMode.Ignore
+                WlrLayershell.namespace: theme.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
+                WlrLayershell.layer: WlrLayer.Top
+                WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+                visible: root.visibleNow || exitAnim.running
+                implicitWidth: cardWidth + 1
+                implicitHeight: cardHeight + 1
+
                 anchors {
+                    left: true
                     top: true
-                    left: !theme.floatingMode
+                    bottom: !theme.floatingMode
                     right: theme.floatingMode
                 }
 
                 margins {
-                    top: win.animTopMargin
-                    left: theme.floatingMode ? 0 : 30
-                    right: theme.floatingMode ? 30 : 0
+                    bottom: theme.floatingMode ? 0 : 2
+                    top: theme.floatingMode ? 19 : 2
+                    left: theme.floatingMode ? 2 : 23
+                    right: theme.floatingMode ? 2 : 0
                 }
 
-                // Slide-in + fade-in
+                mask: Region {
+                    item: cardViewport
+                }
+
+                // Slide-out from bar + fade-in
                 ParallelAnimation {
                     id: introAnim
 
                     NumberAnimation {
                         target: win
-                        property: "animTopMargin"
-                        from: -50
-                        to: theme.floatingMode ? 30 : 5
-                        duration: 120
+                        property: "animSlideX"
+                        to: 0
+                        duration: 170
+                        easing.type: Easing.OutCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animSlideY"
+                        to: 0
+                        duration: 170
+                        easing.type: Easing.OutCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animProgress"
+                        to: 1
+                        duration: 210
                         easing.type: Easing.OutCubic
                     }
 
                     NumberAnimation {
                         target: win
                         property: "animOpacity"
-                        from: 0
                         to: 1
-                        duration: 120
+                        duration: 130
                         easing.type: Easing.OutCubic
                     }
                 }
 
-                // Slide-out + fade-out
+                // Slide-back into bar + fade-out
                 ParallelAnimation {
                     id: exitAnim
 
                     NumberAnimation {
                         target: win
-                        property: "animTopMargin"
-                        from: theme.floatingMode ? 30 : 5
-                        to: -50
-                        duration: 100
+                        property: "animSlideX"
+                        to: -win.cardWidth
+                        duration: 120
+                        easing.type: Easing.InCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animSlideY"
+                        to: -win.cardHeight
+                        duration: 120
+                        easing.type: Easing.InCubic
+                    }
+
+                    NumberAnimation {
+                        target: win
+                        property: "animProgress"
+                        to: 0
+                        duration: 140
                         easing.type: Easing.InCubic
                     }
 
                     NumberAnimation {
                         target: win
                         property: "animOpacity"
-                        from: 1
                         to: 0
-                        duration: 100
+                        duration: 110
                         easing.type: Easing.InCubic
                     }
                 }
 
+                // Full-bar seam lines extending from OSD corners along the bar edge
                 Rectangle {
-                    anchors.fill: parent
+                    readonly property real fullLen: Math.max(0, theme.floatingMode ? (cardViewport.x + 1) : (cardViewport.y + 1))
+                    readonly property real curLen: fullLen * win.animProgress
+
+                    x: theme.floatingMode ? (cardViewport.x + 1 - curLen) : 0
+                    y: theme.floatingMode ? 0 : (cardViewport.y + 1 - curLen)
+                    width: theme.floatingMode ? curLen : 1
+                    height: theme.floatingMode ? 1 : curLen
+                    color: win.cardTone
                     opacity: win.animOpacity
-                    color: theme.popupBgColor
-                    border.width: 1
-                    border.color: root.kind === "good" ? theme.accent : root.kind === "bad" ? theme.error : root.kind === "warn" ? theme.tertiary : theme.secondary
-                    radius: 0
-                    antialiasing: false
+                }
 
-                    Column {
-                        id: mainLayout
+                Rectangle {
+                    readonly property real startPos: theme.floatingMode ? (cardViewport.x + cardViewport.width - 1) : (cardViewport.y + cardViewport.height - 1)
+                    readonly property real fullLen: Math.max(0, (theme.floatingMode ? parent.width : parent.height) - startPos)
+                    readonly property real curLen: fullLen * win.animProgress
 
-                        anchors.centerIn: parent
-                        spacing: 4
-                        width: parent.width - 18
+                    x: theme.floatingMode ? startPos : 0
+                    y: theme.floatingMode ? 0 : startPos
+                    width: theme.floatingMode ? curLen : 1
+                    height: theme.floatingMode ? 1 : curLen
+                    color: win.cardTone
+                    opacity: win.animOpacity
+                }
 
-                        // Single line layout: prefix <bar> percentage (for volume/brightness)
-                        Row {
-                            id: osdStatusRow
+                Item {
+                    id: cardViewport
 
-                            spacing: 6
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            visible: root.getPercentage(root.message) !== -1 && !root.message.includes("kbd")
+                    x: theme.floatingMode ? (parent.width - win.cardWidth - win.endStub) : 1
+                    y: theme.floatingMode ? 1 : win.endStub
+                    width: win.cardWidth
+                    height: win.cardHeight
+                    clip: true
 
-                            Text {
-                                text: root.getIcon(root.message)
-                                color: root.getIconColor(root.message)
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 10
-                                renderType: Text.NativeRendering
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: text !== ""
-                            }
+                    Item {
+                        width: win.cardWidth
+                        height: win.cardHeight
+                        x: theme.floatingMode ? 0 : win.animSlideX
+                        y: theme.floatingMode ? win.animSlideY : 0
 
-                            Text {
-                                text: root.getPrefix(root.message)
-                                color: theme.fg
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                renderType: Text.NativeRendering
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-
-                            // Block Slider
-                            Row {
-                                id: blockSlider
-
-                                property int totalBlocks: 15
-                                property double currentVal: root.getPercentage(root.message) / 100
-
-                                spacing: 1
-                                height: 4
-                                anchors.verticalCenter: parent.verticalCenter
-
-                                Repeater {
-                                    model: blockSlider.totalBlocks
-
-                                    delegate: Rectangle {
-                                        height: parent.height
-                                        width: 5
-                                        color: (index < Math.round(blockSlider.currentVal * blockSlider.totalBlocks)) ? (root.isOverdriveVolume(root.message) ? theme.error : theme.accent) : theme.bg_light
-                                    }
-                                }
-                            }
-
-                            Text {
-                                text: root.getPercentText(root.message)
-                                color: root.isOverdriveVolume(root.message) ? theme.error : theme.fg
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                renderType: Text.NativeRendering
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                        }
-
-                        // Two-line layout for keyboard backlight: label on top, bar + pct below
-                        Column {
-                            id: kbdOsdLayout
-
-                            spacing: 3
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            visible: root.getPercentage(root.message) !== -1 && root.message.includes("kbd")
-
-                            Row {
-                                spacing: 4
-                                anchors.horizontalCenter: parent.horizontalCenter
-
-                                Text {
-                                    text: root.getIcon(root.message)
-                                    color: root.getIconColor(root.message)
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 10
-                                    renderType: Text.NativeRendering
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    visible: text !== ""
-                                }
-
-                                Text {
-                                    text: root.getPrefix(root.message)
-                                    color: theme.fg
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    renderType: Text.NativeRendering
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-                            }
-
-                            Row {
-                                spacing: 6
-                                anchors.horizontalCenter: parent.horizontalCenter
-
-                                Row {
-                                    id: kbdBlockSlider
-
-                                    property int totalBlocks: 15
-                                    property double currentVal: root.getPercentage(root.message) / 100
-
-                                    spacing: 1
-                                    height: 4
-                                    anchors.verticalCenter: parent.verticalCenter
-
-                                    Repeater {
-                                        model: kbdBlockSlider.totalBlocks
-
-                                        delegate: Rectangle {
-                                            height: parent.height
-                                            width: 5
-                                            color: (index < Math.round(kbdBlockSlider.currentVal * kbdBlockSlider.totalBlocks)) ? theme.accent : theme.bg_light
-                                        }
-                                    }
-                                }
-
-                                Text {
-                                    text: root.getPercentText(root.message)
-                                    color: theme.fg
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    renderType: Text.NativeRendering
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-                            }
-                        }
-
-                        Row {
-                            spacing: 6
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            visible: root.getPercentage(root.message) === -1
-
-                            Text {
-                                id: fallbackIcon
-
-                                text: root.getIcon(root.message)
-                                color: root.getIconColor(root.message)
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 10
-                                renderType: Text.NativeRendering
-                                visible: text !== ""
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-
-                            Text {
-                                id: fallbackLabel
-
-                                text: root.message
-                                color: theme.fg
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                renderType: Text.NativeRendering
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                        }
-
-                        // Separator
                         Rectangle {
-                            width: parent.width
-                            height: 1
-                            color: theme.accent
-                            opacity: 0.15
-                            visible: root.media !== null && root.message.includes("volume")
-                        }
+                            id: mainContainer
 
-                        // Media Player Widget inside OSD (below volume slider)
-                        Row {
-                            width: parent.width
-                            spacing: 6
-                            visible: root.media !== null && root.message.includes("volume")
-                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.leftMargin: theme.floatingMode ? 0 : -1
+                            anchors.topMargin: theme.floatingMode ? -1 : 0
+                            width: theme.floatingMode ? win.cardWidth : (win.cardWidth + 1)
+                            height: theme.floatingMode ? (win.cardHeight + 1) : win.cardHeight
+                            opacity: win.animOpacity
+                            color: theme.popupBgColor
+                            border.width: 1
+                            border.color: win.cardTone
+                            radius: 0
+                            antialiasing: false
 
-                            // Cover Art (small, to fit two lines height)
-                            Rectangle {
-                                width: 18
-                                height: 18
-                                color: theme.bg_light
-                                radius: 0
-                                border.width: 1
-                                border.color: theme.accent
-                                anchors.verticalCenter: parent.verticalCenter
-
-                                Image {
-                                    id: artImage
-
-                                    anchors.fill: parent
-                                    source: (root.media && root.media.art_url) ? root.media.art_url : ""
-                                    fillMode: Image.PreserveAspectCrop
-                                    visible: source.toString() !== ""
-                                    asynchronous: true
-                                }
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "󰎆"
-                                    color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 8
-                                    visible: !artImage.visible
-                                    renderType: Text.NativeRendering
-                                }
-                            }
-
-                            // Media Info
                             Column {
-                                width: parent.width - 24
-                                spacing: 1
+                                id: mainLayout
+
                                 anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.leftMargin: theme.floatingMode ? 10 : 11
+                                anchors.rightMargin: 10
+                                anchors.verticalCenterOffset: theme.floatingMode ? 0 : 0
+                                spacing: 6
 
-                                // Title row with source indicator on the right
-                                Row {
+                                // Unified Header + Segmented Meter (Volume / Brightness / Kbd Backlight)
+                                Column {
                                     width: parent.width
-                                    spacing: 4
+                                    spacing: 5
+                                    visible: win.isPercent
 
-                                    Text {
-                                        width: parent.width - osdSourceIndicator.implicitWidth - 4
-                                        text: root.media ? root.media.title : ""
-                                        color: theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 8
-                                        font.bold: true
-                                        elide: Text.ElideRight
-                                        renderType: Text.NativeRendering
-                                        anchors.verticalCenter: parent.verticalCenter
+                                    Item {
+                                        width: parent.width
+                                        height: 14
+
+                                        Row {
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 6
+
+                                            Text {
+                                                text: root.getIcon(root.message)
+                                                color: win.iconTone
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 11
+                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                visible: text !== ""
+                                            }
+
+                                            Text {
+                                                text: root.getPrefix(root.message)
+                                                color: win.isMutedMsg ? theme.error : theme.accent
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 9
+                                                font.bold: true
+                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                        }
+
+                                        Text {
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: root.getPercentText(root.message)
+                                            color: win.cardTone
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 9
+                                            font.bold: true
+                                            renderType: Text.NativeRendering
+                                        }
                                     }
 
                                     Row {
-                                        id: osdSourceIndicator
+                                        id: blockSlider
 
+                                        property int totalBlocks: 20
+                                        property double currentVal: root.getPercentage(root.message) / 100
+
+                                        width: parent.width
+                                        height: 5
                                         spacing: 2
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        visible: root.mediaSources.length > 1
 
                                         Repeater {
-                                            model: root.mediaSources
+                                            model: blockSlider.totalBlocks
 
                                             delegate: Rectangle {
-                                                width: 3
-                                                height: 3
-                                                color: index === root.currentMediaSourceIndex() ? theme.accent : theme.bg_light
-                                                border.width: 1
-                                                border.color: theme.accent
-                                                opacity: index === root.currentMediaSourceIndex() ? 1 : 0.55
+                                                width: 8
+                                                height: parent.height
+                                                radius: 0
+                                                antialiasing: false
+                                                color: (index < Math.round(blockSlider.currentVal * blockSlider.totalBlocks)) ? win.cardTone : Qt.alpha(theme.accent, 0.16)
                                             }
                                         }
                                     }
                                 }
 
-                                Text {
-                                    width: parent.width
-                                    text: root.media ? (root.media.artist ? root.media.artist + " • " + root.media.player : root.media.player) : ""
-                                    color: theme.accent
-                                    opacity: 0.6
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 7
-                                    elide: Text.ElideRight
-                                    renderType: Text.NativeRendering
+                                // Compact Status Pill (Caps, Mute, Profile, Recording, OCR, Wallpaper, Battery Alerts)
+                                Row {
+                                    id: fallbackRow
+
+                                    spacing: 6
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    visible: !win.isPercent
+
+                                    Text {
+                                        id: fallbackIcon
+
+                                        text: root.getIcon(root.message)
+                                        color: win.iconTone
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 11
+                                        renderType: Text.NativeRendering
+                                        visible: text !== ""
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+
+                                    Text {
+                                        id: fallbackLabel
+
+                                        text: root.message
+                                        color: (win.iconTone === theme.error || win.iconTone === theme.tertiary) ? win.iconTone : win.cardTone
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        font.bold: true
+                                        renderType: Text.NativeRendering
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
                                 }
-                            }
-                        }
 
-                        // Separator for sunset
-                        Rectangle {
-                            width: parent.width
-                            height: 1
-                            color: theme.accent
-                            opacity: 0.15
-                            visible: root.message.includes("brightness") && !root.message.includes("kbd")
-                        }
+                                // Separator for media card
+                                Rectangle {
+                                    width: parent.width
+                                    height: 1
+                                    color: Qt.alpha(theme.accent, 0.18)
+                                    visible: root.media !== null && root.message.includes("volume")
+                                }
 
-                        // Sunset & Caffeine/Sleep status row below brightness slider
-                        Item {
-                            width: parent.width
-                            height: 10
-                            visible: root.message.includes("brightness") && !root.message.includes("kbd")
+                                // Media Player Sub-section (below Volume slider)
+                                Row {
+                                    width: parent.width
+                                    spacing: 7
+                                    visible: root.media !== null && root.message.includes("volume")
 
-                            Text {
-                                anchors.left: parent.left
-                                text: "Sunset: " + root.sunsetState
-                                color: theme.accent
-                                opacity: 0.6
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 8
-                                renderType: Text.NativeRendering
-                            }
+                                    Rectangle {
+                                        width: 22
+                                        height: 22
+                                        color: Qt.alpha(theme.accent, 0.08)
+                                        radius: 0
+                                        border.width: 1
+                                        border.color: Qt.alpha(theme.accent, 0.65)
+                                        anchors.verticalCenter: parent.verticalCenter
 
-                            Text {
-                                anchors.right: parent.right
-                                text: root.caffeineActive ? "Caffeine: On" : "Sleep: On"
-                                color: theme.accent
-                                opacity: 0.6
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 8
-                                renderType: Text.NativeRendering
+                                        Image {
+                                            id: artImage
+
+                                            anchors.fill: parent
+                                            anchors.margins: 1
+                                            source: (root.media && root.media.art_url) ? root.media.art_url : ""
+                                            fillMode: Image.PreserveAspectCrop
+                                            visible: source.toString() !== ""
+                                            asynchronous: true
+                                        }
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰎆"
+                                            color: theme.accent
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 9
+                                            visible: !artImage.visible
+                                            renderType: Text.NativeRendering
+                                        }
+                                    }
+
+                                    Column {
+                                        width: parent.width - 29
+                                        spacing: 2
+                                        anchors.verticalCenter: parent.verticalCenter
+
+                                        Row {
+                                            width: parent.width
+                                            spacing: 4
+
+                                            Text {
+                                                width: parent.width - osdSourceIndicator.implicitWidth - (osdSourceIndicator.visible ? 4 : 0)
+                                                text: root.media ? root.media.title : ""
+                                                color: theme.accent
+                                                font.family: "FiraCode Nerd Font"
+                                                font.pixelSize: 8
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+
+                                            Row {
+                                                id: osdSourceIndicator
+
+                                                spacing: 2
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                visible: root.mediaSources.length > 1
+
+                                                Repeater {
+                                                    model: root.mediaSources
+
+                                                    delegate: Rectangle {
+                                                        width: 3
+                                                        height: 3
+                                                        radius: 0
+                                                        color: index === root.currentMediaSourceIndex() ? theme.accent : Qt.alpha(theme.accent, 0.25)
+                                                        border.width: 1
+                                                        border.color: theme.accent
+                                                        opacity: index === root.currentMediaSourceIndex() ? 1 : 0.6
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            width: parent.width
+                                            text: root.media ? (root.media.artist ? root.media.artist + " • " + root.media.player : root.media.player) : ""
+                                            color: Qt.alpha(theme.accent, 0.65)
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 7
+                                            elide: Text.ElideRight
+                                            renderType: Text.NativeRendering
+                                        }
+                                    }
+                                }
+
+                                // Separator for brightness metadata
+                                Rectangle {
+                                    width: parent.width
+                                    height: 1
+                                    color: Qt.alpha(theme.accent, 0.18)
+                                    visible: root.message.includes("brightness") && !root.message.includes("kbd")
+                                }
+
+                                // Sunset & Caffeine/Sleep status row below brightness slider
+                                Item {
+                                    width: parent.width
+                                    height: 11
+                                    visible: root.message.includes("brightness") && !root.message.includes("kbd")
+
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "󰖚 " + root.sunsetState
+                                        color: Qt.alpha(theme.accent, 0.72)
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 8
+                                        renderType: Text.NativeRendering
+                                    }
+
+                                    Text {
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: root.caffeineActive ? "󰛊 Caffeine: On" : "󰾪 Sleep: On"
+                                        color: root.caffeineActive ? theme.accent : Qt.alpha(theme.accent, 0.72)
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 8
+                                        renderType: Text.NativeRendering
+                                    }
+                                }
                             }
                         }
                     }
@@ -996,8 +1058,8 @@ Scope {
                 color: "transparent"
                 exclusionMode: PanelWindow.ExclusionMode.Ignore
                 visible: root.pomoActive
-                width: (root.pomoShowAlways || root.pomoHovered) ? 45 : 8
-                height: (root.pomoShowAlways || root.pomoHovered) ? 22 : 8
+                implicitWidth: (root.pomoShowAlways || root.pomoHovered) ? 48 : 8
+                implicitHeight: (root.pomoShowAlways || root.pomoHovered) ? 22 : 8
 
                 anchors {
                     top: true
@@ -1005,18 +1067,19 @@ Scope {
                 }
 
                 margins {
-                    top: (root.pomoShowAlways || root.pomoHovered) ? 4 : 0
-                    right: (root.pomoShowAlways || root.pomoHovered) ? 4 : 0
+                    top: (root.pomoShowAlways || root.pomoHovered) ? (theme.floatingMode ? 24 : 4) : (theme.floatingMode ? 20 : 0)
+                    right: (root.pomoShowAlways || root.pomoHovered) ? 4 : (theme.floatingMode ? 2 : 0)
                 }
 
                 Rectangle {
                     id: pomoContent
 
                     anchors.fill: parent
-                    color: (root.pomoShowAlways || root.pomoHovered) ? "#e61d2021" : "#01000000"
+                    color: (root.pomoShowAlways || root.pomoHovered) ? theme.popupBgColor : "#01000000"
                     border.width: (root.pomoShowAlways || root.pomoHovered) ? 1 : 0
                     border.color: theme.accent
                     radius: 0
+                    antialiasing: false
                     opacity: (root.pomoShowAlways || root.pomoHovered) ? 1 : 0.01
 
                     Row {
