@@ -1,0 +1,73 @@
+{
+  lib,
+  rustPlatform,
+  makeWrapper,
+  pkg-config,
+  sqlite,
+  systemd,
+  xdg-utils,
+  curl,
+  imagemagick,
+  libnotify,
+  onnxruntime,
+  callPackage,
+  cudaSupport ? false,
+  marqo ? true,
+}:
+let
+  ortCuda = callPackage ./ort_cuda.nix { };
+in
+rustPlatform.buildRustPackage {
+  pname = "wallpaper-stash";
+  version = "0.1.0";
+  src = lib.cleanSource ../../../../../wabi;
+  cargoLock.lockFile = ../../../../../wabi/Cargo.lock;
+  buildFeatures = [ "wallpaper-stash" ];
+  cargoBuildFlags = [
+    "--bin"
+    "wallpaper-stash"
+  ];
+  cargoTestFlags = [
+    "--bin"
+    "wallpaper-stash"
+  ];
+  nativeBuildInputs = [
+    makeWrapper
+    pkg-config
+  ];
+  buildInputs = [ sqlite ];
+  postFixup = ''
+    wrapProgram "$out/bin/wallpaper-stash" ${
+      lib.escapeShellArgs (
+        [
+          "--prefix"
+          "PATH"
+          ":"
+          (lib.makeBinPath [
+            curl
+            imagemagick
+            libnotify
+            systemd
+            xdg-utils
+          ])
+          "--set-default"
+          "STASH_ORT_CPU"
+          "${onnxruntime}/lib/libonnxruntime.so"
+          "--set-default"
+          "STASH_MARQO"
+          (if marqo then "1" else "0")
+        ]
+        ++ lib.optionals cudaSupport [
+          "--set-default"
+          "STASH_ORT_CUDA"
+          "${ortCuda}/lib/libonnxruntime.so"
+          "--prefix"
+          "LD_LIBRARY_PATH"
+          ":"
+          "/run/opengl-driver/lib:${ortCuda.cudaLibraryPath}"
+        ]
+      )
+    } --set STASH_ACTION_COMMAND "$out/bin/wallpaper-stash"
+  '';
+  meta.mainProgram = "wallpaper-stash";
+}
