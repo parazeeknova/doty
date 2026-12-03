@@ -28,6 +28,7 @@
                 pkgs.tack
                 pkgs.nix-output-monitor
                 pkgs.coreutils
+                pkgs.gnumake
                 pkgs.libnotify
                 pkgs.systemd
                 pkgs.util-linux

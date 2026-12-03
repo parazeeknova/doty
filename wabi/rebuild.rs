@@ -37,12 +37,12 @@ const APP_UPDATERS: &[(&str, &[&str])] = &[
 ];
 const HELP: &str = "Doty · Apostrophe
 
-  doty                     Update the system, apps, and npm, then check and clean up
+  doty                     Sync Wabi, update the system, apps, and npm, then clean up
   doty update [PIN ...]     Refresh Tack pins, build, and switch
   doty check [PIN ...]      Preview upstream changes with Tack
   doty build                Build the current checkout
   doty boot                 Build and stage for the next reboot
-  doty switch               Build and activate the current checkout
+  doty switch               Sync Wabi, then build and activate the current checkout
   doty apps                 Refresh standalone applications
   doty doctor               Check services and desktop readiness, show last update
   doty status               Show progress or the result of the last update
@@ -983,6 +983,17 @@ fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
     } else {
         None
     };
+    if matches!(options.action, Action::Maintain | Action::Switch) {
+        progress::phase(16, "Building and installing Wabi helpers");
+        step("Syncing Wabi before the system build");
+        let mut sync = Command::new("make");
+        sync.arg("sync");
+        if options.offline {
+            sync.env("DOTY_SYNC_OFFLINE", "1")
+                .env("CARGO_NET_OFFLINE", "true");
+        }
+        run(&mut sync, "Wabi sync")?;
+    }
     match options.action {
         Action::Check => {
             tack("look", &options.pins, false)?;
