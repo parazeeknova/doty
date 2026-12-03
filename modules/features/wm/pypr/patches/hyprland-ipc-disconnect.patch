@@ -1,0 +1,46 @@
+--- a/pyprland/ipc.py
++++ b/pyprland/ipc.py
+@@ -20,6 +20,7 @@
+ ]
+
+ import asyncio
++import errno
+ import json
+ import os
+ from collections.abc import AsyncGenerator, Callable
+@@ -62,7 +63,12 @@
+         yield reader, writer
+     finally:
+         writer.close()
+-        await writer.wait_closed()
++        try:
++            await writer.wait_closed()
++        except OSError as e:
++            # Hyprland can disconnect during a reload. Keep the original request error.
++            if e.errno != errno.ENOTCONN:
++                raise
+
+
+ @asynccontextmanager
+@@ -129,7 +135,9 @@
+                 if "log" in func.__code__.co_varnames:
+                     return await func(*args, **kwargs, log=effective_log)
+                 return await func(*args, **kwargs, logger=effective_log)
+-            except ConnectionResetError as e:
++            except OSError as e:
++                if not isinstance(e, ConnectionResetError) and e.errno != errno.ENOTCONN:
++                    raise
+                 exc = e
+                 effective_log.warning("ipc connection problem, retrying...")
+                 await asyncio.sleep(IPC_RETRY_DELAY_MULTIPLIER * count)
+--- a/pyprland/plugins/pyprland/hyprland_core.py
++++ b/pyprland/plugins/pyprland/hyprland_core.py
+@@ -64,7 +64,7 @@
+             monitors = await self.backend.get_monitors(include_disabled=True)
+             self.state.monitors = [mon["name"] for mon in monitors]
+             self.state.set_disabled_monitors({mon["name"] for mon in monitors if mon.get("disabled", False)})
+-        except (FileNotFoundError, PyprError):
++        except (FileNotFoundError, ConnectionResetError, PyprError):
+             self.log.warning("Failed to reconcile monitors after config reload")
+
+     async def event_activewindowv2(self, addr: str) -> None:

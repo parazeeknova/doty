@@ -21,7 +21,11 @@ in
           inherit (config.lib.file) mkOutOfStoreSymlink;
         in
         {
-          home.packages = [ pkgs.pyprland ];
+          home.packages = [
+            (pkgs.pyprland.overrideAttrs (old: {
+              patches = (old.patches or [ ]) ++ [ ./patches/hyprland-ipc-disconnect.patch ];
+            }))
+          ];
 
           xdg.configFile = {
             "pypr/config.toml".source = mkOutOfStoreSymlink "${pyprDir}/config.toml";
