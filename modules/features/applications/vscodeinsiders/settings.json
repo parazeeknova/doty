@@ -2,7 +2,7 @@
   "github.copilot.nextEditSuggestions.enabled": true,
   "chat.commandCenter.enabled": false,
   "workbench.layoutControl.enabled": false,
-  "workbench.activityBar.location": "hidden",
+  "workbench.activityBar.location": "bottom",
   "workbench.startupEditor": "none",
   "workbench.sideBar.location": "right",
   "editor.fontSize": 12,
@@ -10,7 +10,7 @@
   "files.autoSave": "afterDelay",
   "editor.tabCompletion": "on",
   "workbench.editor.pinnedTabSizing": "compact",
-  "editor.defaultFormatter": "oxc.oxc-vscode",
+  "editor.defaultFormatter": "biomejs.biome",
   "editor.fontFamily": "FiraCode Nerd Font Mono,Consolas, 'Courier New', monospace",
   "editor.tabSize": 2,
   "editor.formatOnPaste": true,
@@ -173,11 +173,5 @@
     "**/.gitea/workflows/*.yaml",
     "**/.forgejo/workflows/*.yml",
     "**/.forgejo/workflows/*.yaml"
-  ],
-  "editor.roundedSelection": false,
-  "workbench.experimental.modernUI": false,
-  "workbench.editor.titleScrollbarVisibility": "hidden",
-  "workbench.tips.enabled": false,
-  "chat.tips.enabled": false,
-  "react-native-tools.showUserTips": false
+  ]
 }
