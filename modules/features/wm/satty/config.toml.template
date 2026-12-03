@@ -42,28 +42,28 @@ highlight = "g"
 family = "FiraCode Nerd Font"
 style = "Regular"
 fallback = [
-    "Noto Sans CJK JP",
-    "Noto Sans CJK SC",
-    "Noto Sans CJK TC",
-    "Noto Sans CJK KR",
-    "Noto Serif CJK JP",
-    "Noto Serif JP",
-    "IPAGothic",
-    "IPAexGothic",
-    "Source Han Sans",
+  "Noto Sans CJK JP",
+  "Noto Sans CJK SC",
+  "Noto Sans CJK TC",
+  "Noto Sans CJK KR",
+  "Noto Serif CJK JP",
+  "Noto Serif JP",
+  "IPAGothic",
+  "IPAexGothic",
+  "Source Han Sans",
 ]
 
 [color-palette]
 palette = ["{{accent}}", "{{secondary}}", "{{tertiary}}", "{{error}}", "{{fg_light}}", "{{bg_light}}"]
 
 custom = [
-    "{{accent}}",
-    "{{secondary}}",
-    "{{tertiary}}",
-    "{{error}}",
-    "{{fg_light}}",
-    "{{bg_light}}",
-    "{{fg}}",
-    "{{bg}}",
-    "{{bg_dark}}",
+  "{{accent}}",
+  "{{secondary}}",
+  "{{tertiary}}",
+  "{{error}}",
+  "{{fg_light}}",
+  "{{bg_light}}",
+  "{{fg}}",
+  "{{bg}}",
+  "{{bg_dark}}",
 ]

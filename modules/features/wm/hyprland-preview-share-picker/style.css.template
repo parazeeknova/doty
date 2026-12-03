@@ -31,7 +31,8 @@ tabs > tab {
   transition: all 0.15s ease-in-out;
 }
 
-tabs > tab:checked > .tab-label, tabs > tab:active > .tab-label {
+tabs > tab:checked > .tab-label,
+tabs > tab:active > .tab-label {
   color: {{accent}};
   border-bottom: 2px solid {{accent}};
 }
@@ -51,7 +52,8 @@ tabs > tab:hover > .tab-label {
   font-weight: 500;
 }
 
-flowboxchild > .card, button > .card {
+flowboxchild > .card,
+button > .card {
   transition: all 0.15s ease-in-out;
   border: solid 1px transparent;
   border-color: {{bg_dark}};
@@ -61,12 +63,17 @@ flowboxchild > .card, button > .card {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
 }
 
-flowboxchild:hover > .card, button:hover > .card {
+flowboxchild:hover > .card,
+button:hover > .card {
   background-color: {{bg_light}};
   border-color: {{bg_light}};
 }
 
-flowboxchild:active > .card, flowboxchild:selected > .card, button:active > .card, button:selected > .card, button:focus > .card {
+flowboxchild:active > .card,
+flowboxchild:selected > .card,
+button:active > .card,
+button:selected > .card,
+button:focus > .card {
   border: solid 1px {{accent}};
   background-color: {{bg_light}};
 }
@@ -84,7 +91,8 @@ flowboxchild:active > .card, flowboxchild:selected > .card, button:active > .car
   transition: all 0.15s ease-in-out;
 }
 
-.region-button:not(:disabled):hover, .region-button:not(:disabled):focus {
+.region-button:not(:disabled):hover,
+.region-button:not(:disabled):focus {
   background-color: {{secondary}};
   color: {{bg_dark}};
 }

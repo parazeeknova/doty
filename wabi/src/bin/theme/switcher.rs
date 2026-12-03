@@ -364,16 +364,16 @@ fn build_vars(palette: &HashMap<String, String>) -> HashMap<String, String> {
     let cmatrix_color = get_closest_cmatrix_color(&accent);
     vars.insert("cmatrix_color".to_string(), cmatrix_color);
 
-    // RGBA helper function
+    // CSS RGB channels use the same comma spacing as Biome.
     let hex_to_rgb = |hex: &str| -> String {
         let h = hex.trim_start_matches('#');
         if h.len() == 6 {
             let r = u8::from_str_radix(&h[0..2], 16).unwrap_or(0);
             let g = u8::from_str_radix(&h[2..4], 16).unwrap_or(0);
             let b = u8::from_str_radix(&h[4..6], 16).unwrap_or(0);
-            format!("{},{},{}", r, g, b)
+            format!("{}, {}, {}", r, g, b)
         } else {
-            "0,0,0".to_string()
+            "0, 0, 0".to_string()
         }
     };
 
@@ -395,31 +395,31 @@ fn build_vars(palette: &HashMap<String, String>) -> HashMap<String, String> {
     vars.insert("secondary_rgb".to_string(), secondary_rgb.clone());
     vars.insert("error_rgb".to_string(), error_rgb.clone());
 
-    vars.insert("bg_rgb_semicolon".to_string(), bg_rgb.replace(",", ";"));
+    vars.insert("bg_rgb_semicolon".to_string(), bg_rgb.replace(", ", ";"));
     vars.insert(
         "bg_dark_rgb_semicolon".to_string(),
-        bg_dark_rgb.replace(",", ";"),
+        bg_dark_rgb.replace(", ", ";"),
     );
     vars.insert(
         "bg_light_rgb_semicolon".to_string(),
-        bg_light_rgb.replace(",", ";"),
+        bg_light_rgb.replace(", ", ";"),
     );
-    vars.insert("fg_rgb_semicolon".to_string(), fg_rgb.replace(",", ";"));
+    vars.insert("fg_rgb_semicolon".to_string(), fg_rgb.replace(", ", ";"));
     vars.insert(
         "fg_light_rgb_semicolon".to_string(),
-        fg_light_rgb.replace(",", ";"),
+        fg_light_rgb.replace(", ", ";"),
     );
     vars.insert(
         "accent_rgb_semicolon".to_string(),
-        accent_rgb.replace(",", ";"),
+        accent_rgb.replace(", ", ";"),
     );
     vars.insert(
         "secondary_rgb_semicolon".to_string(),
-        secondary_rgb.replace(",", ";"),
+        secondary_rgb.replace(", ", ";"),
     );
     vars.insert(
         "error_rgb_semicolon".to_string(),
-        error_rgb.replace(",", ";"),
+        error_rgb.replace(", ", ";"),
     );
 
     vars.insert("home".to_string(), home_dir().to_string_lossy().to_string());

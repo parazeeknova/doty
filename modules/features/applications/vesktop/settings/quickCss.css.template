@@ -1,8 +1,14 @@
-body, #app-mount {
+body,
+#app-mount {
   background-color: transparent !important;
 }
 
-:root, .theme-dark, .theme-light, .visual-refresh, .visual-refresh.theme-dark, .visual-refresh .theme-dark {
+:root,
+.theme-dark,
+.theme-light,
+.visual-refresh,
+.visual-refresh.theme-dark,
+.visual-refresh .theme-dark {
   /* Brand/Accent (blurple overrides) */
   --brand-experiment: #{{accent_hex}} !important;
   --brand-experiment-30a: rgba({{accent_rgb}}, 0.3) !important;
@@ -19,7 +25,7 @@ body, #app-mount {
   --background-floating: rgba({{bg_dark_rgb}}, 0.85) !important;
   --background-accent: rgba({{bg_light_rgb}}, 0.45) !important;
   --background-message-hover: rgba({{bg_light_rgb}}, 0.07) !important;
-  
+
   /* Additional Background Mappings from Catppuccin */
   --background-surface-highest: rgba({{bg_light_rgb}}, 0.5) !important;
   --background-surface-higher: rgba({{bg_light_rgb}}, 0.4) !important;
@@ -48,7 +54,7 @@ body, #app-mount {
   --interactive-hover: #{{fg_hex}} !important;
   --interactive-active: #{{accent_hex}} !important;
   --interactive-muted: rgba({{fg_light_rgb}}, 0.5) !important;
-  
+
   --interactive-icon-default: #{{fg_light_hex}} !important;
   --interactive-icon-hover: #{{fg_hex}} !important;
   --interactive-icon-active: #{{accent_hex}} !important;
@@ -61,7 +67,7 @@ body, #app-mount {
   --background-modifier-active: rgba({{bg_light_rgb}}, 0.22) !important;
   --background-modifier-selected: rgba({{accent_rgb}}, 0.12) !important;
   --background-modifier-accent: rgba({{accent_rgb}}, 0.25) !important;
-  
+
   --interactive-background-hover: rgba({{bg_light_rgb}}, 0.12) !important;
   --interactive-background-selected: rgba({{accent_rgb}}, 0.12) !important;
   --interactive-background-active: rgba({{accent_rgb}}, 0.22) !important;
@@ -80,7 +86,7 @@ body, #app-mount {
   --scrollbar-auto-track: transparent !important;
   --scrollbar-auto-scrollbar-color-thumb: rgba({{accent_rgb}}, 0.5) !important;
   --scrollbar-auto-scrollbar-color-track: transparent !important;
-  
+
   /* Status Colors */
   --status-positive: #{{accent_hex}} !important;
   --status-warning: #{{secondary_hex}} !important;
