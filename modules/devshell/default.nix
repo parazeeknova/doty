@@ -108,6 +108,76 @@
         '';
       };
 
+      packages.wabi-runtime =
+        let
+          bins = [
+            "battery_daemon"
+            "caffeine"
+            "check_daemons"
+            "get_apps_list"
+            "get_audio_status"
+            "get_battery_status"
+            "get_bluetooth_status"
+            "get_brightness_status"
+            "get_github_graph"
+            "get_github_repos"
+            "get_network_status"
+            "get_notif_status"
+            "get_podman_status"
+            "get_ports_status"
+            "get_recents_list"
+            "get_screentime_status"
+            "get_sunset_status"
+            "get_sysmon_status"
+            "get_vm_status"
+            "kbd_aura"
+            "load_secrets"
+            "log_battery"
+            "mtp_notify"
+            "notif_store"
+            "osdctl"
+            "parse_binds"
+            "screensaver_inhibit"
+            "screentime_daemon"
+            "sd_gen"
+            "set_wallpaper"
+            "theme_switcher"
+            "toggle_wallpaper_pause"
+            "toggle_widgets"
+            "update_t3code"
+            "wabi_power"
+            "wallpaper_thumb_watcher"
+            "waybar_toggle"
+            "world_clock"
+          ];
+        in
+        pkgs.rustPlatform.buildRustPackage {
+          pname = "wabi-runtime";
+          version = "0.1.0";
+          src = pkgs.lib.fileset.toSource {
+            root = ../../wabi;
+            fileset = pkgs.lib.fileset.unions [
+              ../../wabi/Cargo.lock
+              ../../wabi/Cargo.toml
+              ../../wabi/notifications/helpers
+              ../../wabi/presets
+              ../../wabi/src
+            ];
+          };
+          cargoLock.lockFile = ../../wabi/Cargo.lock;
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = [ pkgs.sqlite ];
+          cargoBuildFlags = pkgs.lib.concatMap (bin: [
+            "--bin"
+            bin
+          ]) bins;
+          cargoTestFlags = [ "--lib" ];
+          postInstall = ''
+            mkdir -p "$out/libexec"
+            mv "$out/bin" "$out/libexec/wabi"
+          '';
+        };
+
       packages.wabi-desktop = pkgs.rustPlatform.buildRustPackage {
         pname = "wabi-desktop";
         version = "0.1.0";

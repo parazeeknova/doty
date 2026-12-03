@@ -96,6 +96,7 @@ ShellRoot {
                 busy: pam.active || root.authenticated
                 feedback: root.feedback
                 onSubmitted: value => root.submit(value)
+                onClearFeedback: root.feedback = ""
             }
         }
     }

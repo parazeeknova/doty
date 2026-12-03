@@ -21,6 +21,7 @@
 
       programs.gpu-screen-recorder.enable = true;
 
+      environment.pathsToLink = [ "/libexec/wabi" ];
       environment.systemPackages = with pkgs; [
         # -- Web --
         google-chrome
@@ -39,6 +40,7 @@
 
         # -- Wayland / Hyprland --
         self.packages.${pkgs.stdenv.hostPlatform.system}.wabi-desktop
+        self.packages.${pkgs.stdenv.hostPlatform.system}.wabi-runtime
         uwsm
         pyprland
         awww

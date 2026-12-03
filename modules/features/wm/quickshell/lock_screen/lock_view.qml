@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Quickshell.Services.Mpris
 
 Item {
     id: root
@@ -11,9 +12,14 @@ Item {
     property bool busy: false
     property string feedback: ""
     signal submitted(string value)
+    signal clearFeedback
 
     readonly property bool shaders: GraphicsInfo.api !== GraphicsInfo.Software
     readonly property int clockSize: Math.max(48, Math.round(Math.min(width * 0.21, height * 0.34, 420)))
+    readonly property MprisPlayer player: {
+        const players = Mpris.players.values;
+        return players.find(player => player.playbackState === MprisPlaybackState.Playing) ?? players.find(player => player.playbackState === MprisPlaybackState.Paused) ?? null;
+    }
 
     Theme {
         id: theme
@@ -129,91 +135,100 @@ Item {
     }
 
     Item {
-        id: capsule
-        property bool opened: false
-        readonly property bool expanded: opened || password.length > 0 || root.busy || root.feedback !== ""
+        id: control
+        readonly property bool enteringPassword: password.length > 0 || root.busy || root.feedback !== ""
 
-        width: expanded ? Math.min(root.width - 48, 320) : height
-        height: 58
-        x: (root.width - width) / 2
+        width: Math.max(44, Math.min(root.width - 32, 218))
+        height: 42
+        anchors.horizontalCenter: parent.horizontalCenter
         y: Math.max(22, (root.height - clock.height) / 2 - height - Math.min(root.height * 0.065, 80))
         opacity: 1 - Math.min(1, root.progress * 2.6)
 
-        Behavior on width {
-            NumberAnimation {
-                duration: 195
-                easing.type: Easing.OutCubic
+        Item {
+            id: badge
+            width: root.player ? control.width : height
+            height: control.height
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: !control.enteringPassword
+            z: 1
+
+            Rectangle {
+                id: badgeShape
+                anchors.fill: parent
+                radius: height / 2
+                color: root.shaders ? "white" : theme.bg_light
             }
-        }
 
-        Rectangle {
-            id: pillShape
-            anchors.fill: parent
-            radius: height / 2
-            color: root.shaders ? "white" : theme.bg_light
-        }
+            GlassSurface {
+                shape: badgeShape
+                sampleRect: Qt.vector4d((control.x + badge.x) / Math.max(1, root.width), control.y / Math.max(1, root.height), badge.width / Math.max(1, root.width), badge.height / Math.max(1, root.height))
+            }
 
-        GlassSurface {
-            shape: pillShape
-            sampleRect: Qt.vector4d(capsule.x / Math.max(1, root.width), capsule.y / Math.max(1, root.height), capsule.width / Math.max(1, root.width), capsule.height / Math.max(1, root.height))
-        }
+            Rectangle {
+                anchors.fill: parent
+                radius: height / 2
+                color: "#66050911"
+                border.color: "#50ffffff"
+            }
 
-        Rectangle {
-            anchors.fill: parent
-            radius: height / 2
-            color: "#56050911"
-            border.color: root.feedback !== "" ? theme.error : "#50ffffff"
-        }
+            Canvas {
+                anchors.centerIn: parent
+                width: 16
+                height: 16
+                visible: !root.player
 
-        Text {
-            text: "\uf023"
-            x: 19
-            anchors.verticalCenter: parent.verticalCenter
-            width: 20
-            horizontalAlignment: Text.AlignHCenter
-            color: "#f6f7ff"
-            font.family: "FiraCode Nerd Font"
-            font.pixelSize: 19
-        }
+                onPaint: {
+                    const ctx = getContext("2d");
+                    ctx.clearRect(0, 0, width, height);
+                    ctx.lineWidth = 1.4;
+                    ctx.strokeStyle = "#f6f7ff";
+                    ctx.beginPath();
+                    ctx.moveTo(4.8, 7);
+                    ctx.lineTo(4.8, 4.9);
+                    ctx.bezierCurveTo(4.8, 0.7, 11.2, 0.7, 11.2, 4.9);
+                    ctx.lineTo(11.2, 7);
+                    ctx.stroke();
+                    ctx.beginPath();
+                    ctx.roundedRect(2.7, 7, 10.6, 7.4, 1.8, 1.8);
+                    ctx.stroke();
+                }
+            }
 
-        MouseArea {
-            anchors.fill: parent
-            enabled: !capsule.expanded && !root.busy
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-                capsule.opened = true;
-                password.forceActiveFocus();
+            LockMedia {
+                anchors.fill: parent
+                anchors.margins: 5
+                player: root.player
+                visible: root.player !== null
             }
         }
 
         TextInput {
             id: password
-            x: 49
-            anchors.right: parent.right
-            anchors.rightMargin: 20
-            anchors.verticalCenter: parent.verticalCenter
-            height: parent.height
+            anchors.fill: parent
             verticalAlignment: TextInput.AlignVCenter
+            horizontalAlignment: TextInput.AlignLeft
             clip: true
-            opacity: capsule.expanded ? 1 : 0
+            opacity: control.enteringPassword ? 1 : 0
             focus: true
             readOnly: root.busy
             color: "#f6f7ff"
             font.family: "Noto Sans"
-            font.pixelSize: 16
+            font.pixelSize: 18
+            font.letterSpacing: 4
             echoMode: TextInput.Password
             inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
             passwordMaskDelay: 0
             selectByMouse: false
-            cursorVisible: capsule.expanded && activeFocus && !root.busy
+            cursorVisible: control.enteringPassword && activeFocus && !root.busy
             Accessible.name: "Password"
 
             onActiveFocusChanged: if (!activeFocus)
                 clear()
+            onTextEdited: if (root.feedback !== "")
+                root.clearFeedback()
             onAccepted: {
                 if (length === 0 || root.busy)
                     return;
-                capsule.opened = true;
                 const value = text;
                 clear();
                 root.submitted(value);
@@ -221,25 +236,17 @@ Item {
 
             Keys.onEscapePressed: {
                 clear();
-                capsule.opened = false;
-            }
-
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                visible: capsule.expanded && password.length === 0 && capsule.width >= 160
-                text: root.busy ? "Unlocking…" : "Password"
-                color: "#b9e3e7f0"
-                font: password.font
+                root.clearFeedback();
             }
         }
 
         Text {
-            anchors.top: parent.bottom
-            anchors.topMargin: 8
-            anchors.horizontalCenter: parent.horizontalCenter
-            visible: root.feedback !== "" && !root.busy
-            text: root.feedback
-            color: theme.error
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            visible: root.busy || (root.feedback !== "" && password.length === 0)
+            text: root.busy ? "Unlocking…" : root.feedback
+            textFormat: Text.PlainText
+            color: root.busy ? password.color : theme.error
             style: Text.Outline
             styleColor: "#be11131b"
             font.family: "Noto Sans"

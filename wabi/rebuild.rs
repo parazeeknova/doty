@@ -989,8 +989,7 @@ fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
         let mut sync = Command::new("make");
         sync.arg("sync");
         if options.offline {
-            sync.env("DOTY_SYNC_OFFLINE", "1")
-                .env("CARGO_NET_OFFLINE", "true");
+            sync.env("DOTY_SYNC_OFFLINE", "1");
         }
         run(&mut sync, "Wabi sync")?;
     }
