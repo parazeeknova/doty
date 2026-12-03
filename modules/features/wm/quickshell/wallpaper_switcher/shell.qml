@@ -9,7 +9,8 @@ Scope {
     id: root
 
     property string homeDir: Quickshell.env("HOME")
-    property string animeDir: homeDir + "/doty/modules/backgrounds"
+    property var launchScreen: null
+    readonly property var pickerList: panels.instances[0]?.wallpaperList ?? null
     property var wallpapers: []
     property var filteredWallpapers: []
     property var searchIndex: ({})
@@ -90,6 +91,9 @@ Scope {
     }
 
     function filterWallpapers() {
+        const view = root.pickerList;
+        if (view)
+            view.suppressApply = true;
         if (searchQuery.trim() === "") {
             filteredWallpapers = wallpapers;
         } else {
@@ -139,12 +143,13 @@ Scope {
             filteredWallpapers = temp;
         }
 
-        listView.suppressApply = true;
-        if (listView.count > 0) {
-            listView.currentIndex = 0;
-            listView.positionViewAtBeginning();
+        if (view) {
+            if (view.count > 0) {
+                view.currentIndex = 0;
+                view.positionViewAtBeginning();
+            }
+            suppressResetTimer.restart();
         }
-        suppressResetTimer.restart();
     }
 
     function scanWallpapers() {
@@ -175,6 +180,8 @@ Scope {
         root.selectLastWallpaper();
     }
     Component.onCompleted: {
+        const name = Hyprland.focusedMonitor?.name;
+        root.launchScreen = Quickshell.screens.find(screen => screen.name === name) ?? Quickshell.screens[0] ?? null;
         root.notifyBarState(true);
         scanWallpapers();
     }
@@ -288,7 +295,10 @@ Scope {
 
         interval: 0
         repeat: false
-        onTriggered: listView.suppressApply = false
+        onTriggered: {
+            if (root.pickerList)
+                root.pickerList.suppressApply = false;
+        }
     }
 
     Timer {
@@ -300,13 +310,16 @@ Scope {
     }
 
     Variants {
-        model: Quickshell.screens
+        id: panels
+
+        model: root.launchScreen ? [root.launchScreen] : []
 
         delegate: Component {
             PanelWindow {
                 id: win
 
                 required property var modelData
+                property alias wallpaperList: listView
                 property bool isClosing: false
                 property real animSlideX: -280
                 property real animOpacity: 0
@@ -385,7 +398,10 @@ Scope {
                     interval: 16
                     repeat: false
                     running: false
-                    onTriggered: win.restoreSelection()
+                    onTriggered: {
+                        win.restoreSelection();
+                        slideContent.forceActiveFocus();
+                    }
                 }
 
                 anchors {
@@ -445,14 +461,6 @@ Scope {
                     }
                 }
 
-                HyprlandFocusGrab {
-                    active: !win.isClosing
-                    windows: [win]
-                    onCleared: {
-                        win.closePopup();
-                    }
-                }
-
                 Item {
                     x: 0
                     y: 0
@@ -469,82 +477,61 @@ Scope {
                         opacity: win.animOpacity
                         focus: true
 
-                        TextInput {
-                            id: hiddenInput
-                            font.family: "FiraCode Nerd Font"
-
-                            width: 0
-                            height: 0
-                            opacity: 0
-                            visible: false
-                            focus: false
-                            Keys.onPressed: event => {
-                                if (event.key === Qt.Key_Escape) {
-                                    if (root.searchQuery !== "") {
-                                        root.isClearingSearch = true;
-                                        root.searchQuery = "";
-                                        hiddenInput.text = "";
-                                        root.filteredWallpapers = root.wallpapers;
-                                        var restoreIdx = 0;
-                                        if (root.preSearchPath !== "") {
-                                            for (var i = 0; i < root.filteredWallpapers.length; i++) {
-                                                if (root.filteredWallpapers[i].path === root.preSearchPath) {
-                                                    restoreIdx = i;
-                                                    break;
-                                                }
+                        Keys.onPressed: event => {
+                            if (event.key === Qt.Key_Escape) {
+                                if (root.searchQuery !== "") {
+                                    root.isClearingSearch = true;
+                                    searchDebounce.stop();
+                                    root.searchQuery = "";
+                                    root.filteredWallpapers = root.wallpapers;
+                                    var restoreIdx = 0;
+                                    if (root.preSearchPath !== "") {
+                                        for (var i = 0; i < root.filteredWallpapers.length; i++) {
+                                            if (root.filteredWallpapers[i].path === root.preSearchPath) {
+                                                restoreIdx = i;
+                                                break;
                                             }
-                                        } else {
-                                            restoreIdx = root.preSearchIndex;
                                         }
-                                        listView.currentIndex = restoreIdx;
-                                        listView.positionViewAtIndex(restoreIdx, ListView.Center);
-                                        clearResetTimer.restart();
-                                        event.accepted = true;
                                     } else {
-                                        win.closePopup();
-                                        event.accepted = true;
+                                        restoreIdx = root.preSearchIndex;
                                     }
-                                } else if (event.key === Qt.Key_Up) {
-                                    listView.decrementCurrentIndex();
+                                    listView.currentIndex = restoreIdx;
+                                    listView.positionViewAtIndex(restoreIdx, ListView.Center);
+                                    clearResetTimer.restart();
                                     event.accepted = true;
-                                } else if (event.key === Qt.Key_Down) {
-                                    listView.incrementCurrentIndex();
+                                } else {
+                                    win.closePopup();
                                     event.accepted = true;
-                                } else if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
-                                    if (listView.currentIndex >= 0 && listView.currentIndex < root.filteredWallpapers.length)
-                                        root.confirmWallpaper(root.filteredWallpapers[listView.currentIndex].path);
-                                    else
-                                        win.closePopup();
-                                    event.accepted = true;
-                                } else if (event.key === Qt.Key_Backspace) {
-                                    var t = hiddenInput.text;
-                                    if (t.length > 0) {
-                                        hiddenInput.text = t.substring(0, t.length - 1);
-                                        root.searchQuery = hiddenInput.text;
-                                        searchDebounce.restart();
-                                    }
-                                    event.accepted = true;
-                                } else if (event.text !== "" && event.key !== Qt.Key_Shift && event.key !== Qt.Key_Control && event.key !== Qt.Key_Alt && event.key !== Qt.Key_Meta) {
-                                    hiddenInput.text += event.text;
-                                    root.searchQuery = hiddenInput.text;
+                                }
+                            } else if (event.key === Qt.Key_Up) {
+                                listView.decrementCurrentIndex();
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Down) {
+                                listView.incrementCurrentIndex();
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
+                                if (listView.currentIndex >= 0 && listView.currentIndex < root.filteredWallpapers.length)
+                                    root.confirmWallpaper(root.filteredWallpapers[listView.currentIndex].path);
+                                else
+                                    win.closePopup();
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Backspace) {
+                                if (root.searchQuery.length > 0) {
+                                    root.searchQuery = root.searchQuery.slice(0, -1);
                                     searchDebounce.restart();
-                                    event.accepted = true;
                                 }
-                            }
-
-                            onTextChanged: {
-                                if (text.length === 1 && root.searchQuery === "") {
+                                event.accepted = true;
+                            } else if (event.text !== "" && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+                                if (root.searchQuery === "") {
                                     root.preSearchIndex = listView.currentIndex;
-                                    root.preSearchPath = (listView.currentIndex >= 0 && listView.currentIndex < root.filteredWallpapers.length) ? root.filteredWallpapers[listView.currentIndex].path : "";
+                                    root.preSearchPath = root.filteredWallpapers[listView.currentIndex]?.path ?? "";
                                 }
-                                root.searchQuery = text;
+                                root.searchQuery += event.text;
                                 searchDebounce.restart();
+                                event.accepted = true;
                             }
                         }
-
-                        Component.onCompleted: {
-                            hiddenInput.forceActiveFocus();
-                        }
+                        Component.onCompleted: forceActiveFocus()
 
                         Column {
                             id: mainLayout

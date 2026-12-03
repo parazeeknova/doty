@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub fn database_path() -> PathBuf {
     std::env::var_os("WALLPAPER_STASH_STATE")
@@ -10,16 +10,4 @@ pub fn database_path() -> PathBuf {
                 .join("doty/wallpaper-stash")
         })
         .join("index.sqlite3")
-}
-
-pub fn desktop_paths(database: &Path) -> rusqlite::Result<Vec<PathBuf>> {
-    let connection = rusqlite::Connection::open_with_flags(
-        database,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    let mut query = connection
-        .prepare("SELECT destination FROM images WHERE state = 'ready' AND desktop = 1")?;
-    query
-        .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
-        .collect()
 }

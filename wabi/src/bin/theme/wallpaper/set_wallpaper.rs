@@ -137,7 +137,7 @@ fn show_image(path: &Path, action: Action, previous: &[u8], current: &[u8]) -> i
     }
 
     let animate = !matches!(action, Action::Restore | Action::Refresh);
-    if animate && supports_outline(path) {
+    if animate && action != Action::Preview && supports_outline(path) {
         let cache = thumbnail_cache();
         let result = match outline::cached_outline(&cache, path) {
             Some(field) => show_transition(path, &field, true),
@@ -159,7 +159,16 @@ fn show_image(path: &Path, action: Action, previous: &[u8], current: &[u8]) -> i
     let mut command = Command::new("awww");
     command.arg("img").arg(path);
     if animate {
-        command.args(["--transition-type", "fade", "--transition-duration", "0.45"]);
+        command.args([
+            "--transition-type",
+            "fade",
+            "--transition-duration",
+            if action == Action::Preview {
+                "0.18"
+            } else {
+                "0.45"
+            },
+        ]);
     } else {
         command.args(["--transition-type", "none"]);
     }
