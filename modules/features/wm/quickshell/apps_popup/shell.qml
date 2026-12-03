@@ -167,7 +167,7 @@ Scope {
         const repo = Quickshell.env("WABI_DOTFILES_DIR") || root.homeDir + "/doty";
         const checkout = Quickshell.env("DOTY_ROOT") || repo;
         root.requestClose();
-        Quickshell.execDetached([repo + "/modules/scripts/doty-update-terminal", "open", action.mode, checkout]);
+        Quickshell.execDetached([repo + "/modules/scripts/doty-update-terminal", "start", action.mode, checkout]);
     }
 
     function goBack() {

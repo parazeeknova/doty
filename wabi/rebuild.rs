@@ -2,7 +2,7 @@ use std::env;
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Output};
+use std::process::{Command, ExitCode, Output, Stdio};
 use std::time::{Duration, Instant};
 
 #[path = "launcher/desktop.rs"]
@@ -14,6 +14,7 @@ const LOCKFILE: &str = ".tack/pins.lock.json";
 const SYSTEM: &str = ".#nixosConfigurations.apostrophe.config.system.build.toplevel";
 const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
 const GENERATIONS_TO_KEEP: usize = 18;
+const AUTH_CANCELLED: &str = "System authorization cancelled";
 const APP_UPDATERS: &[(&str, &[&str])] = &[
     (
         "modules/features/applications/flea/release.json",
@@ -228,7 +229,11 @@ struct SudoSession {
 impl SudoSession {
     fn start() -> Result<Self> {
         step("Authorizing system changes");
-        run(Command::new("sudo").arg("-v"), "Sudo authentication")?;
+        if env::var_os("DOTY_GUI_UPDATE").is_some() {
+            Self::authorize_gui()?;
+        } else {
+            run(Command::new("sudo").arg("-v"), "Sudo authentication")?;
+        }
         let (stop, receiver) = std::sync::mpsc::channel();
         let refresh = std::thread::spawn(move || {
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
@@ -242,6 +247,43 @@ impl SudoSession {
             stop,
             refresh: Some(refresh),
         })
+    }
+
+    fn authorize_gui() -> Result {
+        let cached = Command::new("sudo")
+            .args(["-n", "-v"])
+            .output()
+            .map_err(|err| format!("Sudo could not run ({err})"))?;
+        if cached.status.success() {
+            return Ok(());
+        }
+
+        const DIALOG_CANCELLED: i32 = 130;
+        let cancelled_code = DIALOG_CANCELLED.to_string();
+        let mut dialog = Command::new("zenity")
+            .args(["--password", "--title=Doty · Authorize system changes"])
+            .env("ZENITY_CANCEL", &cancelled_code)
+            .env("ZENITY_ESC", &cancelled_code)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|err| format!("Could not open the Doty password dialog ({err})"))?;
+        // The dialog sends the password directly to sudo over a pipe.
+        let password = dialog.stdout.take().unwrap();
+        let result = run(
+            Command::new("sudo")
+                .args(["-S", "-p", "", "-v"])
+                .stdin(password),
+            "Sudo authentication",
+        );
+        let status = dialog
+            .wait()
+            .map_err(|err| format!("Could not wait for the Doty password dialog ({err})"))?;
+        match status.code() {
+            Some(0) => result,
+            Some(DIALOG_CANCELLED) => Err(AUTH_CANCELLED.into()),
+            _ => Err(format!("The Doty password dialog failed ({status})")),
+        }
     }
 }
 
@@ -1042,6 +1084,7 @@ fn main() -> ExitCode {
 
     match Options::parse(args.into_iter()).and_then(execute) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(err) if err == AUTH_CANCELLED => ExitCode::from(130),
         Err(err) => {
             eprintln!("doty  {err}");
             ExitCode::FAILURE

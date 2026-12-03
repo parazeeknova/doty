@@ -32,6 +32,7 @@
                 pkgs.libnotify
                 pkgs.systemd
                 pkgs.util-linux
+                pkgs.zenity
               ]
             }
           '';

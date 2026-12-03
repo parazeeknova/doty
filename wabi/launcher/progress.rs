@@ -118,7 +118,7 @@ pub fn start(action: &str, checkout: &Path) -> Result {
         }
         let log = private_file(&dir.join("transcript.log"))?;
         let pid = std::process::id().to_string();
-        let fields = BTreeMap::from([
+        let mut fields = BTreeMap::from([
             ("action", action.into()),
             ("checkout", checkout.display().to_string()),
             (
@@ -135,6 +135,9 @@ pub fn start(action: &str, checkout: &Path) -> Result {
             ("percent", "5".into()),
             ("result", "running".into()),
         ]);
+        if let Ok(launch) = env::var("DOTY_GUI_UPDATE") {
+            fields.insert("launch", launch);
+        }
         let update = Update {
             dir,
             _lock: lock,
@@ -309,6 +312,9 @@ pub fn notify(title: &str, body: &str) {
 }
 
 pub fn finish(result: &Result) {
+    let cancelled = result
+        .as_ref()
+        .is_err_and(|error| error == super::AUTH_CANCELLED);
     if let Err(error) = result {
         log(format!("doty  {error}\n").as_bytes());
     }
@@ -317,13 +323,16 @@ pub fn finish(result: &Result) {
             fields.insert("result", "success".into());
             fields.insert("percent", "100".into());
         }
+        Err(_) if cancelled => {
+            fields.insert("result", "cancelled".into());
+        }
         Err(error) => {
             fields.insert("result", "failed".into());
             fields.insert("detail", error.clone());
         }
     });
     let update = CURRENT.lock().unwrap().take();
-    if let Some(update) = update {
+    if let Some(update) = update.filter(|_| !cancelled) {
         let reboot = update
             .fields
             .get("reboot")
