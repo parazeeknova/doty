@@ -157,7 +157,10 @@
         version = "0.11.0-master";
         src = inputs.hymission;
 
-        patches = lib.optional privateOverlay ./patches/hymission-effective-alpha.patch;
+        patches = [
+          ./patches/hymission-deprecated-expansion-warning.patch
+        ]
+        ++ lib.optional privateOverlay ./patches/hymission-effective-alpha.patch;
         postPatch = lib.optionalString (!privateOverlay) ''
           substituteInPlace src/stage_controller.cpp src/tiles_controller.cpp \
             --replace-fail 'workspace.created.listen' 'workspace.createdLate.listen'
@@ -260,7 +263,8 @@
     {
       home-manager.users.parazeeknova = {
         wayland.windowManager.hyprland.plugins = hyprPlugins;
-      } // lib.optionalAttrs privateOverlay {
+      }
+      // lib.optionalAttrs privateOverlay {
         programs.lennettePrivateOverlay.allowedPluginPaths = map (
           plugin: "${plugin}/lib/lib${plugin.pname}.so"
         ) hyprPlugins;
