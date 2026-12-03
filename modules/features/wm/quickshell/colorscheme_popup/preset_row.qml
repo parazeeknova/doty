@@ -1,48 +1,35 @@
 import QtQuick
-import Quickshell
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import "connectivity" as Panel
 
-Rectangle {
+Button {
     id: presetRow
 
     property string rowName: ""
     property bool rowActive: false
-    property bool rowFocused: false
     property var dotColors: []
     signal triggered
 
-    height: 14
-    gradient: Gradient {
-        orientation: Gradient.Horizontal
-        GradientStop {
-            position: 0.0
-            color: (presetRow.rowActive || presetRow.rowFocused || rowMouse.containsMouse) ? ((presetRow.dotColors && presetRow.dotColors.length > 1) ? presetRow.getTranslucentColor(presetRow.dotColors[1], 0.7) : presetRow.getTranslucentColor(theme.bg_light, 0.7)) : ((presetRow.dotColors && presetRow.dotColors.length > 0) ? presetRow.getTranslucentColor(presetRow.dotColors[0], 0.25) : "transparent")
-        }
-        GradientStop {
-            position: 1.0
-            color: (presetRow.rowActive || presetRow.rowFocused || rowMouse.containsMouse) ? ((presetRow.dotColors && presetRow.dotColors.length > 3) ? presetRow.getTranslucentColor(presetRow.dotColors[3], 0.35) : presetRow.getTranslucentColor(theme.accent, 0.35)) : ((presetRow.dotColors && presetRow.dotColors.length > 1) ? presetRow.getTranslucentColor(presetRow.dotColors[1], 0.1) : "transparent")
-        }
-    }
+    readonly property color presetAccent: (dotColors && dotColors.length > 3) ? Qt.color(dotColors[3]) : Panel.Colors.accent
+    readonly property bool isLight: dotColors && dotColors.length > 0 && isLightTheme(dotColors[0])
 
-    function getTranslucentColor(colorStr, opacity) {
-        var c = Qt.color(colorStr);
-        return Qt.rgba(c.r, c.g, c.b, opacity);
-    }
+    Layout.fillWidth: true
+    implicitHeight: 17
+    padding: 0
+    leftPadding: 6
+    rightPadding: 5
+    hoverEnabled: true
+    focusPolicy: Qt.StrongFocus
+    Accessible.name: rowName + (rowActive ? ", active" : "")
+    Keys.onReturnPressed: clicked()
+    Keys.onEnterPressed: clicked()
+    onClicked: triggered()
 
     function isLightTheme(colorStr) {
         var c = Qt.color(colorStr);
         var luminance = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
         return luminance > 0.5;
-    }
-
-    function getTextColor(isActiveOrHovered) {
-        if (isActiveOrHovered) {
-            var isLight = (presetRow.dotColors && presetRow.dotColors.length > 0 && presetRow.isLightTheme(presetRow.dotColors[0]));
-            if (isLight)
-                return theme.accent;
-            return (presetRow.dotColors && presetRow.dotColors.length > 3) ? presetRow.dotColors[3] : theme.accent;
-        } else {
-            return theme.fg_light;
-        }
     }
 
     function getIcon(name) {
@@ -63,7 +50,7 @@ Rectangle {
             return "󰅩";
         if (n.indexOf("nord") !== -1)
             return "󰖘";
-        if (n.indexOf("one-dark") !== -1 || n.indexOf("onedark") !== -1)
+        if (n.indexOf("one-dark") !== -1 || n.indexOf("onedark") !== -1 || n.indexOf("one_dark") !== -1)
             return "󰘦";
         if (n.indexOf("rose") !== -1 || n.indexOf("pine") !== -1)
             return "󰄗";
@@ -76,71 +63,50 @@ Rectangle {
         return "󰏘";
     }
 
-    // Accent bar on the left edge based on colorscheme's accent color
-    Rectangle {
-        anchors.left: parent.left
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: 2
-        color: (presetRow.dotColors && presetRow.dotColors.length > 3) ? presetRow.dotColors[3] : theme.accent
-        visible: presetRow.rowActive || presetRow.rowFocused || rowMouse.containsMouse
-    }
+    background: Rectangle {
+        color: presetRow.rowActive || presetRow.down ? Panel.Colors.highlight : presetRow.hovered ? Panel.Colors.line : "transparent"
+        border.width: presetRow.visualFocus ? 1 : 0
+        border.color: Panel.Colors.accent
 
-    MouseArea {
-        id: rowMouse
-
-        anchors.fill: parent
-        hoverEnabled: true
-        onClicked: presetRow.triggered()
-    }
-
-    Item {
-        anchors.fill: parent
-        anchors.leftMargin: 6
-        anchors.rightMargin: 6
-
-        Text {
-            id: iconText
-            text: presetRow.getIcon(presetRow.rowName)
-            color: presetRow.getTextColor(presetRow.rowActive || presetRow.rowFocused || rowMouse.containsMouse)
-            font.family: "FiraCode Nerd Font"
-            font.pixelSize: 8
-            renderType: Text.NativeRendering
-            anchors.verticalCenter: parent.verticalCenter
+        Rectangle {
             anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 2
+            color: presetRow.presetAccent
+            visible: presetRow.rowActive || presetRow.hovered || presetRow.visualFocus
+        }
+    }
+
+    contentItem: RowLayout {
+        spacing: 5
+
+        Panel.Caption {
+            text: presetRow.rowActive ? "󰄬" : presetRow.getIcon(presetRow.rowName)
+            color: presetRow.rowActive || presetRow.hovered || presetRow.visualFocus ? Panel.Colors.accent : Panel.Colors.muted
         }
 
-        Text {
-            text: {
-                var nameText = presetRow.rowName;
-                if (presetRow.dotColors && presetRow.dotColors.length > 0 && presetRow.isLightTheme(presetRow.dotColors[0])) {
-                    nameText += " 󰖨";
-                }
-                return presetRow.rowActive ? (nameText + " - active") : nameText;
-            }
-            color: presetRow.getTextColor(presetRow.rowActive || presetRow.rowFocused || rowMouse.containsMouse)
-            font.family: "FiraCode Nerd Font"
-            font.pixelSize: 8
+        Panel.Caption {
+            Layout.fillWidth: true
+            text: presetRow.isLight ? (presetRow.rowName + " 󰖨") : presetRow.rowName
             font.bold: presetRow.rowActive
-            renderType: Text.NativeRendering
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.left: iconText.right
-            anchors.leftMargin: 4
+            elide: Text.ElideRight
         }
 
         Row {
-            spacing: 4
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.right: parent.right
-            visible: presetRow.rowActive || presetRow.rowFocused || rowMouse.containsMouse
+            spacing: 2
+            opacity: presetRow.rowActive || presetRow.hovered || presetRow.visualFocus ? 1.0 : 0.72
 
             Repeater {
                 model: presetRow.dotColors
 
                 delegate: Rectangle {
-                    width: 8
-                    height: 8
+                    required property var modelData
+                    width: 6
+                    height: 6
                     color: modelData
+                    border.width: 1
+                    border.color: Qt.rgba(Panel.Colors.accent.r, Panel.Colors.accent.g, Panel.Colors.accent.b, 0.2)
                 }
             }
         }

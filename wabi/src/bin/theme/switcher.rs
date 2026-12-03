@@ -1179,6 +1179,7 @@ fn toggle_hex_alpha_lines(content: &str, key: &str, line_suffix: &str, want_alph
 fn toggle_glass() {
     let home = home_dir();
     let state_file = home.join(".cache").join("quickshell").join("glass_state");
+    let bar_bg_file = home.join(".cache").join("quickshell").join("bar_bg_mode");
     let tmp_state = std::path::PathBuf::from("/tmp/quickshell_glass_state");
 
     let current = fs::read_to_string(&state_file)
@@ -1188,6 +1189,14 @@ fn toggle_glass() {
     let new_state = if current == "true" { "false" } else { "true" };
 
     let _ = fs::write(&state_file, new_state);
+    let _ = fs::write(
+        &bar_bg_file,
+        if new_state == "true" {
+            "glass"
+        } else {
+            "opaque"
+        },
+    );
     let _ = fs::write(&tmp_state, new_state);
 
     apply_glass_state();

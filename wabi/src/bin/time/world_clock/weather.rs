@@ -41,15 +41,15 @@ struct Cache {
 fn conditions(code: u8) -> (&'static str, &'static str) {
     match code {
         0 => ("󰖨", "Clear"),
-        1..=2 => ("󰖕", "Partly cloudy"),
-        3 => ("󰖐", "Overcast"),
-        45 | 48 => ("󰖑", "Fog"),
-        51..=57 => ("󰖗", "Drizzle"),
-        61..=67 => ("󰖗", "Rain"),
-        71..=77 | 85..=86 => ("󰖘", "Snow"),
-        80..=82 => ("󰖗", "Showers"),
-        95..=99 => ("󰖓", "Thunderstorms"),
-        _ => ("󰖐", "Conditions unavailable"),
+        1..=2 => ("", "Partly cloudy"),
+        3 => ("", "Overcast"),
+        45 | 48 => ("", "Fog"),
+        51..=57 => ("", "Drizzle"),
+        61..=67 => ("", "Rain"),
+        71..=77 | 85..=86 => ("", "Snow"),
+        80..=82 => ("", "Showers"),
+        95..=99 => ("", "Thunderstorms"),
+        _ => ("", "Conditions unavailable"),
     }
 }
 

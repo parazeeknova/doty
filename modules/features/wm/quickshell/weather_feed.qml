@@ -9,9 +9,34 @@ Scope {
 
     property var current: null
     readonly property bool available: current !== null
-    readonly property string glyph: current?.glyph ?? ""
-    readonly property string temperature: available ? current.temperature + "°" : ""
-    readonly property string summary: available ? current.location + " · " + current.description + " · " + temperature + "C" : ""
+    readonly property string glyph: filledGlyph(current)
+    readonly property string temperature: available ? String(current.temperature) : ""
+
+    function filledGlyph(entry) {
+        if (!entry)
+            return "";
+        if (entry.description === "Showers")
+            return "";
+        switch (entry.glyph) {
+        case "󰖨":
+            return "󰖨";
+        case "󰖕":
+            return "";
+        case "󰖐":
+            return "";
+        case "󰖑":
+            return "";
+        case "󰖗":
+            return "";
+        case "󰖘":
+            return "";
+        case "󰖓":
+            return "";
+        default:
+            return entry.glyph ?? "";
+        }
+    }
+    readonly property string summary: available ? current.location + " · " + current.description + " · " + temperature + "°C" : ""
     readonly property string tooltip: summary ? summary + " · Open-Meteo" : ""
     readonly property string config: Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config"
 

@@ -12,6 +12,7 @@ Scope {
     required property string ipcTarget
     required property Component panelContent
     property bool holdWhileClosing: false
+    property bool centerVertical: false
     readonly property bool keyboardLaunch: Quickshell.env("QS_KEYBOARD") === "1"
     readonly property string monitorName: Hyprland.focusedMonitor?.name ?? ""
     signal closeRequested
@@ -142,7 +143,7 @@ Scope {
             Item {
                 id: viewport
                 x: win.floating ? parent.width - win.cardWidth - win.stub : 1
-                y: win.floating ? 1 : parent.height - win.cardHeight - win.stub
+                y: win.floating ? 1 : (popup.centerVertical ? Math.round((parent.height - win.cardHeight) / 2) : parent.height - win.cardHeight - win.stub)
                 width: win.cardWidth
                 height: win.cardHeight
                 clip: true
