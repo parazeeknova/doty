@@ -48,6 +48,7 @@
           # -- Dev Tools --
           nv = "nvim";
           ai = "opencode";
+          gpt = "codex";
           fasty = "fastfetch";
           tx = "tmux";
           lg = "lazygit";

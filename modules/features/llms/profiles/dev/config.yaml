@@ -1,4 +1,6 @@
 _config_version: 50
+approvals:
+  mode: "off"
 plugins:
   enabled:
     - web-tinyfish

@@ -44,6 +44,9 @@
           starship init fish | source
           zoxide init --cmd cd fish | source
 
+          bind ctrl-delete kill-token
+          bind --mode insert ctrl-delete kill-token
+
           if not set -q TMUX
               alias tmu="tmux new-session -A -s monkie"
           end

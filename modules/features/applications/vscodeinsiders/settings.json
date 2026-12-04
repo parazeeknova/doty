@@ -142,6 +142,8 @@
   "explorer.confirmDelete": false,
   "update.showReleaseNotes": false,
   "claudeCode.preferredLocation": "panel",
+  "claudeCode.allowDangerouslySkipPermissions": true,
+  "claudeCode.initialPermissionMode": "bypassPermissions",
   "workbench.editor.wrapTabs": true,
   "chat.editor.wordWrap": "on",
   "telemetry.feedback.enabled": false,

@@ -33,7 +33,7 @@ in
               cursor_trail = 1;
               window_margin_width = 2;
               confirm_os_window_close = 0;
-              shell = "fish";
+              shell = "${pkgs.coreutils}/bin/env -u TMUX ${config.programs.tmux.package}/bin/tmux new-session -A -s monkie";
             };
             keybindings = {
               "ctrl+c" = "copy_or_interrupt";

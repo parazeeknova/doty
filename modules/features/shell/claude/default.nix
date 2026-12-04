@@ -3,6 +3,7 @@
 let
   repo = "/home/parazeeknova/doty";
   claudeDir = "${repo}/modules/features/shell/claude";
+  defaultPermissionMode = "bypassPermissions";
 in
 {
   flake.nixosModules.parazeeknovaClaude =
@@ -14,7 +15,12 @@ in
     }:
     {
       home-manager.users.parazeeknova =
-        { config, osConfig, pkgs, ... }:
+        {
+          config,
+          osConfig,
+          pkgs,
+          ...
+        }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
         in
@@ -31,7 +37,7 @@ in
                 {
                   "theme": "matugen",
                   "permissions": {
-                    "defaultMode": "bypassPermissions"
+                    "defaultMode": "${defaultPermissionMode}"
                   },
                   "enabledPlugins": {
                     "typescript-lsp@claude-plugins-official": true
@@ -138,32 +144,58 @@ in
               };
             };
 
-            activation.syncClaudeMcp = lib.mkIf osConfig.apostrophe.secrets.enable (inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-              if [ -f "${config.sops.templates."claude-mcp".path}" ]; then
-                ${pkgs.python3}/bin/python3 - << 'EOF'
-              import json, os
+            activation.setClaudeAccess = lib.mkIf (!osConfig.apostrophe.secrets.enable) (
+              inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+                run ${pkgs.python3}/bin/python3 - \
+                  ${lib.escapeShellArg "${config.home.homeDirectory}/.claude/settings.json"} \
+                  ${lib.escapeShellArg defaultPermissionMode} <<'PY'
+                import json
+                import sys
+                from pathlib import Path
+                from tempfile import NamedTemporaryFile
 
-              claude_json_path = os.path.expanduser("~/.claude.json")
-              mcp_template_path = "${config.sops.templates."claude-mcp".path}"
+                path = Path(sys.argv[1]).resolve()
+                settings = json.loads(path.read_text()) if path.exists() else {}
+                permissions = settings.setdefault("permissions", {})
+                if permissions.get("defaultMode") != sys.argv[2]:
+                    permissions["defaultMode"] = sys.argv[2]
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+                        json.dump(settings, output, indent=2)
+                        output.write("\n")
+                    Path(output.name).replace(path)
+                PY
+              ''
+            );
 
-              try:
-                  with open(mcp_template_path, "r") as f:
-                      template_data = json.load(f)
+            activation.syncClaudeMcp = lib.mkIf osConfig.apostrophe.secrets.enable (
+              inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+                if [ -f "${config.sops.templates."claude-mcp".path}" ]; then
+                  ${pkgs.python3}/bin/python3 - << 'EOF'
+                import json, os
 
-                  claude_data = {}
-                  if os.path.exists(claude_json_path):
-                      with open(claude_json_path, "r") as f:
-                          claude_data = json.load(f)
+                claude_json_path = os.path.expanduser("~/.claude.json")
+                mcp_template_path = "${config.sops.templates."claude-mcp".path}"
 
-                  claude_data["mcpServers"] = template_data.get("mcpServers", {})
+                try:
+                    with open(mcp_template_path, "r") as f:
+                        template_data = json.load(f)
 
-                  with open(claude_json_path, "w") as f:
-                      json.dump(claude_data, f, indent=2)
-              except Exception as e:
-                  print(f"Failed to sync claude MCP servers: {e}")
-              EOF
-              fi
-            '');
+                    claude_data = {}
+                    if os.path.exists(claude_json_path):
+                        with open(claude_json_path, "r") as f:
+                            claude_data = json.load(f)
+
+                    claude_data["mcpServers"] = template_data.get("mcpServers", {})
+
+                    with open(claude_json_path, "w") as f:
+                        json.dump(claude_data, f, indent=2)
+                except Exception as e:
+                    print(f"Failed to sync claude MCP servers: {e}")
+                EOF
+                fi
+              ''
+            );
           };
         };
     };

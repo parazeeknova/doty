@@ -13,7 +13,6 @@
         "@native-sdk/cli"
         "@openai/codex"
         "cline"
-        "freebuff"
         "kanban"
         "opencode-ai"
         "pyright"

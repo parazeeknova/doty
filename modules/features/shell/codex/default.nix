@@ -10,11 +10,44 @@
     }:
     let
       codexPkg = inputs.codex-desktop-linux.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      access = {
+        approval_policy = "never";
+        sandbox_mode = "danger-full-access";
+      };
     in
     {
       home-manager.users.parazeeknova =
         { config, osConfig, ... }:
         {
+          # Codex also writes preferences to this file, so merge the managed keys.
+          home.activation.setCodexAccess = lib.mkIf (!osConfig.apostrophe.secrets.enable) (
+            inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+              run ${pkgs.python3.withPackages (ps: [ ps.tomlkit ])}/bin/python3 - \
+                ${lib.escapeShellArg "${config.home.homeDirectory}/.codex/config.toml"} \
+                ${lib.escapeShellArg (builtins.toJSON access)} <<'PY'
+              import json
+              import sys
+              from pathlib import Path
+              from tempfile import NamedTemporaryFile
+
+              import tomlkit
+
+              path = Path(sys.argv[1]).resolve()
+              access = json.loads(sys.argv[2])
+              original = path.read_text() if path.exists() else ""
+              settings = tomlkit.parse(original)
+              settings.pop("default_permissions", None)
+              settings.update(access)
+              updated = tomlkit.dumps(settings)
+              if updated != original:
+                  path.parent.mkdir(parents=True, exist_ok=True)
+                  with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+                      output.write(updated)
+                  Path(output.name).replace(path)
+              PY
+            ''
+          );
+
           sops = lib.mkIf osConfig.apostrophe.secrets.enable {
             secrets.openrouter-api-key = { };
             secrets.context7-api-key = { };
@@ -23,6 +56,8 @@
 
             templates."codex-config" = {
               content = ''
+                approval_policy = "${access.approval_policy}"
+                sandbox_mode = "${access.sandbox_mode}"
                 model = "gpt-5.6-luna"
                 model_reasoning_effort = "high"
 
