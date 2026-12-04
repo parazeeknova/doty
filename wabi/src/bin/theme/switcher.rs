@@ -305,10 +305,6 @@ fn build_vars(palette: &HashMap<String, String>) -> HashMap<String, String> {
     let is_light = bg_brightness > fg_brightness;
     vars.insert("is_light".to_string(), is_light.to_string());
     vars.insert(
-        "vscode_theme".to_string(),
-        (if is_light { "Matugen Light" } else { "Matugen" }).to_string(),
-    );
-    vars.insert(
         "uses_dark_theme".to_string(),
         if is_light { "0" } else { "1" }.to_string(),
     );
@@ -824,10 +820,6 @@ fn main() {
         (
             "modules/features/wm/hyprland-preview-share-picker/style.css.template",
             "modules/features/wm/hyprland-preview-share-picker/style.css",
-        ),
-        (
-            "modules/features/applications/vscodeinsiders/settings.json.template",
-            "modules/features/applications/vscodeinsiders/settings.json",
         ),
         (
             "modules/features/wm/theming/limine-theme.conf.template",
