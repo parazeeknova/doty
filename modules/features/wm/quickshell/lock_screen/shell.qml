@@ -13,6 +13,7 @@ ShellRoot {
     property string feedback: ""
     property bool rejected: false
     property bool authenticated: false
+    property date currentTime: new Date()
     property real entrance: 0
     property real exitProgress: 0
     signal focusRequested
@@ -47,15 +48,18 @@ ShellRoot {
         rejected = false;
     }
 
-    SystemClock {
-        id: clock
-        precision: SystemClock.Minutes
+    Timer {
+        interval: 1000
+        running: true
+        repeat: true
+        onTriggered: root.currentTime = new Date()
     }
 
     IpcHandler {
         target: "lockscreen"
 
         function refocus(): void {
+            root.currentTime = new Date();
             if (sessionLock.secure)
                 root.focusRequested();
         }
@@ -143,7 +147,7 @@ ShellRoot {
                 backgroundImage: root.snapshotFor(surface.screen?.name ?? "", "")
                 softBackgroundImage: root.snapshotFor(surface.screen?.name ?? "", "soft/")
                 blurredBackgroundImage: root.snapshotFor(surface.screen?.name ?? "", "blur/")
-                time: clock.date
+                time: root.currentTime
                 entrance: root.entrance
                 exitProgress: root.exitProgress
                 busy: pam.active

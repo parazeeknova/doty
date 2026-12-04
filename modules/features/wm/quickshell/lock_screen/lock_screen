@@ -3,8 +3,8 @@ set -eu
 
 config="$(dirname -- "$0")/shell.qml"
 if [ "${1:-}" = wake ]; then
+    timeout 0.25s quickshell --path "$config" ipc call lockscreen refocus >/dev/null 2>&1 || true
     hyprctl dispatch 'hl.dsp.dpms({ action = "enable" })' || true
-    timeout 2s quickshell --path "$config" ipc call lockscreen refocus >/dev/null 2>&1 || true
     exit 0
 fi
 
