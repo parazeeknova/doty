@@ -41,7 +41,7 @@ const APP_UPDATERS: &[(&str, &[&str])] = &[
 const HELP: &str = "Doty · Apostrophe
 
   doty                     Sync Wabi, update the system, apps, and npm, then clean up
-  doty update [PIN ...]     Refresh Tack pins, build, and switch
+  doty update [PIN ...]     Refresh Tack pins, build, switch, and update npm
   doty check [PIN ...]      Preview upstream changes with Tack
   doty build                Build the current checkout
   doty boot                 Build and stage for the next reboot
@@ -985,44 +985,20 @@ fn clean_up(system: &Path) -> Result {
     )
 }
 
+fn update_npm(system: &Path) -> Result {
+    progress::phase(86, "Refreshing managed npm packages");
+    run(
+        Command::new(system.join("sw/bin/npm-update-globals")).stdin(std::process::Stdio::null()),
+        "Global npm update",
+    )
+}
+
 fn maintain(options: &Options, git_dir: &Path) -> Result {
-    let current_npm = fs::canonicalize("/run/current-system/sw/bin/npm-update-globals").ok();
-    step("Refreshing managed npm packages alongside the standalone app and system build steps");
-    let (system, npm) = std::thread::scope(|scope| {
-        let npm = scope.spawn(|| {
-            run(
-                Command::new("npm-update-globals").stdin(std::process::Stdio::null()),
-                "Global npm update",
-            )
-        });
-        let system = update(options, git_dir);
-        (
-            system,
-            npm.join()
-                .unwrap_or_else(|_| Err("Global npm updater stopped unexpectedly".into())),
-        )
-    });
-    if let Err(error) = &npm {
-        step(error);
-    }
-    let system = system?;
+    let system = update(options, git_dir)?;
     progress::target(&system);
     let activation = deploy_system(Action::Switch, &system);
     let npm = if activation.is_ok() {
-        let helper = system.join("sw/bin/npm-update-globals");
-        if fs::canonicalize(&helper).ok() != current_npm {
-            progress::phase(86, "Syncing the new generation's npm packages");
-            step("The declared npm updater changed. Refreshing with the new generation");
-            run(
-                &mut Command::new(helper),
-                "Global npm update for the new generation",
-            )
-        } else {
-            if npm.is_err() {
-                progress::phase(86, "Refreshing managed npm packages");
-            }
-            npm
-        }
+        update_npm(&system)
     } else {
         Ok(())
     };
@@ -1142,6 +1118,9 @@ fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
             };
             if deploy != Action::Build {
                 deploy_system(deploy, &system)?;
+            }
+            if action == Action::Update && deploy == Action::Switch {
+                update_npm(&system)?;
             }
             println!("      {}", system.display());
         }

@@ -10,11 +10,12 @@
       # Declarative list of npm global packages
       globalPackages = [
         "@anthropic-ai/claude-code"
+        "@earendil-works/pi-coding-agent"
         "@native-sdk/cli"
         "@openai/codex"
+        "@opencode/cli"
         "cline"
         "kanban"
-        "opencode-ai"
         "pyright"
         "rea-agents"
       ];
@@ -23,6 +24,13 @@
         mkdir -p "$NPM_CONFIG_PREFIX"
         exec 9>"$NPM_CONFIG_PREFIX/.doty-install.lock"
         ${pkgs.util-linux}/bin/flock 9
+      '';
+
+      # Both OpenCode packages install a binary named opencode.
+      removeLegacyOpencode = ''
+        if [ -f "$NPM_CONFIG_PREFIX/lib/node_modules/opencode-ai/package.json" ]; then
+          "$npm" uninstall -g --no-fund --no-audit opencode-ai
+        fi
       '';
 
       # Helper script to update all declared global packages to their latest versions
@@ -43,6 +51,8 @@
           echo "Could not check managed npm packages for updates." >&2
           exit 1
         fi
+
+        ${removeLegacyOpencode}
 
         pending=()
         for package in "''${packages[@]}"; do
@@ -69,7 +79,9 @@
         export PATH="${pkgs.nodejs}/bin:$PATH"
         export NPM_CONFIG_PREFIX="$HOME/.npm-global"
         ${lockNpmPrefix}
+        npm=${pkgs.nodejs}/bin/npm
         mkdir -p "$HOME/.npm-global/bin" "$HOME/.npm-global/lib/node_modules"
+        ${removeLegacyOpencode}
 
         packages=(
           ${lib.concatMapStringsSep "\n              " (p: ''"${p}"'') globalPackages}
@@ -92,7 +104,7 @@
 
         if [ ''${#to_install[@]} -gt 0 ]; then
           echo "Installing missing declarative npm global packages: ''${to_install[*]}"
-          ${pkgs.nodejs}/bin/npm install -g --no-fund --no-audit "''${to_install[@]}"
+          "$npm" install -g --no-fund --no-audit "''${to_install[@]}"
         fi
       '';
     in

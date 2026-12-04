@@ -46,7 +46,6 @@
     in
     {
       environment.systemPackages = with pkgs; [
-        pi-coding-agent
         tailscale
         codex
         yt-dlp

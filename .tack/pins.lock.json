@@ -11,9 +11,9 @@
     "type": "github",
     "owner": "ilysenko",
     "repo": "codex-desktop-linux",
-    "rev": "6aaac2a72986bfd591b89929acb0e68e5cfbe6d1",
-    "narHash": "sha256-zOoZ77tucFHrCCjxYS6BiDdf3ocMV8oMFk3iF5i77Uc=",
-    "lastModified": 1796223186
+    "rev": "528e045f7a8b4aaab060b14411e0d949f074ee3c",
+    "narHash": "sha256-OWtVtHJ06QT7ILkpB7xSncAVseOQpHHH0hir7/f1dfk=",
+    "lastModified": 1796409568
   },
   "flake-parts": {
     "type": "github",
@@ -35,9 +35,9 @@
     "type": "github",
     "owner": "NousResearch",
     "repo": "hermes-agent",
-    "rev": "c4a4065031272550eacc162b021787861f8fa25c",
-    "narHash": "sha256-zk137Qi/cgbuVp3ceq86KdHHPRyI7M+QXZQH7SCE2AU=",
-    "lastModified": 1796247704
+    "rev": "8fe6f1e1cd963952a94e407e081bb9e084b34775",
+    "narHash": "sha256-8+JpJ5LotZhUITjR+vfv6kRqNfYK6NIAvSq4Sx7F4zo=",
+    "lastModified": 1796419366
   },
   "home-manager": {
     "type": "github",
@@ -137,9 +137,9 @@
     "type": "github",
     "owner": "nixos",
     "repo": "nixpkgs",
-    "rev": "ddb397fda8b255035d717e1d2b9170f57a8edfc7",
-    "narHash": "sha256-G8xrdE/SekvMGFcFUBT6yRhWtfuewfq9tCb70HiSy3k=",
-    "lastModified": 1796208495
+    "rev": "dd3cfcafd3168dacca0c76edcb40f60247041ade",
+    "narHash": "sha256-T8KUB70oTLD9fjeCP0yS2gNVD4FiVTParnFUtZy42oI=",
+    "lastModified": 1796288735
   },
   "omarchy-monologue": {
     "type": "github",

@@ -76,7 +76,7 @@ Hyprland plugin sources stay on explicit revisions for compositor compatibility.
 | --- | --- |
 | `doty` | Run the full update and maintenance routine |
 | `doty check [pin ...]` | Preview upstream changes with Tack |
-| `doty update [pin ...]` | Refresh all pins or just the named pins, then build and switch |
+| `doty update [pin ...]` | Refresh all pins or just the named pins, then build, switch, and update the managed npm packages |
 | `doty update --build-only --no-commit` | Build refreshed pins and leave them for review |
 | `doty build` | Build the current checkout with the existing lockfile |
 | `doty boot` | Build the current checkout and stage it for the next reboot |
