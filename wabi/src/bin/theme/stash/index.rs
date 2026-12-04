@@ -65,9 +65,32 @@ pub fn open(path: &Path) -> Result<Connection> {
             franchise TEXT NOT NULL,
             character TEXT
         );
+        CREATE TABLE IF NOT EXISTS wallhaven_sources (
+            sha256 TEXT PRIMARY KEY,
+            metadata TEXT NOT NULL
+        );
     ",
     )?;
     Ok(db)
+}
+
+pub fn save_wallhaven(db: &Connection, sha: &str, source: &crate::wallhaven::Source) -> Result<()> {
+    db.execute(
+        "INSERT INTO wallhaven_sources VALUES (?, ?) ON CONFLICT(sha256) DO NOTHING",
+        params![sha, serde_json::to_string(source)?],
+    )?;
+    Ok(())
+}
+
+pub fn wallhaven(db: &Connection, sha: &str) -> Result<Option<crate::wallhaven::Source>> {
+    let metadata: Option<String> = db
+        .query_row(
+            "SELECT metadata FROM wallhaven_sources WHERE sha256 = ?",
+            [sha],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(metadata.as_deref().map(serde_json::from_str).transpose()?)
 }
 
 pub fn confirm_identity(db: &Connection, id: i64, identity: &Identity) -> Result<()> {
@@ -306,11 +329,7 @@ fn destination(
     let with_detail = details
         .first()
         .map(|detail| format!("{}_{detail}", route.name));
-    let fingerprint = info.sha256.get(..10).unwrap_or(&info.sha256);
-    let fallback = format!(
-        "{}_{fingerprint}",
-        with_detail.as_deref().unwrap_or(&route.name)
-    );
+    let fallback = with_detail.as_deref().unwrap_or(&route.name);
     let candidates = std::iter::once(route.name.clone())
         .chain(with_detail.iter().cloned())
         .chain(with_detail.iter().flat_map(|stem| {
@@ -326,8 +345,7 @@ fn destination(
                 .map(|detail| format!("{}_{detail}", route.name)),
         )
         .chain(qualified)
-        .chain(std::iter::once(fallback.clone()))
-        .chain((2..).map(|number| format!("{fallback}_{number}")));
+        .chain((1..).map(|number| format!("{fallback}{}", collision_suffix(number))));
     for name in candidates {
         let path = directory.join(format!("{name}.{}", info.extension));
         let occupied: bool = db.query_row(
@@ -360,6 +378,7 @@ pub fn store(
         "anime":result.anime,
         "fallback_anime":result.fallback_anime,
         "identity":result.identity,
+        "wallhaven":result.wallhaven,
         "marqo_nsfw":result.marqo_nsfw,
         "confirmed_rating":result.confirmed_rating,
         "models": {
@@ -625,10 +644,17 @@ pub fn list(db: &Connection, terms: &[String]) -> Result<()> {
             "/route/suitability",
             "/identity/franchise",
             "/identity/character",
+            "/wallhaven/title",
         ] {
             if let Some(value) = metadata.pointer(pointer).and_then(Value::as_str) {
                 fields.push(value);
             }
+        }
+        if let Some(tags) = metadata
+            .pointer("/wallhaven/tags")
+            .and_then(Value::as_array)
+        {
+            fields.extend(tags.iter().filter_map(Value::as_str));
         }
         if let Some(groups) = metadata.pointer("/anime/tags").and_then(Value::as_object) {
             fields.extend(
@@ -898,7 +924,7 @@ mod tests {
     use crate::policy::{Anime, route};
 
     #[test]
-    fn name_collisions_use_scene_and_clothing_before_fingerprints() -> Result<()> {
+    fn name_collisions_use_scene_and_clothing_before_numbered_versions() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path().join("stash");
         let db = open(&temp.path().join("index.sqlite3"))?;
@@ -936,6 +962,8 @@ mod tests {
             "brown_girl.png",
             "brown_girl_street.png",
             "brown_girl_street_blue_dress.png",
+            "brown_girl_blue_dress.png",
+            "brown_girl_street_version_2.png",
         ] {
             let path = destination(&db, &root, &route, &classification, &info)?;
             assert_eq!(path.file_name(), Some(OsStr::new(expected)));
@@ -987,7 +1015,7 @@ mod tests {
         assert_ne!(stored, occupied);
         assert_eq!(
             stored.file_stem().and_then(OsStr::to_str),
-            Some(format!("{}_{}", route.name, &info.sha256[..10]).as_str())
+            Some(format!("{}_version_2", route.name).as_str())
         );
         assert_eq!(fs::read(&stored)?, b"original bytes");
         assert!(!source.exists());

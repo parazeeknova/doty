@@ -1,10 +1,14 @@
 # Wallpaper Stash
 
-Save images from any site directly into `~/Downloads/Input`. On Apostrophe, the NixOS service starts at boot and creates `~/Pictures/Stash` with Anime, Paintings, Nature, Photography, Abstract, Other, and Review. It creates franchise, character, style, and suitability folders as needed.
+Save images from any site directly into `~/Downloads/Input`. In Zen, right-click a Wallhaven wallpaper or search thumbnail and select **Add to Stash** to queue the original without a save dialog. Stash uses the Wallhaven category, tags, and available page title alongside the local models. It keeps the source details in the index for search and reclassification.
+
+On Apostrophe, the NixOS service starts at boot and creates `~/Pictures/Stash` with Anime, Paintings, Nature, Photography, Abstract, Other, and Review. It creates franchise, character, style, and suitability folders as needed.
+
+Public Wallhaven wallpapers work without an API key. For restricted wallpapers, Apostrophe reads the `wallhaven-api-key` SOPS secret. On systems without that secret configured, save the key in `~/.config/doty/wallpaper-stash/wallhaven-api-key` (or under `$XDG_CONFIG_HOME`) with mode `0600`. The command reads the key locally when fetching wallpaper details. [Wallhaven API documentation](https://www.whvn.cc/help/api)
 
 At boot the service starts the lightweight watcher. Downloads stay in the inbox until external power is connected. Linux power-supply events pause and resume the watcher’s processing. Unplugging stops active model workers and downloads. In-progress file moves can finish safely. Model prefetch, text search, and wallpaper rotation also require external power. Local index commands such as `find` and `similar` work on battery.
 
-The service waits for downloads to settle and processes up to 64 at a time, sharing model sessions across the batch. It classifies temporary previews and moves the original files out of the inbox. It recreates the inbox and resumes watching if the directory is removed. On a name collision it adds a suffix such as `_version_2`. The SQLite move journal can recover imports interrupted between publication and indexing.
+The service waits for downloads to settle and processes up to 64 at a time, sharing model sessions across the batch. It classifies temporary previews and moves the original files out of the inbox. It recreates the inbox and resumes watching if the directory is removed. On a name collision it tries available details such as the setting or clothing, then adds a suffix such as `_version_2` if those names are taken. The SQLite move journal can recover imports interrupted between publication and indexing.
 
 During a desktop session, Doty shows the new filename, thumbnail, and saved folder for individual imports. Imports of four or more images show one summary with review and duplicate counts and an **Open Stash** action. **Open folder** opens the saved location. **Copy to Doty** is available for safe desktop wallpapers and copies the original bytes into `modules/backgrounds`, where the wallpaper picker looks for repository backgrounds. A copy keeps the original in the stash and preserves any existing files with the same name. Import, copy, and folder-opening failures offer **Retry**.
 
@@ -34,6 +38,7 @@ Click a card to open the original in imv, sized to the current monitor. Hover a 
 
 ```sh
 wallpaper-stash models                     # Pre-download weights, optional
+wallpaper-stash add-wallhaven abc123       # Queue a wallpaper by its Wallhaven ID
 wallpaper-stash list
 wallpaper-stash show 42
 wallpaper-stash find "hatsune miku" moonlit

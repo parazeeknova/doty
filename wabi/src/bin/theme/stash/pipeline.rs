@@ -412,6 +412,7 @@ fn process(
         } else {
             None
         };
+        let wallhaven = index::wallhaven(db, &info.sha256)?;
         jobs.push(Job {
             source: source.clone(),
             revision,
@@ -422,6 +423,7 @@ fn process(
             classification: Classification {
                 general,
                 review_reason,
+                wallhaven,
                 ..Default::default()
             },
         });
@@ -443,10 +445,14 @@ fn process(
     }
 
     let needs_anime = |job: &Job| {
-        job.classification
-            .general
-            .as_ref()
-            .is_some_and(policy::needs_anime)
+        job.classification.general.as_ref().is_some_and(|general| {
+            policy::needs_anime(general)
+                || job
+                    .classification
+                    .wallhaven
+                    .as_ref()
+                    .is_some_and(crate::wallhaven::Source::is_anime)
+        })
     };
     {
         let mut anime_jobs: Vec<_> = jobs.iter_mut().filter(|job| needs_anime(job)).collect();
@@ -502,7 +508,8 @@ fn process(
     for job in &mut jobs {
         if job.classification.anime.is_some() {
             job.classification.identity = index::confirmed_identity(db, &job.info.sha256)?
-                .or_else(|| crate::identity::sidecar(&job.source));
+                .or_else(|| crate::identity::sidecar(&job.source))
+                .or_else(|| job.classification.wallhaven.as_ref()?.identity.clone());
         }
     }
     if settings.camie {
@@ -568,7 +575,7 @@ fn process(
                 },
                 matched.existing_id
             ));
-            if job.deferred_duplicate {
+            if job.deferred_duplicate && job.classification.wallhaven.is_none() {
                 route.name = "wallpaper_duplicate".into();
             }
         }

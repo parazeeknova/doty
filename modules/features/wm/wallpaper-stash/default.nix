@@ -19,6 +19,7 @@
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
       stash = (if cfg.cuda then packages.wallpaper-stash-cuda else packages.wallpaper-stash).override {
         inherit (cfg) camie marqo;
+        wallhavenApiKeyFile = config.sops.secrets.wallhaven-api-key.path or null;
       };
     in
     {

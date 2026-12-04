@@ -15,6 +15,7 @@
   cudaSupport ? false,
   marqo ? true,
   camie ? true,
+  wallhavenApiKeyFile ? null,
 }:
 let
   ortCuda = callPackage ./ort_cuda.nix { };
@@ -62,6 +63,11 @@ rustPlatform.buildRustPackage {
           "--set-default"
           "STASH_CAMIE"
           (if camie then "1" else "0")
+        ]
+        ++ lib.optionals (wallhavenApiKeyFile != null) [
+          "--set-default"
+          "STASH_WALLHAVEN_API_KEY_FILE"
+          wallhavenApiKeyFile
         ]
         ++ lib.optionals cudaSupport [
           "--set-default"

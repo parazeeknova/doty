@@ -207,3 +207,17 @@ pub fn failure(title: &str, message: &str, command: &str, id: Option<i64>) {
     let body = escaped(&message.chars().take(300).collect::<String>());
     send(title, &body, None, &[("Retry", command, id)], true);
 }
+
+pub fn wallhaven_failed(message: &str) {
+    send(
+        "Could not add Wallhaven wallpaper",
+        &escaped(message),
+        None,
+        &[],
+        true,
+    );
+}
+
+pub fn wallhaven_queued(id: &str) {
+    send("Wallhaven wallpaper queued", id, None, &[], false);
+}

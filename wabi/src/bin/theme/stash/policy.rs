@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{Identity, Origin};
+use crate::wallhaven::Source;
 
 pub const CATEGORIES: &[(&str, &str)] = &[
     ("Anime", "anime artwork with a Japanese cartoon character"),
@@ -173,6 +174,8 @@ pub struct Classification {
     pub fallback_anime: Option<Anime>,
     #[serde(default)]
     pub identity: Option<Identity>,
+    #[serde(default)]
+    pub wallhaven: Option<Source>,
     pub marqo_nsfw: Option<f32>,
     #[serde(default)]
     pub confirmed_rating: Option<Rating>,
@@ -243,6 +246,9 @@ fn category(result: &Classification) -> (&str, bool) {
     let Some(general) = &result.general else {
         return ("Other", true);
     };
+    if result.wallhaven.as_ref().is_some_and(Source::is_anime) {
+        return ("Anime", false);
+    }
     let Some((label, top, margin)) = best(&general.categories) else {
         return ("Other", true);
     };
@@ -293,6 +299,13 @@ pub fn primary_category(result: &Classification) -> &str {
 pub fn content_rating(result: &Classification, category: &str) -> Rating {
     if let Some(confirmed) = result.confirmed_rating {
         return confirmed;
+    }
+    if result
+        .wallhaven
+        .as_ref()
+        .is_some_and(|source| matches!(source.purity.as_str(), "sketchy" | "nsfw"))
+    {
+        return Rating::Sensitive;
     }
     let hints = result.general.as_ref().map(|g| {
         (
@@ -618,10 +631,12 @@ pub fn route(result: &Classification, width: u32, height: u32) -> Route {
         "Abstract" => "abstract_art",
         _ => "wallpaper",
     };
-    let fallback = detail.as_deref().map_or_else(
-        || category_name.to_owned(),
-        |name| slug(name, "_", 4, 48).to_lowercase(),
-    );
+    let fallback = source_name(result).unwrap_or_else(|| {
+        detail.as_deref().map_or_else(
+            || category_name.to_owned(),
+            |name| slug(name, "_", 4, 48).to_lowercase(),
+        )
+    });
     let mut parts: Vec<_> = [first, second]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -1063,6 +1078,17 @@ pub const SEMANTICS: &[(&str, &str, &str, &[&str])] = &[
 
 fn semantic(result: &Classification, group: &str, use_anime: bool) -> &'static str {
     let entries = SEMANTICS.iter().filter(|(kind, ..)| *kind == group);
+    if let Some(source) = &result.wallhaven {
+        let mut matches = entries.clone().filter(|(_, label, _, aliases)| {
+            !label.is_empty()
+                && (source.has_tag(label) || aliases.iter().any(|key| source.has_tag(key)))
+        });
+        if let Some((_, label, _, _)) = matches.next()
+            && matches.all(|(_, other, _, _)| label == other)
+        {
+            return label;
+        }
+    }
     let mut generic_tag = "";
     if use_anime && let Some(tags) = result.anime.as_ref().and_then(|a| a.tags.get("general")) {
         let matched = entries
@@ -1102,6 +1128,30 @@ fn semantic(result: &Classification, group: &str, use_anime: bool) -> &'static s
         if generic_tag.is_empty() { -9.0 } else { -7.0 },
     )
     .unwrap_or(generic_tag)
+}
+
+fn source_name(result: &Classification) -> Option<String> {
+    let source = result.wallhaven.as_ref()?;
+    let title = source.title.as_deref()?.split('|').next()?;
+    let words = title
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| {
+            word.chars().any(char::is_alphabetic)
+                && !word.eq_ignore_ascii_case(&source.id)
+                && ![
+                    "wallhaven",
+                    "wallhavencc",
+                    "wallpaper",
+                    "wallpapers",
+                    "wall",
+                    "here",
+                ]
+                .iter()
+                .any(|generic| word.eq_ignore_ascii_case(generic))
+                && !word.chars().any(|ch| ch.is_ascii_digit())
+        })
+        .collect::<Vec<_>>();
+    (words.len() >= 2).then(|| slug(&words.join(" "), "_", 6, 64).to_lowercase())
 }
 
 fn confident_semantic(
@@ -1148,7 +1198,8 @@ pub fn name_details(result: &Classification, category: &str) -> Vec<&'static str
         .unwrap_or_default();
     }
     let mut details = vec![environment, semantic(result, "lighting", anime)];
-    if anime && let Some(tags) = result.anime.as_ref().and_then(|a| a.tags.get("general")) {
+    if anime {
+        let tags = result.anime.as_ref().and_then(|a| a.tags.get("general"));
         details.extend(
             [
                 "blue_dress",
@@ -1165,7 +1216,13 @@ pub fn name_details(result: &Classification, category: &str) -> Vec<&'static str
                 "indoors",
             ]
             .into_iter()
-            .filter(|tag| score(tags, tag) >= 0.65),
+            .filter(|tag| {
+                tags.is_some_and(|tags| score(tags, tag) >= 0.65)
+                    || result
+                        .wallhaven
+                        .as_ref()
+                        .is_some_and(|source| source.has_tag(tag))
+            }),
         );
     }
     details.push(mood(result));
@@ -1203,6 +1260,37 @@ pub fn mood(result: &Classification) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wallhaven_tags_supply_scene_and_anime_category_without_marking_it_safe() {
+        let mut result = Classification {
+            general: Some(General {
+                categories: [("Other".into(), -1.0), ("Anime".into(), -6.0)].into(),
+                color: "pink".into(),
+                ..Default::default()
+            }),
+            wallhaven: Some(Source {
+                id: "abc123".into(),
+                category: "anime".into(),
+                purity: "sfw".into(),
+                title: None,
+                tags: vec!["1girl".into(), "bed".into(), "School Uniform".into()],
+                identity: None,
+            }),
+            ..Default::default()
+        };
+        let routed = route(&result, 1920, 1080);
+        assert_eq!(routed.category, "Anime");
+        assert_eq!(routed.name, "girl_bedroom");
+        assert!(name_details(&result, "Anime").contains(&"school_uniform"));
+        assert_eq!(routed.rating, Rating::Uncertain);
+        assert!(!routed.desktop);
+
+        result.wallhaven.as_mut().unwrap().purity = "sketchy".into();
+        let routed = route(&result, 1920, 1080);
+        assert_eq!(routed.rating, Rating::Sensitive);
+        assert!(routed.directory.ends_with("NSFW"));
+    }
 
     fn anime(ratings: &[(&str, f32)]) -> Classification {
         let scores = |items: &[(&str, f32)]| {

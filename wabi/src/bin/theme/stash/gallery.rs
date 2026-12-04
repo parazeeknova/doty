@@ -538,7 +538,9 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
          coalesce(json_extract(metadata,'$.anime.tags.character'),''),
          coalesce(json_extract(metadata,'$.anime.tags.copyright'),''),
          coalesce(json_extract(metadata,'$.identity.franchise'),''),
-         coalesce(json_extract(metadata,'$.identity.character'),'')
+         coalesce(json_extract(metadata,'$.identity.character'),''),
+         coalesce(json_extract(metadata,'$.wallhaven.title'),''),
+         coalesce(json_extract(metadata,'$.wallhaven.tags'),'[]')
          FROM images WHERE state='ready' ORDER BY id DESC",
     )?;
     let mut rows = statement.query([])?;
@@ -563,10 +565,15 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
         image.card.height = row.get(6)?;
         image.card.copyable = row.get(7)?;
         if !terms.is_empty() {
-            for col in [8, 9, 10, 13, 14] {
+            for col in [8, 9, 10, 13, 14, 15] {
                 let term: String = row.get(col)?;
                 image.keywords.push(' ');
                 image.keywords.push_str(&term.replace('_', " "));
+            }
+            let source_tags: String = row.get(16)?;
+            for tag in serde_json::from_str::<Vec<String>>(&source_tags)? {
+                image.keywords.push(' ');
+                image.keywords.push_str(&tag);
             }
             for col in 11..=12 {
                 let tags: String = row.get(col)?;

@@ -13,8 +13,10 @@ in
       lib,
       ...
     }:
+    let
+      stashEnabled = config.doty.wallpaperStash.enable or false;
+    in
     {
-
       home-manager.users.parazeeknova =
         { config, pkgs, ... }:
         let
@@ -35,6 +37,9 @@ in
                 # Copy fx-autoconfig program files
                 LIB_DIR=$(echo $out/lib/zen-bin-*)
                 cp ${./fx-autoconfig/program/config.js} $LIB_DIR/mozilla.cfg
+                ${lib.optionalString stashEnabled ''
+                  cat ${./fx-autoconfig/program/wallpaper-stash.js} >> "$LIB_DIR/mozilla.cfg"
+                ''}
 
                 # Patch the wrapper script to run from our patched out path instead of the unpatched src path
                 sed -i "s|$src|$out|g" $out/bin/zen-twilight

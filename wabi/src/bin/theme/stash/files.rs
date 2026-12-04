@@ -57,7 +57,7 @@ pub fn digest(path: &Path) -> Result<String> {
     Ok(sha256(&mut source)?)
 }
 
-fn format(path: &Path) -> Result<(&'static str, bool)> {
+pub(crate) fn format(path: &Path) -> Result<(&'static str, bool)> {
     let mut source = open(path)?;
     let mut header = [0; 32];
     source.read_exact(&mut header)?;

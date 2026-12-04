@@ -9,6 +9,7 @@ mod notices;
 mod pipeline;
 mod policy;
 mod power;
+mod wallhaven;
 
 use std::env;
 use std::fs::{self, File, OpenOptions};
@@ -92,10 +93,12 @@ fn path(variable: &str, fallback: PathBuf) -> PathBuf {
 }
 
 fn usage() {
-    println!("wallpaper-stash <watch|once|retry|models|list|show|find|search|similar|duplicates|gallery|pick|rotate|copy|open|undo|reclassify|confirm-identity>
+    println!("wallpaper-stash <watch|once|retry|add-wallhaven|models|list|show|find|search|similar|duplicates|gallery|pick|rotate|copy|open|undo|reclassify|confirm-identity>
   watch               Watch the inbox and process settled downloads
   once                Process settled files and exit
   retry               Retry queued imports and report the result
+  add-wallhaven ID [TITLE]
+                     Download a Wallhaven original and queue it with source tags
   models              Download and verify the enabled models
   audit-ratings [--apply]
                      Recheck existing anime ratings with Marqo and optionally update the index
@@ -130,6 +133,22 @@ fn execute() -> Result<()> {
     let mut settings = Settings::read();
     match command {
         "--help" | "-h" | "help" => usage(),
+        "add-wallhaven" => {
+            ensure!(
+                (1..=2).contains(&values.len()),
+                "provide a Wallhaven ID and optional title"
+            );
+            match wallhaven::enqueue(&settings, &values[0], values.get(1).map(String::as_str)) {
+                Ok(path) => {
+                    notices::wallhaven_queued(&values[0]);
+                    println!("{}", path.display());
+                }
+                Err(error) => {
+                    notices::wallhaven_failed(&format!("{error:#}"));
+                    return Err(error);
+                }
+            }
+        }
         "watch" | "once" | "retry" => {
             let result = settings
                 .initialize()
