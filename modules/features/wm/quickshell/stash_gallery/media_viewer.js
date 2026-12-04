@@ -1,1 +1,0 @@
-../media_viewer.js

@@ -1,0 +1,106 @@
+use super::{Result, bytes, capture, text};
+use serde::Deserialize;
+use std::fmt::Write as _;
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+fn window_size(width: u32, height: u32, screen: (i32, i32)) -> (i32, i32) {
+    let (screen_width, screen_height) = (f64::from(screen.0), f64::from(screen.1));
+    if width == 0 || height == 0 {
+        return (
+            (screen_width * 0.65).round() as i32,
+            (screen_height * 0.65).round() as i32,
+        );
+    }
+
+    let max_width = (screen_width * 0.80).round();
+    let max_height = (screen_height * 0.82).round();
+    let (width, height) = (f64::from(width), f64::from(height));
+    let fit = (max_width / width).min(max_height / height);
+    let min_long_edge = 520.0_f64.min(max_width).min(max_height);
+    let scale = fit.min((min_long_edge / width.max(height)).max(1.0));
+    (
+        (width * scale)
+            .round()
+            .clamp(160.0_f64.min(max_width), max_width) as i32,
+        (height * scale)
+            .round()
+            .clamp(160.0_f64.min(max_height), max_height) as i32,
+    )
+}
+
+fn lua_string(value: &str) -> String {
+    let mut literal = String::from("\"");
+    for byte in value.bytes() {
+        match byte {
+            b' '..=b'~' if byte != b'"' && byte != b'\\' => literal.push(char::from(byte)),
+            _ => write!(literal, "\\{byte:03}").unwrap(),
+        }
+    }
+    literal.push('"');
+    literal
+}
+
+fn dispatch(expression: &str) -> Result {
+    let response = text(Command::new("hyprctl").args(["dispatch", expression]))?;
+    if response != "ok" {
+        return Err(response.into());
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Client {
+    class: String,
+    mapped: bool,
+}
+
+pub(super) fn run(args: &[String]) -> Result {
+    let [kind, path, width, height, screen_name] = args else {
+        return Err("Usage: wabi-desktop view image|recording FILE WIDTH HEIGHT MONITOR".into());
+    };
+    let file = Path::new(path);
+    if !file.is_absolute() || !file.is_file() {
+        return Err("Media preview requires an existing file with an absolute path".into());
+    }
+    let monitors = capture::monitors()?;
+    let screen = monitors
+        .iter()
+        .find(|monitor| monitor.name == *screen_name)
+        .or_else(|| capture::focused(&monitors).ok())
+        .or_else(|| monitors.first())
+        .map(|monitor| monitor.rect())
+        .map_or((1920, 1080), |rect| (rect.w.max(1), rect.h.max(1)));
+    let (width, height) = window_size(width.parse()?, height.parse()?, screen);
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let app_id = format!("media-preview-{width}x{height}-{nonce:x}");
+    let path = format!("'{}'", path.replace('\'', "'\\''"));
+    let command = match kind.as_str() {
+        "image" => format!("imv -i {app_id} -W {width} -H {height} {path}"),
+        "recording" => format!("mpv --wayland-app-id={app_id} --loop {path}"),
+        _ => return Err("Media preview type must be image or recording".into()),
+    };
+    dispatch(&format!(
+        "hl.dsp.exec_cmd({}, {{ float = true, size = {{ {width}, {height} }}, center = true }})",
+        lua_string(&command)
+    ))?;
+
+    let selector = format!("\"class:^{app_id}$\"");
+    for _ in 0..25 {
+        std::thread::sleep(Duration::from_millis(40));
+        let clients: Vec<Client> =
+            serde_json::from_slice(&bytes(Command::new("hyprctl").args(["-j", "clients"]))?)?;
+        if clients
+            .iter()
+            .any(|client| client.mapped && client.class == app_id)
+        {
+            dispatch(&format!(
+                "hl.dsp.window.resize({{ x = {width}, y = {height}, relative = false, window = {selector} }})"
+            ))?;
+            dispatch(&format!("hl.dsp.window.center({{ window = {selector} }})"))?;
+            break;
+        }
+    }
+    Ok(())
+}

@@ -5,7 +5,6 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
-import "media_viewer.js" as MediaViewer
 import "bar_attachment" as Bar
 
 Scope {
@@ -166,7 +165,7 @@ Scope {
     function openInViewer(asset, screenObj) {
         if (!asset || asset.deleted || !asset.source_path)
             return;
-        Quickshell.execDetached(MediaViewer.commandFor(asset.source_path, asset.width, asset.height, screenObj, asset.type === "recording"));
+        Quickshell.execDetached(["/run/current-system/sw/bin/wabi-desktop", "view", asset.type === "recording" ? "recording" : "image", asset.source_path, String(asset.width || 0), String(asset.height || 0), screenObj?.name ?? ""]);
         root.requestClose();
     }
 

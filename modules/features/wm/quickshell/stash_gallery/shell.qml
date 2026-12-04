@@ -5,7 +5,6 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
-import "media_viewer.js" as MediaViewer
 import "bar_attachment" as Bar
 
 ShellRoot {
@@ -130,7 +129,7 @@ ShellRoot {
 
     function openInViewer(record) {
         if (record.path) {
-            Quickshell.execDetached(MediaViewer.commandFor(record.path, record.width, record.height, galleryScreen, false));
+            Quickshell.execDetached(["/run/current-system/sw/bin/wabi-desktop", "view", "image", record.path, String(record.width || 0), String(record.height || 0), galleryScreen?.name ?? ""]);
             closeRequested();
         }
     }
