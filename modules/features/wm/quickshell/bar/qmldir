@@ -10,3 +10,6 @@ VpnIcon 1.0 vpn_icon.qml
 Theme 1.0 Theme.qml
 WeatherFeed 1.0 weather_feed.qml
 WeatherLabel 1.0 weather_label.qml
+StashActivity 1.0 stash_activity.qml
+StashActivityIcon 1.0 stash_activity_icon.qml
+StashActivityPopup 1.0 stash_activity_popup.qml

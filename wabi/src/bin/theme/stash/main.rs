@@ -1,3 +1,4 @@
+mod activity;
 mod duplicates;
 mod files;
 mod gallery;
@@ -99,6 +100,8 @@ fn usage() {
   retry               Retry queued imports and report the result
   add-wallhaven ID [TITLE]
                      Download a Wallhaven original and queue it with source tags
+  activity [watch|thumbnails]
+                     Report active downloads and inbox processing
   models              Download and verify the enabled models
   audit-ratings [--apply]
                      Recheck existing anime ratings with Marqo and optionally update the index
@@ -133,6 +136,7 @@ fn execute() -> Result<()> {
     let mut settings = Settings::read();
     match command {
         "--help" | "-h" | "help" => usage(),
+        "activity" => activity::run(&settings, values)?,
         "add-wallhaven" => {
             ensure!(
                 (1..=2).contains(&values.len()),

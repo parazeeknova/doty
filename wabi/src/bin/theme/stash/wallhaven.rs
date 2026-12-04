@@ -172,6 +172,26 @@ fn download(url: &str, output: &File, limit: u64, key: Option<&str>) -> Result<(
 
 pub fn enqueue(settings: &Settings, id: &str, title: Option<&str>) -> Result<PathBuf> {
     ensure!(valid_id(id), "expected a six-character Wallhaven ID");
+    let mut transfer = crate::activity::Transfer::new(settings).ok();
+    let mut activity = crate::activity::Download {
+        pid: std::process::id(),
+        name: title
+            .and_then(|title| title.split('|').next())
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .unwrap_or(id)
+            .into(),
+        received: 0,
+        total: None,
+        source: None,
+    };
+    if let Some(transfer) = &mut transfer {
+        transfer.update(&activity);
+        transfer.fetch_preview(&format!(
+            "https://th.wallhaven.cc/small/{}/{id}.jpg",
+            &id[..2]
+        ));
+    }
     let mut metadata = tempfile::tempfile()?;
     download(
         &format!("https://wallhaven.cc/api/v1/w/{id}"),
@@ -194,6 +214,11 @@ pub fn enqueue(settings: &Settings, id: &str, title: Option<&str>) -> Result<Pat
     let temp = tempfile::Builder::new()
         .prefix(".wallhaven-")
         .tempfile_in(&inbox)?;
+    if let Some(transfer) = &transfer {
+        activity.total = Some(data.file_size);
+        activity.source = Some(temp.path().to_owned());
+        transfer.update(&activity);
+    }
     download(&data.path, temp.as_file(), data.file_size, None)
         .context("downloading original wallpaper")?;
     ensure!(

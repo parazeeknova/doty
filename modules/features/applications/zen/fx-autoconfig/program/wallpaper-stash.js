@@ -99,7 +99,15 @@
       : null;
   }
 
-  async function downloadImage(win, uri, target, context, useLinkReferrer) {
+  async function downloadImage(
+    win,
+    uri,
+    target,
+    context,
+    useLinkReferrer,
+    progress,
+    cacheOnly = false,
+  ) {
     const { Downloads } = ChromeUtils.importESModule(
       "resource://gre/modules/Downloads.sys.mjs",
     );
@@ -112,15 +120,25 @@
           ? (linkReferrerInfo ?? referrerInfo)
           : referrerInfo,
         allowHttpStatus: (_, status) => status >= 200 && status < 300,
+        ...(cacheOnly && {
+          adjustChannel(channel) {
+            channel.loadFlags |=
+              Ci.nsIRequest.LOAD_FROM_CACHE |
+              Ci.nsIRequest.LOAD_ONLY_FROM_CACHE;
+          },
+        }),
       },
       target,
     });
     // The completed file moves to Stash, so the temporary path has no download history entry.
     download.saver.alreadyAddedToHistory = true;
+    const limit = cacheOnly ? 4 * 1024 * 1024 : imageLimit;
+    progress(0, null);
     download.onchange = () => {
+      progress(download.currentBytes, download.totalBytes || null);
       if (
         !download.stopped &&
-        (download.totalBytes > imageLimit || download.currentBytes > imageLimit)
+        (download.totalBytes > limit || download.currentBytes > limit)
       ) {
         download.cancel().catch((error) => win.console.error(error));
       }
@@ -128,12 +146,91 @@
     await download.start();
     const extension = imageTypes.get(download.contentType);
     const { size } = await win.IOUtils.stat(target);
-    if (!extension || !size || size > imageLimit) {
+    if (!extension || !size || size > limit) {
       throw new Error(
         "The server did not return a supported image within the Stash size limit.",
       );
     }
     return extension;
+  }
+
+  async function trackDownload(
+    win,
+    stateDirectory,
+    name,
+    source,
+    image,
+    context,
+  ) {
+    const { IOUtils, PathUtils } = win;
+    const directory = PathUtils.join(stateDirectory, "activity", "downloads");
+    await IOUtils.makeDirectory(directory, {
+      createAncestors: true,
+      permissions: 0o700,
+    });
+    const session = await IOUtils.createUniqueDirectory(
+      directory,
+      "zen",
+      0o700,
+    );
+    const status = PathUtils.join(session, "status.json");
+    const pid = Cc["@mozilla.org/xre/app-info;1"].getService(
+      Ci.nsIXULRuntime,
+    ).processID;
+    let received = 0;
+    let total = null;
+    let dirty = true;
+    let writing = null;
+    function publish() {
+      if (!dirty || writing) {
+        return;
+      }
+      dirty = false;
+      writing = IOUtils.writeJSON(
+        status,
+        { pid, name, received, total, source },
+        {
+          tmpPath: PathUtils.join(session, "status.tmp"),
+        },
+      )
+        .catch((error) => win.console.error(error))
+        .finally(() => (writing = null));
+    }
+    publish();
+    const timer = win.setInterval(publish, 300);
+    // Reuse the clicked image from the browser cache when it can supply a
+    // preview before the original download has enough bytes to render.
+    const preview = isWebURI(image)
+      ? (async () => {
+          const temporary = PathUtils.join(session, "preview.tmp");
+          await downloadImage(
+            win,
+            image,
+            temporary,
+            context,
+            false,
+            () => {},
+            true,
+          );
+          await IOUtils.setPermissions(temporary, 0o600);
+          await IOUtils.move(temporary, PathUtils.join(session, "preview.jpg"));
+        })().catch(() => {})
+      : null;
+    return {
+      progress(bytes, size) {
+        if (bytes !== received || size !== total) {
+          received = bytes;
+          total = size;
+          dirty = true;
+        }
+      },
+      async close() {
+        win.clearInterval(timer);
+        await writing;
+        await preview;
+        await IOUtils.remove(session, { recursive: true, ignoreAbsent: true });
+      },
+    };
   }
 
   async function enqueueImage(win, image, link) {
@@ -155,12 +252,16 @@
     const directories = Cc["@mozilla.org/file/directory_service;1"].getService(
       Ci.nsIProperties,
     );
+    const home = directories.get("Home", Ci.nsIFile).path;
     const inbox =
       env.get("WALLPAPER_STASH_INPUT") ||
+      PathUtils.join(home, "Downloads", "Input");
+    const state =
+      env.get("WALLPAPER_STASH_STATE") ||
       PathUtils.join(
-        directories.get("Home", Ci.nsIFile).path,
-        "Downloads",
-        "Input",
+        env.get("XDG_STATE_HOME") || PathUtils.join(home, ".local", "state"),
+        "doty",
+        "wallpaper-stash",
       );
     await IOUtils.makeDirectory(inbox, {
       createAncestors: true,
@@ -173,17 +274,44 @@
     );
     const target = PathUtils.join(staging, "image");
     let source = link ?? image;
+    let tracker;
     try {
+      const label = isWebURI(source)
+        ? source.QueryInterface(Ci.nsIURL).fileBaseName || source.host
+        : "Web image";
+      tracker = await trackDownload(
+        win,
+        state,
+        label.slice(0, 140),
+        target,
+        image,
+        context,
+      ).catch((error) => win.console.error(error));
+      const progress = (bytes, size) => tracker?.progress(bytes, size);
       let extension;
       try {
-        extension = await downloadImage(win, source, target, context, !!link);
+        extension = await downloadImage(
+          win,
+          source,
+          target,
+          context,
+          !!link,
+          progress,
+        );
       } catch (error) {
         if (!link || link.equals(image)) {
           throw error;
         }
         source = image;
         await IOUtils.remove(target, { ignoreAbsent: true });
-        extension = await downloadImage(win, source, target, context, false);
+        extension = await downloadImage(
+          win,
+          source,
+          target,
+          context,
+          false,
+          progress,
+        );
       }
       const basename = isWebURI(source)
         ? source.QueryInterface(Ci.nsIURL).fileBaseName
@@ -207,6 +335,7 @@
         }
       }
     } finally {
+      await tracker?.close().catch((error) => win.console.error(error));
       await IOUtils.remove(staging, { recursive: true, ignoreAbsent: true });
     }
   }

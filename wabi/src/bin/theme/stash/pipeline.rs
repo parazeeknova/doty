@@ -324,6 +324,7 @@ fn process(
     observed: &mut BTreeMap<PathBuf, Observed>,
     once: bool,
 ) -> Result<()> {
+    let mut activity = crate::activity::Batch::new(settings, sources);
     let work = tempfile::tempdir()?;
     let mut jobs = Vec::new();
     let mut seen_hashes = HashSet::new();
@@ -429,6 +430,7 @@ fn process(
         });
     }
 
+    activity.stage("Classifying images");
     let mut general_jobs: Vec<_> = jobs
         .iter_mut()
         .filter(|job| {
@@ -486,6 +488,7 @@ fn process(
             && (!needs_anime(job) || job.classification.anime.is_some())
     };
     if settings.marqo {
+        activity.stage("Checking content ratings");
         let mut rating_jobs: Vec<_> = jobs.iter_mut().filter(|job| needs_marqo(job)).collect();
         let paths: Vec<_> = rating_jobs.iter().map(|job| job.preview.clone()).collect();
         match call_worker::<f32>("marqo", &paths, false, work.path()) {
@@ -513,6 +516,7 @@ fn process(
         }
     }
     if settings.camie {
+        activity.stage("Checking image details");
         let unresolved: Vec<_> = jobs
             .iter_mut()
             .filter(|job| policy::needs_identity_fallback(&job.classification))
@@ -537,6 +541,7 @@ fn process(
         }
     }
 
+    activity.stage("Organizing images");
     // Prefer the largest rendition as the canonical copy within this import.
     // Byte-identical files that skipped inference run after their representative.
     jobs.sort_by_key(|job| {
