@@ -217,7 +217,3 @@ pub fn wallhaven_failed(message: &str) {
         true,
     );
 }
-
-pub fn wallhaven_queued(id: &str) {
-    send("Wallhaven wallpaper queued", id, None, &[], false);
-}

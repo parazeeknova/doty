@@ -139,10 +139,7 @@ fn execute() -> Result<()> {
                 "provide a Wallhaven ID and optional title"
             );
             match wallhaven::enqueue(&settings, &values[0], values.get(1).map(String::as_str)) {
-                Ok(path) => {
-                    notices::wallhaven_queued(&values[0]);
-                    println!("{}", path.display());
-                }
+                Ok(path) => println!("{}", path.display()),
                 Err(error) => {
                     notices::wallhaven_failed(&format!("{error:#}"));
                     return Err(error);
