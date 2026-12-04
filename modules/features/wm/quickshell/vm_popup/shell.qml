@@ -13,6 +13,24 @@ Scope {
     property string thumbDir: "/tmp/vm_thumbs"
     property var vms: []
     property var qemuVms: []
+    property bool windowsSystemEnabled: false
+    property bool windowsLocalEnabled: false
+    readonly property bool windowsEnabled: windowsSystemEnabled || windowsLocalEnabled
+    readonly property string windowsLocalState: (Quickshell.env("XDG_STATE_HOME") || homeDir + "/.local/state") + "/doty/windows-vm"
+    readonly property string windowsHelper: windowsSystemEnabled ? "doty-windows-vm" : windowsLocalState + "/ctl"
+    property var windowsVm: null
+    readonly property string windowsState: windowsVm ? windowsVm.state : "unavailable"
+    readonly property var windowsStateText: ({
+            setup: "Ready to install",
+            setup_paused: "Setup paused",
+            starting: "Starting",
+            installing: "Installing",
+            running: "Running",
+            stopping: "Shutting down",
+            stopped: "Stopped",
+            failed: "Failed",
+            unavailable: "Unavailable"
+        })
     // Per-VM transitioning state (e.g. starting/stopping) so we can disable the action button
     property var pendingActions: ({})
 
@@ -21,6 +39,8 @@ Scope {
     function refresh() {
         listProc.running = false;
         listProc.running = true;
+        if (root.windowsEnabled)
+            windowsStatusProc.running = true;
     }
 
     function screenshotPathFor(vmx) {
@@ -155,6 +175,48 @@ Scope {
                 }
             }
         }
+    }
+
+    FileView {
+        path: "/etc/doty/windows-vm.toml"
+        preload: true
+        printErrors: false
+        onLoaded: {
+            root.windowsSystemEnabled = true;
+            windowsStatusProc.running = true;
+        }
+    }
+
+    FileView {
+        path: root.windowsLocalState + "/settings"
+        preload: true
+        printErrors: false
+        onLoaded: {
+            root.windowsLocalEnabled = true;
+            windowsStatusProc.running = true;
+        }
+    }
+
+    Process {
+        id: windowsStatusProc
+
+        command: [root.windowsHelper, "status"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    root.windowsVm = JSON.parse(this.text);
+                } catch (error) {
+                    root.windowsVm = null;
+                }
+            }
+        }
+    }
+
+    Timer {
+        interval: 2000
+        repeat: true
+        running: root.windowsEnabled
+        onTriggered: windowsStatusProc.running = true
     }
 
     // Cooldown after start/stop before re-fetching
@@ -515,9 +577,99 @@ Scope {
                                 }
                             }
 
+                            Rectangle {
+                                id: windowsRow
+                                visible: root.windowsEnabled
+                                width: parent.width
+                                height: visible ? 46 : 0
+                                color: theme.popupBgColor
+                                border.color: theme.secondary
+                                border.width: 1
+
+                                Column {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 3
+
+                                    Text {
+                                        text: "󰍲 Windows 11 VM"
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
+
+                                    Text {
+                                        text: root.windowsStateText[root.windowsState] + (root.windowsVm ? " · " + root.windowsVm.vcpus + " vCPU · " + root.windowsVm.ram_gib + "G RAM · " + root.windowsVm.disk_gib + "G disk" : "")
+                                        color: root.windowsState === "running" ? theme.accent : theme.secondary
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 8
+                                    }
+                                }
+
+                                Row {
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 8
+
+                                    Repeater {
+                                        model: {
+                                            const state = root.windowsState;
+                                            const launchLabel = ({
+                                                    setup: "install",
+                                                    setup_paused: "resume",
+                                                    stopped: "open",
+                                                    failed: "retry",
+                                                    running: "open"
+                                                })[state];
+                                            const actions = [];
+                                            if (launchLabel)
+                                                actions.push({
+                                                    label: launchLabel,
+                                                    action: "launch"
+                                                });
+                                            if (state === "installing")
+                                                actions.push({
+                                                    label: "console",
+                                                    action: "console"
+                                                });
+                                            if (state === "starting" || state === "installing" || state === "running")
+                                                actions.push({
+                                                    label: "stop",
+                                                    action: "stop"
+                                                });
+                                            return actions;
+                                        }
+
+                                        delegate: Text {
+                                            required property var modelData
+                                            text: modelData.label
+                                            color: theme.accent
+                                            opacity: windowsAction.containsMouse ? 1 : 0.7
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 9
+
+                                            MouseArea {
+                                                id: windowsAction
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    Quickshell.execDetached([root.windowsHelper, modelData.action]);
+                                                    if (modelData.action !== "stop")
+                                                        win.closePopup();
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             // Empty state
                             Text {
-                                visible: root.vms.length === 0
+                                visible: !root.windowsEnabled && root.vms.length === 0 && root.qemuVms.length === 0
                                 text: "no vms found"
                                 color: theme.secondary
                                 font.family: "FiraCode Nerd Font"

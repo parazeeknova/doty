@@ -7,6 +7,17 @@
       ...
     }:
     {
+      imports = [ self.nixosModules.dotyWindowsVm ];
+
+      doty.windowsVm = {
+        enable = true;
+        ramGiB = 16;
+        vcpus = 10;
+        diskGiB = 120;
+        trimGuest = true;
+        disableWindowsUpdate = true;
+      };
+
       # Enable common container config files in /etc/containers
       virtualisation.containers.enable = true;
       virtualisation = {

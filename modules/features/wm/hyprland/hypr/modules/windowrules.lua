@@ -58,6 +58,16 @@ hl.window_rule({
 })
 
 hl.window_rule({
+	name = "doty-windows-vm",
+	match = {
+		initial_class = "^com[.]freerdp[.]client[.]sdl3$",
+		initial_title = "^Windows 11 VM$",
+	},
+	workspace = "9",
+	fullscreen = true,
+})
+
+hl.window_rule({
 	name = "file-manager-floating",
 	match = {
 		class = "^(com[.]thisisgm[.]flea|io[.]github[.]lgse[.]Strata)$",

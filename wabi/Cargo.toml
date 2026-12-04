@@ -253,3 +253,7 @@ path = "src/bin/virtualization/windholes.rs"
 name = "wallpaper-stash"
 path = "src/bin/theme/stash/main.rs"
 required-features = ["wallpaper-stash"]
+
+[[bin]]
+name = "doty-windows-vm"
+path = "src/bin/virtualization/windows_vm.rs"
