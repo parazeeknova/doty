@@ -1,0 +1,38 @@
+--- a/src/ui/result_thumbnail.cpp
++++ b/src/ui/result_thumbnail.cpp
+@@ -23,6 +23,7 @@
+ #include <QGraphicsOpacityEffect>
+ #include <QHBoxLayout>
+ #include <QIcon>
++#include <QImageReader>
+ #include <QLabel>
+ #include <QMimeData>
+ #include <QMouseEvent>
+@@ -693,6 +694,27 @@
+     auto environment = hyprcapture::ui::trustedProcessEnvironment();
+     environment.remove("QT_WAYLAND_SHELL_INTEGRATION");
+     process.setProcessEnvironment(environment);
++    const QFileInfo file(path);
++    const auto suffix = file.suffix().toLower();
++    if (path == m_path && file.isFile() && (suffix == QStringLiteral("png") || suffix == QStringLiteral("heic"))) {
++        const QString viewer = hyprcapture::ui::trustedSystemProgram(QStringLiteral("wabi-desktop"));
++        if (!viewer.isEmpty()) {
++            auto size = QImageReader(path).size();
++            if (size.isEmpty() && suffix == QStringLiteral("heic")) {
++                auto defaults = m_defaults;
++                defaults.save = true;
++                defaults.hdrSaveSdr = true;
++                size = QImageReader(hyprcapture::ui::sdrCaptureOutputPath(defaults, path)).size();
++            }
++            process.setProgram(viewer);
++            process.setArguments({QStringLiteral("view"), QStringLiteral("image"), path,
++                                  QString::number(std::max(0, size.width())),
++                                  QString::number(std::max(0, size.height())),
++                                  m_targetScreen ? m_targetScreen->name() : QString{}});
++            if (process.startDetached())
++                return true;
++        }
++    }
+     const QString program = hyprcapture::ui::trustedSystemProgram(QStringLiteral("xdg-open"));
+     if (program.isEmpty())
+         return false;

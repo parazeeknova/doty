@@ -24,7 +24,11 @@
           withAec = true;
         }).overrideAttrs
           (old: {
-            patches = (old.patches or [ ]) ++ [ ./patches/hyprcapture-matugen-menus.patch ];
+            patches = (old.patches or [ ]) ++ [
+              ./patches/hyprcapture-matugen-menus.patch
+              ./patches/hyprcapture-screenshot-notification.patch
+              ./patches/hyprcapture-thumbnail-viewer.patch
+            ];
             buildInputs = old.buildInputs ++ [
               pluginPkgs.qt6Packages.qt6ct
               pluginPkgs.kdePackages.qtstyleplugin-kvantum

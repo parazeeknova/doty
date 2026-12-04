@@ -1,0 +1,72 @@
+--- a/src/ui/screenshot_notification.cpp
++++ b/src/ui/screenshot_notification.cpp
+@@ -1,9 +1,13 @@
+ #include "ui/screenshot_notification.hpp"
+
+ #include "ui/clipboard_utils.hpp"
++#include "ui/capture_output.hpp"
+
+ #include <QElapsedTimer>
+ #include <QFileInfo>
++#include <QJsonArray>
++#include <QJsonDocument>
++#include <QJsonObject>
+ #include <QProcess>
+ #include <QStringList>
+
+@@ -53,11 +57,12 @@
+                                message}, deliveryTimeoutMs);
+ }
+
+-bool showSystemNotification(const QString& title, const QString& body, const QString& imagePath, int deliveryTimeoutMs) {
++bool showSystemNotification(const QString& title, const QString& body, const QString& imagePath,
++                            int deliveryTimeoutMs, const QJsonArray& actions = {}) {
+     QStringList arguments{
+         QStringLiteral("--app-name=HyprCapture"),
+         QStringLiteral("--urgency=low"),
+-        QStringLiteral("--expire-time=%1").arg(kNotificationTimeoutMs),
++        QStringLiteral("--expire-time=%1").arg(actions.isEmpty() ? kNotificationTimeoutMs : 10000),
+     };
+     if (!imagePath.isEmpty()) {
+         arguments << QStringLiteral("--icon=%1").arg(imagePath);
+@@ -65,7 +70,11 @@
+     } else {
+         arguments << QStringLiteral("--icon=camera-photo");
+     }
+-    arguments << (title.isEmpty() ? QStringLiteral("HyprCapture") : title) << body;
++    if (!actions.isEmpty()) {
++        const auto serialized = QString::fromUtf8(QJsonDocument(actions).toJson(QJsonDocument::Compact));
++        arguments << QStringLiteral("--hint=string:doty-actions:%1").arg(serialized);
++    }
++    arguments << QStringLiteral("--") << (title.isEmpty() ? QStringLiteral("HyprCapture") : title) << body;
+     // notify-send returns after the notification daemon replies to Notify;
+     // without --wait it does not wait for the popup to expire or be dismissed.
+     return launchNotification(trustedSystemProgram(QStringLiteral("notify-send")), arguments, deliveryTimeoutMs);
+@@ -100,7 +109,26 @@
+                                                                                    fileInfo.fileName().toStdString(),
+                                                                                    savedPath.toStdString()));
+
+-    return showNotification(defaults.notificationBackend, title, body, savedPath);
++    if (defaults.notificationBackend == NotificationBackend::System) {
++        QString previewPath = savedPath;
++        if (fileInfo.suffix().compare(QStringLiteral("heic"), Qt::CaseInsensitive) == 0 && defaults.hdrSaveSdr) {
++            auto outputDefaults = defaults;
++            outputDefaults.save = true;
++            const auto sdrPath = sdrCaptureOutputPath(outputDefaults, savedPath);
++            if (QFileInfo(sdrPath).isFile())
++                previewPath = sdrPath;
++        }
++        const QJsonArray actions{
++            QJsonObject{{QStringLiteral("label"), QStringLiteral("Copy text")},
++                        {QStringLiteral("argv"), QJsonArray{QStringLiteral("wabi-desktop"), QStringLiteral("capture"),
++                                                           QStringLiteral("ocr"), previewPath}}},
++            QJsonObject{{QStringLiteral("label"), QStringLiteral("Open folder")},
++                        {QStringLiteral("argv"), QJsonArray{QStringLiteral("xdg-open"), fileInfo.absolutePath()}}},
++        };
++        if (showSystemNotification(title, body, previewPath, 0, actions))
++            return true;
++    }
++    return showHyprlandNotification(title, body, 0);
+ }
+
+ } // namespace hyprcapture::ui
