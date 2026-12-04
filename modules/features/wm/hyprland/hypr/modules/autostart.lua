@@ -8,6 +8,7 @@
 local dotfiles = os.getenv("WABI_DOTFILES_DIR") or (os.getenv("HOME") .. "/doty")
 
 hl.on("hyprland.start", function()
+	hl.exec_cmd([["${WABI_DOTFILES_DIR:-$HOME/doty}/modules/scripts/restore_wallpaper"]])
 	-- System Startups
 	hl.exec_cmd(dotfiles .. "/modules/scripts/load_secrets --import-systemd")
 	hl.exec_cmd(dotfiles .. "/modules/scripts/theme_switcher restore")
@@ -37,13 +38,6 @@ hl.on("hyprland.start", function()
 	)
 	-- Single entry point for quickshell bar + desktop widgets (avoids double-launch race)
 	hl.exec_cmd("~/.config/quickshell/bar/toggle_widgets restore")
-	hl.exec_cmd(
-		"sh -c '"
-			.. dotfiles
-			.. '/modules/scripts/set_wallpaper --restore "$(cat ~/.cache/last_wallpaper 2>/dev/null || echo "'
-			.. dotfiles
-			.. '/modules/backgrounds/japan_scene.png")"\''
-	)
 	hl.exec_cmd("uwsm app -- hyprsunset")
 	hl.exec_cmd(
 		"systemctl --user cat doty-hypridle.service >/dev/null 2>&1 || pidof hypridle >/dev/null || uwsm app -- hypridle"

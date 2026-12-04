@@ -64,6 +64,9 @@
             configType = "lua";
 
             extraConfig = ''
+              ${lib.optionalString (osConfig.boot.plymouth.enable && osConfig.boot.plymouth.theme == "doty") ''
+                hl.config({ misc = { background_color = "rgb(${builtins.head osConfig.console.colors})", disable_splash_rendering = true } })
+              ''}
               -- Load main hyprland configuration modules
               local function safe_require(module)
                   local status, err = pcall(require, module)

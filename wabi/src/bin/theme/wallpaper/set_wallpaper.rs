@@ -100,6 +100,51 @@ fn already_displayed(outputs: &str, path: &Path) -> bool {
     })
 }
 
+fn video_layer_ready() -> bool {
+    let Ok(output) = Command::new("hyprctl").args(["-j", "layers"]).output() else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let Ok(layers) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+        return false;
+    };
+    layers.as_object().is_some_and(|monitors| {
+        !monitors.is_empty()
+            && monitors.values().all(|monitor| {
+                monitor["levels"]["0"].as_array().is_some_and(|surfaces| {
+                    surfaces.iter().any(|surface| {
+                        surface["namespace"] == "mpvpaper"
+                            && surface["w"].as_u64().is_some_and(|width| width > 0)
+                            && surface["h"].as_u64().is_some_and(|height| height > 0)
+                    })
+                })
+            })
+    })
+}
+
+fn wait_until_displayed(path: &Path, video: bool) -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let ready = if video {
+            video_layer_ready()
+        } else {
+            awww_outputs().is_some_and(|outputs| already_displayed(&outputs, path))
+        };
+        if ready {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "wallpaper renderer did not present the restored wallpaper",
+            ));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn show_transition(path: &Path, field: &Path, outline: bool, preview: bool) -> io::Result<bool> {
     let config = wabi::quickshell_dir().join("wallpaper_transition/shell.qml");
     if !config.is_file() || path.to_str().is_none() || field.to_str().is_none() {
@@ -246,12 +291,16 @@ fn run() -> io::Result<()> {
     let mut current = path_bytes.to_vec();
     current.push(0);
     current.extend_from_slice(format!("{:?}", Revision::read(&path)?).as_bytes());
-    if is_video(&path) {
+    let video = is_video(&path);
+    if video {
         if previous != current || !process_exists("mpvpaper") {
             play_video(&path)?;
         }
     } else {
         show_image(&path, action, &previous, &current)?;
+    }
+    if action == Action::Restore {
+        wait_until_displayed(&path, video)?;
     }
     atomic_write(&applied, &current)?;
 

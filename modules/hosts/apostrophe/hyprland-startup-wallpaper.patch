@@ -1,0 +1,144 @@
+--- /dev/null
++++ b/src/helpers/DotyStartup.hpp
+@@ -0,0 +1,9 @@
++#pragma once
++
++#include <memory>
++#include <hyprgraphics/resource/resources/ImageResource.hpp>
++
++namespace DotyStartup {
++    // Decode before handing over DRM. The renderer consumes this when its GL context is ready.
++    inline std::unique_ptr<Hyprgraphics::CImageResource> wallpaper;
++}
+--- a/src/Compositor.cpp
++++ b/src/Compositor.cpp
+@@ -1,5 +1,6 @@
+
+ #include "Compositor.hpp"
++#include "helpers/DotyStartup.hpp"
+ #include "helpers/MiscFunctions.hpp"
+ #include "render/decorations/DecorationPositioner.hpp"
+ #include "config/supplementary/executor/Executor.hpp"
+@@ -67,6 +68,7 @@
+ #include "layout/LayoutManager.hpp"
+ #include "event/EventBus.hpp"
+
++#include <hyprutils/os/Process.hpp>
+ #include <hyprutils/string/String.hpp>
+ #include <hyprutils/string/VarList2.hpp>
+ #include <hyprutils/string/Numeric.hpp>
+@@ -324,6 +326,39 @@
+     option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_WAYLAND;
+     option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_FALLBACK;
+     implementations.emplace_back(option);
++
++    constexpr const char* FALLBACK_WALLPAPER = "/etc/doty/startup-wallpaper.png";
++    std::error_code startupError;
++    if (std::filesystem::is_regular_file(FALLBACK_WALLPAPER, startupError)) {
++        std::string savedWallpaper;
++        if (const char* home = getenv("HOME")) {
++            std::ifstream saved(std::filesystem::path(home) / ".cache/last_wallpaper");
++            std::getline(saved, savedWallpaper);
++        }
++
++        const auto loadWallpaper = [](const std::string& path) -> std::unique_ptr<Hyprgraphics::CImageResource> {
++            std::error_code error;
++            if (!std::filesystem::is_regular_file(path, error))
++                return nullptr;
++
++            auto image = std::make_unique<Hyprgraphics::CImageResource>(path);
++            image->render();
++            if (!image->m_asset.cairoSurface)
++                return nullptr;
++            return image;
++        };
++
++        DotyStartup::wallpaper = loadWallpaper(savedWallpaper);
++        if (!DotyStartup::wallpaper)
++            DotyStartup::wallpaper = loadWallpaper(FALLBACK_WALLPAPER);
++    }
++
++    // CBackend::create opens the DRM devices through the seat backend.
++    if (std::filesystem::exists("/run/plymouth/pid", startupError) && std::filesystem::exists("/etc/doty/plymouth-handoff", startupError)) {
++        Hyprutils::OS::CProcess handoff("/etc/doty/plymouth-handoff", {});
++        if (!handoff.runSync() || handoff.exitCode() != 0)
++            LOG(Log::WARN, "Plymouth handoff failed: {}", handoff.stdErr());
++    }
+
+     m_aqBackend = CBackend::create(implementations, options);
+
+--- a/src/render/Renderer.hpp
++++ b/src/render/Renderer.hpp
+@@ -307,6 +307,7 @@
+         void                              initMissingAssetTexture();
+         void                              initAssets();
+         SP<ITexture>                      m_missingAssetTexture;
++        SP<ITexture>                      m_startupWallpaper;
+         ASP<Hyprgraphics::CImageResource> m_backgroundResource;
+         bool                              m_backgroundResourceFailed = false;
+
+--- a/src/render/Renderer.cpp
++++ b/src/render/Renderer.cpp
+@@ -1,4 +1,5 @@
+ #include "Renderer.hpp"
++#include "../helpers/DotyStartup.hpp"
+ #include "../Compositor.hpp"
+ #include "../helpers/math/Math.hpp"
+ #include <algorithm>
+@@ -1469,35 +1470,43 @@
+     if (*PRENDERTEX /* inverted cfg flag */ || pMonitor->m_backgroundOpacity->isBeingAnimated())
+         addPassElement(ctx, makeUnique<CClearPassElement>(CClearPassElement::SClearData{CHyprColor(*PBACKGROUNDCOLOR)}));
+
+-    if (!*PRENDERTEX) {
+-        static auto PBACKGROUNDCOLOR = CConfigValue<Config::INTEGER>("misc:background_color");
+-
+-        if (!pMonitor->m_background)
++    if (DotyStartup::wallpaper) {
++        auto image = std::move(DotyStartup::wallpaper);
++        auto texture = createTexture(image->m_asset.cairoSurface->cairo());
++        if (texture && texture->ok()) {
++            m_startupWallpaper = std::move(texture);
++            LOG(Log::INFO, "Loaded the startup wallpaper into Hyprland's background");
++        }
++    }
++
++    if (m_startupWallpaper || !*PRENDERTEX) {
++        if (!m_startupWallpaper && !pMonitor->m_background)
+             pMonitor->m_background = getBackground(ctx, pMonitor);
+
+-        if (!pMonitor->m_background)
++        const auto& background = m_startupWallpaper ? m_startupWallpaper : pMonitor->m_background;
++        if (!background)
+             addPassElement(ctx, makeUnique<CClearPassElement>(CClearPassElement::SClearData{CHyprColor(*PBACKGROUNDCOLOR)}));
+         else {
+             CTexPassElement::SRenderData data;
+             const double                 MONRATIO = pMonitor->m_transformedSize.x / pMonitor->m_transformedSize.y;
+-            const double                 WPRATIO  = pMonitor->m_background->m_size.x / pMonitor->m_background->m_size.y;
++            const double                 WPRATIO  = background->m_size.x / background->m_size.y;
+             Vector2D                     origin;
+             double                       scale = 1.0;
+
+             if (MONRATIO > WPRATIO) {
+-                scale    = pMonitor->m_transformedSize.x / pMonitor->m_background->m_size.x;
+-                origin.y = (pMonitor->m_transformedSize.y - pMonitor->m_background->m_size.y * scale) / 2.0;
++                scale    = pMonitor->m_transformedSize.x / background->m_size.x;
++                origin.y = (pMonitor->m_transformedSize.y - background->m_size.y * scale) / 2.0;
+             } else {
+-                scale    = pMonitor->m_transformedSize.y / pMonitor->m_background->m_size.y;
+-                origin.x = (pMonitor->m_transformedSize.x - pMonitor->m_background->m_size.x * scale) / 2.0;
++                scale    = pMonitor->m_transformedSize.y / background->m_size.y;
++                origin.x = (pMonitor->m_transformedSize.x - background->m_size.x * scale) / 2.0;
+             }
+
+             if (MONRATIO != WPRATIO)
+                 addPassElement(ctx, makeUnique<CClearPassElement>(CClearPassElement::SClearData{CHyprColor(*PBACKGROUNDCOLOR)}));
+
+-            data.box = {origin, pMonitor->m_background->m_size * scale};
+-            data.a   = pMonitor->m_backgroundOpacity->value();
+-            data.tex = pMonitor->m_background;
++            data.box = {origin, background->m_size * scale};
++            data.a   = m_startupWallpaper ? 1.F : pMonitor->m_backgroundOpacity->value();
++            data.tex = background;
+             addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
+         }
+     }

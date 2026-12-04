@@ -76,14 +76,13 @@
         onFailure = [ "plymouth-quit.service" ];
       };
 
-      # UWSM has prepared the session by this point. Plymouth must release DRM
-      # before Hyprland can take it. Use the host's existing systemd authorization.
-      systemd.user.services."wayland-wm@hyprland.desktop" = {
-        overrideStrategy = "asDropin";
-        # UWSM imports the login PATH. The default service PATH would hide
-        # Hyprland from start-hyprland's execvp lookup.
-        enableDefaultPath = false;
-        serviceConfig.ExecStartPre = "-${timeout} 3s ${systemctl} --no-ask-password start doty-plymouth-handoff.service";
+      environment.etc = {
+        "doty/startup-wallpaper.png".source = ../../backgrounds/japan_scene.png;
+        # Called by Hyprland after preloading the wallpaper, immediately before DRM startup.
+        "doty/plymouth-handoff".source = pkgs.writeShellScript "doty-plymouth-handoff" ''
+          [ "''${XDG_VTNR:-}" = 1 ] && [ -e /run/plymouth/pid ] || exit 0
+          exec ${timeout} 3s ${systemctl} --no-ask-password start doty-plymouth-handoff.service
+        '';
       };
     };
 }
