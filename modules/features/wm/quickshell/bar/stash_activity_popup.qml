@@ -11,19 +11,25 @@ PanelWindow {
     required property var activity
     required property var themeObj
     required property string fontFamily
+    required property bool barExpanded
     property var targetScreen: null
-    property real anchorPosition: 0
+    readonly property bool floating: themeObj.floatingMode
+    readonly property int cardWidth: 240
+    readonly property int maxCardHeight: Math.min(360, (targetScreen?.height ?? 1080) - (floating ? 20 : 4))
+    readonly property int sectionCount: (activity.downloads > 0 ? 1 : 0) + (activity.queue > 0 ? 1 : 0)
+    readonly property int rowHeight: 54
+    readonly property int sectionHeight: 23
+    readonly property int cardHeight: Math.min(maxCardHeight, Math.max(118, 42 + activity.entries.count * (rowHeight + 4) + sectionCount * sectionHeight + (activity.count > activity.entries.count ? 16 : 0)))
     property bool opened: false
     property real reveal: 0
     signal openGallery(string screenName)
 
-    function toggle(screen, position) {
+    function toggle(screen) {
         if (opened && targetScreen === screen) {
             closePopup();
             return;
         }
         targetScreen = screen;
-        anchorPosition = position;
         opened = true;
         reveal = 1;
         content.forceActiveFocus();
@@ -60,8 +66,8 @@ PanelWindow {
     screen: targetScreen
     visible: targetScreen !== null && (opened || reveal > 0)
     color: "transparent"
-    implicitWidth: 315
-    implicitHeight: Math.min(410, Math.max(118, (activity.entries.count * 58) + (activity.downloads && activity.queue ? 104 : 81)))
+    implicitWidth: cardWidth + 1
+    implicitHeight: floating ? cardHeight + 1 : cardHeight + 16
     exclusionMode: PanelWindow.ExclusionMode.Ignore
     WlrLayershell.namespace: themeObj.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
     WlrLayershell.layer: WlrLayer.Top
@@ -71,11 +77,19 @@ PanelWindow {
     anchors {
         left: true
         top: true
+        bottom: !popup.floating
+        right: popup.floating
     }
 
     margins {
-        left: themeObj.floatingMode ? Math.max(3, Math.min(anchorPosition - popup.implicitWidth / 2, (popup.targetScreen?.width ?? 1920) - popup.implicitWidth - 3)) : 24
-        top: themeObj.floatingMode ? 23 : Math.max(3, Math.min(anchorPosition - 24, (popup.targetScreen?.height ?? 1080) - popup.implicitHeight - 3))
+        top: popup.floating ? 19 : 2
+        bottom: popup.floating ? 0 : 2
+        left: popup.floating ? 2 : 23
+        right: popup.floating ? 2 : 0
+    }
+
+    mask: Region {
+        item: cardViewport
     }
 
     HyprlandFocusGrab {
@@ -85,173 +99,252 @@ PanelWindow {
     }
 
     Rectangle {
-        id: content
-        anchors.fill: parent
-        focus: true
-        Keys.onEscapePressed: popup.closePopup()
-        color: popup.themeObj.bg
-        border.color: Qt.alpha(popup.themeObj.accent, 0.42)
-        radius: 8
-        clip: true
+        visible: popup.barExpanded
+        readonly property real end: popup.floating ? cardViewport.x + 1 : cardViewport.y + 1
+        readonly property real length: Math.max(0, end) * popup.reveal
+        x: popup.floating ? end - length : 0
+        y: popup.floating ? 0 : end - length
+        width: popup.floating ? length : 1
+        height: popup.floating ? 1 : length
+        color: popup.themeObj.accent
         opacity: popup.reveal
-        transform: Translate {
-            x: popup.themeObj.floatingMode ? 0 : (popup.reveal - 1) * 12
-            y: popup.themeObj.floatingMode ? (popup.reveal - 1) * 12 : 0
-        }
+    }
 
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 10
-            spacing: 6
+    Rectangle {
+        visible: popup.barExpanded
+        readonly property real start: popup.floating ? cardViewport.x + cardViewport.width - 1 : cardViewport.y + cardViewport.height - 1
+        readonly property real length: Math.max(0, (popup.floating ? parent.width : parent.height) - start) * popup.reveal
+        x: popup.floating ? start : 0
+        y: popup.floating ? 0 : start
+        width: popup.floating ? length : 1
+        height: popup.floating ? 1 : length
+        color: popup.themeObj.accent
+        opacity: popup.reveal
+    }
 
-            RowLayout {
-                Layout.fillWidth: true
+    Item {
+        id: cardViewport
+        x: popup.floating ? Math.round((parent.width - popup.cardWidth) / 2) : 1
+        y: popup.floating ? 1 : Math.round((parent.height - popup.cardHeight) / 2)
+        width: popup.cardWidth
+        height: popup.cardHeight
+        clip: true
 
-                Text {
-                    Layout.fillWidth: true
-                    text: "Stash activity"
-                    color: popup.themeObj.fg
-                    font.family: popup.fontFamily
-                    font.bold: true
-                    font.pixelSize: 12
-                }
+        Rectangle {
+            id: content
+            width: parent.width + (!popup.floating && popup.barExpanded ? 1 : 0)
+            height: parent.height + (popup.floating && popup.barExpanded ? 1 : 0)
+            x: popup.floating ? 0 : (popup.reveal - 1) * parent.width - (popup.barExpanded ? 1 : 0)
+            y: popup.floating ? (popup.reveal - 1) * parent.height - (popup.barExpanded ? 1 : 0) : 0
+            focus: true
+            Keys.onEscapePressed: popup.closePopup()
+            color: popup.themeObj.popupBgColor
+            border.width: 1
+            border.color: popup.themeObj.accent
+            radius: 0
+            antialiasing: false
+            clip: true
+            opacity: popup.reveal
 
-                Controls.ToolButton {
-                    text: "󰋩"
-                    font.family: popup.fontFamily
-                    font.pixelSize: 16
-                    implicitWidth: 28
-                    implicitHeight: 25
-                    palette.buttonText: popup.themeObj.accent
-                    background: Rectangle {
-                        radius: 4
-                        color: parent.hovered ? Qt.alpha(popup.themeObj.accent, 0.18) : "transparent"
-                    }
-                    Controls.ToolTip.visible: hovered
-                    Controls.ToolTip.text: "Open Stash gallery"
-                    onClicked: {
-                        popup.openGallery(popup.targetScreen.name);
-                        popup.closePopup();
-                    }
-                }
-            }
-
-            ListView {
-                id: list
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 10
                 spacing: 4
-                boundsBehavior: Flickable.StopAtBounds
-                model: popup.activity.entries
-                Controls.ScrollBar.vertical: Controls.ScrollBar {}
-                section.property: "sectionName"
-                section.delegate: Text {
-                    required property string section
-                    width: list.width
-                    height: 23
-                    verticalAlignment: Text.AlignVCenter
-                    text: section + " · " + (section === "Downloads" ? popup.activity.downloads : popup.activity.queue)
-                    color: popup.themeObj.accent
-                    font.family: popup.fontFamily
-                    font.pixelSize: 10
-                }
 
-                delegate: Rectangle {
-                    id: row
-                    required property string label
-                    required property string stage
-                    required property string sectionName
-                    required property string thumbnail
-                    required property double received
-                    required property double total
-                    readonly property bool downloading: sectionName === "Downloads"
+                RowLayout {
+                    Layout.fillWidth: true
 
-                    width: list.width - 8
-                    height: 54
-                    radius: 5
-                    color: popup.themeObj.bg_dark
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Stash"
+                        color: popup.themeObj.accent
+                        font.family: popup.fontFamily
+                        font.bold: true
+                        font.pixelSize: 10
+                    }
 
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.margins: 5
-                        spacing: 8
-
-                        Rectangle {
-                            Layout.preferredWidth: 44
-                            Layout.fillHeight: true
-                            radius: 4
-                            color: popup.themeObj.bg
-                            clip: true
-
-                            Text {
-                                anchors.centerIn: parent
-                                visible: preview.status !== Image.Ready
-                                text: row.downloading ? "󰇚" : "󰋩"
+                    Controls.ToolButton {
+                        id: galleryButton
+                        text: "󰋩"
+                        font.family: popup.fontFamily
+                        font.pixelSize: 14
+                        implicitWidth: 20
+                        implicitHeight: 18
+                        padding: 0
+                        contentItem: Text {
+                            text: galleryButton.text
+                            font: galleryButton.font
+                            color: popup.themeObj.accent
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        background: Rectangle {
+                            color: parent.hovered ? Qt.alpha(popup.themeObj.accent, 0.18) : "transparent"
+                        }
+                        Controls.ToolTip {
+                            visible: galleryButton.hovered
+                            delay: 500
+                            contentItem: Text {
+                                text: "Open gallery"
                                 color: popup.themeObj.accent
                                 font.family: popup.fontFamily
-                                font.pixelSize: 16
+                                font.pixelSize: 9
+                            }
+                            background: Rectangle {
+                                color: popup.themeObj.bg
+                                border.color: popup.themeObj.accent
+                            }
+                        }
+                        onClicked: {
+                            popup.openGallery(popup.targetScreen.name);
+                            popup.closePopup();
+                        }
+                    }
+                }
+
+                ListView {
+                    id: list
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 4
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: popup.activity.entries
+                    section.property: "sectionName"
+                    section.delegate: Text {
+                        required property string section
+                        width: list.width
+                        height: popup.sectionHeight
+                        verticalAlignment: Text.AlignVCenter
+                        text: section === "Downloads" ? "Downloads · " + popup.activity.downloads : "Queue · " + popup.activity.queue
+                        color: popup.themeObj.accent
+                        font.family: popup.fontFamily
+                        font.pixelSize: 10
+                    }
+
+                    delegate: Rectangle {
+                        id: row
+                        required property string label
+                        required property string stage
+                        required property string sectionName
+                        required property string thumbnail
+                        required property double received
+                        required property double total
+                        readonly property bool downloading: sectionName === "Downloads"
+
+                        width: list.width
+                        height: popup.rowHeight
+                        color: popup.themeObj.bg_dark
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: 5
+                            spacing: 8
+
+                            Rectangle {
+                                Layout.preferredWidth: 44
+                                Layout.fillHeight: true
+                                color: popup.themeObj.bg
+                                clip: true
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: preview.status !== Image.Ready
+                                    text: row.downloading ? "󰇚" : "󰋩"
+                                    color: popup.themeObj.accent
+                                    font.family: popup.fontFamily
+                                    font.pixelSize: 16
+                                }
+
+                                Image {
+                                    id: preview
+                                    anchors.fill: parent
+                                    asynchronous: true
+                                    source: row.thumbnail ? "file://" + row.thumbnail.split("/").map(encodeURIComponent).join("/") : ""
+                                    sourceSize: Qt.size(128, 128)
+                                    fillMode: Image.PreserveAspectCrop
+                                    opacity: status === Image.Ready ? 1 : 0
+                                    Behavior on opacity {
+                                        NumberAnimation {
+                                            duration: 150
+                                        }
+                                    }
+                                }
                             }
 
-                            Image {
-                                id: preview
-                                anchors.fill: parent
-                                asynchronous: true
-                                source: row.thumbnail ? "file://" + row.thumbnail.split("/").map(encodeURIComponent).join("/") : ""
-                                sourceSize: Qt.size(128, 128)
-                                fillMode: Image.PreserveAspectCrop
-                                opacity: status === Image.Ready ? 1 : 0
-                                Behavior on opacity {
-                                    NumberAnimation {
-                                        duration: 150
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 3
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: row.label
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    color: popup.themeObj.accent
+                                    font.family: popup.fontFamily
+                                    font.pixelSize: 10
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: row.downloading && row.received > 0 ? popup.bytes(row.received) + (row.total > 0 ? " / " + popup.bytes(row.total) : " downloaded") : row.stage
+                                    elide: Text.ElideRight
+                                    color: popup.themeObj.accent
+                                    opacity: 0.8
+                                    font.family: popup.fontFamily
+                                    font.pixelSize: 9
+                                }
+
+                                Rectangle {
+                                    id: progress
+                                    readonly property bool indeterminate: row.total <= 0
+                                    readonly property real fraction: indeterminate ? 0 : Math.min(1, row.received / row.total)
+                                    property real sweep: 0
+
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 4
+                                    visible: row.downloading
+                                    clip: true
+                                    color: Qt.alpha(popup.themeObj.accent, 0.24)
+
+                                    Rectangle {
+                                        x: progress.indeterminate ? (progress.width + width) * progress.sweep - width : 0
+                                        width: progress.width * (progress.indeterminate ? 0.3 : progress.fraction)
+                                        height: parent.height
+                                        color: popup.themeObj.accent
+
+                                        Behavior on width {
+                                            enabled: !progress.indeterminate
+                                            NumberAnimation {
+                                                duration: 240
+                                                easing.type: Easing.OutCubic
+                                            }
+                                        }
+                                    }
+
+                                    NumberAnimation on sweep {
+                                        running: popup.opened && progress.visible && progress.indeterminate
+                                        loops: Animation.Infinite
+                                        from: 0
+                                        to: 1
+                                        duration: 1050
+                                        easing.type: Easing.InOutSine
                                     }
                                 }
                             }
                         }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 3
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: row.label
-                                textFormat: Text.PlainText
-                                elide: Text.ElideRight
-                                color: popup.themeObj.fg
-                                font.family: popup.fontFamily
-                                font.pixelSize: 10
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: row.downloading && row.received > 0 ? popup.bytes(row.received) + (row.total > 0 ? " / " + popup.bytes(row.total) : " downloaded") : row.stage
-                                elide: Text.ElideRight
-                                color: popup.themeObj.fg_light
-                                font.family: popup.fontFamily
-                                font.pixelSize: 9
-                            }
-
-                            Controls.ProgressBar {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 3
-                                visible: row.downloading
-                                value: row.total > 0 ? Math.min(1, row.received / row.total) : 0
-                                indeterminate: row.total <= 0
-                                palette.highlight: popup.themeObj.accent
-                            }
-                        }
                     }
                 }
-            }
 
-            Text {
-                Layout.fillWidth: true
-                visible: popup.activity.count > popup.activity.entries.count
-                text: "+" + (popup.activity.count - popup.activity.entries.count) + " more"
-                color: popup.themeObj.fg_light
-                font.family: popup.fontFamily
-                font.pixelSize: 9
+                Text {
+                    Layout.fillWidth: true
+                    visible: popup.activity.count > popup.activity.entries.count
+                    text: "+" + (popup.activity.count - popup.activity.entries.count) + " more"
+                    color: popup.themeObj.accent
+                    font.family: popup.fontFamily
+                    font.pixelSize: 9
+                }
             }
         }
     }

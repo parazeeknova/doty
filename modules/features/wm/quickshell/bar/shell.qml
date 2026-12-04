@@ -87,6 +87,7 @@ Scope {
         activity: stashActivityModel
         themeObj: theme
         fontFamily: root.barFont
+        barExpanded: root.isVisible && (!root.wallpaperSwitcherOpen || root.stashGalleryScreen === targetScreen?.name)
         onOpenGallery: screenName => root.toggleStash(screenName)
     }
 
@@ -1004,10 +1005,10 @@ Scope {
         Quickshell.execDetached(["sh", "-c", 'quickshell -c stash_gallery ipc call stash_gallery close || exec env QS_STASH_SCREEN="$1" QS_LAYOUT_MODE="$2" quickshell --no-duplicate -c stash_gallery', "stash-gallery", screenName, theme.floatingMode ? "floating" : "tiling"]);
     }
 
-    function toggleStashActivity(screen, position) {
+    function toggleStashActivity(screen) {
         root.closeAllTooltips();
         trayOptionsPopup.closePopup();
-        stashActivityPopup.toggle(screen, position);
+        stashActivityPopup.toggle(screen);
     }
 
     function activateCenterIndicator(indicator, button, screen, window, vertical) {
@@ -1015,6 +1016,8 @@ Scope {
             Quickshell.execDetached(["hyprctl", "layoutmode", "toggle"]);
         } else if (indicator === "caffeine") {
             Quickshell.execDetached([root.homeDir + "/.config/quickshell/brightness_popup/caffeine"]);
+        } else if (indicator === "stash") {
+            root.toggleStashActivity(screen);
         } else {
             const position = button.mapToItem(window.contentItem, button.width / 2, button.height / 2);
             root.toggleWorldClock(screen, (vertical ? position.y : position.x) + 2);
@@ -1358,6 +1361,8 @@ Scope {
                             vertical: true
                             floatingMode: theme.floatingMode
                             caffeineActive: root.caffeineActive
+                            stashCount: stashActivityModel.count
+                            background: theme.bg
                             updateStatus: updater
                             showCaffeine: !screenWrapper.isWorkspaceEmpty
                             worldClockActive: root.worldClockScreen === screenWrapper.modelData.name
@@ -1584,15 +1589,6 @@ Scope {
                                         leftTooltip.showFor(leftTrayCountItem, root.sysTrayExpanded ? "Hide System Tray" : ("System Tray (" + root.trayCount + ")"), "");
                                     }
                                 }
-                            }
-
-                            StashActivityIcon {
-                                id: leftStashActivity
-                                count: stashActivityModel.count
-                                vertical: true
-                                themeObj: theme
-                                fontFamily: root.barFont
-                                onActivated: root.toggleStashActivity(screenWrapper.modelData, mapToItem(leftWin.contentItem, width / 2, height / 2).y)
                             }
 
                             // VPN status
@@ -2085,6 +2081,8 @@ Scope {
                             vertical: false
                             floatingMode: theme.floatingMode
                             caffeineActive: root.caffeineActive
+                            stashCount: stashActivityModel.count
+                            background: theme.bg
                             updateStatus: updater
                             showCaffeine: !screenWrapper.isWorkspaceEmpty
                             worldClockActive: root.worldClockScreen === screenWrapper.modelData.name
@@ -2296,15 +2294,6 @@ Scope {
                                         topTooltip.showFor(topTrayCountItem, root.sysTrayExpanded ? "Hide System Tray" : ("System Tray (" + root.trayCount + ")"), "");
                                     }
                                 }
-                            }
-
-                            StashActivityIcon {
-                                id: topStashActivity
-                                count: stashActivityModel.count
-                                vertical: false
-                                themeObj: theme
-                                fontFamily: root.barFont
-                                onActivated: root.toggleStashActivity(screenWrapper.modelData, mapToItem(topWin.contentItem, width / 2, height / 2).x)
                             }
 
                             // VPN status

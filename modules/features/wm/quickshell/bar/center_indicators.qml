@@ -15,6 +15,8 @@ Item {
     required property color hoverColor
     required property var tooltip
     required property UpdateStatus updateStatus
+    required property int stashCount
+    required property color background
     property bool showCaffeine: true
     signal activated(string indicator, Item button)
 
@@ -26,12 +28,13 @@ Item {
         return updateStatus.running ? ["update"].concat(visibleIndicators) : visibleIndicators;
     }
     readonly property var inactiveOrder: order.filter(indicator => (showCaffeine || indicator !== "caffeine") && !activeOrder.includes(indicator))
-    readonly property int activeExtent: shownActiveOrder.length * slot
+    readonly property real activeExtent: shownActiveOrder.length * slot + stashIcon.extent
     readonly property real shownExtent: activeExtent + inactiveBlock.extent
     property bool revealHeld: false
 
-    implicitWidth: vertical ? 22 : (order.length + (updateStatus.running ? 1 : 0)) * slot
-    implicitHeight: vertical ? (order.length + (updateStatus.running ? 1 : 0)) * slot : 20
+    readonly property real indicatorExtent: (order.length + (updateStatus.running ? 1 : 0)) * slot + stashIcon.extent
+    implicitWidth: vertical ? 22 : indicatorExtent
+    implicitHeight: vertical ? indicatorExtent : slot
 
     function isActive(indicator) {
         if (indicator === "layout")
@@ -123,6 +126,20 @@ Item {
             x: group.vertical ? 0 : group.width - group.activeExtent + index * group.slot
             y: group.vertical ? group.height - group.activeExtent + index * group.slot : 0
         }
+    }
+
+    StashActivityIcon {
+        id: stashIcon
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        count: group.stashCount
+        slot: group.slot
+        vertical: group.vertical
+        accent: group.accent
+        hoverColor: group.hoverColor
+        background: group.background
+        fontFamily: group.fontFamily
+        onActivated: group.activated("stash", stashIcon)
     }
 
     component IndicatorButton: Item {

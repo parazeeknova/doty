@@ -5,15 +5,18 @@ Item {
 
     required property int count
     required property bool vertical
-    required property var themeObj
+    required property int slot
+    required property color accent
+    required property color hoverColor
+    required property color background
     required property string fontFamily
     signal activated
 
-    property real extent: count > 0 ? 25 : 0
+    property real extent: count > 0 ? slot : 0
     width: vertical ? 22 : extent
-    height: vertical ? extent : 20
+    height: vertical ? extent : slot
     visible: extent > 0
-    opacity: extent / 25
+    opacity: extent / slot
     clip: true
 
     Behavior on extent {
@@ -24,31 +27,30 @@ Item {
     }
 
     Text {
+        id: glyph
         anchors.centerIn: parent
-        anchors.horizontalCenterOffset: -2
-        anchors.verticalCenterOffset: -1
         text: "󰉋"
-        color: input.containsMouse ? icon.themeObj.fg : icon.themeObj.accent
+        color: input.containsMouse ? icon.hoverColor : icon.accent
         font.family: icon.fontFamily
-        font.pixelSize: 15
+        font.pixelSize: 12
+        renderType: Text.NativeRendering
     }
 
     Rectangle {
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 2
-        width: Math.max(12, countLabel.implicitWidth + 4)
-        height: 11
-        radius: 4
-        color: icon.themeObj.accent
+        x: Math.min(parent.width - width, Math.round(glyph.x + glyph.width - 4))
+        y: Math.min(parent.height - height, Math.round(glyph.y + glyph.height - 6))
+        width: Math.max(7, Math.ceil(countLabel.implicitWidth) + 2)
+        height: 7
+        radius: 2
+        color: icon.accent
 
         Text {
             id: countLabel
             anchors.centerIn: parent
-            text: icon.count > 99 ? "99+" : icon.count
-            color: icon.themeObj.bg
+            text: icon.count > 99 ? "99+" : Math.max(1, icon.count)
+            color: icon.background
             font.family: icon.fontFamily
-            font.pixelSize: 8
+            font.pixelSize: 6
             font.bold: true
         }
     }
