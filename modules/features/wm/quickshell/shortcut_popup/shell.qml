@@ -12,7 +12,30 @@ Scope {
     id: root
 
     property string homeDir: Quickshell.env("HOME")
+    readonly property var wabiDesktop: ["env", "PATH=" + homeDir + "/.local/bin:" + Quickshell.env("PATH"), "wabi-desktop"]
     readonly property string stateFilePath: homeDir + "/.cache/quickshell/shortcut_popup_state.json"
+    readonly property var pages: [
+        {
+            id: "desktop",
+            label: "Desktop",
+            icon: "󰌌"
+        },
+        {
+            id: "herdr",
+            label: "Herdr",
+            icon: "󰆍"
+        },
+        {
+            id: "tmux",
+            label: "tmux",
+            icon: ""
+        }
+    ]
+    property string page: pages.find(item => item.id === Quickshell.env("QS_SHORTCUT_PAGE"))?.id || "desktop"
+    property var references: ({})
+    property var referenceErrors: ({})
+    readonly property var visibleBinds: page === "desktop" ? bindsData : references[page] || []
+    readonly property bool loadingBinds: page === "desktop" ? getBindsProc.running : references[page] === undefined && !referenceErrors[page]
     property var bindsData: []
     property string searchQuery: ""
     property var flatBinds: []
@@ -31,7 +54,8 @@ Scope {
         var token = (rawToken || "").trim();
         if (token.indexOf("desktop.universal") !== -1 && token.indexOf("SUPER") !== -1)
             return "SUPER";
-        token = token.replace(/^["']+/, "").replace(/["']+$/, "").trim();
+        if (token.length > 1)
+            token = token.replace(/^["']+/, "").replace(/["']+$/, "").trim();
         return token;
     }
 
@@ -41,6 +65,8 @@ Scope {
 
         switch (upper) {
         case "SUPER":
+        case "CMD":
+        case "COMMAND":
         case "SUPER_L":
         case "SUPER_R":
             return {
@@ -341,6 +367,50 @@ Scope {
         return out;
     }
 
+    function parseReferenceKeys(keys, source) {
+        const tmuxModifiers = {
+            C: "ctrl",
+            M: "alt",
+            S: "shift"
+        };
+        const tmuxKeyNames = {
+            BSpace: "backspace",
+            BTab: "shift+tab",
+            DC: "delete",
+            NPage: "page down",
+            PPage: "page up"
+        };
+        const caps = [];
+        const parts = keys.split(/ (\/|›) /);
+        for (let index = 0; index < parts.length; index++) {
+            if (index % 2) {
+                caps.push({
+                    label: parts[index],
+                    icon: "",
+                    role: "",
+                    separator: true
+                });
+                continue;
+            }
+            let chord = normalizeKeyToken(parts[index]);
+            const modifiers = [];
+            if (source === "tmux") {
+                while (/^[CMS]-/.test(chord)) {
+                    modifiers.push(describeKeyToken(tmuxModifiers[chord[0]]));
+                    chord = chord.substring(2);
+                }
+                chord = tmuxKeyNames[chord] || chord;
+            }
+            const tokens = modifiers.concat(chord === "+" ? [describeKeyToken(chord)] : parseKeyCombo(chord));
+            const key = tokens[tokens.length - 1];
+            if (key && /^[A-Z]$/.test(key.raw) && !tokens.some(token => token.role === "shift"))
+                tokens.splice(tokens.length - 1, 0, describeKeyToken("shift"));
+            for (const token of tokens)
+                caps.push(token);
+        }
+        return caps;
+    }
+
     function keyRoleColor(role) {
         const sat = theme.accent.hslSaturation > 0 ? Math.max(0.45, Math.min(0.75, theme.accent.hslSaturation)) : 0.55;
         const light = Math.max(0.62, Math.min(0.76, theme.accent.hslLightness || 0.68));
@@ -366,20 +436,56 @@ Scope {
         }
     }
 
+    function openPage(target) {
+        if (!pages.some(item => item.id === target))
+            return;
+        if (referenceErrors[target]) {
+            const updated = Object.assign({}, referenceErrors);
+            delete updated[target];
+            referenceErrors = updated;
+        }
+        if (page === target) {
+            loadReference();
+            return;
+        }
+        if (page === "desktop")
+            saveState(true);
+        restoringSearch = true;
+        pendingSelectedIndex = -1;
+        page = target;
+        searchQuery = "";
+        restoreSearchInput("");
+        selectedIndex = 0;
+        restoringSearch = false;
+        if (page === "desktop")
+            stateFile.reload();
+        scrollToSelected();
+    }
+
+    function loadReference() {
+        if (page === "desktop" || references[page] !== undefined || referenceErrors[page] || referenceProc.running)
+            return;
+        referenceProc.source = page;
+        referenceProc.running = true;
+    }
+
     function updateFlatBinds() {
         var query = searchQuery.trim().toLowerCase();
         var temp = [];
-        for (var i = 0; i < bindsData.length; i++) {
-            var cat = bindsData[i];
+        for (var i = 0; i < visibleBinds.length; i++) {
+            var cat = visibleBinds[i];
             for (var j = 0; j < cat.binds.length; j++) {
                 var bind = cat.binds[j];
-                if (query === "" || bind.keys.toLowerCase().indexOf(query) !== -1 || bind.description.toLowerCase().indexOf(query) !== -1 || cat.category.toLowerCase().indexOf(query) !== -1) {
+                const text = [bind.keys, bind.description, bind.command, cat.category].join(" ").toLowerCase();
+                if (!query || text.includes(query)) {
                     temp.push({
                         "keys": bind.keys,
                         "description": bind.description,
                         "cmd": bind.cmd,
                         "category": cat.category,
-                        "parsedKeys": parseKeyCombo(bind.keys)
+                        "reference": page !== "desktop",
+                        "multiline": page === "tmux",
+                        "parsedKeys": page === "desktop" ? parseKeyCombo(bind.keys) : parseReferenceKeys(bind.keys, page)
                     });
                 }
             }
@@ -389,14 +495,14 @@ Scope {
             selectedIndex = Math.max(0, Math.min(pendingSelectedIndex, temp.length - 1));
             pendingSelectedIndex = -1;
             scrollToSelected();
-        } else if (bindsData.length > 0 || pendingSelectedIndex < 0) {
+        } else if (visibleBinds.length > 0 || pendingSelectedIndex < 0) {
             pendingSelectedIndex = -1;
             selectedIndex = 0;
         }
     }
 
     function saveState(detached) {
-        if (!stateLoaded)
+        if (!stateLoaded || page !== "desktop" || restoringSearch)
             return;
         var stateStr = JSON.stringify({
             "query": root.searchQuery,
@@ -415,6 +521,12 @@ Scope {
     function executeBind(item, mouseButton, modifiers, closeCallback) {
         if (!item)
             return;
+        if (item.reference) {
+            copyProc.copyText = item.keys;
+            copyProc.notificationTitle = "Keys Copied";
+            copyProc.running = true;
+            return;
+        }
         saveState(true);
         if (mouseButton === Qt.RightButton) {
             if (modifiers & Qt.ShiftModifier) {
@@ -434,8 +546,14 @@ Scope {
         }
     }
 
-    Component.onCompleted: stateFile.reload()
-    onBindsDataChanged: updateFlatBinds()
+    Component.onCompleted: {
+        if (page === "desktop")
+            stateFile.reload();
+        else
+            loadReference();
+    }
+    onPageChanged: loadReference()
+    onVisibleBindsChanged: updateFlatBinds()
     onSearchQueryChanged: {
         updateFlatBinds();
         saveState(false);
@@ -462,6 +580,8 @@ Scope {
             root.stateLoaded = true;
         }
         onLoaded: {
+            if (root.page !== "desktop")
+                return;
             try {
                 var raw = stateFile.text().trim();
                 if (raw !== "") {
@@ -500,9 +620,57 @@ Scope {
         }
     }
 
+    Process {
+        id: referenceProc
+
+        property string source: ""
+        command: root.wabiDesktop.concat(["menu", "keys", source, "--json"])
+
+        stdout: StdioCollector {
+            id: referenceOutput
+        }
+
+        stderr: StdioCollector {
+            id: referenceStderr
+        }
+
+        onExited: (code, _) => {
+            try {
+                if (code !== 0)
+                    throw new Error(referenceStderr.text.trim() || "keybinding reader exited with code " + code);
+                const groups = new Map();
+                for (const entry of JSON.parse(referenceOutput.text)) {
+                    if (!groups.has(entry.category))
+                        groups.set(entry.category, []);
+                    groups.get(entry.category).push(entry);
+                }
+                const categories = [];
+                for (const [category, binds] of groups)
+                    categories.push({
+                        category,
+                        binds
+                    });
+                const updated = Object.assign({}, root.references);
+                updated[source] = categories;
+                root.references = updated;
+                console.log("Shortcuts: loaded", source, "references");
+            } catch (error) {
+                console.warn("Shortcuts:", source, error);
+                const updated = Object.assign({}, root.referenceErrors);
+                updated[source] = true;
+                root.referenceErrors = updated;
+            }
+            Qt.callLater(root.loadReference);
+        }
+    }
+
     IpcHandler {
         function close() {
             root.requestClose();
+        }
+
+        function openPage(page: string): void {
+            root.openPage(page);
         }
 
         target: "shortcut_popup"
@@ -736,6 +904,11 @@ Scope {
                             if (event.key === Qt.Key_Escape) {
                                 win.closePopup();
                                 event.accepted = true;
+                            } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                                const index = root.pages.findIndex(item => item.id === root.page);
+                                const offset = event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1;
+                                root.openPage(root.pages[(index + offset + root.pages.length) % root.pages.length].id);
+                                event.accepted = true;
                             } else if (event.key === Qt.Key_Up || (event.key === Qt.Key_P && (event.modifiers & Qt.ControlModifier))) {
                                 if (root.selectedIndex > 0) {
                                     root.selectedIndex--;
@@ -796,6 +969,50 @@ Scope {
                                     font.family: root.fontName
                                     font.pixelSize: 8
                                     renderType: Text.NativeRendering
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 4
+
+                                Repeater {
+                                    model: root.pages
+
+                                    delegate: Rectangle {
+                                        id: tab
+
+                                        required property var modelData
+                                        readonly property bool selected: modelData.id === root.page
+
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        Layout.preferredHeight: 19
+                                        color: selected || tabMouse.containsMouse ? Qt.alpha(theme.accent, 0.14) : "transparent"
+                                        border.color: selected ? theme.accent : Qt.alpha(theme.accent, 0.2)
+                                        border.width: 1
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: tab.modelData.icon + " " + tab.modelData.label
+                                            color: tab.selected ? theme.accent : theme.fg_light
+                                            font.family: root.fontName
+                                            font.pixelSize: 9
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        MouseArea {
+                                            id: tabMouse
+
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                root.openPage(tab.modelData.id);
+                                                searchInput.forceActiveFocus();
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -1016,7 +1233,7 @@ Scope {
                                             readonly property bool isSelected: root.selectedIndex === bindEntry.index
 
                                             Layout.fillWidth: true
-                                            implicitHeight: 22
+                                            implicitHeight: Math.max(22, bindContent.implicitHeight + 4)
                                             radius: 0
                                             color: isSelected ? Qt.alpha(theme.accent, 0.12) : "transparent"
                                             border.width: 0
@@ -1036,11 +1253,17 @@ Scope {
                                                 onClicked: mouse => root.executeBind(bindEntry.modelData, mouse.button, mouse.modifiers, win.closePopup)
                                             }
 
-                                            RowLayout {
-                                                anchors.fill: parent
+                                            GridLayout {
+                                                id: bindContent
+
+                                                anchors.left: parent.left
                                                 anchors.leftMargin: 4
+                                                anchors.right: parent.right
                                                 anchors.rightMargin: 4
-                                                spacing: 5
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                columns: bindEntry.modelData.reference ? 1 : 2
+                                                columnSpacing: 5
+                                                rowSpacing: 2
 
                                                 Text {
                                                     text: bindEntry.modelData.description
@@ -1049,7 +1272,10 @@ Scope {
                                                     font.family: root.fontName
                                                     font.pixelSize: 9
                                                     Layout.fillWidth: true
-                                                    elide: Text.ElideRight
+                                                    Layout.row: bindEntry.modelData.reference ? 1 : 0
+                                                    Layout.column: 0
+                                                    wrapMode: bindEntry.modelData.multiline ? Text.Wrap : Text.NoWrap
+                                                    elide: bindEntry.modelData.multiline ? Text.ElideNone : Text.ElideRight
 
                                                     Behavior on color {
                                                         ColorAnimation {
@@ -1058,9 +1284,11 @@ Scope {
                                                     }
                                                 }
 
-                                                // Individual interactive keycaps
-                                                Row {
+                                                Flow {
                                                     spacing: 2
+                                                    Layout.row: 0
+                                                    Layout.column: bindEntry.modelData.reference ? 0 : 1
+                                                    Layout.fillWidth: bindEntry.modelData.reference
                                                     Layout.alignment: Qt.AlignVCenter
 
                                                     Repeater {
@@ -1072,11 +1300,24 @@ Scope {
                                                             required property var modelData
                                                             required property int index
 
-                                                            width: keyCap.width
+                                                            width: modelData.separator ? keySeparator.implicitWidth + 4 : keyCap.width
                                                             height: 18
+
+                                                            Text {
+                                                                id: keySeparator
+
+                                                                anchors.centerIn: parent
+                                                                visible: !!keySlot.modelData.separator
+                                                                text: visible ? keySlot.modelData.label : ""
+                                                                color: Qt.alpha(theme.accent, 0.65)
+                                                                font.family: root.fontName
+                                                                font.pixelSize: 9
+                                                            }
 
                                                             Rectangle {
                                                                 id: keyCap
+
+                                                                visible: !keySlot.modelData.separator
 
                                                                 readonly property bool isHovered: keyMouse.containsMouse
                                                                 readonly property bool isPressed: keyMouse.pressed
@@ -1196,7 +1437,7 @@ Scope {
 
                                     Text {
                                         anchors.horizontalCenter: parent.horizontalCenter
-                                        text: root.bindsData.length === 0 ? "loading shortcuts..." : "no matching shortcuts"
+                                        text: root.loadingBinds ? "loading shortcuts..." : (root.referenceErrors[root.page] ? "could not read " + root.page + " shortcuts" : "no matching shortcuts")
                                         color: Qt.alpha(theme.accent, 0.65)
                                         font.family: root.fontName
                                         font.pixelSize: 9

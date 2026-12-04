@@ -5,100 +5,146 @@ icon = "󰹑"
 
 [[items.items]]
 label = "Screenshot region"
+icon = "󰆞"
 summary = "Save a frozen screen selection and copy it"
 keys = "Super+Print"
 quick = true
 action = ["capture", "region"]
+launcher_group = "screenshots"
 
 [[items.items]]
 label = "Copy screenshot region"
+icon = "󰆏"
 summary = "Copy a frozen selection directly"
 action = ["capture", "region", "--copy-only"]
+launcher_group = "screenshots"
 
 [[items.items]]
 label = "Screenshot window"
+icon = "󰖯"
 summary = "Snap to a visible window or monitor"
 action = ["capture", "window"]
+launcher_group = "screenshots"
 
 [[items.items]]
 label = "Screenshot monitor"
+icon = "󰍹"
 summary = "Save and copy the focused monitor"
 keys = "Print"
 action = ["capture", "screen"]
+launcher_group = "screenshots"
 
 [[items.items]]
 label = "Annotate screenshot"
+icon = "󰏫"
 summary = "Edit a frozen selection in Swappy"
 keys = "Super+Shift+S"
 action = ["capture", "region", "--edit"]
+launcher_group = "screenshots"
 
 [[items.items]]
 label = "Extract text from screen"
+icon = "󰙎"
 summary = "Copy text with OCR and add it to capture history"
 keys = "Super+Shift+X"
 quick = true
 action = ["capture", "ocr"]
+launcher_group = "ocr-scan"
 
 [[items.items]]
 label = "Extract text from an image"
+icon = "󰋩"
 summary = "Choose an image file for OCR"
 action = ["menu", "ocr-file"]
+launcher_group = "ocr-scan"
 
 [[items.items]]
 label = "Scan QR code"
+icon = "󰐲"
 summary = "Copy a code without saving it in clipboard history"
 keys = "Super+Ctrl+Print"
 action = ["capture", "qr"]
+launcher_group = "ocr-scan"
 
 [[items.items]]
 label = "Pick screen color"
+icon = "󰈋"
 summary = "Copy a hex color from the screen"
 keys = "Super+Shift+C"
 action = ["capture", "color"]
+launcher_group = "ocr-scan"
 
 [[items.items]]
 id = "record"
 label = "Screen recording"
+icon = "󰑋"
 summary = "Region, fullscreen, audio and webcam options"
 keys = "Alt+Print"
 
 [[items.items.items]]
 label = "Record a region"
+icon = "󰹑"
 action = ["record", "start", "region"]
+launcher_group = "recording"
+launcher_when = ["!recording"]
 
 [[items.items.items]]
 label = "Record a window"
+icon = "󰖯"
 summary = "Snap the recording to a window"
 action = ["record", "start", "window"]
+launcher_group = "recording"
+launcher_when = ["!recording"]
 
 [[items.items.items]]
 label = "Record the focused monitor"
+icon = "󰍹"
 action = ["record", "start", "screen"]
+launcher_group = "recording"
+launcher_when = ["!recording"]
 
 [[items.items.items]]
 label = "Record with desktop audio"
+icon = "󰕾"
 action = ["record", "start", "region", "--desktop"]
+launcher_group = "recording"
+launcher_when = ["!recording"]
 
 [[items.items.items]]
 label = "Record with microphone"
+icon = "󰍬"
 action = ["record", "start", "region", "--mic"]
+launcher_group = "recording"
+launcher_when = ["!recording"]
 
 [[items.items.items]]
 label = "Record with desktop audio and microphone"
+icon = "󰓃"
 action = ["record", "start", "region", "--desktop", "--mic"]
+launcher_group = "recording"
+launcher_when = ["!recording"]
 
 [[items.items.items]]
 label = "Record with a webcam overlay"
+icon = "󰖠"
 summary = "Add a camera overlay without recording audio"
 action = ["record", "start", "region", "--webcam"]
+launcher_group = "recording"
+launcher_when = ["!recording", "camera"]
 
 [[items.items.items]]
 label = "Record with webcam, desktop audio and microphone"
+icon = "󰘙"
 action = ["record", "start", "region", "--desktop", "--mic", "--webcam"]
+launcher_group = "recording"
+launcher_when = ["!recording", "camera"]
 
 [[items.items.items]]
 label = "Stop recording"
+icon = "󰓛"
 action = ["record", "stop"]
+launcher_group = "recording"
+launcher_when = ["recording"]
 
 [[items]]
 id = "clipboard"
@@ -107,30 +153,42 @@ icon = "󰅌"
 
 [[items.items]]
 label = "Clipboard history"
+icon = "󰅌"
 summary = "Search and preview text and images"
 quick = true
 action = ["clipboard", "history"]
+launcher_group = "clipboard"
 
 [[items.items]]
 label = "Open a clipboard entry"
+icon = "󰝒"
 action = ["clipboard", "open"]
+launcher_group = "clipboard"
 
 [[items.items]]
 label = "Paste text from clipboard history"
+icon = "󰊄"
 action = ["clipboard", "paste-text"]
+launcher_group = "clipboard"
 
 [[items.items]]
 label = "Paste a file"
+icon = "󰈔"
 action = ["clipboard", "paste-file"]
+launcher_group = "clipboard"
 
 [[items.items]]
 label = "Paste a file link"
+icon = "󰌷"
 summary = "Paste the file as a local URI"
 action = ["clipboard", "paste-file", "--as-link"]
+launcher_group = "clipboard"
 
 [[items.items]]
 label = "Emoji picker"
+icon = "󰞅"
 action = ["menu", "popup", "emoji_popup"]
+launcher_group = "clipboard"
 
 [[items]]
 id = "media"
@@ -139,21 +197,28 @@ icon = "󰿎"
 
 [[items.items]]
 label = "Capture history and settings"
+icon = "󰋚"
 summary = "Browse screenshots, recordings, OCR and colors"
 quick = true
 action = ["menu", "popup", "media_popup"]
 
 [[items.items]]
 label = "Browse images and videos"
+icon = "󰿎"
 summary = "Open the thumbnail grid"
 action = ["menu", "open-images"]
+launcher_group = "media-library"
 
 [[items.items]]
 label = "Convert image or video"
+icon = "󰯋"
 summary = "Export JPG, PNG, MP4 or GIF"
 action = ["transcode"]
+launcher_group = "media-library"
 
 [[items.items]]
 label = "Convert image to ASCII"
+icon = "󰅩"
 summary = "Copy or export text art"
 action = ["transcode", "ascii"]
+launcher_group = "media-library"

@@ -1,5 +1,6 @@
 mod capture;
 mod clipboard;
+mod launcher;
 mod media_status;
 mod menu;
 mod record;
@@ -275,6 +276,21 @@ fn dispatch(args: &[String]) -> Result {
             }
         }
         "menu" => menu::run(args),
+        "launcher" => launcher::run(args),
+        "files" => match args {
+            [action] if action == "refresh" => {
+                println!("{}", wabi::file_search::refresh(false)?);
+                Ok(())
+            }
+            [action, query] if action == "search" => {
+                println!(
+                    "{}",
+                    serde_json::to_string(&wabi::file_search::search(query)?)?
+                );
+                Ok(())
+            }
+            _ => Err("Use files refresh or files search QUERY".into()),
+        },
         "transcode" => transcode::run(args),
         "view" => viewer::run(args),
         "help" | "--help" | "-h" => {

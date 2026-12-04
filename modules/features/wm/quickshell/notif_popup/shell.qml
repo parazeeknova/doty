@@ -22,7 +22,7 @@ Scope {
     property real clearProgress: 0
     property bool clearAcknowledged: false
     property bool dndEnabled: false
-    property bool historyExpanded: false
+    property bool historyExpanded: launchPage === "history"
     property bool pendingNotifRefresh: false
     property bool btEnabled: false
     property bool wifiEnabled: false
@@ -58,6 +58,14 @@ Scope {
     signal requestClose
     signal requestOpen
     signal requestToggle
+    signal focusPage(int section)
+    readonly property string launchPage: Quickshell.env("QS_NOTIF_PAGE")
+    readonly property var pageSections: ({
+            notifications: 2,
+            history: 3,
+            calendar: 1,
+            screentime: 0
+        })
 
     // Warm-open mode: process stays alive after close, reopened via IPC.
     property bool stayResident: true
@@ -421,6 +429,16 @@ Scope {
             root.requestToggle();
         }
 
+        function openPage(page: string): void {
+            const section = root.pageSections[page];
+            if (section === undefined)
+                return;
+            root.selectInput(true);
+            root.requestOpen();
+            root.historyExpanded = page === "history";
+            root.focusPage(section);
+        }
+
         function toggleHistory() {
             root.historyExpanded = !root.historyExpanded;
         }
@@ -683,8 +701,8 @@ Scope {
                 property real animSlideY: -400
                 property real animProgress: 0
                 property real animOpacity: 0
-                property int activeSection: root.lastActiveSection
-                property int activeSubIndex: root.lastActiveSubIndex
+                property int activeSection: root.pageSections[root.launchPage] ?? root.lastActiveSection
+                property int activeSubIndex: root.launchPage ? 0 : root.lastActiveSubIndex
                 property bool isLoaded: false
                 property bool showFocusHighlight: root.isKeyboardTriggered
                 property string focusHighlightColor: showFocusHighlight ? "#30d5c4a1" : "transparent"
@@ -883,6 +901,11 @@ Scope {
                         if (win.screen?.name === root.focusScreen)
                             popupBg.forceActiveFocus();
                         root.triggerRefresh();
+                    }
+
+                    function onFocusPage(section) {
+                        win.activeSection = section;
+                        win.activeSubIndex = 0;
                     }
 
                     function onRequestToggle() {

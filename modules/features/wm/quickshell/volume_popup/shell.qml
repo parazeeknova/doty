@@ -13,6 +13,28 @@ Scope {
 
     property string homeDir: Quickshell.env("HOME")
     readonly property string audioHelper: homeDir + "/.config/quickshell/volume_popup/get_audio_status"
+    readonly property string launchPage: Quickshell.env("QS_AUDIO_PAGE")
+    readonly property var pageSections: ({
+            mixer: 1,
+            devices: 3,
+            profiles: 6,
+            microphone: 2
+        })
+    signal focusPage(int section)
+
+    function openPage(page: string): void {
+        const section = pageSections[page];
+        if (section === undefined)
+            return;
+        if (page === "devices")
+            devicesDropdownOpen = true;
+        else if (page === "profiles")
+            profilesOpen = true;
+        else if (page === "microphone")
+            enhancersOpen = true;
+        focusPage(section);
+    }
+
     property bool confirmAudioRestart: false
     property string audioActionStatus: ""
     readonly property bool canCycleOutput: sinks.filter(sink => sink.available).length > 1
@@ -463,7 +485,10 @@ Scope {
 
         path: "file://" + root.homeDir + "/.cache/quickshell_volume_focus.json"
         watchChanges: false
-        onLoadFailed: root.uiStateLoaded = true
+        onLoadFailed: {
+            root.uiStateLoaded = true;
+            root.openPage(root.launchPage);
+        }
         onLoaded: {
             try {
                 var raw = focusStateFile.text().trim();
@@ -488,6 +513,7 @@ Scope {
                 console.log("Failed to parse volume focus state: " + e);
             }
             root.uiStateLoaded = true;
+            root.openPage(root.launchPage);
         }
     }
 
@@ -498,6 +524,10 @@ Scope {
     IpcHandler {
         function close() {
             root.requestClose();
+        }
+
+        function openPage(page: string): void {
+            root.openPage(page);
         }
 
         target: "volume_popup"
@@ -851,11 +881,19 @@ Scope {
                 property real animSlideY: -320
                 property real animProgress: 0
                 property real animOpacity: 0
-                property int activeSection: root.lastActiveSection
-                property int activeSubIndex: root.lastActiveSubIndex
+                property int activeSection: root.pageSections[root.launchPage] ?? root.lastActiveSection
+                property int activeSubIndex: root.launchPage ? 0 : root.lastActiveSubIndex
                 property bool isLoaded: false
                 property bool showFocusHighlight: root.isKeyboardTriggered
                 property string focusHighlightColor: showFocusHighlight ? "#30d5c4a1" : "transparent"
+
+                Connections {
+                    target: root
+                    function onFocusPage(section) {
+                        win.activeSection = section;
+                        win.activeSubIndex = 0;
+                    }
+                }
 
                 function getMaxItemsForSection(section) {
                     if (section === 0) {

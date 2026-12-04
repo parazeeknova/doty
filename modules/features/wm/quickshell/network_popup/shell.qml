@@ -24,6 +24,21 @@ Panel.Popup {
     property bool scanning: false
     property bool resetRequested: false
     property bool showWarpTerms: false
+    property string launchPage: Quickshell.env("QS_NETWORK_PAGE")
+    onPageRequested: page => {
+        root.launchPage = page;
+        if (root.status && (page !== "dns" || root.dnsProfile)) {
+            root.openPage(page);
+            root.launchPage = "";
+        }
+    }
+
+    function openPage(page: string): void {
+        if (page === "wifi" || page === "dns" || page === "radios") {
+            moreOpen = page === "radios";
+            dnsOpen = page === "dns";
+        }
+    }
 
     readonly property bool busy: action.running || scanning
     readonly property bool wifi: status?.wifi_enabled ?? false
@@ -36,8 +51,7 @@ Panel.Popup {
 
     function switchVpn(target) {
         showWarpTerms = false;
-        const label = target === "register-warp" ? "Registering WARP…" :
-            target === "warp" ? "Switching to WARP…" : "Switching to Tailscale…";
+        const label = target === "register-warp" ? "Registering WARP…" : target === "warp" ? "Switching to WARP…" : "Switching to Tailscale…";
         run(label, [helper, "--vpn", target]);
     }
 
@@ -65,6 +79,10 @@ Panel.Popup {
         if (dnsProfile?.uuid !== data.dns_profile?.uuid)
             dnsOpen = false;
         status = data;
+        if (launchPage && (launchPage !== "dns" || dnsProfile)) {
+            openPage(launchPage);
+            launchPage = "";
+        }
         if (customDnsUuid !== (dnsProfile?.uuid ?? ""))
             customDnsUuid = "";
         syncNetworks(wifiNetworks, data.networks);
@@ -78,7 +96,10 @@ Panel.Popup {
             while (previous < model.count && model.get(previous).ssidKey !== network.ssid)
                 previous++;
             if (previous === model.count) {
-                model.insert(index, {ssidKey: network.ssid, snapshot: snapshot});
+                model.insert(index, {
+                    ssidKey: network.ssid,
+                    snapshot: snapshot
+                });
             } else {
                 if (previous !== index)
                     model.move(previous, index, 1);
@@ -90,7 +111,9 @@ Panel.Popup {
             model.remove(networks.length, model.count - networks.length);
     }
 
-    ListModel { id: wifiNetworks }
+    ListModel {
+        id: wifiNetworks
+    }
 
     function run(label, command, secret = "") {
         if (busy)
@@ -140,7 +163,13 @@ Panel.Popup {
             run("Applying DNS…", [helper, "--dns", iface, dnsProfile.uuid, provider, servers]);
     }
 
-    Component.onCompleted: refresh(false)
+    Component.onCompleted: {
+        if (launchPage !== "dns") {
+            openPage(launchPage);
+            launchPage = "";
+        }
+        refresh(false);
+    }
 
     Timer {
         interval: 5000
@@ -191,8 +220,7 @@ Panel.Popup {
                     const url = JSON.parse(text).auth_url;
                     if (typeof url === "string" && /^https:\/\/\S+$/.test(url))
                         Qt.openUrlExternally(url);
-                } catch (_) {
-                }
+                } catch (_) {}
             }
         }
 
@@ -578,13 +606,13 @@ Panel.Popup {
                     row: true
                     text: "WARP"
                     detail: ({
-                        unregistered: "Set up",
-                        connected: "On",
-                        connecting: "Connecting…",
-                        disconnecting: "Disconnecting…",
-                        unable: "Connection failed",
-                        unavailable: "Unavailable"
-                    })[root.warpState] ?? "Off"
+                            unregistered: "Set up",
+                            connected: "On",
+                            connecting: "Connecting…",
+                            disconnecting: "Disconnecting…",
+                            unable: "Connection failed",
+                            unavailable: "Unavailable"
+                        })[root.warpState] ?? "Off"
                     selected: root.warpActive
                     enabled: !root.busy && root.warpState !== "unavailable"
                     onClicked: {
@@ -619,15 +647,14 @@ Panel.Popup {
                     row: true
                     text: "Tailscale"
                     detail: ({
-                        Running: root.status?.tailscale_ip || "On",
-                        Starting: "Connecting…",
-                        NeedsLogin: "Sign in",
-                        NeedsMachineAuth: "Approval required",
-                        "": "Unavailable"
-                    })[root.tailscaleState] ?? "Off"
+                            Running: root.status?.tailscale_ip || "On",
+                            Starting: "Connecting…",
+                            NeedsLogin: "Sign in",
+                            NeedsMachineAuth: "Approval required",
+                            "": "Unavailable"
+                        })[root.tailscaleState] ?? "Off"
                     selected: root.tailscaleState === "Running"
-                    enabled: !root.busy && root.tailscaleState !== "" &&
-                        (root.tailscaleState !== "Running" || root.warpActive)
+                    enabled: !root.busy && root.tailscaleState !== "" && (root.tailscaleState !== "Running" || root.warpActive)
                     onClicked: root.switchVpn("tailscale")
                 }
 
@@ -683,7 +710,7 @@ Panel.Popup {
                                 return;
                             }
                             root.resetRequested = false;
-                            root.run("Resetting networking…", ["sh", "-c", "nmcli networking off && sleep 0.5 && nmcli networking on"])
+                            root.run("Resetting networking…", ["sh", "-c", "nmcli networking off && sleep 0.5 && nmcli networking on"]);
                         }
                     }
                 }

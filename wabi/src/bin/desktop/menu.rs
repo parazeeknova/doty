@@ -185,6 +185,9 @@ pub fn file(directory: Option<&Path>) -> Result<Option<PathBuf>> {
 #[derive(Deserialize)]
 struct Item {
     label: String,
+    launcher_group: Option<String>,
+    #[serde(default)]
+    launcher_when: Vec<String>,
     summary: Option<String>,
     keys: Option<String>,
     icon: Option<String>,
@@ -202,18 +205,53 @@ struct Palette {
     items: Vec<Item>,
 }
 
+fn built_in_items() -> Result<Vec<Item>> {
+    let palette: Palette = toml::from_str(include_str!("menu.toml"))?;
+    Ok(palette.items)
+}
+
 fn items() -> Result<Vec<Item>> {
-    let mut palette: Palette = toml::from_str(include_str!("menu.toml"))?;
+    let mut items = built_in_items()?;
     let config = config_home().join("wabi/menu.toml");
     match fs::read_to_string(config) {
         Ok(data) => {
             let mut user: Palette = toml::from_str(&data)?;
-            palette.items.append(&mut user.items);
+            items.append(&mut user.items);
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    Ok(palette.items)
+    Ok(items)
+}
+
+pub(super) fn launcher_entries() -> Result<std::collections::BTreeMap<String, Vec<launcher::Row>>> {
+    fn collect(
+        items: Vec<Item>,
+        groups: &mut std::collections::BTreeMap<String, Vec<launcher::Row>>,
+    ) {
+        for item in items {
+            let id = item.command_id();
+            if let Some(group) = item.launcher_group {
+                groups.entry(group).or_default().push(launcher::Row {
+                    id: Some(format!("media:{id}")),
+                    scope: None,
+                    label: item.label,
+                    icon: item.icon.unwrap_or_default(),
+                    keywords: item.keys.unwrap_or_default(),
+                    hint: item.summary.unwrap_or_default(),
+                    toggle: None,
+                    current_bar: None,
+                    when: item.launcher_when,
+                    children: Vec::new(),
+                });
+            }
+            collect(item.items, groups);
+        }
+    }
+
+    let mut groups = std::collections::BTreeMap::new();
+    collect(built_in_items()?, &mut groups);
+    Ok(groups)
 }
 
 impl Item {
@@ -310,7 +348,10 @@ fn palette(group: Option<&str>) -> Result {
     popup_with_group("media_popup", group)
 }
 
-fn open_command(id: &str) -> Result {
+pub(super) fn open_command(id: &str) -> Result {
+    if let Some(action) = command(&built_in_items()?, id) {
+        return run_item(action);
+    }
     let items = items()?;
     let action =
         command(&items, id).ok_or("Command changed. Reopen the media popup and try again.")?;
@@ -418,94 +459,330 @@ pub fn images(directory: Option<&Path>) -> Result<Option<PathBuf>> {
     Ok(tiles.get(index).map(|tile| PathBuf::from(&tile.path)))
 }
 
-fn key_value(value: &toml::Value) -> Option<String> {
+#[derive(Serialize)]
+struct KeyBinding {
+    keys: String,
+    description: String,
+    category: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+}
+
+fn key_values(value: &toml::Value) -> Vec<&str> {
     match value {
-        toml::Value::String(value) => Some(value.clone()),
-        toml::Value::Array(values) if values.iter().all(toml::Value::is_str) => Some(
-            values
-                .iter()
-                .filter_map(toml::Value::as_str)
-                .collect::<Vec<_>>()
-                .join(" / "),
-        ),
-        _ => None,
+        toml::Value::String(value) => vec![value],
+        toml::Value::Array(values) => values.iter().filter_map(toml::Value::as_str).collect(),
+        _ => Vec::new(),
     }
 }
 
-fn herdr_keys() -> Result<Vec<String>> {
+fn herdr_keys() -> Result<Vec<KeyBinding>> {
     let defaults = text(Command::new("herdr").arg("--default-config"))?;
-    let mut keys = std::collections::BTreeMap::new();
-    let mut in_keys = false;
-    for line in defaults.lines().map(str::trim) {
-        if line.starts_with('[') {
-            in_keys = line == "[keys]";
-        }
-        if !in_keys {
-            continue;
-        }
+    let mut keys = toml::Table::new();
+    for line in defaults
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| *line != "[keys]")
+        .skip(1)
+    {
         let entry = line.strip_prefix("# ").unwrap_or(line);
+        if entry.starts_with('[') {
+            break;
+        }
         if let Ok(values) = toml::from_str::<toml::Table>(entry) {
             keys.extend(values);
         }
     }
     let file = std::env::var_os("HERDR_CONFIG_PATH")
         .map_or_else(|| config_home().join("herdr/config.toml"), PathBuf::from);
-    if file.is_file() {
-        let user: toml::Table = toml::from_str(&fs::read_to_string(file)?)?;
-        if let Some(overlay) = user.get("keys").and_then(toml::Value::as_table) {
-            keys.extend(overlay.clone());
-        }
-    }
-    let prefix = keys
+    let user = if file.is_file() {
+        let config: toml::Table = toml::from_str(&fs::read_to_string(file)?)?;
+        config
+            .get("keys")
+            .and_then(toml::Value::as_table)
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        toml::Table::new()
+    };
+    let prefix = user
         .get("prefix")
-        .and_then(key_value)
-        .unwrap_or_else(|| "ctrl+b".into());
-    Ok(keys
-        .iter()
-        .filter_map(|(action, value)| {
-            key_value(value).map(|key| {
-                let key = key.replace("prefix+", &format!("{prefix} + "));
-                format!(
-                    "{}    {}",
-                    if key.is_empty() {
-                        "Unbound".into()
-                    } else {
-                        key
-                    },
-                    action.replace('_', " ")
+        .or_else(|| keys.get("prefix"))
+        .map(key_values)
+        .unwrap_or_else(|| vec!["ctrl+b"]);
+    let prefix_label = prefix.join(" / ");
+    let mut registered = std::collections::HashSet::new();
+    let mut navigate_registered = std::collections::HashSet::new();
+    let mut result = Vec::new();
+    let mut add = |description: String, values: Vec<&str>, category: &str| {
+        let seen = if category == "Navigate mode" {
+            &mut navigate_registered
+        } else {
+            &mut registered
+        };
+        let chords = values
+            .into_iter()
+            .filter(|value| !value.is_empty())
+            .filter(|value| {
+                let base = value.strip_prefix("prefix+").unwrap_or(value);
+                (category == "Navigate mode" || !prefix.contains(&base))
+                    && seen.insert(value.to_string())
+            })
+            .map(|value| {
+                value.strip_prefix("prefix+").map_or_else(
+                    || value.to_owned(),
+                    |chord| format!("{prefix_label} › {chord}"),
                 )
             })
-        })
-        .collect())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        if !chords.is_empty() {
+            result.push(KeyBinding {
+                keys: chords,
+                description,
+                category: category.to_owned(),
+                command: None,
+            });
+        }
+    };
+
+    // Herdr applies explicit user actions and custom commands before defaults.
+    for (bindings, defaults) in [(&user, false), (&keys, true)] {
+        for (action, value) in bindings {
+            if action == "prefix" || (defaults && user.contains_key(action)) {
+                continue;
+            }
+            let category = if action.starts_with("navigate_") {
+                "Navigate mode"
+            } else if action == "remote_image_paste" {
+                "Remote mode"
+            } else {
+                "Keybindings"
+            };
+            add(action.replace('_', " "), key_values(value), category);
+        }
+        if !defaults && let Some(commands) = bindings.get("command").and_then(toml::Value::as_array)
+        {
+            for command in commands {
+                let Some(key) = command.get("key") else {
+                    continue;
+                };
+                let Some(name) = command
+                    .get("command")
+                    .and_then(toml::Value::as_str)
+                    .filter(|name| !name.trim().is_empty())
+                else {
+                    continue;
+                };
+                let description = command
+                    .get("description")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(name);
+                add(description.to_owned(), key_values(key), "Custom commands");
+            }
+        }
+    }
+    result.push(KeyBinding {
+        keys: prefix_label,
+        description: "prefix mode".into(),
+        category: "Keybindings".into(),
+        command: None,
+    });
+    result.sort_by(|a, b| a.category.cmp(&b.category));
+    Ok(result)
 }
 
-fn tmux_keys() -> Result<Vec<String>> {
-    if let Ok(active) = text(Command::new("tmux").arg("list-keys")) {
-        return Ok(active.lines().map(str::to_owned).collect());
-    }
-    let directory = tempfile::tempdir_in(runtime()?)?;
-    let socket = directory.path().join("tmux");
-    let config = std::env::var_os("TMUX_CONF")
-        .map_or_else(|| config_home().join("tmux/tmux.conf"), PathBuf::from);
-    let mut command = Command::new("tmux");
-    command
-        .arg("-S")
-        .arg(&socket)
-        .arg("-f")
-        .arg(if config.is_file() {
-            config.as_path()
-        } else {
-            Path::new("/dev/null")
+fn tmux_keymap() -> Result<(String, String)> {
+    let query = [
+        "show-options",
+        "-gv",
+        "prefix",
+        ";",
+        "show-options",
+        "-gv",
+        "prefix2",
+        ";",
+        "list-keys",
+    ];
+    let output = if let Ok(active) = text(Command::new("tmux").args(query)) {
+        active
+    } else {
+        let directory = tempfile::tempdir_in(runtime()?)?;
+        let socket = directory.path().join("tmux");
+        let config = std::env::var_os("TMUX_CONF").map_or_else(
+            || {
+                let config = config_home().join("tmux/tmux.conf");
+                if config.is_file() {
+                    config
+                } else {
+                    home().join(".tmux.conf")
+                }
+            },
+            PathBuf::from,
+        );
+        let output = text(
+            Command::new("tmux")
+                .arg("-S")
+                .arg(&socket)
+                .arg("-f")
+                .arg(if config.is_file() {
+                    config.as_path()
+                } else {
+                    Path::new("/dev/null")
+                })
+                .args(["start-server", ";"])
+                .args(query),
+        );
+        let _ = Command::new("tmux")
+            .arg("-S")
+            .arg(socket)
+            .arg("kill-server")
+            .stderr(Stdio::null())
+            .status();
+        output?
+    };
+    let mut parts = output.splitn(3, '\n');
+    let prefix = parts
+        .by_ref()
+        .take(2)
+        .filter(|value| !value.eq_ignore_ascii_case("none"))
+        .collect::<Vec<_>>()
+        .join(" / ");
+    Ok((prefix, parts.next().unwrap_or_default().to_owned()))
+}
+
+fn tmux_label(command: &str) -> String {
+    fn humanize(name: &str) -> String {
+        let mut chars = name.chars();
+        chars.next().map_or_else(String::new, |first| {
+            format!(
+                "{}{}",
+                first.to_uppercase(),
+                chars.as_str().replace(['-', '_'], " ")
+            )
         })
-        .args(["start-server", ";", "list-keys"]);
-    let output = text(&mut command);
-    let _ = Command::new("tmux")
-        .arg("-S")
-        .arg(socket)
-        .arg("kill-server")
-        .stderr(Stdio::null())
-        .status();
-    Ok(output?.lines().map(str::to_owned).collect())
+    }
+
+    let (verb, args) = command.split_once(' ').unwrap_or((command, ""));
+    let direction = args
+        .split_whitespace()
+        .find_map(|arg| match arg.trim_matches(['"', '\'']) {
+            "-L" => Some("left"),
+            "-R" => Some("right"),
+            "-U" => Some("up"),
+            "-D" => Some("down"),
+            _ => None,
+        });
+    let label = match verb {
+        "new-pane" if args.contains("switch-mode -kw") => "Open window picker",
+        "new-pane" => "Open floating pane",
+        "new-window" => "Open new window",
+        "split-window" if args.split_whitespace().any(|arg| arg == "-h") => {
+            "Split pane side by side"
+        }
+        "split-window" => "Split pane top and bottom",
+        "select-pane" if args.starts_with("-l") => "Focus last pane",
+        "resize-pane" if args.starts_with("-Z") => "Toggle pane zoom",
+        "resize-pane" if direction.is_some() => {
+            return format!("Resize pane {}", direction.unwrap());
+        }
+        "select-pane" if direction.is_some() => {
+            return format!("Focus pane {}", direction.unwrap());
+        }
+        "select-window" if let Some(number) = args.strip_prefix("-t :=") => {
+            return format!("Select window {number}");
+        }
+        "switch-client" if args == "-p" => "Switch to previous session",
+        "switch-client" if args == "-n" => "Switch to next session",
+        "display-menu" if args.contains("window_index") => "Open window menu",
+        "display-menu" if args.contains("pane_index") => "Open pane menu",
+        "display-menu" => "Open menu",
+        "choose-tree" => "Browse sessions and windows",
+        "choose-buffer" => "Choose a clipboard buffer",
+        "list-buffers" => "List clipboard buffers",
+        "paste-buffer" => "Paste from tmux buffer",
+        "source-file" => "Reload tmux configuration",
+        "confirm-before" if args.contains("kill-window") => "Close window with confirmation",
+        "confirm-before" if args.contains("kill-pane") => "Close pane with confirmation",
+        "command-prompt" if args.contains("rename-session") => "Rename session",
+        "command-prompt" if args.contains("rename-window") => "Rename window",
+        "command-prompt" if args.contains("move-window") => "Move window",
+        "command-prompt" if args.contains("select-window") => "Choose window by index",
+        "command-prompt" if args.contains("list-keys") => "Look up a keybinding",
+        "command-prompt" if args.contains("search-backward") => "Search backward",
+        "command-prompt" if args.contains("search-forward") => "Search forward",
+        "command-prompt" if args.contains("goto-line") => "Go to line",
+        "command-prompt" => "Open command prompt",
+        "send-keys" if args.contains("copy-pipe") => "Copy selection",
+        "send-keys"
+            if let Some(action) = args
+                .strip_prefix("-X ")
+                .and_then(|args| args.split_whitespace().next()) =>
+        {
+            return humanize(action);
+        }
+        "if-shell" if args.contains("pane_tty") && direction.is_some() => {
+            return format!("Navigate {} in tmux or Vim", direction.unwrap());
+        }
+        "if-shell" if args.contains("resize-pane") => "Resize pane",
+        "if-shell" if args.contains("display-menu") => "Open floating pane controls",
+        "if-shell" => "Run conditional binding",
+        "run-shell" if args.contains("tmux-sessionizer") => "Open project picker",
+        "run-shell" if args.contains("/sessionx/scripts/sessionx.sh") => "Open SessionX picker",
+        "run-shell" if args.contains("/tmux-floax/scripts/menu.sh") => "Open floating pane menu",
+        "run-shell" if args.contains("/tmux-floax/scripts/floax.sh") => "Toggle floating pane",
+        "run-shell" if args.contains("/resurrect/scripts/save.sh") => "Save tmux sessions",
+        "run-shell" if args.contains("/resurrect/scripts/restore.sh") => "Restore tmux sessions",
+        "run-shell" if args.contains("display-menu") => "Open session menu",
+        "run-shell" => {
+            return args
+                .split_whitespace()
+                .find_map(|word| {
+                    let path = word.trim_matches(['"', '\'']);
+                    let script = Path::new(path).file_name()?.to_str()?.strip_suffix(".sh")?;
+                    Some(humanize(script))
+                })
+                .unwrap_or_else(|| "Run shell binding".into());
+        }
+        _ => return humanize(verb),
+    };
+    label.into()
+}
+
+fn tmux_keybinding(line: &str, prefix: &str) -> Option<KeyBinding> {
+    let arguments = line.strip_prefix("bind-key")?.trim_start();
+    let arguments = arguments
+        .strip_prefix("-r ")
+        .unwrap_or(arguments)
+        .trim_start();
+    let arguments = arguments.strip_prefix("-T ")?;
+    let (table, rest) = arguments.trim_start().split_once(char::is_whitespace)?;
+    let (key, command) = rest.trim_start().split_once(char::is_whitespace)?;
+    let key = key.strip_prefix('\\').unwrap_or(key);
+    if [
+        "Mouse",
+        "Wheel",
+        "DoubleClick",
+        "TripleClick",
+        "SecondClick",
+    ]
+    .iter()
+    .any(|motion| key.contains(motion))
+    {
+        return None;
+    }
+    let command = command.trim();
+    let keys = if table == "prefix" && !prefix.is_empty() {
+        format!("{prefix} › {key}")
+    } else {
+        key.to_owned()
+    };
+    Some(KeyBinding {
+        keys,
+        description: tmux_label(command),
+        category: table.to_owned(),
+        command: Some(command.to_owned()),
+    })
 }
 
 pub fn run(args: &[String]) -> Result {
@@ -581,19 +858,42 @@ pub fn run(args: &[String]) -> Result {
             }
         }
         [action, name, flags @ ..]
-            if action == "keys" && (flags.is_empty() || flags == &["--print"]) =>
+            if action == "keys"
+                && (flags.is_empty() || flags == &["--print"] || flags == &["--json"]) =>
         {
-            let lines = match name.as_str() {
-                "tmux" => tmux_keys()?,
-                "herdr" => herdr_keys()?,
+            let (bindings, raw) = match name.as_str() {
+                "tmux" => {
+                    let (prefix, lines) = tmux_keymap()?;
+                    let mut bindings: Vec<_> = lines
+                        .lines()
+                        .filter_map(|line| tmux_keybinding(line, &prefix))
+                        .collect();
+                    bindings.sort_by_key(|binding| match binding.category.as_str() {
+                        "prefix" => 0,
+                        "root" => 1,
+                        _ => 2,
+                    });
+                    (bindings, Some(lines))
+                }
+                "herdr" => (herdr_keys()?, None),
                 _ => return Err("Choose tmux or herdr".into()),
             };
-            if flags.is_empty() {
-                let labels: Vec<_> = lines.iter().map(String::as_str).collect();
-                // Selection is a reference. It never executes the selected key's command.
-                let _ = select(&format!("{name} keybindings"), &labels)?;
+            if flags == &["--json"] {
+                println!("{}", serde_json::to_string(&bindings)?);
             } else {
-                println!("{}", lines.join("\n"));
+                let labels = match raw {
+                    Some(raw) => raw.lines().map(str::to_owned).collect::<Vec<_>>(),
+                    None => bindings
+                        .iter()
+                        .map(|item| format!("{}    {}", item.keys, item.description))
+                        .collect(),
+                };
+                if flags.is_empty() {
+                    let rows: Vec<_> = labels.iter().map(String::as_str).collect();
+                    let _ = select(&format!("{name} keybindings"), &rows)?;
+                } else {
+                    println!("{}", labels.join("\n"));
+                }
             }
         }
         [action, name]

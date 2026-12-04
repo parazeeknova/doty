@@ -2,9 +2,8 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct AppInfo {
@@ -27,12 +26,6 @@ struct FileHistoryItem {
     path: String,
     name: String,
     timestamp: i64,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-struct FileIndexEntry {
-    path: String,
-    name: String,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -588,87 +581,18 @@ fn main() {
             }
         }
         Some("--index-files") => {
-            let index_path = cache_dir.join("file_index.json");
-            let _ = fs::create_dir_all(&cache_dir);
-
-            let output = Command::new("fd")
-                .args([
-                    "--type",
-                    "f",
-                    "--hidden",
-                    "--exclude",
-                    ".git",
-                    "--exclude",
-                    "node_modules",
-                    "--exclude",
-                    ".cache",
-                    "--exclude",
-                    "target",
-                    "--max-depth",
-                    "8",
-                ])
-                .current_dir(&home)
-                .output();
-
-            if let Ok(out) = output {
-                let mut entries: Vec<FileIndexEntry> = Vec::new();
-                for line in String::from_utf8_lossy(&out.stdout).lines() {
-                    let display_path = format!("~/{}", line);
-                    let name = Path::new(line)
-                        .file_name()
-                        .and_then(|f| f.to_str())
-                        .unwrap_or(line)
-                        .to_string();
-                    entries.push(FileIndexEntry {
-                        path: display_path,
-                        name,
-                    });
-                }
-                if let Ok(serialized) = serde_json::to_string(&entries) {
-                    let _ = fs::write(&index_path, serialized);
-                }
-                println!("{}", serde_json::json!({"indexed": entries.len()}));
+            match wabi::file_search::refresh(true).and_then(|_| wabi::file_search::count()) {
+                Ok(indexed) => println!("{}", serde_json::json!({"indexed": indexed})),
+                Err(error) => eprintln!("Could not index home files: {error}"),
             }
         }
         Some("--search-files") => {
-            if let Some(query) = args.get(2) {
-                let index_path = cache_dir.join("file_index.json");
-
-                if !index_path.exists() {
-                    println!("[]");
-                    return;
-                }
-
-                if let Ok(content) = fs::read_to_string(&index_path)
-                    && let Ok(entries) = serde_json::from_str::<Vec<FileIndexEntry>>(&content)
-                {
-                    let mut fzf = Command::new("fzf")
-                        .args(["-f", query])
-                        .stdin(Stdio::piped())
-                        .stdout(Stdio::piped())
-                        .spawn()
-                        .ok();
-
-                    if let Some(ref mut stdin) = fzf.as_mut().and_then(|f| f.stdin.as_mut()) {
-                        for entry in &entries {
-                            let _ = writeln!(stdin, "{}", entry.path);
-                        }
-                    }
-
-                    if let Some(child) = fzf
-                        && let Ok(output) = child.wait_with_output()
-                    {
-                        let results: Vec<FileIndexEntry> = String::from_utf8_lossy(&output.stdout)
-                            .lines()
-                            .filter_map(|line| entries.iter().find(|e| e.path == line).cloned())
-                            .take(50)
-                            .collect();
-                        let _ = serde_json::to_writer(std::io::stdout(), &results);
-                        return;
-                    }
-                }
-            }
-            println!("[]");
+            let result = wabi::file_search::search(args.get(2).map_or("", String::as_str));
+            let entries = result.unwrap_or_else(|error| {
+                eprintln!("Could not search home files: {error}");
+                Vec::new()
+            });
+            let _ = serde_json::to_writer(std::io::stdout(), &entries);
         }
         Some("--open-file") => {
             if let Some(file_path) = args.get(2) {
@@ -681,6 +605,14 @@ fn main() {
                 } else {
                     file_path.to_string()
                 };
+                if let Some(monitor) = args.get(3)
+                    && Command::new("wabi-desktop")
+                        .args(["view", "file", &open_path, monitor])
+                        .status()
+                        .is_ok()
+                {
+                    return;
+                }
                 let _ = Command::new("xdg-open").arg(&open_path).status();
             }
         }

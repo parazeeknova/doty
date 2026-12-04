@@ -39,6 +39,7 @@ Scope {
     property int searchDebounce: 0
     property int focusIndex: 0
     property int focusSection: 6
+    property bool outputFoldersExpanded: false
     readonly property int sectionScreenshots: 0
     readonly property int sectionRecording: 1
     readonly property int sectionColorPicker: 2
@@ -53,6 +54,26 @@ Scope {
 
     // Properties for popup behavior
     signal requestClose
+
+    function openPage(page: string): void {
+        const sections = {
+            history: sectionHistory,
+            ocr: sectionHistory,
+            colors: sectionColorPicker,
+            folders: sectionSettings,
+            recording: sectionRecording
+        };
+        if (sections[page] === undefined)
+            return;
+        searchOpen = false;
+        if (page === "history" || page === "ocr") {
+            activeHistoryTab = page === "ocr" ? "OCR" : "ALL";
+            closeEditor();
+        }
+        outputFoldersExpanded = page === "folders";
+        focusSection = sections[page];
+        focusIndex = page === "ocr" ? 1 : 0;
+    }
 
     function syncColors() {
         colorModel.clear();
@@ -232,7 +253,7 @@ Scope {
                 ocrImagePickerProc.running = true;
             }
         } else if (root.focusSection === root.sectionSettings) {
-            targetDirHeader.expanded = !targetDirHeader.expanded;
+            root.outputFoldersExpanded = !root.outputFoldersExpanded;
         } else if (root.focusSection === root.sectionHistory) {
             if (root.focusIndex === 0) {
                 root.activeHistoryTab = "ALL";
@@ -332,6 +353,7 @@ Scope {
     onActiveTagChanged: currentPage = 0
     onAssetsChanged: currentPage = 0
     Component.onCompleted: {
+        openPage(Quickshell.env("QS_MEDIA_PAGE"));
         updateStatus();
     }
 
@@ -346,6 +368,10 @@ Scope {
     IpcHandler {
         function close() {
             root.requestClose();
+        }
+
+        function openPage(page: string): void {
+            root.openPage(page);
         }
 
         target: "media_popup"
@@ -1623,15 +1649,13 @@ Scope {
                                 Item {
                                     id: targetDirHeader
 
-                                    property bool expanded: false
-
                                     width: parent.width
                                     height: 14
 
                                     Text {
                                         anchors.left: parent.left
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: "Target Directory  " + (targetDirHeader.expanded ? "v" : ">")
+                                        text: "Target Directory  " + (root.outputFoldersExpanded ? "v" : ">")
                                         color: root.focusSection === root.sectionSettings ? theme.accent : "#a89984"
                                         font.family: "FiraCode Nerd Font"
                                         font.pixelSize: 8
@@ -1642,7 +1666,7 @@ Scope {
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: targetDirHeader.expanded = !targetDirHeader.expanded
+                                        onClicked: root.outputFoldersExpanded = !root.outputFoldersExpanded
                                     }
                                 }
 
@@ -1650,8 +1674,8 @@ Scope {
                                     width: parent.width
                                     spacing: 3
                                     clip: true
-                                    height: targetDirHeader.expanded ? implicitHeight : 0
-                                    opacity: targetDirHeader.expanded ? 1 : 0
+                                    height: root.outputFoldersExpanded ? implicitHeight : 0
+                                    opacity: root.outputFoldersExpanded ? 1 : 0
 
                                     // Screenshot location
                                     Row {

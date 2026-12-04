@@ -226,10 +226,12 @@
                 chafa
                 cliphist
                 coreutils
+                fd
                 ffmpeg
                 ffmpegthumbnailer
                 file
                 fuzzel
+                fzf
                 gpu-screen-recorder
                 grim
                 hyprpicker

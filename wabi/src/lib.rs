@@ -5,7 +5,7 @@ pub mod wallpaper;
 
 pub use power::{battery, battery_alerts, battery_charge, battery_history, power_lid};
 pub use storage::{media_db, notif_store, settings, state_file};
-pub use system::{command, external, paths};
+pub use system::{command, external, file_search, paths};
 
 pub use battery::{BatterySnapshot, battery_snapshot, find_battery_dir};
 pub use command::{run_cmd, run_cmd_with_stderr};

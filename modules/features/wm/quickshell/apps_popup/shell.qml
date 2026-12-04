@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Hyprland
@@ -20,8 +21,21 @@ Scope {
     property int selectedActiveWindowIndex: -1
     property var gitRepos: []
     property var bookmarks: []
-    property var rootFileResults: []
-    property string rootFileResultsQuery: ""
+    property var fileResults: []
+    property string fileResultsQuery: ""
+    property string fileSearchError: ""
+    readonly property string fileQuery: {
+        const query = rawSearchQuery.trim();
+        if (effectiveScope === "files")
+            return query.startsWith("@") ? query.substring(1).trim() : query;
+        return effectiveScope === "root" && query.length >= 2 ? query : "";
+    }
+    onFileQueryChanged: {
+        fileSearchError = "";
+        fileSearchDebounce.stop();
+        if (fileQuery && fileResultsQuery !== fileQuery)
+            fileSearchDebounce.start();
+    }
     property var displayList: []
     property bool isLoaded: false
     property string activeScope: Quickshell.env("QS_START_SCOPE") || "root"
@@ -53,85 +67,46 @@ Scope {
     property int selectedIndex: 0
     property string rawSearchQuery: ""
     readonly property string fontName: "FiraCode Nerd Font"
-    property var pendingSystemUpdate: null
+    readonly property color mutedAccent: Qt.alpha(theme.accent, 0.68)
+    property var pendingCommand: null
+    property var actionCatalog: []
+    property bool recording: false
+    property var actionStatus: ({})
+    readonly property string wabiPath: "PATH=" + homeDir + "/.local/bin:" + Quickshell.env("PATH")
+    readonly property var wabiDesktop: ["env", wabiPath, "wabi-desktop"]
     readonly property bool launcherMapped: launcherWindows.instances.some(window => window.backingWindowVisible)
-    onLauncherMappedChanged: launchPendingSystemUpdate()
-
-    readonly property var launcherActions: [
-        {
-            "scope": "apps",
-            "label": "Apps",
-            "hint": "all installed applications",
-            "icon": "󰀻",
-            "keywords": "apps applications programs software launcher"
-        },
-        {
-            "scope": "web",
-            "label": "Web Search",
-            "hint": "duckduckgo, !yt, !g, !gh, !w",
-            "icon": "󰖟",
-            "keywords": "web search browser internet google duckduckgo youtube github wikipedia !"
-        },
-        {
-            "scope": "search",
-            "label": "Search",
-            "hint": "bookmarks, files, and GitHub repos",
-            "icon": "",
-            "keywords": "search bookmarks urls links files folders documents paths github git repos repositories code @ # ~"
-        },
-        {
-            "scope": "system",
-            "label": "Update system",
-            "hint": "update packages or rebuild Doty",
-            "icon": "󰚰",
-            "keywords": "update upgrade nixos rebuild doty packages maintenance system switch"
+    onLauncherMappedChanged: {
+        if (launcherMapped) {
+            fileIndexProc.running = true;
+            actionCatalogProc.running = true;
+            actionStatusProc.running = true;
+            recordingStatusProc.running = true;
+        } else {
+            launchPendingCommand();
         }
-    ]
+    }
+    LauncherActions {
+        id: actions
 
-    readonly property var searchActions: [
-        {
-            "scope": "bookmarks",
-            "label": "Bookmarks",
-            "hint": "saved urls & quick links",
-            "icon": "",
-            "keywords": "bookmarks urls links saved ~"
-        },
-        {
-            "scope": "files",
-            "label": "Search Files",
-            "hint": "recent & local files",
-            "icon": "󰉋",
-            "keywords": "files folders documents open path @"
-        },
-        {
-            "scope": "github",
-            "label": "GitHub Repos",
-            "hint": "browse & search repositories",
-            "icon": "󰊤",
-            "keywords": "github git repos repositories code #"
+        catalog: root.actionCatalog
+        state: {
+            const webcam = ToplevelManager.toplevels.values.some(toplevel => toplevel.appId === "wabi-webcam");
+            return Object.assign({}, root.actionStatus, {
+                recording: root.recording,
+                webcam
+            });
         }
-    ]
-
-    readonly property var systemActions: [
-        {
-            "label": "Update system",
-            "hint": "refresh packages and activate the new generation",
-            "icon": "󰚰",
-            "keywords": "update upgrade packages maintenance",
-            "mode": "update"
-        },
-        {
-            "label": "Rebuild latest Doty",
-            "hint": "build and switch to the current checkout",
-            "icon": "󰑓",
-            "keywords": "rebuild doty nixos switch checkout",
-            "mode": "switch"
-        }
-    ]
+    }
+    readonly property var launcherActions: actions.items
+    readonly property var scopeAction: actions.findScope(launcherActions, effectiveScope)
+    readonly property bool isActionMenu: !!scopeAction?.children
+    onLauncherActionsChanged: {
+        if (launcherMapped)
+            rebuildDisplayList(true);
+    }
 
     function scopeTitle(scope) {
-        const action = launcherActions.find(entry => entry.scope === scope) || searchActions.find(entry => entry.scope === scope);
-        return action ? action.label : "Applications";
+        return actions.findScope(launcherActions, scope)?.label || "Applications";
     }
 
     function scopePlaceholder() {
@@ -140,15 +115,13 @@ Scope {
         if (effectiveScope === "web")
             return "search the web (!yt, !g, !gh, !w)...";
         if (effectiveScope === "files")
-            return "search files...";
+            return "search home files & folders...";
         if (effectiveScope === "github")
             return "search github repos...";
         if (effectiveScope === "bookmarks")
             return "search or type url to bookmark...";
-        if (effectiveScope === "search")
-            return "find a search category...";
-        if (effectiveScope === "system")
-            return "search system actions...";
+        if (isActionMenu)
+            return "search " + scopeAction.label.toLowerCase() + "...";
         return "search apps & actions...";
     }
 
@@ -164,29 +137,27 @@ Scope {
     }
 
     function activateLauncherAction(action) {
-        if (!action.mode) {
+        if (action.scope) {
             root.enterScope(action.scope);
             return;
         }
-        const repo = Quickshell.env("WABI_DOTFILES_DIR") || root.homeDir + "/doty";
-        const checkout = Quickshell.env("DOTY_ROOT") || repo;
-        root.pendingSystemUpdate = [repo + "/modules/scripts/doty-update-terminal", "start", action.mode, checkout];
+        root.pendingCommand = action.id ? root.wabiDesktop.concat(["launcher", "run", action.id, theme.floatingMode ? "floating" : "tiling", Hyprland.focusedMonitor?.name || ""]) : action.command;
         root.requestClose();
-        root.launchPendingSystemUpdate();
+        root.launchPendingCommand();
     }
 
-    function launchPendingSystemUpdate() {
-        if (root.launcherMapped || !root.pendingSystemUpdate)
+    function launchPendingCommand() {
+        if (root.launcherMapped || !root.pendingCommand)
             return;
-        const command = root.pendingSystemUpdate;
-        root.pendingSystemUpdate = null;
+        const command = root.pendingCommand;
+        root.pendingCommand = null;
         Qt.callLater(() => Quickshell.execDetached(command));
     }
 
     function goBack() {
         if (root.activeScope === "root" || root.directScopeMode)
             return false;
-        root.enterScope(root.searchActions.some(action => action.scope === root.activeScope) ? "search" : "root");
+        root.enterScope(actions.parentScope(root.launcherActions, root.activeScope) || "root");
         return true;
     }
 
@@ -203,8 +174,6 @@ Scope {
         var trimmedQuery = searchQuery.trim();
         if (trimmedQuery === "") {
             filteredApps = apps;
-            root.rootFileResults = [];
-            root.rootFileResultsQuery = "";
         } else {
             var temp = [];
             var query = searchQuery.toLowerCase();
@@ -215,8 +184,6 @@ Scope {
             }
             filteredApps = temp;
             if (root.effectiveScope === "root") {
-                if (trimmedQuery.length >= 2)
-                    fileSearchDebounce.restart();
                 if (root.gitRepos.length === 0 && !gitRepoListProc.running)
                     gitRepoListProc.running = true;
             }
@@ -324,12 +291,13 @@ Scope {
         root.launchWebSearch(root.getReconstructedQuery(item));
     }
 
-    function launchFile(path) {
+    function launchFile(path, screenName) {
         if (!path)
             return;
 
-        Quickshell.execDetached([root.homeDir + "/.config/quickshell/apps_popup/get_apps_list", "--open-file", path]);
+        root.pendingCommand = ["env", root.wabiPath, root.homeDir + "/.config/quickshell/apps_popup/get_apps_list", "--open-file", path, screenName];
         root.requestClose();
+        root.launchPendingCommand();
     }
 
     function launchGitRepo(url) {
@@ -380,7 +348,20 @@ Scope {
         return item.type === "app" || item.type === "action_mode" || item.type === "web_search" || item.type === "file" || item.type === "git_repo" || item.type === "bookmark" || item.type === "add_bookmark";
     }
 
+    function hasFilePreview(item) {
+        return item.type === "file" && /\.(?:png|jpe?g|svgz?|gif|webp|bmp|ico|tiff?|avif|heic|heif|jxl|qoi)$/i.test(item.data?.path || "");
+    }
+
+    function filePreviewUrl(path) {
+        const absolute = path.startsWith("~/") ? homeDir + path.substring(1) : path;
+        return "file://" + absolute.split("/").map(segment => encodeURIComponent(segment)).join("/");
+    }
+
     function resultRowHeight(item) {
+        if (hasFilePreview(item))
+            return 38;
+        if (item.type === "action_mode")
+            return 16;
         return item.type === "header" ? 15 : (item.type === "separator" ? 5 : 22);
     }
 
@@ -504,8 +485,7 @@ Scope {
             }
             root.displayList = list;
         } else if (scope === "files") {
-            var fileQuery = query.startsWith("@") ? query.substring(1).trim() : query;
-            if (fileQuery === "") {
+            if (root.fileQuery === "") {
                 if (root.fileHistory.length > 0) {
                     list.push({
                         "type": "header",
@@ -523,10 +503,19 @@ Scope {
                         "name": "type to search files..."
                     });
                 }
-                root.displayList = list;
+            } else if (root.fileResultsQuery === root.fileQuery && root.fileResults.length > 0) {
+                list = root.fileResults.map(file => ({
+                            type: "file",
+                            data: file
+                        }));
             } else {
-                fileSearchDebounce.restart();
+                const message = root.fileSearchError || (root.fileResultsQuery === root.fileQuery ? "no matching files" : "searching home folder…");
+                list.push({
+                    type: "header",
+                    name: message
+                });
             }
+            root.displayList = list;
         } else if (scope === "github") {
             var gitQuery = query.startsWith("#") ? query.substring(1).trim() : query;
             if (gitQuery === "") {
@@ -551,13 +540,8 @@ Scope {
             } else {
                 gitRepoSearchDebounce.restart();
             }
-        } else if (scope === "system" || scope === "search") {
-            const term = query.toLowerCase();
-            const actions = scope === "search" ? root.searchActions : root.systemActions;
-            list = actions.filter(action => action.label.toLowerCase().includes(term) || action.keywords.includes(term)).map(action => ({
-                        "type": "action_mode",
-                        "data": action
-                    }));
+        } else if (root.isActionMenu) {
+            list = actions.rows(root.scopeAction.children, query);
             root.displayList = list;
         } else if (scope === "apps") {
             if (query === "") {
@@ -593,23 +577,9 @@ Scope {
             root.displayList = list;
         } else {
             if (query === "") {
-                for (var ai = 0; ai < root.launcherActions.length; ai++) {
-                    list.push({
-                        "type": "action_mode",
-                        "data": root.launcherActions[ai]
-                    });
-                }
+                list = actions.rows(root.launcherActions, "");
             } else {
-                var matchedActions = [];
-                for (var ak = 0; ak < root.launcherActions.length; ak++) {
-                    var act = root.launcherActions[ak];
-                    if (act.label.toLowerCase().indexOf(query) !== -1 || act.keywords.indexOf(query) !== -1) {
-                        matchedActions.push({
-                            "type": "action_mode",
-                            "data": act
-                        });
-                    }
-                }
+                const matchedActions = actions.rows(root.launcherActions, query);
 
                 var matchedBookmarks = [];
                 for (var bi = 0; bi < root.bookmarks.length; bi++) {
@@ -624,34 +594,10 @@ Scope {
                     }
                 }
 
-                var matchedFiles = [];
-                var seenPaths = {};
-                for (var fhi = 0; fhi < root.fileHistory.length; fhi++) {
-                    var fh = root.fileHistory[fhi];
-                    var fpath = fh.path || "";
-                    if ((fh.name || "").toLowerCase().indexOf(query) !== -1 || fpath.toLowerCase().indexOf(query) !== -1) {
-                        seenPaths[fpath] = true;
-                        matchedFiles.push({
-                            "type": "file",
-                            "data": fh
-                        });
-                        if (matchedFiles.length >= 6)
-                            break;
-                    }
-                }
-                if (root.rootFileResultsQuery === query) {
-                    for (var rfi = 0; rfi < root.rootFileResults.length && matchedFiles.length < 6; rfi++) {
-                        var rf = root.rootFileResults[rfi];
-                        var rpath = rf.path || "";
-                        if (!seenPaths[rpath]) {
-                            seenPaths[rpath] = true;
-                            matchedFiles.push({
-                                "type": "file",
-                                "data": rf
-                            });
-                        }
-                    }
-                }
+                const matchedFiles = root.fileQuery && root.fileResultsQuery === root.fileQuery ? root.fileResults.map(file => ({
+                            type: "file",
+                            data: file
+                        })) : [];
 
                 var matchedRepos = [];
                 for (var gri = 0; gri < root.gitRepos.length; gri++) {
@@ -689,13 +635,31 @@ Scope {
                     });
                 }
 
-                if (matchedActions.length > 0) {
-                    if (list.length > 0)
+                const matchedWindows = [];
+                for (const window of root.activeWindows) {
+                    const address = root.normalizeAddress(window.address);
+                    if (!/^0x[0-9a-f]+$/.test(address))
+                        continue;
+                    if (!window.title.toLowerCase().includes(query) && !window.class.toLowerCase().includes(query))
+                        continue;
+                    matchedWindows.push({
+                        type: "action_mode",
+                        data: {
+                            label: window.title,
+                            icon: "󰖲",
+                            hint: "open window",
+                            command: ["hyprctl", "dispatch", 'hl.dsp.focus({ window = "address:' + address + '" })']
+                        }
+                    });
+                    if (matchedWindows.length >= 6)
+                        break;
+                }
+                if (matchedActions.length || matchedWindows.length) {
+                    if (list.length)
                         list.push({
-                            "type": "separator"
+                            type: "separator"
                         });
-                    for (var ma = 0; ma < matchedActions.length; ma++)
-                        list.push(matchedActions[ma]);
+                    list = list.concat(matchedActions, matchedWindows);
                 }
 
                 if (matchedBookmarks.length > 0) {
@@ -932,6 +896,7 @@ Scope {
     }
 
     Component.onCompleted: {
+        actionCatalogProc.running = true;
         getAppsProc.running = true;
         getRecentsProc.running = true;
         gitRepoListProc.running = true;
@@ -939,6 +904,14 @@ Scope {
 
     Theme {
         id: theme
+    }
+
+    component AccentIcon: Image {
+        layer.enabled: status === Image.Ready
+        layer.effect: MultiEffect {
+            colorization: 1
+            colorizationColor: theme.accent
+        }
     }
 
     IpcHandler {
@@ -965,6 +938,58 @@ Scope {
         }
 
         target: "apps_popup"
+    }
+
+    Process {
+        id: actionCatalogProc
+        command: root.wabiDesktop.concat(["launcher", "entries"])
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    root.actionCatalog = JSON.parse(text);
+                } catch (error) {
+                    console.warn("Meta+Q action catalog:", error);
+                }
+            }
+        }
+    }
+
+    Process {
+        id: recordingStatusProc
+        command: root.wabiDesktop.concat(["record", "status"])
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    root.recording = JSON.parse(text).is_recording === true;
+                } catch (error) {
+                    console.warn("Meta+Q recording status:", error);
+                }
+            }
+        }
+    }
+
+    Timer {
+        interval: 1000
+        repeat: true
+        running: root.launcherMapped
+        onTriggered: recordingStatusProc.running = true
+    }
+
+    Process {
+        id: actionStatusProc
+        command: root.wabiDesktop.concat(["launcher", "status"])
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    root.actionStatus = JSON.parse(text);
+                } catch (error) {
+                    console.warn("Meta+Q action status:", error);
+                }
+            }
+        }
     }
 
     Process {
@@ -1061,35 +1086,60 @@ Scope {
     }
 
     Process {
-        id: fileSearchProc
-
-        property string pendingQuery: ""
-        command: [root.homeDir + "/.config/quickshell/apps_popup/get_apps_list", "--search-files", ""]
-        running: false
+        id: fileIndexProc
+        command: root.wabiDesktop.concat(["files", "refresh"])
 
         stdout: StdioCollector {
             onStreamFinished: {
-                try {
-                    var results = JSON.parse(this.text) || [];
-                    if (root.effectiveScope === "files") {
-                        var list = [];
-                        for (var i = 0; i < results.length; i++) {
-                            list.push({
-                                "type": "file",
-                                "data": results[i]
-                            });
-                        }
-                        root.displayList = list;
-                        root.selectFirstApp();
-                    } else if (root.effectiveScope === "root" && fileSearchProc.pendingQuery === root.searchQuery.trim()) {
-                        root.rootFileResults = results;
-                        root.rootFileResultsQuery = fileSearchProc.pendingQuery;
-                        root.rebuildDisplayList(true);
-                    }
-                } catch (e) {
-                    console.log("Failed to parse file search: " + e);
+                if (text.trim() === "true" && root.fileQuery) {
+                    if (fileSearchProc.running)
+                        fileSearchProc.refreshPending = true;
+                    else
+                        fileSearchDebounce.restart();
                 }
             }
+        }
+
+        stderr: StdioCollector {
+            onStreamFinished: {
+                if (text.trim())
+                    console.warn("Meta+Q home file index:", text.trim());
+            }
+        }
+    }
+
+    Process {
+        id: fileSearchProc
+
+        property string pendingQuery: ""
+        property bool refreshPending: false
+        command: root.wabiDesktop.concat(["files", "search", pendingQuery])
+
+        stdout: StdioCollector {
+            id: fileSearchOutput
+        }
+
+        stderr: StdioCollector {
+            id: fileSearchStderr
+        }
+
+        onExited: (code, _) => {
+            if (root.fileQuery && pendingQuery === root.fileQuery) {
+                try {
+                    if (code !== 0)
+                        throw new Error(fileSearchStderr.text.trim());
+                    root.fileResults = JSON.parse(fileSearchOutput.text);
+                    root.fileResultsQuery = pendingQuery;
+                    root.fileSearchError = "";
+                } catch (error) {
+                    root.fileSearchError = "could not search home files";
+                    console.warn("Meta+Q file search:", error);
+                }
+                root.rebuildDisplayList(true);
+            }
+            if (root.fileQuery && (pendingQuery !== root.fileQuery || refreshPending) && root.fileSearchError === "")
+                fileSearchDebounce.restart();
+            refreshPending = false;
         }
     }
 
@@ -1104,6 +1154,8 @@ Scope {
                 try {
                     var data = JSON.parse(this.text);
                     root.activeWindows = data.clients || [];
+                    if (root.effectiveScope === "root" && root.searchQuery.trim())
+                        root.rebuildDisplayList(true);
                 } catch (e) {
                     console.log("Failed to parse recents in apps_popup: " + e);
                 }
@@ -1122,15 +1174,11 @@ Scope {
     Timer {
         id: fileSearchDebounce
 
-        interval: 200
+        interval: 120
         repeat: false
         onTriggered: {
-            var query = root.searchQuery.trim();
-            var fileQuery = query.startsWith("@") ? query.substring(1).trim() : query;
-            if (fileQuery !== "") {
-                fileSearchProc.running = false;
-                fileSearchProc.pendingQuery = fileQuery;
-                fileSearchProc.command = [root.homeDir + "/.config/quickshell/apps_popup/get_apps_list", "--search-files", fileQuery];
+            if (root.fileQuery && !fileSearchProc.running) {
+                fileSearchProc.pendingQuery = root.fileQuery;
                 fileSearchProc.running = true;
             }
         }
@@ -1533,7 +1581,7 @@ Scope {
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Up) {
                                 if (event.modifiers & Qt.ShiftModifier) {
-                                    if (root.activeWindows.length > 0) {
+                                    if (activeWindowsArea.visible) {
                                         root.selectedActiveWindowIndex--;
                                         if (root.selectedActiveWindowIndex < -1)
                                             root.selectedActiveWindowIndex = root.activeWindows.length - 1;
@@ -1549,7 +1597,7 @@ Scope {
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Down) {
                                 if (event.modifiers & Qt.ShiftModifier) {
-                                    if (root.activeWindows.length > 0) {
+                                    if (activeWindowsArea.visible) {
                                         root.selectedActiveWindowIndex++;
                                         if (root.selectedActiveWindowIndex >= root.activeWindows.length)
                                             root.selectedActiveWindowIndex = -1;
@@ -1573,6 +1621,10 @@ Scope {
                                     }
                                 }
                             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                if (searchDebounce.running) {
+                                    searchDebounce.stop();
+                                    root.filterApps();
+                                }
                                 if (root.selectedActiveWindowIndex >= 0) {
                                     root.focusWorkspaceAndClose(root.activeWindows[root.selectedActiveWindowIndex].workspace_id);
                                 } else {
@@ -1610,7 +1662,7 @@ Scope {
                                             else if (selected.type === "web_search")
                                                 root.launchWebSearchItem(selected);
                                             else if (selected.type === "file")
-                                                root.launchFile(selected.data.path);
+                                                root.launchFile(selected.data.path, win.modelData.name);
                                             else if (selected.type === "git_repo")
                                                 root.launchGitRepo(selected.data.html_url);
                                             else if (selected.type === "bookmark")
@@ -1655,7 +1707,7 @@ Scope {
                                     width: 14
                                     horizontalAlignment: Text.AlignHCenter
                                     text: ""
-                                    color: (searchInput.activeFocus && searchInput.text !== "") ? theme.accent : theme.secondary
+                                    color: (searchInput.activeFocus && searchInput.text !== "") ? theme.accent : root.mutedAccent
                                     font.family: root.fontName
                                     font.pointSize: 7.5
                                     renderType: Text.NativeRendering
@@ -1672,6 +1724,8 @@ Scope {
                                     anchors.bottomMargin: 2
                                     verticalAlignment: TextInput.AlignVCenter
                                     color: theme.accent
+                                    selectionColor: Qt.alpha(theme.accent, 0.28)
+                                    selectedTextColor: theme.accent
                                     font.family: root.fontName
                                     font.pointSize: 8
                                     focus: true
@@ -1692,7 +1746,7 @@ Scope {
 
                                     Text {
                                         text: root.scopePlaceholder()
-                                        color: theme.secondary
+                                        color: root.mutedAccent
                                         font.family: root.fontName
                                         font.pointSize: 8
                                         visible: searchInput.text === ""
@@ -1707,7 +1761,7 @@ Scope {
                                     anchors.bottom: parent.bottom
                                     width: parent.width
                                     height: 1
-                                    color: searchInput.activeFocus ? theme.accent : theme.secondary
+                                    color: searchInput.activeFocus ? theme.accent : root.mutedAccent
 
                                     Behavior on color {
                                         ColorAnimation {
@@ -1725,7 +1779,7 @@ Scope {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 38
                                 color: "transparent"
-                                visible: root.activeWindows.length > 0 && root.searchQuery === ""
+                                visible: root.effectiveScope === "root" && root.activeWindows.length > 0 && root.searchQuery === ""
 
                                 ListView {
                                     id: activeWindowsList
@@ -1739,12 +1793,12 @@ Scope {
                                     delegate: Rectangle {
                                         width: 36
                                         height: 36
-                                        color: "#161616"
+                                        color: theme.popupBgColor
                                         border.width: 1
-                                        border.color: (root.selectedActiveWindowIndex === index || activeWinMouseArea.containsMouse) ? theme.accent : theme.bg_light
+                                        border.color: (root.selectedActiveWindowIndex === index || activeWinMouseArea.containsMouse) ? theme.accent : Qt.alpha(theme.accent, 0.25)
                                         radius: 0
                                         clip: true
-                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.verticalCenter: parent ? parent.verticalCenter : undefined
 
                                         // Draw the window content live
                                         Loader {
@@ -1794,7 +1848,7 @@ Scope {
                                             anchors.left: parent.left
                                             anchors.margins: 1
 
-                                            Image {
+                                            AccentIcon {
                                                 anchors.fill: parent
                                                 anchors.margins: 1
                                                 fillMode: Image.PreserveAspectFit
@@ -1830,9 +1884,9 @@ Scope {
                                 id: breadcrumbBar
 
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 18
+                                Layout.preferredHeight: 16
                                 visible: root.activeScope !== "root" && !root.directScopeMode
-                                color: backHover.containsMouse ? theme.bg_dark : "transparent"
+                                color: backHover.containsMouse ? Qt.alpha(theme.accent, 0.12) : "transparent"
                                 border.width: 0
                                 radius: 0
 
@@ -1869,8 +1923,7 @@ Scope {
                                     anchors.rightMargin: 6
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: "esc"
-                                    color: theme.secondary
-                                    opacity: 0.65
+                                    color: root.mutedAccent
                                     font.family: root.fontName
                                     font.pointSize: 6.5
                                     renderType: Text.NativeRendering
@@ -1893,7 +1946,7 @@ Scope {
                                 Rectangle {
                                     width: listContainer.width - (mainList.contentHeight > mainList.height + 1 ? 6 : 0)
                                     height: root.resultRowHeight(modelData)
-                                    color: (root.isSelectableItem(modelData) && root.selectedIndex === index) ? theme.bg_dark : "transparent"
+                                    color: root.isSelectableItem(modelData) && root.selectedIndex === index ? Qt.alpha(theme.accent, 0.12) : "transparent"
                                     radius: 0
 
                                     // 1. Header Type
@@ -1906,7 +1959,7 @@ Scope {
                                             anchors.leftMargin: 4
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: modelData.name || ""
-                                            color: theme.secondary
+                                            color: root.mutedAccent
                                             font.family: root.fontName
                                             font.pointSize: 7
                                             font.bold: true
@@ -1933,7 +1986,7 @@ Scope {
                                         anchors.leftMargin: 4
                                         spacing: 6
 
-                                        Image {
+                                        AccentIcon {
                                             width: 14
                                             height: 14
                                             anchors.verticalCenter: parent.verticalCenter
@@ -1949,7 +2002,7 @@ Scope {
 
                                         Text {
                                             text: (modelData.data && modelData.data.name) ? modelData.data.name.toLowerCase() : ""
-                                            color: root.selectedIndex === index ? theme.accent : theme.fg_light
+                                            color: root.selectedIndex === index ? theme.accent : root.mutedAccent
                                             font.family: root.fontName
                                             font.pointSize: 7
                                             elide: Text.ElideRight
@@ -1967,10 +2020,10 @@ Scope {
 
                                         Text {
                                             text: (modelData.data && modelData.data.exec) ? modelData.data.exec.toLowerCase() : ""
-                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            color: theme.accent
                                             font.family: root.fontName
                                             font.pointSize: 6.5
-                                            opacity: root.selectedIndex === index ? 0.65 : 0.4
+                                            opacity: root.selectedIndex === index ? 0.76 : 0.58
                                             elide: Text.ElideRight
                                             width: Math.max(20, parent.width - 148)
                                             anchors.verticalCenter: parent.verticalCenter
@@ -2000,6 +2053,7 @@ Scope {
                                         anchors.rightMargin: 6
 
                                         RowLayout {
+                                            id: actionLayout
                                             anchors.left: parent.left
                                             anchors.right: actionChevron.left
                                             anchors.rightMargin: 6
@@ -2011,7 +2065,7 @@ Scope {
                                                 Layout.alignment: Qt.AlignVCenter
                                                 horizontalAlignment: Text.AlignHCenter
                                                 text: (modelData.data && modelData.data.icon) ? modelData.data.icon : ""
-                                                color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                                color: root.selectedIndex === index ? theme.accent : root.mutedAccent
                                                 font.family: root.fontName
                                                 font.pointSize: 8
                                                 renderType: Text.NativeRendering
@@ -2019,8 +2073,10 @@ Scope {
 
                                             Text {
                                                 Layout.alignment: Qt.AlignVCenter
-                                                text: (modelData.data && modelData.data.label) ? modelData.data.label.toLowerCase() : ""
-                                                color: root.selectedIndex === index ? theme.accent : theme.fg_light
+                                                Layout.maximumWidth: Math.max(0, actionLayout.width - (modelData.data?.hint ? 62 : 20))
+                                                text: modelData.data?.label?.toLowerCase() || ""
+                                                elide: Text.ElideRight
+                                                color: root.selectedIndex === index ? theme.accent : root.mutedAccent
                                                 font.family: root.fontName
                                                 font.pointSize: 7
                                                 font.bold: true
@@ -2031,8 +2087,8 @@ Scope {
                                                 Layout.fillWidth: true
                                                 Layout.alignment: Qt.AlignVCenter
                                                 text: (modelData.data && modelData.data.hint) ? modelData.data.hint : ""
-                                                color: theme.secondary
-                                                opacity: root.selectedIndex === index ? 0.7 : 0.45
+                                                color: theme.accent
+                                                opacity: root.selectedIndex === index ? 0.76 : 0.58
                                                 font.family: root.fontName
                                                 font.pointSize: 6.5
                                                 elide: Text.ElideRight
@@ -2044,9 +2100,8 @@ Scope {
                                             id: actionChevron
                                             anchors.right: parent.right
                                             anchors.verticalCenter: parent.verticalCenter
-                                            text: modelData.type === "action_mode" && !modelData.data.mode ? "" : ""
-                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                            opacity: 0.75
+                                            text: modelData.type === "action_mode" && modelData.data.scope ? "" : ""
+                                            color: root.selectedIndex === index ? theme.accent : root.mutedAccent
                                             font.family: root.fontName
                                             font.pointSize: 7.5
                                             renderType: Text.NativeRendering
@@ -2067,7 +2122,7 @@ Scope {
                                             horizontalAlignment: Text.AlignHCenter
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: "󰖟"
-                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            color: root.selectedIndex === index ? theme.accent : root.mutedAccent
                                             font.family: root.fontName
                                             font.pointSize: 8
                                             renderType: Text.NativeRendering
@@ -2082,7 +2137,7 @@ Scope {
 
                                         Text {
                                             text: (modelData.type === "web_search" && modelData.engine) ? (modelData.query ? ("search '" + modelData.query.toLowerCase() + "' on " + modelData.engine.toLowerCase()) : ("type to search on " + modelData.engine.toLowerCase() + "...")) : ""
-                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            color: root.selectedIndex === index ? theme.accent : root.mutedAccent
                                             font.family: root.fontName
                                             font.pointSize: 7
                                             elide: Text.ElideRight
@@ -2099,65 +2154,71 @@ Scope {
                                         }
                                     }
 
-                                    // 5. File Type
-                                    Row {
+                                    RowLayout {
+                                        id: fileResult
                                         visible: modelData.type === "file"
-                                        width: parent.width - 8
-                                        anchors.left: parent.left
-                                        anchors.verticalCenter: parent.verticalCenter
+                                        readonly property bool hasPreview: visible && root.hasFilePreview(modelData)
+                                        readonly property string path: modelData.data?.path || ""
+                                        anchors.fill: parent
                                         anchors.leftMargin: 4
+                                        anchors.rightMargin: 4
                                         spacing: 6
 
-                                        Text {
-                                            width: 14
-                                            horizontalAlignment: Text.AlignHCenter
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: "󰉋"
-                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
-                                            font.family: root.fontName
-                                            font.pointSize: 8
-                                            renderType: Text.NativeRendering
+                                        Item {
+                                            Layout.preferredWidth: fileResult.hasPreview ? 34 : 14
+                                            Layout.preferredHeight: fileResult.hasPreview ? 32 : 16
 
-                                            Behavior on color {
-                                                ColorAnimation {
-                                                    duration: 120
-                                                    easing.type: Easing.OutQuad
-                                                }
+                                            Image {
+                                                id: filePreview
+                                                anchors.fill: parent
+                                                source: fileResult.hasPreview ? root.filePreviewUrl(fileResult.path) : ""
+                                                sourceSize: Qt.size(72, 64)
+                                                fillMode: Image.PreserveAspectFit
+                                                asynchronous: true
+                                            }
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                visible: filePreview.status !== Image.Ready
+                                                text: fileResult.hasPreview ? "󰋩" : "󰈔"
+                                                color: root.selectedIndex === index ? theme.accent : root.mutedAccent
+                                                font.family: root.fontName
+                                                font.pointSize: 8
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 1
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: modelData.data?.name || ""
+                                                color: root.selectedIndex === index ? theme.accent : root.mutedAccent
+                                                font.family: root.fontName
+                                                font.pointSize: 7
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                visible: fileResult.hasPreview
+                                                text: fileResult.path.substring(0, fileResult.path.lastIndexOf("/"))
+                                                color: root.mutedAccent
+                                                font.family: root.fontName
+                                                font.pointSize: 6
+                                                elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Text {
-                                            text: {
-                                                if (!modelData.data)
-                                                    return "";
-
-                                                var name = modelData.data.name || "";
-                                                var path = modelData.data.path || "";
-                                                var dir = path.substring(0, path.lastIndexOf("/"));
-                                                return name + "  " + dir;
-                                            }
-                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            visible: !fileResult.hasPreview
+                                            Layout.preferredWidth: 105
+                                            text: fileResult.path.substring(0, fileResult.path.lastIndexOf("/"))
+                                            color: root.mutedAccent
                                             font.family: root.fontName
-                                            font.pointSize: 7
-                                            opacity: root.selectedIndex === index ? 0.8 : 0.5
-                                            elide: Text.ElideRight
-                                            width: Math.max(20, parent.width - 20)
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            renderType: Text.NativeRendering
-
-                                            Behavior on color {
-                                                ColorAnimation {
-                                                    duration: 120
-                                                    easing.type: Easing.OutQuad
-                                                }
-                                            }
-
-                                            Behavior on opacity {
-                                                NumberAnimation {
-                                                    duration: 120
-                                                    easing.type: Easing.OutQuad
-                                                }
-                                            }
+                                            font.pointSize: 6
+                                            elide: Text.ElideMiddle
                                         }
                                     }
 
@@ -2175,7 +2236,7 @@ Scope {
                                             horizontalAlignment: Text.AlignHCenter
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: "󰊤"
-                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            color: root.selectedIndex === index ? theme.accent : root.mutedAccent
                                             font.family: root.fontName
                                             font.pointSize: 8
                                             renderType: Text.NativeRendering
@@ -2206,10 +2267,10 @@ Scope {
 
                                                 return info;
                                             }
-                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            color: theme.accent
                                             font.family: root.fontName
                                             font.pointSize: 7
-                                            opacity: root.selectedIndex === index ? 0.8 : 0.5
+                                            opacity: root.selectedIndex === index ? 1 : 0.72
                                             elide: Text.ElideRight
                                             width: Math.max(20, parent.width - 20)
                                             anchors.verticalCenter: parent.verticalCenter
@@ -2245,7 +2306,7 @@ Scope {
                                             horizontalAlignment: Text.AlignHCenter
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: ""
-                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            color: root.selectedIndex === index ? theme.accent : root.mutedAccent
                                             font.family: root.fontName
                                             font.pointSize: 8
                                             renderType: Text.NativeRendering
@@ -2267,10 +2328,10 @@ Scope {
                                                 var url = modelData.data.url || "";
                                                 return name + "  " + url;
                                             }
-                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            color: theme.accent
                                             font.family: root.fontName
                                             font.pointSize: 7
-                                            opacity: root.selectedIndex === index ? 0.8 : 0.5
+                                            opacity: root.selectedIndex === index ? 1 : 0.72
                                             elide: Text.ElideRight
                                             width: Math.max(20, parent.width - 36)
                                             anchors.verticalCenter: parent.verticalCenter
@@ -2295,7 +2356,7 @@ Scope {
                                     // Small delete indicator or button on the right
                                     Text {
                                         text: ""
-                                        color: theme.secondary
+                                        color: root.mutedAccent
                                         font.family: root.fontName
                                         font.pointSize: 7
                                         opacity: root.selectedIndex === index ? 0.8 : 0
@@ -2328,7 +2389,7 @@ Scope {
                                             horizontalAlignment: Text.AlignHCenter
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: "󰐕"
-                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            color: root.selectedIndex === index ? theme.accent : root.mutedAccent
                                             font.family: root.fontName
                                             font.pointSize: 8
                                             renderType: Text.NativeRendering
@@ -2343,10 +2404,10 @@ Scope {
 
                                         Text {
                                             text: "save bookmark '" + (modelData.url || "") + "'"
-                                            color: root.selectedIndex === index ? theme.accent : theme.secondary
+                                            color: theme.accent
                                             font.family: root.fontName
                                             font.pointSize: 7
-                                            opacity: root.selectedIndex === index ? 0.8 : 0.5
+                                            opacity: root.selectedIndex === index ? 1 : 0.72
                                             elide: Text.ElideRight
                                             width: Math.max(20, parent.width - 20)
                                             anchors.verticalCenter: parent.verticalCenter
@@ -2384,7 +2445,7 @@ Scope {
                                             else if (modelData.type === "web_search")
                                                 root.launchWebSearchItem(modelData);
                                             else if (modelData.type === "file")
-                                                root.launchFile(modelData.data.path);
+                                                root.launchFile(modelData.data.path, win.modelData.name);
                                             else if (modelData.type === "git_repo")
                                                 root.launchGitRepo(modelData.data.html_url);
                                             else if (modelData.type === "bookmark")
@@ -2422,7 +2483,7 @@ Scope {
 
                                     anchors.fill: parent
                                     model: root.displayList
-                                    spacing: 2
+                                    spacing: root.isActionMenu ? 1 : 2
                                     clip: true
                                     boundsBehavior: Flickable.StopAtBounds
                                     delegate: listDelegate
@@ -2451,14 +2512,14 @@ Scope {
                                 Layout.fillWidth: true
                                 Layout.leftMargin: 4
                                 Layout.rightMargin: 4
-                                visible: root.effectiveScope !== "system" && root.effectiveScope !== "search" && (root.isBookmarkMode || root.isGitRepoMode || root.isFileSearchMode || root.isWebSearchMode || root.effectiveScope === "apps" || root.searchQuery.trim() !== "")
+                                visible: !root.isActionMenu && (root.isBookmarkMode || root.isGitRepoMode || root.isFileSearchMode || root.isWebSearchMode || root.effectiveScope === "apps" || root.searchQuery.trim() !== "")
 
                                 Text {
-                                    text: root.isBookmarkMode ? root.bookmarks.length + " bookmarks" : (root.isGitRepoMode ? root.gitRepos.length + " repos" : (root.isFileSearchMode ? root.fileHistory.length + " recent files" : (root.isWebSearchMode ? root.webHistory.length + " histories in websearch" : ((root.searchQuery.trim() !== "" ? root.filteredApps.length : root.apps.length) + " applications found"))))
+                                    text: root.isBookmarkMode ? root.bookmarks.length + " bookmarks" : (root.isGitRepoMode ? root.gitRepos.length + " repos" : (root.isFileSearchMode ? (root.fileQuery ? (root.fileResultsQuery === root.fileQuery ? root.fileResults.length + " file results shown" : "") : root.fileHistory.length + " recent files") : (root.isWebSearchMode ? root.webHistory.length + " histories in websearch" : (root.effectiveScope === "root" ? root.displayList.filter(root.isSelectableItem).length + " results" : (root.searchQuery.trim() !== "" ? root.filteredApps.length : root.apps.length) + " applications found"))))
                                     font.family: root.fontName
                                     font.pointSize: 8
                                     font.italic: true
-                                    color: theme.secondary
+                                    color: root.mutedAccent
                                     renderType: Text.NativeRendering
                                     Layout.fillWidth: true
                                 }
@@ -2469,7 +2530,7 @@ Scope {
                                     font.family: root.fontName
                                     font.pointSize: 8
                                     font.italic: true
-                                    color: theme.secondary
+                                    color: root.mutedAccent
                                     renderType: Text.NativeRendering
 
                                     MouseArea {
@@ -2485,7 +2546,7 @@ Scope {
                                     font.family: root.fontName
                                     font.pointSize: 8
                                     font.italic: true
-                                    color: theme.secondary
+                                    color: root.mutedAccent
                                     renderType: Text.NativeRendering
 
                                     MouseArea {
@@ -2501,7 +2562,7 @@ Scope {
                                     font.family: root.fontName
                                     font.pointSize: 8
                                     font.italic: true
-                                    color: theme.secondary
+                                    color: root.mutedAccent
                                     renderType: Text.NativeRendering
 
                                     MouseArea {
@@ -2517,7 +2578,7 @@ Scope {
                                     font.family: root.fontName
                                     font.pointSize: 8
                                     font.italic: true
-                                    color: theme.secondary
+                                    color: root.mutedAccent
                                     renderType: Text.NativeRendering
 
                                     MouseArea {

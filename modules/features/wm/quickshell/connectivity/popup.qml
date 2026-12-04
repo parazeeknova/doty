@@ -17,11 +17,16 @@ Scope {
     readonly property bool keyboardLaunch: Quickshell.env("QS_KEYBOARD") === "1"
     readonly property string monitorName: Hyprland.focusedMonitor?.name ?? ""
     signal closeRequested
+    signal pageRequested(string page)
 
     IpcHandler {
         target: popup.ipcTarget
         function close() {
             popup.closeRequested();
+        }
+
+        function openPage(page: string): void {
+            popup.pageRequested(page);
         }
     }
 

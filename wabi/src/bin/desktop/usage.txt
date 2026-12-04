@@ -8,8 +8,11 @@ wabi-desktop record toggle | stop | status | smaller | larger
 wabi-desktop clipboard history | copy ENTRY | copy-location ENTRY | open [ENTRY] | delete ENTRY | wipe
 wabi-desktop clipboard paste-text [--copy-only] [TEXT] | paste-file [--copy-only] [--as-link] [FILE]
 wabi-desktop menu [GROUP] | select [PROMPT] | input [PROMPT] | file [DIRECTORY]
-wabi-desktop menu images [DIRECTORY] | keys tmux|herdr
+wabi-desktop menu images [DIRECTORY] | keys tmux|herdr [--print|--json]
 wabi-desktop view image|recording FILE WIDTH HEIGHT MONITOR
+wabi-desktop view file FILE MONITOR
 wabi-desktop transcode [FILE [jpg|png|mp4|gif [RESOLUTION]]]
 wabi-desktop transcode ascii [IMAGE [OUTPUT|-]] [--width N] [--height N]
                    [--mode ascii|braille|block] [--invert]
+wabi-desktop launcher entries | status | run ID LAYOUT SCREEN
+wabi-desktop files refresh | search QUERY

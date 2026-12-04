@@ -7,7 +7,11 @@
       lib,
       ...
     }:
+    let
+      mimeDefaults = import ./_data/mime_defaults.nix;
+    in
     {
+      xdg.mime.defaultApplications = lib.mapAttrs (_: desktop: [ desktop ]) mimeDefaults;
 
       home-manager = {
         useGlobalPkgs = true;
@@ -30,6 +34,15 @@
           };
 
           programs.home-manager.enable = true;
+
+          home.activation.dotyMimeDefaults = inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] (
+            lib.concatStringsSep "\n" (
+              lib.mapAttrsToList (
+                mime: desktop:
+                "run ${pkgs.glib.bin}/bin/gio mime ${lib.escapeShellArg mime} ${lib.escapeShellArg desktop}"
+              ) mimeDefaults
+            )
+          );
 
           # -- Systemd User Services --
           systemd.user.sessionVariables.SSH_AUTH_SOCK = "$XDG_RUNTIME_DIR/ssh-agent.socket";
