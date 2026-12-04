@@ -8,6 +8,7 @@ use serde::Serialize;
 
 const MAX_RESULTS: usize = 200;
 const MAX_AGE: Duration = Duration::from_secs(45);
+const USER_ICONS_DIR: &str = ".local/share/icons";
 const EXCLUDES: &[&str] = &[
     ".git",
     ".hg",
@@ -111,6 +112,8 @@ pub fn refresh(force: bool) -> io::Result<bool> {
             "--strip-cwd-prefix",
         ])
         .args(EXCLUDES.iter().flat_map(|glob| ["--exclude", glob]))
+        .arg("--exclude")
+        .arg(format!("/{USER_ICONS_DIR}"))
         .current_dir(crate::home_dir())
         .stdout(output.reopen()?)
         .status()?;
@@ -167,6 +170,9 @@ pub fn search(query: &str) -> io::Result<Vec<Entry>> {
         .filter(|record| !record.is_empty())
     {
         let path = Path::new(record);
+        if path.starts_with(USER_ICONS_DIR) {
+            continue;
+        }
         let name = path
             .file_name()
             .and_then(|name| name.to_str())

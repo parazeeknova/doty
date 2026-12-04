@@ -8,6 +8,40 @@
       ...
     }:
     let
+      whatsappSlim =
+        pkgs.runCommand "doty-whatsapp-slim"
+          {
+            manifest = builtins.toJSON {
+              manifest_version = 3;
+              name = "WhatsApp Slim";
+              description = "Compact the WhatsApp Web chat list and follow the system theme.";
+              version = "1.0";
+              content_scripts = [
+                {
+                  matches = [ "https://web.whatsapp.com/*" ];
+                  css = [ "whatsapp.css" ];
+                  js = [ "system-theme.js" ];
+                  run_at = "document_start";
+                }
+              ];
+            };
+            themeScript = ''
+              if (localStorage.getItem("system-theme-mode") !== "true") {
+                localStorage.setItem("system-theme-mode", "true");
+                location.reload();
+              }
+            '';
+            passAsFile = [
+              "manifest"
+              "themeScript"
+            ];
+          }
+          ''
+            mkdir -p "$out"
+            cp "$manifestPath" "$out/manifest.json"
+            cp "$themeScriptPath" "$out/system-theme.js"
+            cp ${./whatsapp-slim.css} "$out/whatsapp.css"
+          '';
       heliumPackage = inputs.helium.packages.${pkgs.stdenv.hostPlatform.system}.default;
       helium = pkgs.symlinkJoin {
         name = "doty-helium";
@@ -18,7 +52,7 @@
           install -m755 "${heliumPackage}/bin/helium" "$out/bin/helium"
           substituteInPlace "$out/bin/helium" \
             --replace-fail '--enable-features=WaylandWindowDecorations' \
-              '--enable-features=WaylandWindowDecorations,HeliumWebPush'
+              '--enable-features=WaylandWindowDecorations,HeliumWebPush --load-extension=${whatsappSlim}'
         '';
       };
     in
