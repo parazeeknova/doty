@@ -1,6 +1,8 @@
 # Wallpaper Stash
 
-Save images from any site directly into `~/Downloads/Input`. In Zen, right-click a Wallhaven wallpaper or search thumbnail and select **Add to Stash** to queue the original without a save dialog. Stash uses the Wallhaven category, tags, and available page title alongside the local models. It keeps the source details in the index for search and reclassification.
+In Zen, right-click a web image and select **Add to Stash** to queue it in `~/Downloads/Input` without a save dialog. For Wallhaven wallpapers and thumbnails, Stash downloads the full-resolution original and uses the Wallhaven category, tags, and available page title alongside the local models. It keeps the source details in the index for search and reclassification.
+
+For other sites, Zen tries the image's direct link when one is available, then saves the image loaded by the page. Stash preserves the downloaded bytes and classifies the image locally. Open the full-size image first if the page only shows a thumbnail and links to another page.
 
 On Apostrophe, the NixOS service starts at boot and creates `~/Pictures/Stash` with Anime, Paintings, Nature, Photography, Abstract, Other, and Review. It creates franchise, character, style, and suitability folders as needed.
 
