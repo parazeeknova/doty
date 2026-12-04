@@ -588,7 +588,9 @@ void onWindowOpen(PHLWINDOW w) {
 
     if (g_floating) {
         try {
-            if (!w->isFloating())
+            if (w->isFloating())
+                g_nativeFloating.push_back(w.get());
+            else
                 g_layoutManager->changeFloatingMode(w->layoutTarget());
             applyWindowGeom(w);
         } catch (...) {

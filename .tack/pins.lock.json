@@ -141,6 +141,46 @@
     "narHash": "sha256-G8xrdE/SekvMGFcFUBT6yRhWtfuewfq9tCb70HiSy3k=",
     "lastModified": 1796208495
   },
+  "omarchy-monologue": {
+    "type": "github",
+    "owner": "omacom",
+    "repo": "monologue",
+    "rev": "28fa956e4a00fdc1e2957f288e167f32f8c43861",
+    "narHash": "sha256-YksthuX2lXMYiYofvrlPElbiBB5p7g4eEEby8q13WLo=",
+    "lastModified": 1795507321
+  },
+  "omarchy-omacalc": {
+    "type": "github",
+    "owner": "omacom",
+    "repo": "omacalc",
+    "rev": "e43fd0ac47d17a8fccd005754d7c9423a2cad9a8",
+    "narHash": "sha256-7VnysQdDX9I/a1hQZjcZlvLy9ioxeC4UDls/FSYIQtw=",
+    "lastModified": 1794516496
+  },
+  "omarchy-omacut": {
+    "type": "github",
+    "owner": "omacom",
+    "repo": "omacut",
+    "rev": "d222d31079f3dc28052739dc248fc044237b6880",
+    "narHash": "sha256-A85pIRlt4lE1sE3d8FNi9CPTmhu0cQf8Gdci1qHx0t8=",
+    "lastModified": 1795507334
+  },
+  "omarchy-omawrite": {
+    "type": "github",
+    "owner": "omacom",
+    "repo": "omawrite",
+    "rev": "7c794f283dbbc938677c073493b050d52c4284ca",
+    "narHash": "sha256-7v2t5Wc4z/brg0KfgyE4t/qMykAI0QmlljMHe3+FXtA=",
+    "lastModified": 1796030866
+  },
+  "omarchy-plain": {
+    "type": "github",
+    "owner": "omacom",
+    "repo": "plain",
+    "rev": "7ad163e1d9832b903ed9a7267265b42674951d6a",
+    "narHash": "sha256-q6CgaS0pO2Hx7jcET9+cePSpaemlzD8c89wQekZfqno=",
+    "lastModified": 1795507063
+  },
   "sops-nix": {
     "type": "github",
     "owner": "mic92",

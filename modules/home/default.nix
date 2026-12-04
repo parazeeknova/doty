@@ -9,6 +9,7 @@
     }:
     let
       mimeDefaults = import ./_data/mime_defaults.nix;
+      mimeTypesByDesktop = lib.groupBy (mime: mimeDefaults.${mime}) (builtins.attrNames mimeDefaults);
     in
     {
       xdg.mime.defaultApplications = lib.mapAttrs (_: desktop: [ desktop ]) mimeDefaults;
@@ -35,14 +36,32 @@
 
           programs.home-manager.enable = true;
 
-          home.activation.dotyMimeDefaults = inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] (
-            lib.concatStringsSep "\n" (
-              lib.mapAttrsToList (
-                mime: desktop:
-                "run ${pkgs.glib.bin}/bin/gio mime ${lib.escapeShellArg mime} ${lib.escapeShellArg desktop}"
-              ) mimeDefaults
-            )
-          );
+          home.activation.dotyMimeDefaults =
+            inputs.home-manager.lib.hm.dag.entryAfter [ "installPackages" ]
+              ''
+                apply_mime_defaults() {
+                  local desktop="$1" mime
+                  local profile="/etc/profiles/per-user/parazeeknova"
+                  shift
+
+                  # The system activation service has no desktop session environment.
+                  for mime; do
+                    if ! run env \
+                      "XDG_DATA_DIRS=$profile/share:/run/current-system/sw/share:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
+                      "PATH=$profile/bin:/run/current-system/sw/bin:$PATH" \
+                      ${pkgs.glib.bin}/bin/gio mime "$mime" "$desktop"; then
+                      warnEcho "Skipping remaining Doty MIME defaults for $desktop"
+                      break
+                    fi
+                  done
+                }
+
+                ${lib.concatStringsSep "\n" (
+                  lib.mapAttrsToList (
+                    desktop: types: "apply_mime_defaults ${lib.escapeShellArgs ([ desktop ] ++ types)}"
+                  ) mimeTypesByDesktop
+                )}
+              '';
 
           # -- Systemd User Services --
           systemd.user.sessionVariables.SSH_AUTH_SOCK = "$XDG_RUNTIME_DIR/ssh-agent.socket";

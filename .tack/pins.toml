@@ -106,6 +106,27 @@ type = "fetch"
 url = "github:yayuuu/hyprland-scroll-overview/9a658551a962dd788017734bfb8b37c80d11d522"
 type = "fetch"
 
+# Omarchy apps are built from source by Doty.
+[inputs.omarchy-monologue]
+url = "github:omacom/monologue"
+type = "fetch"
+
+[inputs.omarchy-omacalc]
+url = "github:omacom/omacalc"
+type = "fetch"
+
+[inputs.omarchy-omacut]
+url = "github:omacom/omacut"
+type = "fetch"
+
+[inputs.omarchy-omawrite]
+url = "github:omacom/omawrite"
+type = "fetch"
+
+[inputs.omarchy-plain]
+url = "github:omacom/plain"
+type = "fetch"
+
 # Optional patched compositor. Set the local path and run tack update lennette-private.
 # [inputs.lennette-private]
 # url = "path:/absolute/path/to/lennette/packaging/hyprland"

@@ -16,6 +16,8 @@ hl.bind(mainMod .. " + RETURN", hl.dsp.exec_cmd(terminal))
 hl.bind(mainMod .. " + SHIFT + RETURN", hl.dsp.exec_cmd("uwsm app -- kitty --class=kitty.floating"))
 hl.bind(mainMod .. " + T", hl.dsp.exec_cmd(terminal))
 hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager)) -- Open Flea File Manager
+hl.bind(mainMod .. " + ALT + M", hl.dsp.exec_cmd("uwsm app -- monologue")) -- Open Monologue
+hl.bind(mainMod .. " + ALT + K", hl.dsp.exec_cmd("uwsm app -- omacalc")) -- Open Omacalc
 
 -- Browsers
 hl.bind(

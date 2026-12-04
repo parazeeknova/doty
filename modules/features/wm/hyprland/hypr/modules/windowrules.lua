@@ -52,6 +52,12 @@ hl.window_rule({
 })
 
 hl.window_rule({
+	name = "omarchy-utility-floating",
+	match = { initial_class = "^(monologue|omacalc)$" },
+	float = true,
+})
+
+hl.window_rule({
 	name = "file-manager-floating",
 	match = {
 		class = "^(com[.]thisisgm[.]flea|io[.]github[.]lgse[.]Strata)$",

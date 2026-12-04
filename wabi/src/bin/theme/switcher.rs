@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -452,6 +452,33 @@ fn render_template(
     fs::write(output_path, rendered).is_ok()
 }
 
+fn write_omarchy_theme(cache: &Path, vars: &HashMap<String, String>) -> std::io::Result<()> {
+    let palette: BTreeMap<_, _> = [
+        ("mode", "vim_background"),
+        ("accent", "accent"),
+        ("background", "bg"),
+        ("dark_background", "bg_dark"),
+        ("lighter_background", "bg_light"),
+        ("foreground", "fg"),
+        ("bright_foreground", "fg"),
+        ("muted", "fg_light"),
+        ("selection_background", "bg_light"),
+        ("selection_foreground", "fg"),
+        ("red", "error"),
+        ("green", "accent"),
+        ("yellow", "tertiary"),
+        ("orange", "tertiary"),
+        ("blue", "secondary"),
+        ("magenta", "tertiary"),
+        ("cyan", "secondary"),
+    ]
+    .into_iter()
+    .filter_map(|(key, var)| vars.get(var).map(|value| (key, value)))
+    .collect();
+    let theme = toml::to_string(&palette).map_err(std::io::Error::other)?;
+    wabi::state_file::atomic_write(&cache.join("omarchy/theme/colors.toml"), theme.as_bytes())
+}
+
 fn patch_kvantum_svg(svg_template: &Path, svg_output: &Path, vars: &HashMap<String, String>) {
     let Ok(content) = fs::read_to_string(svg_template) else {
         return;
@@ -559,6 +586,16 @@ fn patch_kvantum_svg(svg_template: &Path, svg_output: &Path, vars: &HashMap<Stri
 
 fn main() {
     let args: Vec<String> = env::args().collect();
+    let cache_colors_dir = home_dir().join(".cache/quickshell");
+    if args.get(1).is_some_and(|arg| arg == "--refresh-omarchy") {
+        let vars = wabi::read_json(&cache_colors_dir.join("colors.json"))
+            .unwrap_or_else(|| build_vars(&get_gruvbox_palette()));
+        if let Err(error) = write_omarchy_theme(&cache_colors_dir, &vars) {
+            eprintln!("Could not write the Omarchy theme: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
 
     // Handle --toggle-glass
     if args.len() > 1 && args[1] == "--toggle-glass" {
@@ -655,11 +692,13 @@ fn main() {
 
     // Write colors.json and Colors.qml early so QuickShell picks up new colors
     // immediately, before slow operations (papirus-folders, make sync, bat cache).
-    let cache_colors_dir = home_dir().join(".cache").join("quickshell");
     let _ = fs::create_dir_all(&cache_colors_dir);
     let colors_json_dest = cache_colors_dir.join("colors.json");
     if let Ok(json_str) = serde_json::to_string(&vars) {
         let _ = fs::write(colors_json_dest, json_str);
+    }
+    if let Err(error) = write_omarchy_theme(&cache_colors_dir, &vars) {
+        eprintln!("Could not write the Omarchy theme: {error}");
     }
     let colors_tmpl = doty.join("modules/features/wm/quickshell/colors.qml.template");
     let colors_dest = cache_colors_dir.join("Colors.qml");
