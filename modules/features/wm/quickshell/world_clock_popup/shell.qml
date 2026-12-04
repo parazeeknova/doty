@@ -7,6 +7,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
+import "bar_attachment" as Bar
 
 PanelWindow {
     id: popup
@@ -352,8 +353,13 @@ PanelWindow {
         onCleared: popup.closePopup()
     }
 
+    Bar.BarAttachment {
+        id: barAttachment
+        screenName: popup.screen?.name ?? ""
+    }
+
     Repeater {
-        model: 2
+        model: barAttachment.expanded ? 2 : 0
 
         Rectangle {
             required property int index
@@ -387,10 +393,11 @@ PanelWindow {
 
         Rectangle {
             id: card
-            width: parent.width + (popup.floating ? 0 : 1)
-            height: parent.height + (popup.floating ? 1 : 0)
-            x: popup.floating ? 0 : -1 - popup.slide * width
-            y: popup.floating ? -1 - popup.slide * height : 0
+            readonly property int overlap: barAttachment.expanded ? 1 : 0
+            width: parent.width + (popup.floating ? 0 : overlap)
+            height: parent.height + (popup.floating ? overlap : 0)
+            x: popup.floating ? 0 : -overlap - popup.slide * width
+            y: popup.floating ? -overlap - popup.slide * height : 0
             opacity: 1 - popup.slide
             color: systemTheme.popupBgColor
             border.width: 1

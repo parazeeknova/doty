@@ -10,6 +10,7 @@ import Quickshell.Services.SystemTray
 import Quickshell.Services.UPower
 import Quickshell.Wayland
 import Quickshell.Widgets
+import "bar_attachment" as Bar
 
 Scope {
     id: root
@@ -287,6 +288,16 @@ Scope {
             return "pong";
         }
 
+        function authorizeUpdate(path: string, mode: string): string {
+            const screen = Quickshell.screens.find(screen => screen.name === Hyprland.focusedMonitor?.name) || Quickshell.screens[0];
+            if (!screen || authorization.isOpen || !authorization.acceptsPath(path))
+                return "unavailable";
+            root.closeAllTooltips();
+            trayOptionsPopup.closePopup();
+            authorization.open(screen, path, mode);
+            return "ready";
+        }
+
         function desktopReady(): string {
             if (!root.isVisible)
                 return "hidden";
@@ -366,6 +377,12 @@ Scope {
             else
                 itemObj.activate();
         }
+    }
+
+    AuthorizePopup {
+        id: authorization
+        themeObj: theme
+        barFont: root.barFont
     }
 
     TrayOptionsPopup {
@@ -1026,10 +1043,16 @@ Scope {
                 readonly property bool isWorkspacePill: root.wsCountsReady && (theme.floatingMode ? ((root.workspaceWindowCounts[screenWrapper.activeWsId] || 0) === 0) : ((root.workspaceTiledCounts[screenWrapper.activeWsId] || 0) === 0))
                 readonly property bool isBarHovered: theme.floatingMode ? topBarHover.hovered : leftBarHover.hovered
                 readonly property bool stashAttached: root.stashGalleryScreen === modelData.name
+                readonly property bool authorizing: authorization.isOpen && authorization.targetScreen === modelData
                 readonly property bool isWorkspaceEmpty: !stashAttached && (root.wallpaperSwitcherOpen || (screenWrapper.isWorkspacePill && !screenWrapper.isBarHovered && !root.sysTrayExpanded && !trayOptionsPopup.isOpen))
                 onIsWorkspaceEmptyChanged: {
                     leftTooltip.clearNow();
                     topTooltip.clearNow();
+                }
+
+                Bar.BarAttachment {
+                    screenName: screenWrapper.modelData.name
+                    barExpanded: root.isVisible && !screenWrapper.isWorkspaceEmpty
                 }
 
                 Connections {
@@ -1072,7 +1095,7 @@ Scope {
                     id: leftWin
 
                     screen: screenWrapper.modelData
-                    visible: root.isVisible && !theme.floatingMode
+                    visible: (root.isVisible || screenWrapper.authorizing) && !theme.floatingMode
                     onVisibleChanged: {
                         if (!visible)
                             leftTooltip.clearNow();
@@ -1803,7 +1826,7 @@ Scope {
                     id: topWin
 
                     screen: screenWrapper.modelData
-                    visible: root.isVisible && theme.floatingMode
+                    visible: (root.isVisible || screenWrapper.authorizing) && theme.floatingMode
                     onVisibleChanged: {
                         if (!visible)
                             topTooltip.clearNow();

@@ -7,6 +7,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
+import "bar_attachment" as Bar
 
 Scope {
     id: root
@@ -488,8 +489,14 @@ Scope {
                     onCleared: win.closePopup()
                 }
 
+                Bar.BarAttachment {
+                    id: barAttachment
+                    screenName: win.screen?.name ?? ""
+                }
+
                 // Full-bar seam lines extending from popup corners along the bar edge
                 Rectangle {
+                    visible: barAttachment.expanded
                     readonly property real fullLen: Math.max(0, theme.floatingMode ? (cardViewport.x + 1) : (cardViewport.y + 1))
                     readonly property real curLen: fullLen * win.animProgress
 
@@ -502,6 +509,7 @@ Scope {
                 }
 
                 Rectangle {
+                    visible: barAttachment.expanded
                     readonly property real startPos: theme.floatingMode ? (cardViewport.x + cardViewport.width - 1) : (cardViewport.y + cardViewport.height - 1)
                     readonly property real fullLen: Math.max(0, (theme.floatingMode ? parent.width : parent.height) - startPos)
                     readonly property real curLen: fullLen * win.animProgress
@@ -516,7 +524,7 @@ Scope {
 
                 // Bridges the top-bar seam across the gap between preview and main cards in floating mode
                 Rectangle {
-                    visible: theme.floatingMode && win.showPreview
+                    visible: barAttachment.expanded && theme.floatingMode && win.showPreview
                     x: cardViewport.x + win.previewWidth - 1
                     y: 0
                     width: win.paneGap + 2
@@ -548,9 +556,9 @@ Scope {
                             anchors.right: theme.floatingMode ? parent.right : undefined
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
-                            anchors.leftMargin: theme.floatingMode ? 0 : -1
-                            anchors.topMargin: theme.floatingMode ? -1 : 0
-                            width: theme.floatingMode ? win.mainWidth : (win.mainWidth + 1)
+                            anchors.leftMargin: !theme.floatingMode && barAttachment.expanded ? -1 : 0
+                            anchors.topMargin: theme.floatingMode && barAttachment.expanded ? -1 : 0
+                            width: win.mainWidth + (!theme.floatingMode && barAttachment.expanded ? 1 : 0)
                             opacity: (root.activeWindow === 0) ? win.animOpacity : win.animOpacity * 0.5
                             color: theme.popupBgColor
                             border.width: 1
@@ -1046,7 +1054,7 @@ Scope {
                             anchors.right: theme.floatingMode ? undefined : parent.right
                             anchors.left: theme.floatingMode ? parent.left : undefined
                             anchors.top: parent.top
-                            anchors.topMargin: theme.floatingMode ? -1 : 0
+                            anchors.topMargin: theme.floatingMode && barAttachment.expanded ? -1 : 0
                             height: Math.min(win.cardHeight, previewLayout.implicitHeight + 12) + (theme.floatingMode ? 1 : 0)
                             width: win.previewWidth
                             opacity: win.showPreview ? ((root.activeWindow === 1) ? win.animOpacity : win.animOpacity * 0.85) : 0

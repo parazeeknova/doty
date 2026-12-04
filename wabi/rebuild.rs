@@ -1,6 +1,8 @@
 use std::env;
 use std::fs::{self, File, OpenOptions, Permissions};
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal, Read, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -184,6 +186,20 @@ fn run(command: &mut Command, label: &str) -> Result {
     }
 }
 
+fn command_text(command: &mut Command, label: &str) -> Result<String> {
+    let output = command
+        .output()
+        .map_err(|err| format!("{label} could not run ({err})"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "{label} failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(|err| format!("{label} returned invalid text ({err})"))
+}
+
 fn update_output(command: Command, label: &str) -> Result<Output> {
     let start = Instant::now();
     let interactive = io::stdout().is_terminal()
@@ -227,10 +243,10 @@ struct SudoSession {
 }
 
 impl SudoSession {
-    fn start() -> Result<Self> {
+    fn start(action: Action) -> Result<Self> {
         step("Authorizing system changes");
         if env::var_os("DOTY_GUI_UPDATE").is_some() {
-            Self::authorize_gui()?;
+            Self::authorize_gui(action)?;
         } else {
             run(Command::new("sudo").arg("-v"), "Sudo authentication")?;
         }
@@ -249,7 +265,7 @@ impl SudoSession {
         })
     }
 
-    fn authorize_gui() -> Result {
+    fn authorize_gui(action: Action) -> Result {
         let cached = Command::new("sudo")
             .args(["-n", "-v"])
             .output()
@@ -258,32 +274,92 @@ impl SudoSession {
             return Ok(());
         }
 
-        const DIALOG_CANCELLED: i32 = 130;
-        let cancelled_code = DIALOG_CANCELLED.to_string();
-        let mut dialog = Command::new("zenity")
-            .args(["--password", "--title=Doty · Authorize system changes"])
-            .env("ZENITY_CANCEL", &cancelled_code)
-            .env("ZENITY_ESC", &cancelled_code)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(|err| format!("Could not open the Doty password dialog ({err})"))?;
-        // The dialog sends the password directly to sudo over a pipe.
-        let password = dialog.stdout.take().unwrap();
-        let result = run(
-            Command::new("sudo")
-                .args(["-S", "-p", "", "-v"])
-                .stdin(password),
-            "Sudo authentication",
-        );
-        let status = dialog
-            .wait()
-            .map_err(|err| format!("Could not wait for the Doty password dialog ({err})"))?;
-        match status.code() {
-            Some(0) => result,
-            Some(DIALOG_CANCELLED) => Err(AUTH_CANCELLED.into()),
-            _ => Err(format!("The Doty password dialog failed ({status})")),
-        }
+        let runtime = env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or("The Doty password prompt requires a desktop session")?;
+        let directory = command_text(
+            Command::new("mktemp")
+                .arg("-d")
+                .arg(runtime.join("doty-auth.XXXXXXXXXX")),
+            "Create Doty password socket directory",
+        )?;
+        let directory = Path::new(directory.trim_end());
+        let socket = directory.join("password");
+        let result = (|| {
+            let listener = UnixListener::bind(&socket)
+                .map_err(|err| format!("Could not create the Doty password socket ({err})"))?;
+            listener
+                .set_nonblocking(true)
+                .map_err(|err| format!("Could not configure the Doty password socket ({err})"))?;
+
+            let mode = if action == Action::Switch {
+                "switch"
+            } else {
+                "update"
+            };
+            let response = command_text(
+                Command::new("timeout")
+                    .args([
+                        "5s",
+                        "quickshell",
+                        "-c",
+                        "bar",
+                        "ipc",
+                        "call",
+                        "bar",
+                        "authorizeUpdate",
+                    ])
+                    .arg(&socket)
+                    .arg(mode),
+                "Open the Doty password prompt",
+            )?;
+            if response.trim() != "ready" {
+                return Err("The bar could not open the Doty password prompt".into());
+            }
+
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(err)
+                        if err.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    Err(err) => {
+                        return Err(format!("The Doty password prompt did not connect ({err})"));
+                    }
+                }
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(120)))
+                .map_err(|err| format!("Could not configure the Doty password prompt ({err})"))?;
+            // Escape and focus loss disconnect without sending a submission marker.
+            let mut marker = [0];
+            match stream.read_exact(&mut marker) {
+                Ok(()) if marker == [b'1'] => {}
+                Ok(()) => return Err("Invalid response from the Doty password prompt".into()),
+                Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => {
+                    return Err(AUTH_CANCELLED.into());
+                }
+                Err(err) => {
+                    return Err(format!(
+                        "The Doty password prompt stopped responding ({err})"
+                    ));
+                }
+            }
+            // Only sudo reads the password, directly from this socket.
+            run(
+                Command::new("sudo")
+                    .args(["-S", "-p", "", "-v"])
+                    .stdin(OwnedFd::from(stream)),
+                "Sudo authentication",
+            )
+        })();
+        let _ = fs::remove_file(&socket);
+        let _ = fs::remove_dir(directory);
+        result
     }
 }
 
@@ -1014,7 +1090,9 @@ fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
     if needs_sudo {
         progress::phase(5, "Authorizing system changes");
     }
-    let _sudo = needs_sudo.then(SudoSession::start).transpose()?;
+    let _sudo = needs_sudo
+        .then(|| SudoSession::start(options.action))
+        .transpose()?;
     if progress::active() && options.action != Action::Apps {
         progress::phase(9, "Checking free disk space");
         progress::check_space(needs_sudo)?;
@@ -1074,6 +1152,9 @@ fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["--supports-bar-authorization"] {
+        return ExitCode::SUCCESS;
+    }
     if args
         .iter()
         .any(|arg| matches!(arg.as_str(), "--help" | "-h" | "help"))

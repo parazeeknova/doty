@@ -23,7 +23,24 @@ impl Alerts {
                 } else {
                     ("on battery", "warn")
                 };
-                osd(label, kind, "1200");
+                let sent = Command::new("timeout")
+                    .args([
+                        "1s",
+                        "quickshell",
+                        "-c",
+                        "osd",
+                        "ipc",
+                        "call",
+                        "osd",
+                        "powerSourceChanged",
+                    ])
+                    .arg(battery.on_ac.to_string())
+                    .arg(battery.capacity.to_string())
+                    .output()
+                    .is_ok_and(|output| output.status.success());
+                if !sent {
+                    osd(label, kind, "1200");
+                }
             } else if full && !self.was_full {
                 osd("battery full", "good", "1500");
             }

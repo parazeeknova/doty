@@ -1,0 +1,169 @@
+import QtQuick
+import QtQuick.Controls
+import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Io
+import Quickshell.Wayland
+import "bar_attachment" as Bar
+
+PanelWindow {
+    id: popup
+
+    required property var themeObj
+    required property string barFont
+    property var targetScreen: null
+    property string socketPath: ""
+    property string action: ""
+    readonly property bool isOpen: socketPath !== ""
+
+    function acceptsPath(path) {
+        const runtime = Quickshell.env("XDG_RUNTIME_DIR") + "/";
+        return path.startsWith(runtime) && /^doty-auth\.[a-zA-Z0-9]{10}\/password$/.test(path.slice(runtime.length));
+    }
+
+    function open(screen, path, mode) {
+        targetScreen = screen;
+        action = mode === "switch" ? "rebuild" : "update";
+        socketPath = path;
+        passwordSocket.connected = true;
+    }
+
+    function closePrompt() {
+        password.clear();
+        socketPath = "";
+        passwordSocket.connected = false;
+    }
+
+    function confirm() {
+        if (!passwordSocket.connected || !password.length)
+            return;
+        passwordSocket.write("1" + password.text + "\n");
+        passwordSocket.flush();
+        closePrompt();
+    }
+
+    Socket {
+        id: passwordSocket
+        path: popup.socketPath
+        onConnectedChanged: {
+            if (connected)
+                password.forceActiveFocus();
+            else
+                popup.closePrompt();
+        }
+        onError: popup.closePrompt()
+    }
+
+    screen: targetScreen
+    visible: isOpen && targetScreen !== null
+    color: "transparent"
+    readonly property bool floating: themeObj.floatingMode
+    implicitWidth: 271
+    implicitHeight: 37
+    exclusionMode: PanelWindow.ExclusionMode.Ignore
+    WlrLayershell.namespace: themeObj.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
+    WlrLayershell.layer: WlrLayer.Top
+    WlrLayershell.keyboardFocus: isOpen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    focusable: true
+
+    anchors {
+        left: true
+        top: true
+        right: popup.floating
+        bottom: !popup.floating
+    }
+
+    margins {
+        left: popup.floating ? 2 : 23
+        top: popup.floating ? 19 : 2
+        right: popup.floating ? 2 : 0
+        bottom: popup.floating ? 0 : 2
+    }
+
+    mask: Region {
+        item: viewport
+    }
+
+    Bar.BarAttachment {
+        id: barAttachment
+        screenName: popup.targetScreen?.name ?? ""
+    }
+
+    Repeater {
+        model: barAttachment.expanded ? 2 : 0
+
+        Rectangle {
+            required property int index
+            readonly property real start: popup.floating ? viewport.x : viewport.y
+            readonly property real end: start + (popup.floating ? viewport.width : viewport.height) - 1
+            readonly property real span: index === 0 ? start + 1 : (popup.floating ? popup.width : popup.height) - end
+
+            x: popup.floating && index === 1 ? end : 0
+            y: !popup.floating && index === 1 ? end : 0
+            width: popup.floating ? span : 1
+            height: popup.floating ? 1 : span
+            color: popup.themeObj.accent
+        }
+    }
+
+    HyprlandFocusGrab {
+        active: popup.visible
+        windows: [popup]
+        onCleared: popup.closePrompt()
+    }
+
+    Item {
+        id: viewport
+        x: popup.floating ? Math.round((popup.width - width) / 2) : 1
+        y: popup.floating ? 1 : Math.round((popup.height - height) / 2)
+        width: 270
+        height: 36
+        clip: true
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.leftMargin: !popup.floating && barAttachment.expanded ? -1 : 0
+            anchors.topMargin: popup.floating && barAttachment.expanded ? -1 : 0
+            color: popup.themeObj.popupBgColor
+            border.color: popup.themeObj.accent
+
+            TextField {
+                id: password
+                anchors.fill: parent
+                anchors.margins: 6
+                leftPadding: 25
+                rightPadding: 6
+                placeholderText: "Password to " + popup.action + " system"
+                placeholderTextColor: popup.themeObj.secondary
+                color: popup.themeObj.fg
+                font.family: popup.barFont
+                font.pixelSize: 10
+                echoMode: TextInput.Password
+                inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                maximumLength: 1024
+                validator: RegularExpressionValidator {
+                    regularExpression: /[^\r\n\x00]*/
+                }
+                selectByMouse: false
+                Accessible.name: placeholderText
+                onAccepted: popup.confirm()
+                Keys.onEscapePressed: popup.closePrompt()
+
+                background: Rectangle {
+                    color: popup.themeObj.bg_dark
+                    border.color: password.activeFocus ? popup.themeObj.accent : popup.themeObj.bg_light
+                }
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 7
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: ""
+                    color: popup.themeObj.accent
+                    font.family: popup.barFont
+                    font.pixelSize: 11
+                }
+            }
+        }
+    }
+}

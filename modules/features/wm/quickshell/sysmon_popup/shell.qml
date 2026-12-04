@@ -7,6 +7,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
+import "bar_attachment" as Bar
 
 Scope {
     id: root
@@ -271,8 +272,14 @@ Scope {
                     }
                 }
 
+                Bar.BarAttachment {
+                    id: barAttachment
+                    screenName: win.screen?.name ?? ""
+                }
+
                 // Full-bar seam lines extending from popup corners along the bar edge
                 Rectangle {
+                    visible: barAttachment.expanded
                     readonly property real fullLen: Math.max(0, systemTheme.floatingMode ? (cardViewport.x + 1) : (cardViewport.y + 1))
                     readonly property real curLen: fullLen * win.animProgress
 
@@ -285,6 +292,7 @@ Scope {
                 }
 
                 Rectangle {
+                    visible: barAttachment.expanded
                     readonly property real startPos: systemTheme.floatingMode ? (cardViewport.x + cardViewport.width - 1) : (cardViewport.y + cardViewport.height - 1)
                     readonly property real fullLen: Math.max(0, (systemTheme.floatingMode ? parent.width : parent.height) - startPos)
                     readonly property real curLen: fullLen * win.animProgress
@@ -307,10 +315,10 @@ Scope {
                     clip: true
 
                     Rectangle {
-                        width: parent.width + (systemTheme.floatingMode ? 0 : 1)
-                        height: parent.height + (systemTheme.floatingMode ? 1 : 0)
-                        x: systemTheme.floatingMode ? 0 : (win.animSlideX - 1)
-                        y: systemTheme.floatingMode ? (win.animSlideY - 1) : 0
+                        width: parent.width + (!systemTheme.floatingMode && barAttachment.expanded ? 1 : 0)
+                        height: parent.height + (systemTheme.floatingMode && barAttachment.expanded ? 1 : 0)
+                        x: systemTheme.floatingMode ? 0 : (win.animSlideX - (barAttachment.expanded ? 1 : 0))
+                        y: systemTheme.floatingMode ? (win.animSlideY - (barAttachment.expanded ? 1 : 0)) : 0
                         opacity: win.animOpacity
                         color: systemTheme.popupBgColor
                         border.width: 1

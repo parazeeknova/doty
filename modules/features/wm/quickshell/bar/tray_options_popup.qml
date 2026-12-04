@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
+import "bar_attachment" as Bar
 
 PanelWindow {
     id: popup
@@ -210,8 +211,14 @@ PanelWindow {
         menu: popup.currentMenu
     }
 
+    Bar.BarAttachment {
+        id: barAttachment
+        screenName: popup.screen?.name ?? ""
+    }
+
     // Full-bar seam lines extending from the attached card along the bar edge
     Rectangle {
+        visible: barAttachment.expanded
         readonly property real fullLen: Math.max(0, themeObj.floatingMode ? (clipViewport.x + 1) : (clipViewport.y + 1))
         readonly property real curLen: fullLen * popup.animProgress
 
@@ -224,6 +231,7 @@ PanelWindow {
     }
 
     Rectangle {
+        visible: barAttachment.expanded
         readonly property real startPos: themeObj.floatingMode ? (clipViewport.x + clipViewport.width - 1) : (clipViewport.y + clipViewport.height - 1)
         readonly property real fullLen: Math.max(0, (themeObj.floatingMode ? parent.width : parent.height) - startPos)
         readonly property real curLen: fullLen * popup.animProgress
@@ -264,7 +272,7 @@ PanelWindow {
 
             // Open seam mask on bar-touching edge
             Rectangle {
-                visible: true
+                visible: barAttachment.expanded
                 x: themeObj.floatingMode ? 1 : 0
                 y: themeObj.floatingMode ? 0 : 1
                 width: themeObj.floatingMode ? (parent.width - 2) : 1

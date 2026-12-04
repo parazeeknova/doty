@@ -64,14 +64,22 @@ start_update() {
         return 0
     fi
 
-    local log cleanup status=0 args=()
+    local log cleanup launcher status=0 args=()
     log=$(mktemp "$runtime/doty-launch.XXXXXXXXXX")
     printf -v cleanup 'rm -f -- %q' "$log"
     trap "$cleanup" EXIT
     [[ $mode != switch ]] || args+=(switch)
     (
-        cd -- "$checkout" &&
-            DOTY_GUI_UPDATE="${log##*/}" nix run --no-write-lock-file --no-update-lock-file .#doty -- "${args[@]}"
+        cd -- "$checkout" || exit
+        launcher=$(command -v doty || true)
+        if [[ -z $launcher ]] || ! "$launcher" --supports-bar-authorization >/dev/null 2>&1; then
+            launcher="$PWD/build/doty-launcher/bin/doty"
+            if [[ ! -x $launcher ]] || ! "$launcher" --supports-bar-authorization >/dev/null 2>&1; then
+                mkdir -p build
+                nix build --no-write-lock-file --no-update-lock-file .#doty --out-link build/doty-launcher
+            fi
+        fi
+        DOTY_GUI_UPDATE="${log##*/}" exec "$launcher" "${args[@]}"
     ) </dev/null 8>&- 2>&1 | tail -c 1048576 >"$log" || status=$?
 
     if ((status == 0 || status == 130)); then

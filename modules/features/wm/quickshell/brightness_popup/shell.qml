@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
+import "bar_attachment" as Bar
 
 Scope {
     id: root
@@ -413,8 +414,14 @@ Scope {
                     }
                 }
 
+                Bar.BarAttachment {
+                    id: barAttachment
+                    screenName: win.screen?.name ?? ""
+                }
+
                 // Full-bar seam lines extending from popup corners along the bar edge
                 Rectangle {
+                    visible: barAttachment.expanded
                     readonly property real fullLen: Math.max(0, theme.floatingMode ? (cardViewport.x + 1) : (cardViewport.y + 1))
                     readonly property real curLen: fullLen * win.animProgress
 
@@ -427,6 +434,7 @@ Scope {
                 }
 
                 Rectangle {
+                    visible: barAttachment.expanded
                     readonly property real startPos: theme.floatingMode ? (cardViewport.x + cardViewport.width - 1) : (cardViewport.y + cardViewport.height - 1)
                     readonly property real fullLen: Math.max(0, (theme.floatingMode ? parent.width : parent.height) - startPos)
                     readonly property real curLen: fullLen * win.animProgress
@@ -448,508 +456,508 @@ Scope {
                     height: win.cardHeight
                     clip: true
 
-                Rectangle {
-                    x: theme.floatingMode ? 0 : (win.animSlideX - 1)
-                    y: theme.floatingMode ? (win.animSlideY - 1) : 0
-                    width: parent.width + (theme.floatingMode ? 0 : 1)
-                    height: parent.height + (theme.floatingMode ? 1 : 0)
-                    opacity: win.animOpacity
-                    color: theme.popupBgColor
-                    border.width: 1
-                    border.color: theme.accent
-                    radius: 0
-                    antialiasing: false
-                    focus: true
-                    Keys.onPressed: event => {
-                        if (event.key === Qt.Key_Escape) {
-                            win.closePopup();
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Tab) {
-                            win.showFocusHighlight = true;
-                            var attempts = 0;
-                            var nextSec = win.activeSection;
-                            while (attempts < 4) {
-                                if ((event.modifiers & Qt.ShiftModifier) || (event.modifiers & Qt.ControlModifier))
-                                    nextSec = (nextSec + 3) % 4;
+                    Rectangle {
+                        x: theme.floatingMode ? 0 : (win.animSlideX - (barAttachment.expanded ? 1 : 0))
+                        y: theme.floatingMode ? (win.animSlideY - (barAttachment.expanded ? 1 : 0)) : 0
+                        width: parent.width + (!theme.floatingMode && barAttachment.expanded ? 1 : 0)
+                        height: parent.height + (theme.floatingMode && barAttachment.expanded ? 1 : 0)
+                        opacity: win.animOpacity
+                        color: theme.popupBgColor
+                        border.width: 1
+                        border.color: theme.accent
+                        radius: 0
+                        antialiasing: false
+                        focus: true
+                        Keys.onPressed: event => {
+                            if (event.key === Qt.Key_Escape) {
+                                win.closePopup();
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Tab) {
+                                win.showFocusHighlight = true;
+                                var attempts = 0;
+                                var nextSec = win.activeSection;
+                                while (attempts < 4) {
+                                    if ((event.modifiers & Qt.ShiftModifier) || (event.modifiers & Qt.ControlModifier))
+                                        nextSec = (nextSec + 3) % 4;
+                                    else
+                                        nextSec = (nextSec + 1) % 4;
+                                    if (win.getMaxItemsForSection(nextSec) > 0) {
+                                        win.activeSection = nextSec;
+                                        break;
+                                    }
+                                    attempts++;
+                                }
+                                win.activeSubIndex = 0;
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Right) {
+                                win.showFocusHighlight = true;
+                                if (win.activeSection === 0 || win.activeSection === 1 || (win.activeSection === 2 && win.activeSubIndex === 2))
+                                    win.navigateSlider(1);
                                 else
-                                    nextSec = (nextSec + 1) % 4;
-                                if (win.getMaxItemsForSection(nextSec) > 0) {
-                                    win.activeSection = nextSec;
-                                    break;
-                                }
-                                attempts++;
+                                    win.navigateSubIndex(1);
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Left) {
+                                win.showFocusHighlight = true;
+                                if (win.activeSection === 0 || win.activeSection === 1 || (win.activeSection === 2 && win.activeSubIndex === 2))
+                                    win.navigateSlider(-1);
+                                else
+                                    win.navigateSubIndex(-1);
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
+                                win.showFocusHighlight = true;
+                                win.triggerActiveElement();
+                                event.accepted = true;
                             }
-                            win.activeSubIndex = 0;
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Right) {
-                            win.showFocusHighlight = true;
-                            if (win.activeSection === 0 || win.activeSection === 1 || (win.activeSection === 2 && win.activeSubIndex === 2))
-                                win.navigateSlider(1);
-                            else
-                                win.navigateSubIndex(1);
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Left) {
-                            win.showFocusHighlight = true;
-                            if (win.activeSection === 0 || win.activeSection === 1 || (win.activeSection === 2 && win.activeSubIndex === 2))
-                                win.navigateSlider(-1);
-                            else
-                                win.navigateSubIndex(-1);
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Space) {
-                            win.showFocusHighlight = true;
-                            win.triggerActiveElement();
-                            event.accepted = true;
                         }
-                    }
-                    Component.onCompleted: {
-                        forceActiveFocus();
-                    }
+                        Component.onCompleted: {
+                            forceActiveFocus();
+                        }
 
-                    Column {
-                        id: mainLayout
-
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.margins: 10
-                        spacing: 8
-
-                        // --- SECTION 1: MONITOR BRIGHTNESS ---
                         Column {
-                            width: parent.width
-                            spacing: 3
+                            id: mainLayout
 
-                            Item {
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.margins: 10
+                            spacing: 8
+
+                            // --- SECTION 1: MONITOR BRIGHTNESS ---
+                            Column {
                                 width: parent.width
-                                height: 14
+                                spacing: 3
+
+                                Item {
+                                    width: parent.width
+                                    height: 14
+
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "󰃠 Brightness: " + root.screenBrightness + "%"
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        font.bold: true
+                                        renderType: Text.NativeRendering
+                                    }
+                                }
+
+                                // Brightness Slider
+                                Item {
+                                    width: parent.width
+                                    height: 8
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: -2
+                                        color: (win.activeSection === 0 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
+                                        radius: 0
+                                    }
+
+                                    Row {
+                                        id: screenSliderBlocks
+
+                                        property int totalBlocks: 15
+                                        property double currentVal: root.screenBrightness / 100
+
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 5
+                                        spacing: 1
+
+                                        Repeater {
+                                            model: screenSliderBlocks.totalBlocks
+
+                                            delegate: Rectangle {
+                                                height: parent.height
+                                                width: (screenSliderBlocks.width - (screenSliderBlocks.spacing * (screenSliderBlocks.totalBlocks - 1))) / screenSliderBlocks.totalBlocks
+                                                color: (index < Math.round(screenSliderBlocks.currentVal * screenSliderBlocks.totalBlocks)) ? theme.accent : theme.bg_light
+                                            }
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        function updateVol(mouseX) {
+                                            var clampedX = Math.max(0, Math.min(mouseX, parent.width));
+                                            var pct = Math.round((clampedX / parent.width) * 100);
+                                            root.screenBrightness = pct;
+                                            root.pendingScreenVol = pct;
+                                        }
+
+                                        anchors.fill: parent
+                                        preventStealing: true
+                                        onWheel: wheel => {
+                                            var change = wheel.angleDelta.y > 0 ? 5 : -5;
+                                            var newVol = Math.max(0, Math.min(root.screenBrightness + change, 100));
+                                            root.screenBrightness = newVol;
+                                            root.pendingScreenVol = newVol;
+                                        }
+                                        onPressed: mouse => {
+                                            updateVol(mouse.x);
+                                        }
+                                        onPositionChanged: mouse => {
+                                            updateVol(mouse.x);
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: parent.width
+                                height: 1
+                                color: theme.accent
+                                opacity: 0.15
+                            }
+
+                            // --- SECTION 2: KEYBOARD BACKLIGHT ---
+                            Column {
+                                width: parent.width
+                                spacing: 3
+
+                                Item {
+                                    width: parent.width
+                                    height: 14
+
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "󰥻 Keyboard Backlight: " + root.kbdBrightness + "%"
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                        font.bold: true
+                                        renderType: Text.NativeRendering
+                                    }
+                                }
+
+                                // Keyboard Slider
+                                Item {
+                                    width: parent.width
+                                    height: 8
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: -2
+                                        color: (win.activeSection === 1 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
+                                        radius: 0
+                                    }
+
+                                    Row {
+                                        id: kbdSliderBlocks
+
+                                        property int totalBlocks: 15
+                                        property double currentVal: root.kbdBrightness / 100
+
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 5
+                                        spacing: 1
+
+                                        Repeater {
+                                            model: kbdSliderBlocks.totalBlocks
+
+                                            delegate: Rectangle {
+                                                height: parent.height
+                                                width: (kbdSliderBlocks.width - (kbdSliderBlocks.spacing * (kbdSliderBlocks.totalBlocks - 1))) / kbdSliderBlocks.totalBlocks
+                                                color: (index < Math.round(kbdSliderBlocks.currentVal * kbdSliderBlocks.totalBlocks)) ? theme.accent : theme.bg_light
+                                            }
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        function updateVol(mouseX) {
+                                            var clampedX = Math.max(0, Math.min(mouseX, parent.width));
+                                            var pct = Math.round((clampedX / parent.width) * 100);
+                                            // Map to nearest ASUS backlight steps (0%, 33%, 67%, 100%)
+                                            if (pct < 16)
+                                                pct = 0;
+                                            else if (pct < 50)
+                                                pct = 33;
+                                            else if (pct < 83)
+                                                pct = 67;
+                                            else
+                                                pct = 100;
+                                            root.kbdBrightness = pct;
+                                            root.pendingKbdVol = pct;
+                                        }
+
+                                        anchors.fill: parent
+                                        preventStealing: true
+                                        onWheel: wheel => {
+                                            var change = wheel.angleDelta.y > 0 ? 33 : -33;
+                                            var newVol = Math.max(0, Math.min(root.kbdBrightness + change, 100));
+                                            root.kbdBrightness = newVol;
+                                            root.pendingKbdVol = newVol;
+                                        }
+                                        onPressed: mouse => {
+                                            updateVol(mouse.x);
+                                        }
+                                        onPositionChanged: mouse => {
+                                            updateVol(mouse.x);
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: parent.width
+                                height: 1
+                                color: theme.accent
+                                opacity: 0.15
+                            }
+
+                            // --- SECTION 3: NIGHT LIGHT (HYPRSUNSET) ---
+                            Column {
+                                width: parent.width
+                                spacing: 4
 
                                 Text {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "󰃠 Brightness: " + root.screenBrightness + "%"
+                                    text: "Night Light (Hyprsunset)"
                                     color: theme.accent
                                     font.family: "FiraCode Nerd Font"
                                     font.pixelSize: 9
                                     font.bold: true
                                     renderType: Text.NativeRendering
                                 }
-                            }
-
-                            // Brightness Slider
-                            Item {
-                                width: parent.width
-                                height: 8
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: -2
-                                    color: (win.activeSection === 0 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                }
-
-                                Row {
-                                    id: screenSliderBlocks
-
-                                    property int totalBlocks: 15
-                                    property double currentVal: root.screenBrightness / 100
-
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    height: 5
-                                    spacing: 1
-
-                                    Repeater {
-                                        model: screenSliderBlocks.totalBlocks
-
-                                        delegate: Rectangle {
-                                            height: parent.height
-                                            width: (screenSliderBlocks.width - (screenSliderBlocks.spacing * (screenSliderBlocks.totalBlocks - 1))) / screenSliderBlocks.totalBlocks
-                                            color: (index < Math.round(screenSliderBlocks.currentVal * screenSliderBlocks.totalBlocks)) ? theme.accent : theme.bg_light
-                                        }
-                                    }
-                                }
-
-                                MouseArea {
-                                    function updateVol(mouseX) {
-                                        var clampedX = Math.max(0, Math.min(mouseX, parent.width));
-                                        var pct = Math.round((clampedX / parent.width) * 100);
-                                        root.screenBrightness = pct;
-                                        root.pendingScreenVol = pct;
-                                    }
-
-                                    anchors.fill: parent
-                                    preventStealing: true
-                                    onWheel: wheel => {
-                                        var change = wheel.angleDelta.y > 0 ? 5 : -5;
-                                        var newVol = Math.max(0, Math.min(root.screenBrightness + change, 100));
-                                        root.screenBrightness = newVol;
-                                        root.pendingScreenVol = newVol;
-                                    }
-                                    onPressed: mouse => {
-                                        updateVol(mouse.x);
-                                    }
-                                    onPositionChanged: mouse => {
-                                        updateVol(mouse.x);
-                                    }
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            width: parent.width
-                            height: 1
-                            color: theme.accent
-                            opacity: 0.15
-                        }
-
-                        // --- SECTION 2: KEYBOARD BACKLIGHT ---
-                        Column {
-                            width: parent.width
-                            spacing: 3
-
-                            Item {
-                                width: parent.width
-                                height: 14
 
                                 Text {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "󰥻 Keyboard Backlight: " + root.kbdBrightness + "%"
+                                    text: "Current: " + root.sunsetState
                                     color: theme.accent
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    font.bold: true
-                                    renderType: Text.NativeRendering
-                                }
-                            }
-
-                            // Keyboard Slider
-                            Item {
-                                width: parent.width
-                                height: 8
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: -2
-                                    color: (win.activeSection === 1 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                }
-
-                                Row {
-                                    id: kbdSliderBlocks
-
-                                    property int totalBlocks: 15
-                                    property double currentVal: root.kbdBrightness / 100
-
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    height: 5
-                                    spacing: 1
-
-                                    Repeater {
-                                        model: kbdSliderBlocks.totalBlocks
-
-                                        delegate: Rectangle {
-                                            height: parent.height
-                                            width: (kbdSliderBlocks.width - (kbdSliderBlocks.spacing * (kbdSliderBlocks.totalBlocks - 1))) / kbdSliderBlocks.totalBlocks
-                                            color: (index < Math.round(kbdSliderBlocks.currentVal * kbdSliderBlocks.totalBlocks)) ? theme.accent : theme.bg_light
-                                        }
-                                    }
-                                }
-
-                                MouseArea {
-                                    function updateVol(mouseX) {
-                                        var clampedX = Math.max(0, Math.min(mouseX, parent.width));
-                                        var pct = Math.round((clampedX / parent.width) * 100);
-                                        // Map to nearest ASUS backlight steps (0%, 33%, 67%, 100%)
-                                        if (pct < 16)
-                                            pct = 0;
-                                        else if (pct < 50)
-                                            pct = 33;
-                                        else if (pct < 83)
-                                            pct = 67;
-                                        else
-                                            pct = 100;
-                                        root.kbdBrightness = pct;
-                                        root.pendingKbdVol = pct;
-                                    }
-
-                                    anchors.fill: parent
-                                    preventStealing: true
-                                    onWheel: wheel => {
-                                        var change = wheel.angleDelta.y > 0 ? 33 : -33;
-                                        var newVol = Math.max(0, Math.min(root.kbdBrightness + change, 100));
-                                        root.kbdBrightness = newVol;
-                                        root.pendingKbdVol = newVol;
-                                    }
-                                    onPressed: mouse => {
-                                        updateVol(mouse.x);
-                                    }
-                                    onPositionChanged: mouse => {
-                                        updateVol(mouse.x);
-                                    }
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            width: parent.width
-                            height: 1
-                            color: theme.accent
-                            opacity: 0.15
-                        }
-
-                        // --- SECTION 3: NIGHT LIGHT (HYPRSUNSET) ---
-                        Column {
-                            width: parent.width
-                            spacing: 4
-
-                            Text {
-                                text: "Night Light (Hyprsunset)"
-                                color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                font.bold: true
-                                renderType: Text.NativeRendering
-                            }
-
-                            Text {
-                                text: "Current: " + root.sunsetState
-                                color: theme.accent
-                                opacity: 0.6
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 8
-                                renderType: Text.NativeRendering
-                            }
-
-                            Row {
-                                spacing: 8
-                                anchors.horizontalCenter: parent.horizontalCenter
-
-                                // Auto Button
-                                Rectangle {
-                                    width: 106
-                                    height: 16
-                                    color: (root.sunsetState.toLowerCase() === "auto") ? theme.accent : theme.bg_light
-                                    radius: 0
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        color: (win.activeSection === 2 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
-                                        radius: 0
-                                    }
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "Auto"
-                                        color: (root.sunsetState.toLowerCase() === "auto") ? theme.bg : theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 8
-                                        font.bold: true
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        onClicked: {
-                                            root.sunsetState = "Auto";
-                                            Quickshell.execDetached([root.homeDir + "/.config/rofi/scripts/sunset.sh", "auto"]);
-                                            root.triggerRefresh();
-                                        }
-                                    }
-                                }
-
-                                // Off Button
-                                Rectangle {
-                                    width: 106
-                                    height: 16
-                                    color: (root.sunsetState.toLowerCase() === "off") ? theme.accent : theme.bg_light
-                                    radius: 0
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        color: (win.activeSection === 2 && win.activeSubIndex === 1) ? win.focusHighlightColor : "transparent"
-                                        radius: 0
-                                    }
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "Off"
-                                        color: (root.sunsetState.toLowerCase() === "off") ? theme.bg : theme.accent
-                                        font.family: "FiraCode Nerd Font"
-                                        font.pixelSize: 8
-                                        font.bold: true
-                                        renderType: Text.NativeRendering
-                                    }
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        onClicked: {
-                                            root.sunsetState = "Off";
-                                            Quickshell.execDetached([root.homeDir + "/.config/rofi/scripts/sunset.sh", "off"]);
-                                            root.triggerRefresh();
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Temperature Slider (visible when not Auto/Off, or drag changes state to a custom temperature)
-                            Item {
-                                width: parent.width
-                                height: 14
-                                visible: root.sunsetState.toLowerCase() !== "auto"
-
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "Temperature: " + (root.sunsetState.toLowerCase() === "off" ? "Identity (No change)" : root.sunsetState + "K")
-                                    color: theme.accent
+                                    opacity: 0.6
                                     font.family: "FiraCode Nerd Font"
                                     font.pixelSize: 8
-                                    opacity: 0.8
                                     renderType: Text.NativeRendering
-                                }
-                            }
-
-                            Item {
-                                width: parent.width
-                                height: 8
-                                visible: root.sunsetState.toLowerCase() !== "auto"
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: -2
-                                    color: (win.activeSection === 2 && win.activeSubIndex === 2) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
                                 }
 
                                 Row {
-                                    id: tempSliderBlocks
+                                    spacing: 8
+                                    anchors.horizontalCenter: parent.horizontalCenter
 
-                                    property int totalBlocks: 15
-                                    // Map temperature range 1000K (full orange) to 6500K (identity/cool)
-                                    // Let's parse current temp: if off, set it to 6500.
-                                    property int parsedTemp: {
-                                        var t = parseInt(root.sunsetState);
-                                        if (isNaN(t))
-                                            return 6500;
+                                    // Auto Button
+                                    Rectangle {
+                                        width: 106
+                                        height: 16
+                                        color: (root.sunsetState.toLowerCase() === "auto") ? theme.accent : theme.bg_light
+                                        radius: 0
 
-                                        return t;
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            color: (win.activeSection === 2 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
+                                            radius: 0
+                                        }
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "Auto"
+                                            color: (root.sunsetState.toLowerCase() === "auto") ? theme.bg : theme.accent
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 8
+                                            font.bold: true
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            onClicked: {
+                                                root.sunsetState = "Auto";
+                                                Quickshell.execDetached([root.homeDir + "/.config/rofi/scripts/sunset.sh", "auto"]);
+                                                root.triggerRefresh();
+                                            }
+                                        }
                                     }
-                                    // Map range 2800K to 6500K.
-                                    property double currentVal: (parsedTemp - 2800) / (6500 - 2800)
 
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    height: 5
-                                    spacing: 1
+                                    // Off Button
+                                    Rectangle {
+                                        width: 106
+                                        height: 16
+                                        color: (root.sunsetState.toLowerCase() === "off") ? theme.accent : theme.bg_light
+                                        radius: 0
 
-                                    Repeater {
-                                        model: tempSliderBlocks.totalBlocks
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            color: (win.activeSection === 2 && win.activeSubIndex === 1) ? win.focusHighlightColor : "transparent"
+                                            radius: 0
+                                        }
 
-                                        delegate: Rectangle {
-                                            height: parent.height
-                                            width: (tempSliderBlocks.width - (tempSliderBlocks.spacing * (tempSliderBlocks.totalBlocks - 1))) / tempSliderBlocks.totalBlocks
-                                            color: (index < Math.round(tempSliderBlocks.currentVal * tempSliderBlocks.totalBlocks)) ? theme.accent : theme.bg_light
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "Off"
+                                            color: (root.sunsetState.toLowerCase() === "off") ? theme.bg : theme.accent
+                                            font.family: "FiraCode Nerd Font"
+                                            font.pixelSize: 8
+                                            font.bold: true
+                                            renderType: Text.NativeRendering
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            onClicked: {
+                                                root.sunsetState = "Off";
+                                                Quickshell.execDetached([root.homeDir + "/.config/rofi/scripts/sunset.sh", "off"]);
+                                                root.triggerRefresh();
+                                            }
                                         }
                                     }
                                 }
 
-                                MouseArea {
-                                    function updateTemp(mouseX) {
-                                        var clampedX = Math.max(0, Math.min(mouseX, parent.width));
-                                        var pct = clampedX / parent.width;
-                                        var target = Math.round(2800 + pct * (6500 - 2800));
-                                        // Round to nearest 50K
-                                        target = Math.round(target / 50) * 50;
-                                        target = Math.max(2800, Math.min(target, 6500));
-                                        root.sunsetState = String(target);
-                                        root.pendingSunsetTemp = target;
+                                // Temperature Slider (visible when not Auto/Off, or drag changes state to a custom temperature)
+                                Item {
+                                    width: parent.width
+                                    height: 14
+                                    visible: root.sunsetState.toLowerCase() !== "auto"
+
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "Temperature: " + (root.sunsetState.toLowerCase() === "off" ? "Identity (No change)" : root.sunsetState + "K")
+                                        color: theme.accent
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 8
+                                        opacity: 0.8
+                                        renderType: Text.NativeRendering
+                                    }
+                                }
+
+                                Item {
+                                    width: parent.width
+                                    height: 8
+                                    visible: root.sunsetState.toLowerCase() !== "auto"
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: -2
+                                        color: (win.activeSection === 2 && win.activeSubIndex === 2) ? win.focusHighlightColor : "transparent"
+                                        radius: 0
                                     }
 
-                                    anchors.fill: parent
-                                    preventStealing: true
-                                    onWheel: wheel => {
-                                        var current = tempSliderBlocks.parsedTemp;
-                                        var change = wheel.angleDelta.y > 0 ? 250 : -250;
-                                        var target = Math.max(2800, Math.min(current + change, 6500));
-                                        root.sunsetState = String(target);
-                                        root.pendingSunsetTemp = target;
+                                    Row {
+                                        id: tempSliderBlocks
+
+                                        property int totalBlocks: 15
+                                        // Map temperature range 1000K (full orange) to 6500K (identity/cool)
+                                        // Let's parse current temp: if off, set it to 6500.
+                                        property int parsedTemp: {
+                                            var t = parseInt(root.sunsetState);
+                                            if (isNaN(t))
+                                                return 6500;
+
+                                            return t;
+                                        }
+                                        // Map range 2800K to 6500K.
+                                        property double currentVal: (parsedTemp - 2800) / (6500 - 2800)
+
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 5
+                                        spacing: 1
+
+                                        Repeater {
+                                            model: tempSliderBlocks.totalBlocks
+
+                                            delegate: Rectangle {
+                                                height: parent.height
+                                                width: (tempSliderBlocks.width - (tempSliderBlocks.spacing * (tempSliderBlocks.totalBlocks - 1))) / tempSliderBlocks.totalBlocks
+                                                color: (index < Math.round(tempSliderBlocks.currentVal * tempSliderBlocks.totalBlocks)) ? theme.accent : theme.bg_light
+                                            }
+                                        }
                                     }
-                                    onPressed: mouse => {
-                                        updateTemp(mouse.x);
-                                    }
-                                    onPositionChanged: mouse => {
-                                        updateTemp(mouse.x);
+
+                                    MouseArea {
+                                        function updateTemp(mouseX) {
+                                            var clampedX = Math.max(0, Math.min(mouseX, parent.width));
+                                            var pct = clampedX / parent.width;
+                                            var target = Math.round(2800 + pct * (6500 - 2800));
+                                            // Round to nearest 50K
+                                            target = Math.round(target / 50) * 50;
+                                            target = Math.max(2800, Math.min(target, 6500));
+                                            root.sunsetState = String(target);
+                                            root.pendingSunsetTemp = target;
+                                        }
+
+                                        anchors.fill: parent
+                                        preventStealing: true
+                                        onWheel: wheel => {
+                                            var current = tempSliderBlocks.parsedTemp;
+                                            var change = wheel.angleDelta.y > 0 ? 250 : -250;
+                                            var target = Math.max(2800, Math.min(current + change, 6500));
+                                            root.sunsetState = String(target);
+                                            root.pendingSunsetTemp = target;
+                                        }
+                                        onPressed: mouse => {
+                                            updateTemp(mouse.x);
+                                        }
+                                        onPositionChanged: mouse => {
+                                            updateTemp(mouse.x);
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        Rectangle {
-                            width: parent.width
-                            height: 1
-                            color: theme.accent
-                            opacity: 0.15
-                        }
-
-                        // --- SECTION 4: TOGGLES (CAFFEINE & SLEEP) ---
-                        Row {
-                            width: parent.width
-                            spacing: 20
-                            anchors.horizontalCenter: parent.horizontalCenter
-
-                            // Caffeine Toggle Button
-                            Text {
-                                id: caffeineToggle
-
-                                text: "Caffeine: " + (root.caffeineActive ? "On" : "Off")
+                            Rectangle {
+                                width: parent.width
+                                height: 1
                                 color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                font.bold: true
-                                renderType: Text.NativeRendering
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: -2
-                                    color: (win.activeSection === 3 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
-                                    radius: 0
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onEntered: caffeineToggle.color = theme.accent
-                                    onExited: caffeineToggle.color = theme.accent
-                                    onClicked: {
-                                        var nextState = !root.caffeineActive;
-                                        root.caffeineActive = nextState;
-                                        Quickshell.execDetached([root.homeDir + "/.config/quickshell/brightness_popup/caffeine"]);
-                                        // Refresh in the background to sync state
-                                        root.triggerRefresh();
-                                    }
-                                }
+                                opacity: 0.15
                             }
 
-                            // Sleep/Inhibit status
-                            Text {
-                                id: sleepToggle
+                            // --- SECTION 4: TOGGLES (CAFFEINE & SLEEP) ---
+                            Row {
+                                width: parent.width
+                                spacing: 20
+                                anchors.horizontalCenter: parent.horizontalCenter
 
-                                text: "Sleep: " + (root.caffeineActive ? "Off" : "On")
-                                color: theme.accent
-                                font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 9
-                                font.bold: true
-                                opacity: 0.6
-                                renderType: Text.NativeRendering
+                                // Caffeine Toggle Button
+                                Text {
+                                    id: caffeineToggle
+
+                                    text: "Caffeine: " + (root.caffeineActive ? "On" : "Off")
+                                    color: theme.accent
+                                    font.family: "FiraCode Nerd Font"
+                                    font.pixelSize: 9
+                                    font.bold: true
+                                    renderType: Text.NativeRendering
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: -2
+                                        color: (win.activeSection === 3 && win.activeSubIndex === 0) ? win.focusHighlightColor : "transparent"
+                                        radius: 0
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onEntered: caffeineToggle.color = theme.accent
+                                        onExited: caffeineToggle.color = theme.accent
+                                        onClicked: {
+                                            var nextState = !root.caffeineActive;
+                                            root.caffeineActive = nextState;
+                                            Quickshell.execDetached([root.homeDir + "/.config/quickshell/brightness_popup/caffeine"]);
+                                            // Refresh in the background to sync state
+                                            root.triggerRefresh();
+                                        }
+                                    }
+                                }
+
+                                // Sleep/Inhibit status
+                                Text {
+                                    id: sleepToggle
+
+                                    text: "Sleep: " + (root.caffeineActive ? "Off" : "On")
+                                    color: theme.accent
+                                    font.family: "FiraCode Nerd Font"
+                                    font.pixelSize: 9
+                                    font.bold: true
+                                    opacity: 0.6
+                                    renderType: Text.NativeRendering
+                                }
                             }
                         }
                     }
-                }
                 }
             }
         }

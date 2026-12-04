@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
+import "bar_attachment" as Bar
 
 Scope {
     id: root
@@ -322,8 +323,14 @@ Scope {
                     onCleared: win.closePopup()
                 }
 
+                Bar.BarAttachment {
+                    id: barAttachment
+                    screenName: win.screen?.name ?? ""
+                }
+
                 // Full-bar seam lines extending from popup corners along the bar edge
                 Rectangle {
+                    visible: barAttachment.expanded
                     readonly property real fullLen: Math.max(0, theme.floatingMode ? (cardViewport.x + 1) : (cardViewport.y + 1))
                     readonly property real curLen: fullLen * win.animProgress
 
@@ -336,6 +343,7 @@ Scope {
                 }
 
                 Rectangle {
+                    visible: barAttachment.expanded
                     readonly property real startPos: theme.floatingMode ? (cardViewport.x + cardViewport.width - 1) : (cardViewport.y + cardViewport.height - 1)
                     readonly property real fullLen: Math.max(0, (theme.floatingMode ? parent.width : parent.height) - startPos)
                     readonly property real curLen: fullLen * win.animProgress
@@ -360,10 +368,10 @@ Scope {
                     Rectangle {
                         id: mainContainer
 
-                        x: theme.floatingMode ? 0 : (win.animSlideX - 1)
-                        y: theme.floatingMode ? (win.animSlideY - 1) : 0
-                        width: parent.width + (theme.floatingMode ? 0 : 1)
-                        height: parent.height + (theme.floatingMode ? 1 : 0)
+                        x: theme.floatingMode ? 0 : (win.animSlideX - (barAttachment.expanded ? 1 : 0))
+                        y: theme.floatingMode ? (win.animSlideY - (barAttachment.expanded ? 1 : 0)) : 0
+                        width: parent.width + (!theme.floatingMode && barAttachment.expanded ? 1 : 0)
+                        height: parent.height + (theme.floatingMode && barAttachment.expanded ? 1 : 0)
                         opacity: win.animOpacity
                         color: theme.popupBgColor
                         border.width: 1

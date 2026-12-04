@@ -5,6 +5,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Hyprland
 import Quickshell.Services.SystemTray
+import "bar_attachment" as Bar
 
 Scope {
     id: root
@@ -279,8 +280,14 @@ Scope {
                     }
                 }
 
+                Bar.BarAttachment {
+                    id: barAttachment
+                    screenName: win.screen?.name ?? ""
+                }
+
                 // Full-bar seam lines extending from trayBar corners along the bar edge
                 Rectangle {
+                    visible: barAttachment.expanded
                     readonly property real fullLen: Math.max(0, theme.floatingMode ? (trayClipViewport.x + trayBar.x + 1) : (trayClipViewport.y + trayClipViewport.height - trayBar.height + 1))
                     readonly property real curLen: fullLen * win.animProgress
 
@@ -293,6 +300,7 @@ Scope {
                 }
 
                 Rectangle {
+                    visible: barAttachment.expanded
                     readonly property real startPos: theme.floatingMode ? (trayClipViewport.x + trayBar.x + trayBar.width - 1) : (trayClipViewport.y + trayClipViewport.height - 1)
                     readonly property real fullLen: Math.max(0, (theme.floatingMode ? parent.width : parent.height) - startPos)
                     readonly property real curLen: fullLen * win.animProgress
@@ -509,10 +517,10 @@ Scope {
                             anchors.top: theme.floatingMode ? parent.top : undefined
                             anchors.left: theme.floatingMode ? undefined : parent.left
                             anchors.right: theme.floatingMode ? parent.right : undefined
-                            anchors.leftMargin: theme.floatingMode ? 0 : -1
-                            anchors.topMargin: theme.floatingMode ? -1 : 0
-                            width: Math.max(34, mainLayout.implicitWidth + 16) + (theme.floatingMode ? 0 : 1)
-                            height: Math.max(34, mainLayout.implicitHeight + 16) + (theme.floatingMode ? 1 : 0)
+                            anchors.leftMargin: !theme.floatingMode && barAttachment.expanded ? -1 : 0
+                            anchors.topMargin: theme.floatingMode && barAttachment.expanded ? -1 : 0
+                            width: Math.max(34, mainLayout.implicitWidth + 16) + (!theme.floatingMode && barAttachment.expanded ? 1 : 0)
+                            height: Math.max(34, mainLayout.implicitHeight + 16) + (theme.floatingMode && barAttachment.expanded ? 1 : 0)
                             opacity: win.animOpacity
                             color: theme.popupBgColor
                             border.width: 1

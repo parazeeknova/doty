@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
+import "bar_attachment" as Bar
 
 Scope {
     id: root
@@ -519,8 +520,13 @@ Scope {
                     onCleared: win.closePopup()
                 }
 
+                Bar.BarAttachment {
+                    id: barAttachment
+                    screenName: win.modelData.name
+                }
+
                 Repeater {
-                    model: 2
+                    model: barAttachment.expanded ? 2 : 0
 
                     Rectangle {
                         required property int index
@@ -548,10 +554,11 @@ Scope {
                     clip: true
 
                     Rectangle {
-                        width: parent.width + (theme.floatingMode ? 0 : 1)
-                        height: parent.height + (theme.floatingMode ? 1 : 0)
-                        x: theme.floatingMode ? 0 : -1 - win.slide * width
-                        y: theme.floatingMode ? -1 - win.slide * height : 0
+                        readonly property int overlap: barAttachment.expanded ? 1 : 0
+                        width: parent.width + (theme.floatingMode ? 0 : overlap)
+                        height: parent.height + (theme.floatingMode ? overlap : 0)
+                        x: theme.floatingMode ? 0 : -overlap - win.slide * width
+                        y: theme.floatingMode ? -overlap - win.slide * height : 0
                         opacity: 1 - win.slide
                         color: theme.popupBgColor
                         border.color: theme.accent

@@ -6,6 +6,7 @@ import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import "media_viewer.js" as MediaViewer
+import "bar_attachment" as Bar
 
 ShellRoot {
     id: root
@@ -468,8 +469,13 @@ ShellRoot {
                 onCleared: panel.closePanel()
             }
 
+            Bar.BarAttachment {
+                id: barAttachment
+                screenName: panel.modelData.name
+            }
+
             Repeater {
-                model: 2
+                model: barAttachment.expanded ? 2 : 0
 
                 Rectangle {
                     required property int index
@@ -495,8 +501,8 @@ ShellRoot {
 
                 Rectangle {
                     anchors.fill: parent
-                    anchors.leftMargin: panel.horizontal ? 0 : -1
-                    anchors.topMargin: panel.horizontal ? -1 : 0
+                    anchors.leftMargin: !panel.horizontal && barAttachment.expanded ? -1 : 0
+                    anchors.topMargin: panel.horizontal && barAttachment.expanded ? -1 : 0
                     color: theme.popupBgColor
                     enabled: !panel.closing
                     opacity: 1 - panel.slide * 0.45

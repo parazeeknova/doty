@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Services.SystemTray
 import Quickshell.Wayland
+import "bar_attachment" as Bar
 
 Scope {
     id: root
@@ -22,6 +23,10 @@ Scope {
     property int lastKbdBrightness: -1
     property int kbdPollCount: 0
     property string lastPlatformProfile: ""
+    property string pendingPowerAdjustment: ""
+    property var pendingPowerSource: ({})
+    property int powerCapacity: 0
+    readonly property bool showingPower: kind === "power-ac" || kind === "power-battery"
     property int trayItemCount: 0
     property bool pomoActive: false
     property double pomoEndTime: 0
@@ -339,6 +344,59 @@ Scope {
         }
     }
 
+    function queuePowerAdjustment(text) {
+        if (powerTransition.running || (root.visibleNow && root.message === text))
+            return;
+        root.pendingPowerAdjustment = text;
+        powerAdjustment.restart();
+    }
+
+    IpcHandler {
+        target: "osd"
+
+        function powerSourceChanged(onAc: bool, capacity: int): void {
+            root.pendingPowerSource = {
+                onAc,
+                capacity
+            };
+            powerAdjustment.stop();
+            powerTransition.restart();
+            powerSummary.restart();
+            kbdBacklightFile.reload();
+            platformProfileFile.reload();
+        }
+    }
+
+    // Firmware and the battery daemon can emit related changes in either order.
+    Timer {
+        id: powerAdjustment
+        interval: 400
+        onTriggered: {
+            if (!root.visibleNow || root.message !== root.pendingPowerAdjustment) {
+                const profile = root.pendingPowerAdjustment.startsWith("profile:");
+                root.showOSD(root.pendingPowerAdjustment, profile ? "good" : "info", profile ? 1500 : 1200);
+            }
+        }
+    }
+
+    Timer {
+        id: powerTransition
+        interval: 1600
+    }
+
+    Timer {
+        id: powerSummary
+        interval: 450
+        onTriggered: {
+            // A low-battery warning takes precedence over a source change.
+            if (root.visibleNow && root.kind === "bad" && root.message.includes("battery"))
+                return;
+            const source = root.pendingPowerSource;
+            root.powerCapacity = source.capacity;
+            root.showOSD(source.onAc ? "AC connected" : "On battery", source.onAc ? "power-ac" : "power-battery", 2300);
+        }
+    }
+
     Component.onCompleted: {
         root.refreshState();
         SystemTray.isService = true;
@@ -541,7 +599,7 @@ Scope {
             if (!isNaN(intVal)) {
                 if (root.kbdPollCount > 5 && lastKbdBrightness !== -1 && lastKbdBrightness !== intVal) {
                     var pct = Math.round((intVal / 3) * 100);
-                    root.showOSD("kbd brightness " + pct + "%", "info", 1200);
+                    root.queuePowerAdjustment("kbd brightness " + pct + "%");
                 }
                 lastKbdBrightness = intVal;
                 root.kbdPollCount++;
@@ -565,7 +623,7 @@ Scope {
             if (val !== "") {
                 if (lastPlatformProfile !== "" && lastPlatformProfile !== val) {
                     var displayProfile = val.toLowerCase();
-                    root.showOSD("profile: " + displayProfile, "good", 1500);
+                    root.queuePowerAdjustment("profile: " + displayProfile);
                 }
                 lastPlatformProfile = val;
             }
@@ -590,9 +648,9 @@ Scope {
                 readonly property bool isPercent: root.getPercentage(root.message) !== -1
                 readonly property bool isMutedMsg: lowerMsg.includes("mute")
                 readonly property color iconTone: root.getIconColor(root.message)
-                readonly property color cardTone: (root.kind === "bad" || root.isOverdriveVolume(root.message) || isMutedMsg) ? theme.error : (root.kind === "warn" ? theme.tertiary : theme.accent)
+                readonly property color cardTone: (root.kind === "bad" || root.isOverdriveVolume(root.message) || isMutedMsg) ? theme.error : (root.kind === "warn" || root.kind === "power-battery" ? theme.tertiary : theme.accent)
                 readonly property int endStub: 8
-                readonly property int cardWidth: isPercent ? 218 : Math.max(128, Math.min(280, Math.ceil(fallbackIcon.implicitWidth + (fallbackIcon.visible ? 6 : 0) + fallbackLabel.implicitWidth) + 24))
+                readonly property int cardWidth: root.showingPower ? 196 : (isPercent ? 218 : Math.max(128, Math.min(280, Math.ceil(fallbackIcon.implicitWidth + (fallbackIcon.visible ? 6 : 0) + fallbackLabel.implicitWidth) + 24)))
                 readonly property int cardHeight: Math.ceil(mainLayout.implicitHeight) + 16
 
                 onIsShownChanged: {
@@ -729,8 +787,14 @@ Scope {
                     }
                 }
 
+                Bar.BarAttachment {
+                    id: barAttachment
+                    screenName: win.screen?.name ?? ""
+                }
+
                 // Full-bar seam lines extending from OSD corners along the bar edge
                 Rectangle {
+                    visible: barAttachment.expanded
                     readonly property real fullLen: Math.max(0, theme.floatingMode ? (cardViewport.x + 1) : (cardViewport.y + 1))
                     readonly property real curLen: fullLen * win.animProgress
 
@@ -743,6 +807,7 @@ Scope {
                 }
 
                 Rectangle {
+                    visible: barAttachment.expanded
                     readonly property real startPos: theme.floatingMode ? (cardViewport.x + cardViewport.width - 1) : (cardViewport.y + cardViewport.height - 1)
                     readonly property real fullLen: Math.max(0, (theme.floatingMode ? parent.width : parent.height) - startPos)
                     readonly property real curLen: fullLen * win.animProgress
@@ -775,10 +840,10 @@ Scope {
 
                             anchors.left: parent.left
                             anchors.top: parent.top
-                            anchors.leftMargin: theme.floatingMode ? 0 : -1
-                            anchors.topMargin: theme.floatingMode ? -1 : 0
-                            width: theme.floatingMode ? win.cardWidth : (win.cardWidth + 1)
-                            height: theme.floatingMode ? (win.cardHeight + 1) : win.cardHeight
+                            anchors.leftMargin: !theme.floatingMode && barAttachment.expanded ? -1 : 0
+                            anchors.topMargin: theme.floatingMode && barAttachment.expanded ? -1 : 0
+                            width: win.cardWidth + (!theme.floatingMode && barAttachment.expanded ? 1 : 0)
+                            height: win.cardHeight + (theme.floatingMode && barAttachment.expanded ? 1 : 0)
                             opacity: win.animOpacity
                             color: theme.popupBgColor
                             border.width: 1
@@ -869,13 +934,43 @@ Scope {
                                     }
                                 }
 
+                                Column {
+                                    width: parent.width
+                                    spacing: 5
+                                    visible: root.showingPower
+
+                                    Text {
+                                        text: (root.kind === "power-ac" ? "󰂄  " : "󰁹  ") + root.message + "  ·  " + root.powerCapacity + "%"
+                                        color: win.cardTone
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
+
+                                    Text {
+                                        text: "󰓅  Profile  " + root.lastPlatformProfile.replace(/-/g, " ")
+                                        visible: root.lastPlatformProfile !== ""
+                                        color: theme.fg
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                    }
+
+                                    Text {
+                                        text: "󰌶  Keyboard  " + Math.round(root.lastKbdBrightness / 3 * 100) + "%"
+                                        visible: root.lastKbdBrightness >= 0
+                                        color: theme.fg
+                                        font.family: "FiraCode Nerd Font"
+                                        font.pixelSize: 9
+                                    }
+                                }
+
                                 // Compact Status Pill (Caps, Mute, Profile, Recording, OCR, Wallpaper, Battery Alerts)
                                 Row {
                                     id: fallbackRow
 
                                     spacing: 6
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    visible: !win.isPercent
+                                    visible: !win.isPercent && !root.showingPower
 
                                     Text {
                                         id: fallbackIcon

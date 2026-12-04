@@ -1,4 +1,5 @@
 BarTooltip 1.0 bar_tooltip.qml
+AuthorizePopup 1.0 authorize_popup.qml
 CenterIndicators 1.0 center_indicators.qml
 LayoutModeIcon 1.0 layout_mode_icon.qml
 TrayArrow 1.0 tray_arrow.qml
