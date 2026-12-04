@@ -477,6 +477,27 @@ hl.bind("SUPER_L", hl.dsp.workspace.toggle_special("magic"), {
 ---   Screenshots ---
 ---------------------
 
+if hl.plugin.hyprcapture then
+	hl.config({
+		plugin = {
+			hyprcapture = {
+				selection_guides = false,
+				ocr_mode = "both",
+				ocr_languages = "eng",
+				remember_settings = true,
+				hdr_save_sdr = true,
+				hdr_clipboard_format = "sdr",
+				screenshot_notification = false,
+				thumbnail_max_width = 160,
+				thumbnail_max_height = 104,
+				thumbnail_margin = 16,
+				thumbnail_rounding = 8,
+				thumbnail_border_size = 1,
+			},
+		},
+	})
+end
+
 hl.bind("Print", hl.dsp.exec_cmd("wabi-desktop capture screen"), { locked = true, description = "Screenshot monitor" })
 hl.bind(mainMod .. " + SHIFT + S", function()
 	if hl.plugin.hyprcapture then

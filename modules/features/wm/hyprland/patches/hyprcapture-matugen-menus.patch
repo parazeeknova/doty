@@ -1,0 +1,289 @@
+--- a/src/ui/material_icon.hpp
++++ b/src/ui/material_icon.hpp
+@@ -5,6 +5,7 @@
+ #include <QCryptographicHash>
+ #include <QIconEngine>
+ #include <QPainter>
++#include <QPalette>
+ #include <QPixmapCache>
+ #include <QSvgRenderer>
+ #include <QtMath>
+@@ -13,6 +14,15 @@
+ #include <memory>
+
+ namespace hyprcapture::ui {
++inline QColor paletteIconColor(const QPalette& palette, const QColor& surface) {
++    const auto accent = palette.color(QPalette::Highlight);
++    const bool dark = surface.lightness() < 128;
++    if ((accent.lightness() < 128) != dark)
++        return accent;
++    const auto window = palette.color(QPalette::Window);
++    return (window.lightness() < 128) != dark ? window : palette.color(QPalette::WindowText);
++}
++
+ // Cache by physical size, color, rotation and state, never a fixed 24px raster.
+ // The shared, bounded Qt cache also reuses icons between monitor toolbars.
+ class MaterialIconEngine final : public QIconEngine {
+--- a/src/ui/capture_overlay.cpp
++++ b/src/ui/capture_overlay.cpp
+@@ -701,7 +701,9 @@
+ }
+
+ QIcon toolbarIcon(std::string_view name, double rotationDegrees = 0.0) {
+-    return hyprcapture::ui::materialIcon(name, QApplication::palette().color(QPalette::WindowText), rotationDegrees);
++    const auto palette = QApplication::palette();
++    return hyprcapture::ui::materialIcon(
++        name, hyprcapture::ui::paletteIconColor(palette, palette.color(QPalette::Window)), rotationDegrees);
+ }
+
+ QColor followSystemColor() {
+@@ -741,6 +743,7 @@
+                "#toolbar { background: %1; border: 1px solid %2; border-radius: 8px; }"
+                "QPushButton { color: %3; background: transparent; padding: 6px 10px; border: none; border-radius: 5px; outline: none; }"
+                "QPushButton:hover { background: %4; }"
++               "#inlineSelectButton { border-radius: 0; } #inlineSelectButton:pressed { color: %3; background: %5; }"
+                "QPushButton:checked { color: %3; background: %5; }"
+                "QPushButton:pressed { color: %6; background: %7; }"
+                "#dynamicRangeControl QPushButton:checked, #dynamicRangeControl QPushButton:pressed { color: %3; background: %8; }"
+@@ -781,13 +784,14 @@
+-    const QColor highlightedText = palette.color(QPalette::HighlightedText);
++    const QColor highlightedText = hyprcapture::ui::paletteIconColor(palette, highlight);
+     const QColor border = mixedColor(text, window, 0.55);
+     const QColor hover = mixedColor(window, highlight, 0.16);
+
+     return QStringLiteral(
+-               "#inlineSelectPopup { background: %1; border: 1px solid %2; border-radius: 7px; }"
+-               "#inlineSelectPopup QPushButton { color: %3; background: transparent; padding: 7px 12px; border: none; border-radius: 5px; text-align: left; }"
++               "#inlineSelectPopup { background: %1; border: 1px solid %2; border-radius: 0; }"
++               "#inlineSelectScroll, #inlineSelectViewport, #inlineSelectContent { background: transparent; }"
++               "#inlineSelectPopup QPushButton { color: %3; background: transparent; padding: 3px 7px; border: none; border-radius: 0; text-align: left; }"
+                "#inlineSelectPopup QPushButton:hover { background: %4; }"
+                "#inlineSelectPopup QPushButton:checked { color: %5; background: %6; }")
+-        .arg(cssRgba(window, 246), cssRgba(border, 150), cssRgba(text), cssRgba(hover, 210), cssRgba(highlightedText), cssRgba(highlight));
++        .arg(window.name(), cssRgba(border, 150), cssRgba(text), hover.name(), cssRgba(highlightedText), cssRgba(highlight));
+ }
+
+ bool imageSizeWithinBounds(const QSize& size) {
+@@ -1236,10 +1240,10 @@
+         painter.drawRoundedRect(QRectF(rect()), 5, 5);
+     }
+
+-    // The icon brightens with the switch so the state reads at a glance.
++    // Keep the palette accent and dim it in the off state.
+     const QRect iconRect(10, (height() - 16) / 2, 16, 16);
+     painter.setOpacity(0.5 + 0.5 * on);
+-    hyprcapture::ui::materialIcon(m_iconName, mixedColor(ink, highlight, 0.6 * on)).paint(&painter, iconRect);
++    hyprcapture::ui::materialIcon(m_iconName, hyprcapture::ui::paletteIconColor(palette, window)).paint(&painter, iconRect);
+     painter.setOpacity(1.0);
+     painter.setPen(ink);
+     const QRect track(width() - 10 - 26, (height() - 14) / 2, 26, 14);
+@@ -1260,6 +1264,7 @@
+     layout->setContentsMargins(0, 0, 0, 0);
+
+     m_button = new QPushButton(this);
++    m_button->setObjectName("inlineSelectButton");
+     m_button->setCheckable(true);
+     m_button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+     m_button->setLayoutDirection(Qt::RightToLeft);
+@@ -1281,15 +1286,20 @@
+     auto* panelLayout = new QVBoxLayout(m_panel);
+     panelLayout->setContentsMargins(0, 0, 0, 0);
+     auto* scroll = new QScrollArea(m_panel);
++    scroll->setObjectName("inlineSelectScroll");
++    scroll->viewport()->setObjectName("inlineSelectViewport");
++    scroll->viewport()->setAutoFillBackground(false);
+     scroll->setFrameShape(QFrame::NoFrame);
+     scroll->setWidgetResizable(true);
+     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+     auto* content = new QWidget(scroll);
++    content->setObjectName("inlineSelectContent");
+     scroll->setWidget(content);
++    content->setAutoFillBackground(false);
+     panelLayout->addWidget(scroll);
+     m_panelLayout = new QVBoxLayout(content);
+-    m_panelLayout->setContentsMargins(5, 5, 5, 5);
+-    m_panelLayout->setSpacing(2);
++    m_panelLayout->setContentsMargins(3, 3, 3, 3);
++    m_panelLayout->setSpacing(0);
+     updateButtonIcon();
+ }
+
+@@ -1303,7 +1313,7 @@
+     for (const auto& item : m_items) {
+         const auto found = m_labels.find(item);
+         const auto label = hyprcapture::ui::uiText(found == m_labels.end() ? item : found->second);
+-        auto* button = new QPushButton(m_button->fontMetrics().elidedText(label, Qt::ElideRight, 380), m_panelLayout->parentWidget());
++        auto* button = new QPushButton(m_button->fontMetrics().elidedText(label, Qt::ElideRight, 268), m_panelLayout->parentWidget());
+         button->setToolTip(label);
+         button->setProperty("value", item);
+         button->setCheckable(true);
+@@ -1319,11 +1329,11 @@
+     int width = 0;
+     const auto metrics = m_button->fontMetrics();
+     for (const auto& item : m_items)
+-        width = std::max(width, metrics.horizontalAdvance(buttonText(item)) + 42);
++        width = std::max(width, metrics.horizontalAdvance(buttonText(item)) + 28);
+     m_buttonWidth = m_compactWidth > 0 ? std::min(width, m_compactWidth) : width;
+     m_button->setMinimumWidth(m_buttonWidth);
+     m_button->setMaximumWidth(m_compactWidth > 0 ? m_compactWidth : QWIDGETSIZE_MAX);
+-    m_panel->setMinimumWidth(std::min(width, 440));
++    m_panel->setMinimumWidth(std::min(width, 300));
+
+     if (m_current.isEmpty() && !m_items.isEmpty())
+         setCurrentText(m_items.first());
+@@ -1345,7 +1355,7 @@
+     m_current = text;
+     const auto fullText = buttonText(text);
+     m_button->setToolTip(fullText + (m_hint.isEmpty() ? QString{} : "\n" + m_hint));
+-    m_button->setText(m_compactWidth > 0 ? m_button->fontMetrics().elidedText(fullText, Qt::ElideRight, std::max(30, m_compactWidth - 42)) : fullText);
++    m_button->setText(m_compactWidth > 0 ? m_button->fontMetrics().elidedText(fullText, Qt::ElideRight, std::max(30, m_compactWidth - 28)) : fullText);
+     for (auto* button : m_panel->findChildren<QPushButton*>())
+         button->setChecked(button->property("value").toString() == text);
+ }
+@@ -1405,8 +1415,8 @@
+ }
+
+ void InlineSelect::positionPopup() {
+-    m_panel->setFixedSize(std::min(std::max(160, m_panel->minimumWidth()), std::max(1, m_popupParent->width() - 16)),
+-                          std::min(std::max(40, m_panelLayout->sizeHint().height() + 4), std::min(360, std::max(1, m_popupParent->height() - 16))));
++    m_panel->setFixedSize(std::min(std::max(104, m_panel->minimumWidth()), std::max(1, m_popupParent->width() - 16)),
++                          std::min(std::max(30, m_panelLayout->sizeHint().height() + 4), std::min(280, std::max(1, m_popupParent->height() - 16))));
+     QPoint pos = mapTo(m_popupParent, QPoint(0, height() + 5));
+     if (pos.x() + m_panel->width() > m_popupParent->width() - 8)
+         pos.setX(std::max(8, m_popupParent->width() - m_panel->width() - 8));
+--- a/src/ui/annotation_editor.cpp
++++ b/src/ui/annotation_editor.cpp
+@@ -1653,7 +1653,7 @@
+
+ // Official Material Symbols Rounded, rendered directly from SVG at device DPI.
+ QIcon toolIcon(Tool tool, Variant variant, bool dark, const QColor&) {
+-    const QColor ink = themeColors(dark).ink;
++    const QColor iconColor = hyprcapture::ui::paletteIconColor(QApplication::palette(), themeColors(dark).surface);
+     const bool filled = variant == Variant::Filled || variant == Variant::RoundedFilled;
+     const char* name = "arrow_selector_tool";
+     qreal rotation = 0;
+@@ -1676,11 +1676,11 @@
+         case Tool::Mosaic: name = "blur_on"; break;
+         case Tool::Spotlight: name = "center_focus_strong"; break;
+     }
+-    return hyprcapture::ui::materialIcon(name, ink, rotation);
++    return hyprcapture::ui::materialIcon(name, iconColor, rotation);
+ }
+
+ QIcon actionIcon(const QString& action, bool dark, const QColor&) {
+-    const QColor ink = themeColors(dark).ink;
++    const QColor iconColor = hyprcapture::ui::paletteIconColor(QApplication::palette(), themeColors(dark).surface);
+     static const std::map<QString, std::string_view> names{
+         {"color", "palette"}, {"undo", "undo"}, {"redo", "redo"},
+         {"save", "save"}, {"pin", "push_pin"}, {"confirm", "check"}, {"cancel", "close"},
+@@ -1688,7 +1688,7 @@
+         {"clear", "delete"}, {"reselect", "restart_alt"}, {"more", "more_horiz"}};
+     const auto found = names.find(action);
+     return hyprcapture::ui::materialIcon(found == names.end() ? "more_horiz" : found->second,
+-                                        ink);
++                                        iconColor);
+ }
+
+ void paintStripButton(QWidget* widget, const QString& hint, const QIcon& icon, bool dark, bool checked, bool hover, bool focus) {
+@@ -2043,7 +2043,7 @@
+         themeDark->setIcon(actionIcon("dark", dark, canvas->color));
+         themeLight->setIcon(actionIcon("light", dark, canvas->color));
+         ocr->dark = dark;
+-        ocr->setIcon(hyprcapture::ui::materialIcon("document_scanner", colors.ink));
++        ocr->setIcon(hyprcapture::ui::materialIcon("document_scanner", hyprcapture::ui::paletteIconColor(QApplication::palette(), colors.surface)));
+         updateColor();
+         positionToolbar();
+     }
+@@ -2239,7 +2239,7 @@
+     ui.more = action({}, "annotationMore");
+
+     auto* variantRow = new QHBoxLayout(ui.variantPanel);
+-    variantRow->setContentsMargins(5, 6, 5, 6);
++    variantRow->setContentsMargins(3, 3, 3, 3);
+     variantRow->setSpacing(2);
+     const std::vector<Impl::Choice> options = {
+         {1, Tool::Rectangle, Variant::Outline, "annotationVariantRectOutline"},
+@@ -2342,7 +2342,7 @@
+     colorRows->addStretch();
+
+     auto* moreRows = new QHBoxLayout(ui.morePanel);
+-    moreRows->setContentsMargins(5, 6, 5, 6);
++    moreRows->setContentsMargins(3, 3, 3, 3);
+     moreRows->setSpacing(2);
+     const auto overflow = [&](const char* name) {
+         auto* button = new StripActionButton({}, ui.morePanel);
+--- a/src/ui/thumbnail_style.hpp
++++ b/src/ui/thumbnail_style.hpp
+@@ -27,9 +27,9 @@
+     const auto fg = palette.color(QPalette::WindowText);
+     const auto highlight = palette.color(QPalette::Highlight);
+     return QStringLiteral(
+-        "#thumbnailMenu { background: rgba(%1,%2,%3,242); border: 1px solid rgba(%4,%5,%6,90); border-radius: 7px; }"
++        "#thumbnailMenu { background: rgb(%1,%2,%3); border: 1px solid rgba(%4,%5,%6,90); border-radius: 0; }"
+         "#thumbnailMenu QLabel { color: rgba(%4,%5,%6,255); background: transparent; border: none; }"
+-        "#thumbnailMenu QPushButton { color: rgba(%4,%5,%6,255); background: transparent; padding: 7px 10px; border: none; border-radius: 5px; text-align: left; }"
++        "#thumbnailMenu QPushButton { color: rgba(%4,%5,%6,255); background: transparent; padding: 3px 7px; border: none; border-radius: 0; text-align: left; }"
+         "#thumbnailMenu QPushButton:hover { background: rgba(%7,%8,%9,75); }")
+         .arg(bg.red()).arg(bg.green()).arg(bg.blue()).arg(fg.red()).arg(fg.green()).arg(fg.blue()).arg(highlight.red()).arg(highlight.green()).arg(highlight.blue());
+ }
+@@ -123,11 +123,11 @@
+     const QColor highlight = alpha(palette.color(QPalette::Highlight), 75);
+     return imageStyleSheet() +
+            QStringLiteral("#thumbnail { background: transparent; border: none; }"
+-                          "#thumbnailMenu { background: rgba(%1,%2,%3,242); border: none; }"
+-                          "#thumbnailOpenWithMenu { background: rgba(%1,%2,%3,242); border: none; }"
+-                          "#thumbnailMenu QPushButton { color: rgba(%4,%5,%6,255); background: transparent; padding: 7px 10px; border: none; "
++                          "#thumbnailMenu { background: rgb(%1,%2,%3); border: none; border-radius: 0; }"
++                          "#thumbnailOpenWithMenu { background: rgb(%1,%2,%3); border: none; border-radius: 0; }"
++                          "#thumbnailMenu QPushButton { color: rgba(%4,%5,%6,255); background: transparent; padding: 3px 7px; border: none; "
+                           "text-align: left; }"
+-                          "#thumbnailOpenWithMenu QPushButton { color: rgba(%4,%5,%6,255); background: transparent; padding: 7px 10px; border: none; "
++                          "#thumbnailOpenWithMenu QPushButton { color: rgba(%4,%5,%6,255); background: transparent; padding: 3px 7px; border: none; "
+                           "text-align: left; }"
+                           "#thumbnailMenu QPushButton:disabled { color: rgba(%4,%5,%6,100); }"
+                           "#thumbnailMenu QPushButton:hover { background: rgba(%7,%8,%9,75); }"
+--- a/src/ui/result_thumbnail.cpp
++++ b/src/ui/result_thumbnail.cpp
+@@ -363,8 +363,8 @@
+     m_menuPanel->setObjectName("thumbnailMenu");
+     m_menuPanel->setAttribute(Qt::WA_StyledBackground);
+     auto* menuLayout = new QVBoxLayout(m_menuPanel);
+-    menuLayout->setContentsMargins(6, 6, 6, 6);
+-    menuLayout->setSpacing(2);
++    menuLayout->setContentsMargins(3, 3, 3, 3);
++    menuLayout->setSpacing(0);
+     const auto addAction = [&](const QString& text, auto callback, bool hideMenu = true, const QIcon& icon = {}) {
+         auto* buttonWidget = new QPushButton(text, m_menuPanel);
+         if (!icon.isNull())
+@@ -419,7 +419,7 @@
+     m_openWithPanel->setObjectName("thumbnailOpenWithMenu");
+     m_openWithPanel->setAttribute(Qt::WA_StyledBackground);
+     auto* openWithLayout = new QVBoxLayout(m_openWithPanel);
+-    openWithLayout->setContentsMargins(6, 6, 6, 6);
++    openWithLayout->setContentsMargins(3, 3, 3, 3);
+     openWithLayout->setSpacing(2);
+     for (const auto& app : openWithAppsForPath(m_path)) {
+         auto* appButton = new QPushButton(app.name, m_openWithPanel);
+--- a/src/ui/pinned_image.cpp
++++ b/src/ui/pinned_image.cpp
+@@ -1,4 +1,5 @@
+ #include "ui/pinned_image.hpp"
++#include "ui/material_icon.hpp"
+
+ #include "ui/clipboard_utils.hpp"
+
+@@ -125,9 +126,12 @@
+         const QRectF close = m_state->closeRect();
+         painter.setRenderHint(QPainter::Antialiasing);
+         painter.setPen(Qt::NoPen);
+-        painter.setBrush(m_hoverClose ? QColor(210, 45, 55, 235) : QColor(30, 32, 36, 205));
++        const auto palette = this->palette();
++        const auto surface = palette.color(m_hoverClose ? QPalette::Highlight : QPalette::Window);
++        const auto iconColor = hyprcapture::ui::paletteIconColor(palette, surface);
++        painter.setBrush(surface);
+         painter.drawRoundedRect(close, 7, 7);
+-        painter.setPen(QPen(Qt::white, 1.8, Qt::SolidLine, Qt::RoundCap));
++        painter.setPen(QPen(iconColor, 1.8, Qt::SolidLine, Qt::RoundCap));
+         painter.drawLine(close.topLeft() + QPointF(9, 9), close.bottomRight() - QPointF(9, 9));
+         painter.drawLine(close.topRight() + QPointF(-9, 9), close.bottomLeft() + QPointF(9, -9));
+     }

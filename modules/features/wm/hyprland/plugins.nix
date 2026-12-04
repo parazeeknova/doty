@@ -14,13 +14,52 @@
           inputs.lennette-private.legacyPackages.${pkgs.stdenv.hostPlatform.system}
         else
           pkgs;
-      hyprcapture = pluginPkgs.callPackage "${inputs.hyprcapture}/nix/package.nix" {
-        src = inputs.hyprcapture;
-        hyprland = config.programs.hyprland.package;
-        hyprlandPlugins = pluginPkgs.hyprlandPlugins.override {
+      hyprcapture =
+        (pluginPkgs.callPackage "${inputs.hyprcapture}/nix/package.nix" {
+          src = inputs.hyprcapture;
           hyprland = config.programs.hyprland.package;
-        };
-      };
+          hyprlandPlugins = pluginPkgs.hyprlandPlugins.override {
+            hyprland = config.programs.hyprland.package;
+          };
+          withAec = true;
+        }).overrideAttrs
+          (old: {
+            patches = (old.patches or [ ]) ++ [ ./patches/hyprcapture-matugen-menus.patch ];
+            buildInputs = old.buildInputs ++ [
+              pluginPkgs.qt6Packages.qt6ct
+              pluginPkgs.kdePackages.qtstyleplugin-kvantum
+            ];
+            qtWrapperArgs = (old.qtWrapperArgs or [ ]) ++ [
+              "--set QT_QPA_PLATFORMTHEME qt6ct"
+              "--set QT_STYLE_OVERRIDE kvantum"
+            ];
+            postPatch = (old.postPatch or "") + ''
+              substituteInPlace src/ui/capture_overlay.cpp \
+                --replace-fail 'constexpr int kModeIconSize = 24;' 'constexpr int kModeIconSize = 16;' \
+                --replace-fail 'constexpr int kCancelIconSize = 16;' 'constexpr int kCancelIconSize = 13;' \
+                --replace-fail 'constexpr int kConfirmIconSize = 20;' 'constexpr int kConfirmIconSize = 16;' \
+                --replace-fail 'constexpr int kSelectArrowIconSize = 12;' 'constexpr int kSelectArrowIconSize = 10;' \
+                --replace-fail '#toolbar { background: %1; border: 1px solid %2; border-radius: 8px; }' '#toolbar { background: %1; border: 1px solid %2; border-radius: 0; }' \
+                --replace-fail 'rootLayout->setContentsMargins(10, 7, 10, 7);' 'rootLayout->setContentsMargins(4, 2, 4, 2);' \
+                --replace-fail 'rootLayout->setSpacing(5);' 'rootLayout->setSpacing(3);' \
+                --replace-fail 'layout->setSpacing(4);' 'layout->setSpacing(2);' \
+                --replace-fail 'setFixedSize(36, 32)' 'setFixedSize(26, 24)' \
+                --replace-fail 'QSize(36, 32)' 'QSize(26, 24)' \
+                --replace-fail 'setFixedSize(48, 26)' 'setFixedSize(39, 22)' \
+                --replace-fail 'dynamicRangeLayout->setContentsMargins(3, 3, 3, 3);' 'dynamicRangeLayout->setContentsMargins(1, 1, 1, 1);' \
+                --replace-fail 'padding: 6px 10px;' 'padding: 2px 5px;'
+              substituteInPlace src/ui/annotation_editor.cpp \
+                --replace-fail 'QFrame#%1 { background: %2; border: 1px solid %3; border-radius: 6px; }' 'QFrame#%1 { background: %2; border: 1px solid %3; border-radius: 0; }' \
+                --replace-fail 'int rowHeight=36;' 'int rowHeight=26;' \
+                --replace-fail 'horizontalMargin = 6, verticalMargin = 5, spacing = 2' 'horizontalMargin = 4, verticalMargin = 2, spacing = 1' \
+                --replace-fail 'setFixedSize(this->hint.isEmpty() ? 36 : 64, 36);' 'setFixedSize(this->hint.isEmpty() ? 26 : 42, 26);' \
+                --replace-fail 'const int labelWidth = hint.isEmpty() ? 0 : 25;' 'constexpr int iconSize = 16; const int labelWidth = hint.isEmpty() ? 0 : 17;' \
+                --replace-fail '(labelWidth ? 2 : 0) + 22;' '(labelWidth ? 2 : 0) + iconSize;' \
+                --replace-fail 'font.setPixelSize(14);' 'font.setPixelSize(11);' \
+                --replace-fail '(widget->height() - 22) / 2, 22, 22' '(widget->height() - iconSize) / 2, iconSize, iconSize' \
+                --replace-fail 'widget->height() - 5, 18, 3' 'widget->height() - 4, 12, 2'
+            '';
+          });
       scrolloverview = pluginPkgs.gcc16Stdenv.mkDerivation {
         pname = "hyprland-scroll-overview";
         version = "0.1";
@@ -270,6 +309,7 @@
     in
     {
       home-manager.users.parazeeknova = {
+        home.packages = [ hyprcapture ];
         wayland.windowManager.hyprland.plugins = hyprPlugins;
       }
       // lib.optionalAttrs privateOverlay {
