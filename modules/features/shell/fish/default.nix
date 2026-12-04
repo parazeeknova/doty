@@ -49,17 +49,6 @@
           end
         '';
         shellInit = ''
-          # Start Hyprland via uwsm on tty1 login
-          if status is-login
-              if test (tty) = /dev/tty1
-                  if not set -q HYPRLAND_INSTANCE_SIGNATURE
-                      if systemd-cat --identifier=uwsm uwsm check may-start
-                          exec systemd-cat --identifier=uwsm uwsm start hyprland-uwsm.desktop
-                      end
-                  end
-              end
-          end
-
           if test -f ~/.fish_profile
               source ~/.fish_profile
           end

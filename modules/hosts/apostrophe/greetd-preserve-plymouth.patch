@@ -1,0 +1,33 @@
+--- a/greetd/src/session/worker.rs
++++ b/greetd/src/session/worker.rs
+@@ -1,4 +1,4 @@
+-use std::{env, ffi::CString, os::unix::net::UnixDatagram};
++use std::{env, ffi::CString, os::unix::net::UnixDatagram, path::Path};
+
+ use nix::{
+     sys::wait::waitpid,
+@@ -176,13 +176,17 @@
+             // Opening our target terminal.
+             let target_term = terminal::Terminal::open(&path)?;
+
+-            // Set the target VT mode to text for compatibility. Other login managers
+-            // set this to graphics, but that disallows start of textual applications,
+-            // which greetd aims to support.
+-            target_term.kd_setmode(terminal::KdMode::Text)?;
+-
+-            // Clear TTY so that it will be empty when we switch to it.
+-            target_term.term_clear()?;
++            // During graphical autologin, leave the boot splash in control of the
++            // active VT. Text greeters and later logins still reset the console.
++            let preserve_splash = !authenticate
++                && matches!(class, SessionClass::User)
++                && env::var_os("DOTY_PLYMOUTH_HANDOFF").as_deref() == Some("1".as_ref())
++                && Path::new("/run/plymouth/pid").exists()
++                && vt == target_term.vt_get_current()?;
++            if !preserve_splash {
++                target_term.kd_setmode(terminal::KdMode::Text)?;
++                target_term.term_clear()?;
++            }
+
+             // A bit more work if a VT switch is required.
+             if switch && vt != target_term.vt_get_current()? {

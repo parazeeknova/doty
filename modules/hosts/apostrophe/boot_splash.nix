@@ -10,6 +10,7 @@
     let
       plymouth = lib.getExe' config.boot.plymouth.package "plymouth";
       systemctl = lib.getExe' config.systemd.package "systemctl";
+      timeout = lib.getExe' pkgs.coreutils "timeout";
     in
     {
       # The internal panel is connected to NVIDIA in Ultimate (dGPU) mode.
@@ -35,40 +36,54 @@
         ];
       };
 
-      # Let tty1 autologin prepare the session while Plymouth still owns the VT.
-      systemd.services."getty@tty1" = {
-        overrideStrategy = "asDropin";
-        serviceConfig = {
-          TTYReset = false;
-          TTYVHangup = false;
-          TTYVTDisallocate = false;
-        };
+      services.greetd = {
+        greeterManagesPlymouth = true;
+        package = pkgs.greetd.overrideAttrs (old: {
+          patches = (old.patches or [ ]) ++ [ ./greetd-preserve-plymouth.patch ];
+        });
       };
-      systemd.services.plymouth-quit.wantedBy = lib.mkForce [ ];
+
+      systemd.services.greetd = {
+        environment.DOTY_PLYMOUTH_HANDOFF = "1";
+        # Type=idle can wait up to five seconds for unrelated startup jobs.
+        serviceConfig.Type = lib.mkForce "exec";
+        onFailure = [ "plymouth-quit.service" ];
+      };
+      systemd.services.plymouth-quit = {
+        wantedBy = lib.mkForce [ ];
+        unitConfig.ConditionPathExists = "/run/plymouth/pid";
+      };
       systemd.services.plymouth-quit-wait.wantedBy = lib.mkForce [ ];
 
-      # Restore the console if autologin or UWSM never reaches the handoff.
+      # Release the console if graphical startup is skipped or stalls.
       systemd.timers.plymouth-quit = {
         wantedBy = [ "timers.target" ];
-        timerConfig.OnActiveSec = "30s";
+        timerConfig = {
+          OnActiveSec = "20s";
+          AccuracySec = "1s";
+        };
       };
 
       systemd.services.doty-plymouth-handoff = {
-        description = "Release Plymouth for Hyprland";
+        description = "Release the Plymouth display for Hyprland";
         after = [ "plymouth-start.service" ];
         unitConfig.ConditionPathExists = "/run/plymouth/pid";
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${plymouth} quit --retain-splash";
-          TimeoutStartSec = "5s";
+          TimeoutStartSec = "2s";
         };
+        onFailure = [ "plymouth-quit.service" ];
       };
 
-      # UWSM prepares the user session before this hook. Plymouth releases DRM
-      # here and leaves its last frame for the compositor to replace.
-      systemd.user.services."wayland-wm@hyprland\\x2duwsm.desktop" = {
+      # UWSM has prepared the session by this point. Plymouth must release DRM
+      # before Hyprland can take it. Use the host's existing systemd authorization.
+      systemd.user.services."wayland-wm@hyprland.desktop" = {
         overrideStrategy = "asDropin";
-        serviceConfig.ExecStartPre = "-${systemctl} --no-ask-password start doty-plymouth-handoff.service";
+        # UWSM imports the login PATH. The default service PATH would hide
+        # Hyprland from start-hyprland's execvp lookup.
+        enableDefaultPath = false;
+        serviceConfig.ExecStartPre = "-${timeout} 3s ${systemctl} --no-ask-password start doty-plymouth-handoff.service";
       };
     };
 }

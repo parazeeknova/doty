@@ -9,6 +9,10 @@
     }:
     let
       sleepHelper = lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.doty-sleep;
+      hyprlandSession = pkgs.writeShellScript "doty-hyprland-session" ''
+        exec ${lib.getExe' config.systemd.package "systemd-cat"} --identifier=uwsm \
+          ${lib.getExe pkgs.uwsm} start -e -D Hyprland hyprland.desktop
+      '';
     in
     {
       imports = [
@@ -52,7 +56,7 @@
       ];
 
       # -- Boot --
-      boot.loader.timeout = 1;
+      boot.loader.timeout = 0;
       boot.loader.systemd-boot.enable = false;
       boot.loader.limine.enable = true;
       boot.loader.limine.efiInstallAsRemovable = false;
@@ -112,10 +116,16 @@
         LC_TIME = "en_IN";
       };
 
-      # -- Auto Login (TTY) --
-      services.getty = {
-        autologinUser = "parazeeknova";
-        autologinOnce = true;
+      # Start Hyprland on tty1 after the encrypted volumes are open.
+      services.greetd = {
+        enable = true;
+        settings = {
+          initial_session = {
+            command = "${hyprlandSession}";
+            user = "parazeeknova";
+          };
+          default_session.command = "${lib.getExe' config.services.greetd.package "agreety"} --cmd ${hyprlandSession}";
+        };
       };
 
       # -- Security --

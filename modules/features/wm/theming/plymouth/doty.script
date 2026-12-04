@@ -94,7 +94,12 @@ fun displayQuestion(text, answer) {
 }
 
 fun displayNormal() {
+    wasAsking = global.asking;
     global.asking = 0;
+    if (wasAsking) {
+        bootProgress(0, 0.05);
+        refresh();
+    }
 }
 
 fun showMessage(text) {
