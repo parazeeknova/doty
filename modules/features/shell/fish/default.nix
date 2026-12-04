@@ -53,8 +53,8 @@
           if status is-login
               if test (tty) = /dev/tty1
                   if not set -q HYPRLAND_INSTANCE_SIGNATURE
-                      if uwsm check may-start
-                          exec uwsm start hyprland-uwsm.desktop
+                      if systemd-cat --identifier=uwsm uwsm check may-start
+                          exec systemd-cat --identifier=uwsm uwsm start hyprland-uwsm.desktop
                       end
                   end
               end

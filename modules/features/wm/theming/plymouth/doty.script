@@ -41,7 +41,6 @@ fun refresh() {
 
     asking = global.asking;
     question = asking && global.prompt != "";
-    logo.SetOpacity(!asking);
     field.SetOpacity(asking);
     entry.SetOpacity(asking);
     promptLabel.SetOpacity(question);
