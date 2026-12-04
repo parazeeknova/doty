@@ -1,7 +1,8 @@
 local webapps = {}
 
+local youtube_music_workspace = "doty-youtube-music"
 local background_apps = {
-	{ class = "chrome-music.youtube.com__-", workspace = "doty-youtube-music" },
+	{ class = "chrome-music.youtube.com__-", workspace = youtube_music_workspace },
 }
 
 for _, app in ipairs(background_apps) do
@@ -42,6 +43,15 @@ function webapps.resize(x, y)
 		y = math.max(y, minimum_height - window.size.y)
 	end
 	hl.dispatch(hl.dsp.window.resize({ x = x, y = y, relative = true }))
+end
+
+function webapps.toggle_youtube_music()
+	local workspace = hl.get_active_special_workspace()
+	if workspace and workspace.name == "special:" .. youtube_music_workspace then
+		hl.dispatch(hl.dsp.workspace.toggle_special(youtube_music_workspace))
+	else
+		hl.dispatch(hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset youtube-music'))
+	end
 end
 
 function webapps.dismiss(window)

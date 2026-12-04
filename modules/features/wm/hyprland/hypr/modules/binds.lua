@@ -35,10 +35,7 @@ hl.bind(
 	mainMod .. " + SHIFT + ALT + X",
 	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset x')
 ) -- Open X
-hl.bind(
-	mainMod .. " + SHIFT + ALT + Y",
-	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset youtube-music')
-) -- Open YouTube Music
+hl.bind(mainMod .. " + SHIFT + ALT + Y", webapps.toggle_youtube_music) -- Toggle YouTube Music
 
 -- Browsers
 hl.bind(
