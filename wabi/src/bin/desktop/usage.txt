@@ -5,7 +5,7 @@ wabi-desktop record start region|window|screen [--desktop] [--mic] [--webcam[=/d
                    [--fps=N] [--codec=h264|hevc|vp9|av1] [--quality=low|med|high|lossless]
                    [--preset=ultrafast|superfast|veryfast|fast|medium|slow]
 wabi-desktop record toggle | stop | status | smaller | larger
-wabi-desktop clipboard history | copy ENTRY | open [ENTRY] | delete ENTRY | wipe
+wabi-desktop clipboard history | copy ENTRY | copy-location ENTRY | open [ENTRY] | delete ENTRY | wipe
 wabi-desktop clipboard paste-text [--copy-only] [TEXT] | paste-file [--copy-only] [--as-link] [FILE]
 wabi-desktop menu [GROUP] | select [PROMPT] | input [PROMPT] | file [DIRECTORY]
 wabi-desktop menu images [DIRECTORY] | keys tmux|herdr

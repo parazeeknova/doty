@@ -927,9 +927,30 @@ fn thumbnails(settings: &Settings, db: &Connection, keys: &[String]) -> Result<(
                     .context("missing format")?;
                 let status = Command::new("magick")
                     .args([
-                        "-limit", "thread", "1", "-limit", "time", "5", "-limit", "memory",
-                        "96MiB", "-limit", "map", "192MiB", "-limit", "disk", "384MiB", "-limit",
-                        "width", "24000", "-limit", "height", "24000",
+                        "-limit",
+                        "thread",
+                        "1",
+                        "-limit",
+                        "time",
+                        "5",
+                        "-limit",
+                        "memory",
+                        "96MiB",
+                        "-limit",
+                        "map",
+                        "192MiB",
+                        "-limit",
+                        "disk",
+                        "384MiB",
+                        "-limit",
+                        "width",
+                        "24000",
+                        "-limit",
+                        "height",
+                        "24000",
+                        // Downsample large JPEGs during decoding, before allocating the pixel cache.
+                        "-define",
+                        "jpeg:size=720x720",
                     ])
                     .arg(format!("{extension}:-[0]"))
                     .args([

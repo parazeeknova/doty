@@ -318,16 +318,34 @@ pub fn content_rating(result: &Classification, category: &str) -> Rating {
             return Rating::Sensitive;
         }
         if let Some(scores) = result.anime.as_ref().and_then(|a| a.tags.get("rating")) {
+            let general = score(scores, "rating:g");
             let unsafe_score = score(scores, "rating:q").max(score(scores, "rating:e"));
             let suggestive = score(scores, "rating:s");
             if unsafe_score >= 0.55 {
                 return Rating::Sensitive;
             }
-            if score(scores, "rating:g") >= 0.65
+            if general >= 0.65
                 && unsafe_score < 0.30
                 && suggestive < 0.30
                 && result.marqo_nsfw.is_none_or(|score| score <= 0.15)
                 && hints.is_none_or(|(safe, sensitive)| sensitive < -3.0 || sensitive - safe < 2.0)
+            {
+                return Rating::Safe;
+            }
+            // A Wallhaven SFW label can corroborate decisive anime ratings
+            // when Marqo is near its midpoint and SigLIP favors safe.
+            if general >= 0.90
+                && ["rating:q", "rating:e", "rating:s"]
+                    .iter()
+                    .all(|label| (0.0..=0.10).contains(&score(scores, label)))
+                && result.marqo_nsfw.is_some_and(|score| score <= 0.65)
+                && hints.is_some_and(|(safe, sensitive)| {
+                    safe.is_finite() && sensitive.is_finite() && safe > sensitive
+                })
+                && result
+                    .wallhaven
+                    .as_ref()
+                    .is_some_and(|source| source.purity == "sfw")
             {
                 return Rating::Safe;
             }
@@ -1355,6 +1373,71 @@ mod tests {
         assert_eq!(route(&result, 1920, 1080).rating, Rating::Safe);
         result.confirmed_rating = Some(Rating::Sensitive);
         assert_eq!(route(&result, 1920, 1080).rating, Rating::Sensitive);
+    }
+
+    #[test]
+    fn wallhaven_sfw_can_resolve_a_borderline_marqo_score() {
+        let mut result = anime(&[
+            ("rating:g", 0.952),
+            ("rating:s", 0.073),
+            ("rating:q", 0.0024),
+            ("rating:e", 0.00014),
+        ]);
+        result.general.as_mut().unwrap().attributes =
+            [("safe".into(), -6.50), ("sensitive".into(), -6.90)].into();
+        result.marqo_nsfw = Some(0.586);
+        assert_eq!(content_rating(&result, "Anime"), Rating::Uncertain);
+
+        result.wallhaven = Some(Source {
+            id: "mlzoy1".into(),
+            category: "anime".into(),
+            purity: "sfw".into(),
+            title: None,
+            tags: vec![],
+            identity: None,
+        });
+        let routed = route(&result, 1920, 1080);
+        assert_eq!(routed.rating, Rating::Safe);
+        assert!(routed.desktop);
+
+        result.marqo_nsfw = Some(0.75);
+        assert_eq!(content_rating(&result, "Anime"), Rating::Uncertain);
+        result.marqo_nsfw = Some(0.89);
+        assert_eq!(content_rating(&result, "Anime"), Rating::Sensitive);
+        result.marqo_nsfw = Some(0.586);
+
+        let scores = result
+            .anime
+            .as_mut()
+            .unwrap()
+            .tags
+            .get_mut("rating")
+            .unwrap();
+        scores.insert("rating:s".into(), 0.17);
+        assert_eq!(content_rating(&result, "Anime"), Rating::Uncertain);
+        let scores = result
+            .anime
+            .as_mut()
+            .unwrap()
+            .tags
+            .get_mut("rating")
+            .unwrap();
+        scores.insert("rating:s".into(), 0.073);
+        result
+            .general
+            .as_mut()
+            .unwrap()
+            .attributes
+            .insert("sensitive".into(), -5.50);
+        assert_eq!(content_rating(&result, "Anime"), Rating::Uncertain);
+        result
+            .general
+            .as_mut()
+            .unwrap()
+            .attributes
+            .insert("sensitive".into(), -6.90);
+        result.wallhaven.as_mut().unwrap().purity = "sketchy".into();
+        assert_eq!(content_rating(&result, "Anime"), Rating::Sensitive);
     }
 
     #[test]

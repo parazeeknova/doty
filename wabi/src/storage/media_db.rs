@@ -303,6 +303,31 @@ pub fn add_asset(conn: &Connection, asset_type_str: &str, source: &str) -> Resul
     Ok(id)
 }
 
+pub fn screenshot_for_bytes(conn: &Connection, data: &[u8]) -> rusqlite::Result<Option<PathBuf>> {
+    let mut statement = conn.prepare(
+        "SELECT source_path FROM assets
+         WHERE asset_type = 'screenshot' AND deleted_at IS NULL
+           AND (file_size = ?1 OR source_path LIKE '%.heic')
+         ORDER BY created_at DESC, id DESC",
+    )?;
+    let rows = statement.query_map([data.len() as i64], |row| row.get::<_, String>(0))?;
+    for row in rows {
+        let path = PathBuf::from(row?);
+        let companion = path.with_extension("png");
+        let paths = std::iter::once(&path)
+            .chain((path.extension().is_some_and(|ext| ext == "heic")).then_some(&companion));
+        for candidate in paths {
+            if fs::metadata(candidate)
+                .is_ok_and(|meta| meta.is_file() && meta.len() == data.len() as u64)
+                && fs::read(candidate).is_ok_and(|contents| contents == data)
+            {
+                return Ok(Some(candidate.to_owned()));
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn ensure_thumbnail(source: &Path, id: i64, asset_type: AssetType) {
     let thumb = thumbnail_path_for(id);
     if let Some(parent) = thumb.parent() {

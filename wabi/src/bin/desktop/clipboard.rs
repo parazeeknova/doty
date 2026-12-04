@@ -112,23 +112,13 @@ fn open(entry: &str) -> Result {
             return open_uri(text);
         }
     }
-    let suffix = match mime.as_str() {
-        "image/png" => ".png",
-        "image/jpeg" => ".jpg",
-        "image/gif" => ".gif",
-        "image/webp" => ".webp",
-        "image/bmp" => ".bmp",
-        "image/tiff" => ".tiff",
-        mime if mime.starts_with("text/") => ".txt",
-        _ => return Err("Only images, URLs, and text can be opened from clipboard history".into()),
+    let suffix = if mime.starts_with("text/") {
+        ".txt"
+    } else {
+        image_suffix(&mime)
+            .ok_or("Only images, URLs, and text can be opened from clipboard history")?
     };
-    let directory = private_dir(runtime()?.join("clipboard-open"))?;
-    let mut tmp = tempfile::Builder::new()
-        .prefix("clipboard-")
-        .suffix(suffix)
-        .tempfile_in(directory)?;
-    tmp.write_all(&data)?;
-    let (_, path) = tmp.keep()?;
+    let path = save_entry(&data, suffix)?;
     if suffix == ".txt"
         && let Some(editor) = std::env::var_os("VISUAL").or_else(|| std::env::var_os("EDITOR"))
     {
@@ -150,6 +140,48 @@ fn open(entry: &str) -> Result {
         }
     }
     open_uri(path.to_string_lossy().as_ref())
+}
+
+fn image_suffix(mime: &str) -> Option<&'static str> {
+    Some(match mime {
+        "image/png" => ".png",
+        "image/jpeg" => ".jpg",
+        "image/gif" => ".gif",
+        "image/webp" => ".webp",
+        "image/bmp" => ".bmp",
+        "image/tiff" => ".tiff",
+        "image/heic" | "image/heif" => ".heic",
+        "image/avif" => ".avif",
+        _ => return None,
+    })
+}
+
+fn save_entry(data: &[u8], suffix: &str) -> Result<PathBuf> {
+    let directory = private_dir(runtime()?.join("clipboard-open"))?;
+    let mut tmp = tempfile::Builder::new()
+        .prefix("clipboard-")
+        .suffix(suffix)
+        .tempfile_in(directory)?;
+    tmp.write_all(data)?;
+    let (_, path) = tmp.keep()?;
+    Ok(path)
+}
+
+fn copy_location(entry: &str) -> Result {
+    let data = cliphist("decode", entry)?;
+    let mime = data_type(&data)?;
+    let Some(suffix) = image_suffix(&mime) else {
+        return copy(&data, &mime, false);
+    };
+    let path = match wabi::media_db::screenshot_for_bytes(&wabi::media_db::open()?, &data)? {
+        Some(path) => path,
+        None => save_entry(&data, suffix)?,
+    };
+    copy(
+        path.as_os_str().as_bytes(),
+        "text/plain;charset=utf-8",
+        false,
+    )
 }
 
 fn open_uri(value: &str) -> Result {
@@ -286,6 +318,7 @@ pub fn run(args: &[String]) -> Result {
             copy(&data, &mime, false)?;
             Ok(())
         }
+        [action, entry] if action == "copy-location" => copy_location(entry),
         [action, entry] if action == "delete" => {
             cliphist("delete", entry)?;
             Ok(())

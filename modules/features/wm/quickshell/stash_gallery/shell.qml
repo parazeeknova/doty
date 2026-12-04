@@ -653,7 +653,7 @@ ShellRoot {
                                 id: headerButton
                                 glyph: "󰇙"
                                 hint: "Gallery options"
-                                marked: root.showNsfw || !root.showUnrated || root.onlyFavorites || root.onlyAvatars || headerMenu.visible
+                                marked: root.showNsfw || root.showUnrated || root.onlyFavorites || root.onlyAvatars || headerMenu.visible
                                 onClicked: headerMenu.open()
                             }
 
@@ -682,7 +682,7 @@ ShellRoot {
 
                                 ActionItem {
                                     glyph: "󰋽"
-                                    text: "Show unrated (may be NSFW)"
+                                    text: "Show unrated previews (may be NSFW)"
                                     checkable: true
                                     checked: root.showUnrated
                                     onTriggered: {
@@ -965,7 +965,7 @@ ShellRoot {
             required property var record
             property var thumb
             property bool previewRevealed: false
-            readonly property bool previewHidden: record.rating !== "safe" && !previewRevealed
+            readonly property bool previewHidden: !previewRevealed && (record.rating === "sensitive" || (record.rating !== "safe" && !root.showUnrated))
             readonly property bool showingActions: pointer.hovered || activeFocus
             property real reveal: showingActions ? 1 : 0
             clip: true

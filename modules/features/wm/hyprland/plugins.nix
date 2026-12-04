@@ -27,6 +27,7 @@
             patches = (old.patches or [ ]) ++ [
               ./patches/hyprcapture-matugen-menus.patch
               ./patches/hyprcapture-screenshot-notification.patch
+              ./patches/hyprcapture-wabi-history.patch
               ./patches/hyprcapture-thumbnail-viewer.patch
             ];
             buildInputs = old.buildInputs ++ [

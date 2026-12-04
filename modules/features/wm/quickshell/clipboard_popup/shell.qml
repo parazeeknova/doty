@@ -33,10 +33,11 @@ Scope {
         return "file://" + previewDirectory + "/" + id + ".png";
     }
 
-    function copyEntry(entry) {
+    function copyEntry(entry, location = false) {
         if (!entry)
             return;
         copyProc.entryText = entry;
+        copyProc.copyLocation = location;
         copyProc.running = true;
     }
 
@@ -229,8 +230,9 @@ Scope {
         id: copyProc
 
         property string entryText: ""
+        property bool copyLocation: false
 
-        command: ["bash", "-c", "set -o pipefail; wabi-desktop clipboard decode \"$1\" | wl-copy", "clipboard-copy", entryText]
+        command: ["/run/current-system/sw/bin/wabi-desktop", "clipboard", copyLocation ? "copy-location" : "copy", entryText]
         running: false
         onExited: function (code) {
             if (code === 0)
@@ -335,7 +337,7 @@ Scope {
                 }
 
                 function handleReturn() {
-                    root.copyEntry(root.selectedEntry);
+                    root.copyEntry(root.selectedEntry, true);
                 }
 
                 function handleTab() {
