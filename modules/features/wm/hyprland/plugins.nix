@@ -14,6 +14,13 @@
           inputs.lennette-private.legacyPackages.${pkgs.stdenv.hostPlatform.system}
         else
           pkgs;
+      hyprcapture = pluginPkgs.callPackage "${inputs.hyprcapture}/nix/package.nix" {
+        src = inputs.hyprcapture;
+        hyprland = config.programs.hyprland.package;
+        hyprlandPlugins = pluginPkgs.hyprlandPlugins.override {
+          hyprland = config.programs.hyprland.package;
+        };
+      };
       scrolloverview = pluginPkgs.gcc16Stdenv.mkDerivation {
         pname = "hyprland-scroll-overview";
         version = "0.1";
@@ -258,6 +265,7 @@
         hymission
         hyprbars
         layoutmode
+        hyprcapture
       ];
     in
     {

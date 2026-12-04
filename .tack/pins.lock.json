@@ -71,6 +71,14 @@
     "narHash": "sha256-U6drgGxWeWvoxqvmmgsD1XaeUyK048HpPw9/ZF5+Cg8=",
     "lastModified": 1792228536
   },
+  "hyprcapture": {
+    "type": "github",
+    "owner": "gfhdhytghd",
+    "repo": "HyprCapture",
+    "rev": "fc06a6efdd28e69a064dc937eb631bc6f58a836b",
+    "narHash": "sha256-4XuqNZi+RsDCF4B+06dpvP83xqOOtgA6mRCZ1e6JqUM=",
+    "lastModified": 1796349287
+  },
   "hyprglass": {
     "type": "github",
     "owner": "hyprnux",

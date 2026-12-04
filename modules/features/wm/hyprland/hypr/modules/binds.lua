@@ -478,11 +478,13 @@ hl.bind("SUPER_L", hl.dsp.workspace.toggle_special("magic"), {
 ---------------------
 
 hl.bind("Print", hl.dsp.exec_cmd("wabi-desktop capture screen"), { locked = true, description = "Screenshot monitor" })
-hl.bind(
-	mainMod .. " + SHIFT + S",
-	hl.dsp.exec_cmd("wabi-desktop capture region --edit"),
-	{ description = "Annotate a screenshot region" }
-)
+hl.bind(mainMod .. " + SHIFT + S", function()
+	if hl.plugin.hyprcapture then
+		hl.plugin.hyprcapture.open_editor()
+	else
+		hl.dispatch(hl.dsp.exec_cmd("wabi-desktop capture region --edit"))
+	end
+end, { description = "Annotate a screenshot" })
 hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd("wabi-desktop capture region"), { description = "Screenshot region" })
 hl.bind(
 	mainMod .. " + SHIFT + X",

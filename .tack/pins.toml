@@ -76,6 +76,10 @@ url = "github:0xc000022070/zen-browser-flake"
 home-manager = "home-manager"
 nixpkgs = "nixpkgs"
 
+[inputs.hyprcapture]
+url = "github:gfhdhytghd/HyprCapture/master"
+type = "fetch"
+
 # Plugin source revisions tested against the Lennette-patched Hyprland compositor.
 
 [inputs.hymission]
