@@ -419,7 +419,7 @@ hl.bind(mainMod .. " + CTRL + ALT + B", hl.dsp.exec_cmd("~/.config/quickshell/ba
 hl.bind(
 	mainMod .. " + SHIFT + N",
 	hl.dsp.exec_cmd(
-		"pgrep -f '[q]uickshell --config notif_popup' >/dev/null && quickshell -c notif_popup ipc call notif_popup open || (env QS_KEYBOARD=1 env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config notif_popup &)"
+		"quickshell -c notif_popup ipc call notif_popup toggleKeyboard || env QS_KEYBOARD=1 QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --no-duplicate --config notif_popup"
 	)
 )
 hl.bind(mainMod .. " + SHIFT + O", hl.dsp.exec_cmd("$HOME/doty/modules/scripts/theme_switcher --toggle-glass"))

@@ -53,6 +53,7 @@ Scope {
     property int lastActiveSection: 0
     property int lastActiveSubIndex: 0
     property bool isKeyboardTriggered: Quickshell.env("QS_KEYBOARD") === "1"
+    property string focusScreen: Hyprland.focusedMonitor?.name ?? Quickshell.screens[0]?.name ?? ""
 
     signal requestClose
     signal requestOpen
@@ -406,10 +407,17 @@ Scope {
         // Warm open: the window already exists, just re-show it. Jumps
         // straight to visible (no re-parse of the whole QML tree).
         function open() {
+            root.selectInput(false);
             root.requestOpen();
         }
 
         function toggle() {
+            root.selectInput(false);
+            root.requestToggle();
+        }
+
+        function toggleKeyboard() {
+            root.selectInput(true);
             root.requestToggle();
         }
 
@@ -418,6 +426,11 @@ Scope {
         }
 
         target: "notif_popup"
+    }
+
+    function selectInput(keyboard: bool): void {
+        root.isKeyboardTriggered = keyboard;
+        root.focusScreen = Hyprland.focusedMonitor?.name ?? Quickshell.screens[0]?.name ?? "";
     }
 
     Timer {
@@ -644,7 +657,14 @@ Scope {
         }
     }
 
+    HyprlandFocusGrab {
+        active: panels.instances.some(window => window.visible && !window.isClosing)
+        windows: panels.instances
+        onCleared: root.requestClose()
+    }
+
     Variants {
+        id: panels
         model: Quickshell.screens
 
         delegate: Component {
@@ -652,6 +672,7 @@ Scope {
                 id: win
                 WlrLayershell.namespace: theme.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
                 WlrLayershell.layer: WlrLayer.Top
+                WlrLayershell.keyboardFocus: win.visible && !win.isClosing && win.screen?.name === root.focusScreen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
                 required property var modelData
                 property bool isClosing: false
@@ -820,6 +841,7 @@ Scope {
                         return;
 
                     isClosing = true;
+                    introAnim.stop();
                     exitAnim.start();
                 }
 
@@ -858,6 +880,8 @@ Scope {
                         win.animOpacity = 0;
                         win.visible = true;
                         introAnim.restart();
+                        if (win.screen?.name === root.focusScreen)
+                            popupBg.forceActiveFocus();
                         root.triggerRefresh();
                     }
 
@@ -983,14 +1007,6 @@ Scope {
                     }
                 }
 
-                HyprlandFocusGrab {
-                    active: !win.isClosing
-                    windows: [win]
-                    onCleared: {
-                        win.closePopup();
-                    }
-                }
-
                 Bar.BarAttachment {
                     id: barAttachment
                     screenName: win.screen?.name ?? ""
@@ -1098,7 +1114,7 @@ Scope {
                         focus: true
                         Keys.onPressed: event => {
                             if (event.key === Qt.Key_Escape) {
-                                win.closePopup();
+                                root.requestClose();
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Tab) {
                                 if ((event.modifiers & Qt.ShiftModifier) || (event.modifiers & Qt.ControlModifier))
