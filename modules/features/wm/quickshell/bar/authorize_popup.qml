@@ -56,14 +56,18 @@ PanelWindow {
 
     screen: targetScreen
     visible: isOpen && targetScreen !== null
+    onBackingWindowVisibleChanged: {
+        if (backingWindowVisible)
+            password.forceActiveFocus();
+    }
     color: "transparent"
     readonly property bool floating: themeObj.floatingMode
     implicitWidth: 271
     implicitHeight: 37
     exclusionMode: PanelWindow.ExclusionMode.Ignore
     WlrLayershell.namespace: themeObj.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
-    WlrLayershell.layer: WlrLayer.Top
-    WlrLayershell.keyboardFocus: isOpen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     focusable: true
 
     anchors {
@@ -138,6 +142,7 @@ PanelWindow {
                 color: popup.themeObj.fg
                 font.family: popup.barFont
                 font.pixelSize: 10
+                focus: true
                 echoMode: TextInput.Password
                 inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
                 maximumLength: 1024
@@ -149,10 +154,7 @@ PanelWindow {
                 onAccepted: popup.confirm()
                 Keys.onEscapePressed: popup.closePrompt()
 
-                background: Rectangle {
-                    color: popup.themeObj.bg_dark
-                    border.color: password.activeFocus ? popup.themeObj.accent : popup.themeObj.bg_light
-                }
+                background: null
 
                 Text {
                     anchors.left: parent.left

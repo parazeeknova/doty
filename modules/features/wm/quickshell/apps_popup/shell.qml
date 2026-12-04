@@ -1295,7 +1295,7 @@ Scope {
                 screen: modelData
                 WlrLayershell.namespace: theme.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
                 WlrLayershell.layer: WlrLayer.Top
-                WlrLayershell.keyboardFocus: win.visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+                WlrLayershell.keyboardFocus: win.visible && !win.isClosing ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
                 exclusionMode: PanelWindow.ExclusionMode.Ignore
                 focusable: true
                 color: "transparent"
