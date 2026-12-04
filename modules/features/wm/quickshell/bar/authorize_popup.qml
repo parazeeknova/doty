@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Window
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -68,7 +69,6 @@ PanelWindow {
     WlrLayershell.namespace: themeObj.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-    focusable: true
 
     anchors {
         left: true
@@ -143,6 +143,10 @@ PanelWindow {
                 font.family: popup.barFont
                 font.pixelSize: 10
                 focus: true
+                Window.onActiveChanged: {
+                    if (Window.active && popup.isOpen)
+                        forceActiveFocus();
+                }
                 echoMode: TextInput.Password
                 inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
                 maximumLength: 1024

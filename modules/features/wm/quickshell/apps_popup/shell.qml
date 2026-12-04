@@ -53,6 +53,9 @@ Scope {
     property int selectedIndex: 0
     property string rawSearchQuery: ""
     readonly property string fontName: "FiraCode Nerd Font"
+    property var pendingSystemUpdate: null
+    readonly property bool launcherMapped: launcherWindows.instances.some(window => window.backingWindowVisible)
+    onLauncherMappedChanged: launchPendingSystemUpdate()
 
     readonly property var launcherActions: [
         {
@@ -167,8 +170,17 @@ Scope {
         }
         const repo = Quickshell.env("WABI_DOTFILES_DIR") || root.homeDir + "/doty";
         const checkout = Quickshell.env("DOTY_ROOT") || repo;
+        root.pendingSystemUpdate = [repo + "/modules/scripts/doty-update-terminal", "start", action.mode, checkout];
         root.requestClose();
-        Quickshell.execDetached([repo + "/modules/scripts/doty-update-terminal", "start", action.mode, checkout]);
+        root.launchPendingSystemUpdate();
+    }
+
+    function launchPendingSystemUpdate() {
+        if (root.launcherMapped || !root.pendingSystemUpdate)
+            return;
+        const command = root.pendingSystemUpdate;
+        root.pendingSystemUpdate = null;
+        Qt.callLater(() => Quickshell.execDetached(command));
     }
 
     function goBack() {
@@ -1209,6 +1221,7 @@ Scope {
     }
 
     Variants {
+        id: launcherWindows
         model: Quickshell.screens
 
         delegate: Component {
