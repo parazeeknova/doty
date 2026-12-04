@@ -6,6 +6,7 @@ mod menu;
 mod record;
 mod transcode;
 mod viewer;
+mod webapp;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -293,6 +294,7 @@ fn dispatch(args: &[String]) -> Result {
         },
         "transcode" => transcode::run(args),
         "view" => viewer::run(args),
+        "webapp" => webapp::run(args),
         "help" | "--help" | "-h" => {
             println!("{}", include_str!("usage.txt"));
             Ok(())

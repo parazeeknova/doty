@@ -22,11 +22,12 @@ Item {
     readonly property real windowScale: Math.min(planeWidth / Math.max(1, dimensions[0]), (height - 30) / Math.max(1, dimensions[1]))
     readonly property bool hovered: hit.containsMouse
     readonly property bool previewReady: preview.item?.hasContent ?? false
-    readonly property string appIcon: {
-        const appId = client?.class || client?.initialClass || window?.wayland?.appId || "";
-        const entry = appId ? DesktopEntries.heuristicLookup(appId) : null;
-        return Quickshell.iconPath(entry?.icon || appId || "application-x-executable", "application-x-executable");
+    readonly property string appId: client?.class || client?.initialClass || window?.wayland?.appId || ""
+    readonly property var desktopEntry: {
+        const entries = DesktopEntries.applications.values;
+        return appId && entries.length ? DesktopEntries.heuristicLookup(appId) : null;
     }
+    readonly property string appIcon: Quickshell.iconPath(desktopEntry?.icon || appId || "application-x-executable", "application-x-executable")
 
     Item {
         id: plane
@@ -95,7 +96,7 @@ Item {
                     anchors.centerIn: parent
                     width: parent.width - 12
                     visible: !card.previewReady
-                    text: card.client?.title || card.window?.wayland?.title || card.client?.class || ""
+                    text: (card.appId.startsWith("chrome-") ? card.desktopEntry?.name : "") || card.client?.title || card.window?.wayland?.title || card.appId
                     textFormat: Text.PlainText
                     horizontalAlignment: Text.AlignHCenter
                     elide: Text.ElideRight

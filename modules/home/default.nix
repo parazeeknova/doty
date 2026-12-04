@@ -36,6 +36,12 @@
 
           programs.home-manager.enable = true;
 
+          home.activation.dotyWebApps = inputs.home-manager.lib.hm.dag.entryAfter [ "installPackages" ] ''
+            run ${
+              self.packages.${pkgs.stdenv.hostPlatform.system}.wabi-desktop
+            }/bin/wabi-desktop webapp defaults
+          '';
+
           home.activation.dotyMimeDefaults =
             inputs.home-manager.lib.hm.dag.entryAfter [ "installPackages" ]
               ''

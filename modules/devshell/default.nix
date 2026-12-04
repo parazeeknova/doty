@@ -166,7 +166,10 @@
             ];
           };
           cargoLock.lockFile = ../../wabi/Cargo.lock;
-          nativeBuildInputs = [ pkgs.pkg-config ];
+          nativeBuildInputs = [
+            pkgs.pkg-config
+            pkgs.makeWrapper
+          ];
           buildInputs = [ pkgs.sqlite ];
           cargoBuildFlags = pkgs.lib.concatMap (bin: [
             "--bin"
@@ -176,6 +179,12 @@
           postInstall = ''
             mkdir -p "$out/libexec"
             mv "$out/bin" "$out/libexec/wabi"
+          '';
+          postFixup = ''
+            wrapProgram "$out/libexec/wabi/theme_switcher" \
+              --prefix PATH : "${pkgs.lib.makeBinPath [ pkgs.glib.bin ]}" \
+              --prefix XDG_DATA_DIRS : "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}" \
+              --prefix GIO_EXTRA_MODULES : "${pkgs.dconf.lib}/lib/gio/modules"
           '';
         };
 
@@ -226,6 +235,7 @@
                 chafa
                 cliphist
                 coreutils
+                curl
                 fd
                 ffmpeg
                 ffmpegthumbnailer
@@ -242,6 +252,7 @@
                 quickshell
                 slurp
                 swappy
+                systemd
                 tesseract
                 tmux
                 v4l-utils

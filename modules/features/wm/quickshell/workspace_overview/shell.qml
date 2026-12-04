@@ -679,7 +679,7 @@ Scope {
                                                 Text {
                                                     id: tooltipText
 
-                                                    text: winPreview.modelData.title
+                                                    text: ((winPreview.modelData.class || "").startsWith("chrome-") && DesktopEntries.applications.values.length ? DesktopEntries.byId(winPreview.modelData.class)?.name : "") || winPreview.modelData.title
                                                     color: root.colorTheme
                                                     font.pixelSize: 8
                                                     font.family: root.fontName

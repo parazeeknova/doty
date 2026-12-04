@@ -640,12 +640,14 @@ Scope {
                     const address = root.normalizeAddress(window.address);
                     if (!/^0x[0-9a-f]+$/.test(address))
                         continue;
-                    if (!window.title.toLowerCase().includes(query) && !window.class.toLowerCase().includes(query))
+                    const webApp = window.class.startsWith("chrome-") ? DesktopEntries.byId(window.class) : null;
+                    const title = webApp?.name || window.title;
+                    if (!title.toLowerCase().includes(query) && !window.title.toLowerCase().includes(query) && !window.class.toLowerCase().includes(query))
                         continue;
                     matchedWindows.push({
                         type: "action_mode",
                         data: {
-                            label: window.title,
+                            label: title,
                             icon: "󰖲",
                             hint: "open window",
                             command: ["hyprctl", "dispatch", 'hl.dsp.focus({ window = "address:' + address + '" })']
@@ -753,10 +755,14 @@ Scope {
         }
     }
 
-    function launchApp(appName, execCmd) {
-        Quickshell.execDetached([root.homeDir + "/.config/quickshell/apps_popup/get_apps_list", "--launch", appName]);
-        Quickshell.execDetached(["sh", "-c", execCmd + " &"]);
+    function launchApp(app) {
+        Quickshell.execDetached([root.homeDir + "/.config/quickshell/apps_popup/get_apps_list", "--launch", app.name]);
+        if (app.webapp_id)
+            root.pendingCommand = root.wabiDesktop.concat(["webapp", "open", app.webapp_id]);
+        else
+            Quickshell.execDetached(["sh", "-c", app.exec + " &"]);
         root.requestClose();
+        root.launchPendingCommand();
     }
 
     function focusWorkspaceAndClose(wsId) {
@@ -1658,7 +1664,7 @@ Scope {
                                             if (selected.type === "action_mode")
                                                 root.activateLauncherAction(selected.data);
                                             else if (selected.type === "app")
-                                                root.launchApp(selected.data.name, selected.data.exec);
+                                                root.launchApp(selected.data);
                                             else if (selected.type === "web_search")
                                                 root.launchWebSearchItem(selected);
                                             else if (selected.type === "file")
@@ -2441,7 +2447,7 @@ Scope {
                                             if (modelData.type === "action_mode")
                                                 root.activateLauncherAction(modelData.data);
                                             else if (modelData.type === "app")
-                                                root.launchApp(modelData.data.name, modelData.data.exec);
+                                                root.launchApp(modelData.data);
                                             else if (modelData.type === "web_search")
                                                 root.launchWebSearchItem(modelData);
                                             else if (modelData.type === "file")

@@ -7,6 +7,21 @@
       lib,
       ...
     }:
+    let
+      heliumPackage = inputs.helium.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      helium = pkgs.symlinkJoin {
+        name = "doty-helium";
+        paths = [ heliumPackage ];
+        inherit (heliumPackage) meta;
+        postBuild = ''
+          rm "$out/bin/helium"
+          install -m755 "${heliumPackage}/bin/helium" "$out/bin/helium"
+          substituteInPlace "$out/bin/helium" \
+            --replace-fail '--enable-features=WaylandWindowDecorations' \
+              '--enable-features=WaylandWindowDecorations,HeliumWebPush'
+        '';
+      };
+    in
     {
 
       fonts.packages = with pkgs; [
@@ -26,7 +41,7 @@
         # -- Web --
         google-chrome
         vivaldi
-        inputs.helium.packages.${pkgs.stdenv.hostPlatform.system}.default
+        helium
         vesktop
         telegram-desktop
         phototonic

@@ -156,7 +156,7 @@ fn themed_menu(prompt: &str) -> Command {
     command
 }
 
-fn dialog(command: &mut Command) -> Result<Option<String>> {
+pub(super) fn dialog(command: &mut Command) -> Result<Option<String>> {
     let result = command.output()?;
     match result.status.code() {
         Some(0) => Ok(Some(

@@ -38,6 +38,20 @@ label = "GitHub repos"
 icon = ""
 keywords = "github git repositories code #"
 
+[[items.items]]
+id = "install-web-app"
+label = "Install web app"
+icon = "󰖟"
+keywords = "website desktop app helium chromium whatsapp"
+exec = ["wabi-desktop", "webapp", "install"]
+
+[[items.items]]
+id = "web-app-autostart"
+label = "Web app autostart"
+icon = "󰐊"
+keywords = "website helium start startup login whatsapp"
+exec = ["wabi-desktop", "webapp", "autostart"]
+
 [[items]]
 scope = "media"
 label = "Media & Capture"

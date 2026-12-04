@@ -10,6 +10,8 @@ struct AppInfo {
     name: String,
     exec: String,
     icon: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    webapp_id: Option<String>,
     #[serde(default)]
     count: u32,
 }
@@ -147,6 +149,7 @@ fn parse_desktop_file(path: &Path) -> Option<AppInfo> {
     let mut icon = None;
     let mut no_display = false;
     let mut in_desktop_entry = false;
+    let mut webapp_id = None;
 
     for line in content.lines() {
         let line = line.trim();
@@ -177,6 +180,9 @@ fn parse_desktop_file(path: &Path) -> Option<AppInfo> {
                 "Icon" if icon.is_none() => {
                     icon = Some(val.to_string());
                 }
+                "X-Wabi-WebApp-URL" if !val.is_empty() => {
+                    webapp_id = path.file_stem()?.to_str().map(str::to_owned);
+                }
                 "NoDisplay" if val.to_lowercase() == "true" => {
                     no_display = true;
                 }
@@ -194,6 +200,7 @@ fn parse_desktop_file(path: &Path) -> Option<AppInfo> {
             name: n,
             exec: e,
             icon: icon.unwrap_or_default(),
+            webapp_id,
             count: 0,
         })
     } else {

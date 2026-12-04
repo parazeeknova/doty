@@ -114,7 +114,7 @@ if hl.plugin.hyprbars then
 		fg_color = "rgb(e06c5b)",
 		size = 14,
 		icon = "X",
-		action = "hyprctl dispatch 'hl.dsp.window.close()'",
+		action = "hyprctl eval 'require(\"modules.webapps\").dismiss()'",
 	})
 end
 

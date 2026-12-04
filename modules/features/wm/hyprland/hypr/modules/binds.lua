@@ -2,6 +2,7 @@
 ---- Keybindings ----
 ---------------------
 local desktop = require("modules.desktop")
+local webapps = require("modules.webapps")
 local mainMod = "SUPER"
 local terminal = "uwsm app -- kitty"
 local fileManager = "uwsm app -- flea --gui"
@@ -18,6 +19,26 @@ hl.bind(mainMod .. " + T", hl.dsp.exec_cmd(terminal))
 hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager)) -- Open Flea File Manager
 hl.bind(mainMod .. " + ALT + M", hl.dsp.exec_cmd("uwsm app -- monologue")) -- Open Monologue
 hl.bind(mainMod .. " + ALT + K", hl.dsp.exec_cmd("uwsm app -- omacalc")) -- Open Omacalc
+hl.bind(
+	mainMod .. " + SHIFT + ALT + C",
+	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset chatgpt')
+) -- Open ChatGPT
+hl.bind(
+	mainMod .. " + SHIFT + ALT + G",
+	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset whatsapp')
+) -- Open WhatsApp
+hl.bind(
+	mainMod .. " + SHIFT + ALT + E",
+	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset gemini')
+) -- Open Gemini
+hl.bind(
+	mainMod .. " + SHIFT + ALT + X",
+	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset x')
+) -- Open X
+hl.bind(
+	mainMod .. " + SHIFT + ALT + Y",
+	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset youtube-music')
+) -- Open YouTube Music
 
 -- Browsers
 hl.bind(
@@ -64,9 +85,9 @@ hl.bind(mainMod .. " + SHIFT + Q", function()
 	if window and window.class == "kitty.doty-update" then
 		hl.dispatch(hl.dsp.exec_cmd("pypr hide doty_update"))
 	else
-		hl.dispatch(hl.dsp.window.close())
+		webapps.dismiss(window)
 	end
-end, { description = "Close window or hide Doty updater" })
+end, { description = "Close window or hide background app" })
 hl.bind(
 	mainMod .. (desktop.universal and " + CTRL + C" or " + C"),
 	hl.dsp.window.float({
@@ -84,50 +105,11 @@ hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), {
 })
 
 -- Resize with keyboard (Arrow keys)
-hl.bind(
-	mainMod .. " + SHIFT + left",
-	hl.dsp.window.resize({
-		x = -50,
-		y = 0,
-		relative = true,
-	}),
-	{
-		repeating = true,
-	}
-)
-hl.bind(
-	mainMod .. " + SHIFT + right",
-	hl.dsp.window.resize({
-		x = 50,
-		y = 0,
-		relative = true,
-	}),
-	{
-		repeating = true,
-	}
-)
-hl.bind(
-	mainMod .. " + SHIFT + up",
-	hl.dsp.window.resize({
-		x = 0,
-		y = -50,
-		relative = true,
-	}),
-	{
-		repeating = true,
-	}
-)
-hl.bind(
-	mainMod .. " + SHIFT + down",
-	hl.dsp.window.resize({
-		x = 0,
-		y = 50,
-		relative = true,
-	}),
-	{
-		repeating = true,
-	}
-)
+for key, delta in pairs({ left = { -50, 0 }, right = { 50, 0 }, up = { 0, -50 }, down = { 0, 50 } }) do
+	hl.bind(mainMod .. " + SHIFT + " .. key, function()
+		webapps.resize(delta[1], delta[2])
+	end, { repeating = true })
+end
 
 ---------------------
 ---    Layout     ---

@@ -479,6 +479,25 @@ fn write_omarchy_theme(cache: &Path, vars: &HashMap<String, String>) -> std::io:
     wabi::state_file::atomic_write(&cache.join("omarchy/theme/colors.toml"), theme.as_bytes())
 }
 
+fn set_system_color_scheme(is_light: bool) -> std::io::Result<()> {
+    // The desktop portal forwards this setting to Chromium's system appearance.
+    let scheme = if is_light {
+        "prefer-light"
+    } else {
+        "prefer-dark"
+    };
+    let status = Command::new("gsettings")
+        .args(["set", "org.gnome.desktop.interface", "color-scheme", scheme])
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "gsettings exited with {status}"
+        )))
+    }
+}
+
 fn patch_kvantum_svg(svg_template: &Path, svg_output: &Path, vars: &HashMap<String, String>) {
     let Ok(content) = fs::read_to_string(svg_template) else {
         return;
@@ -587,11 +606,18 @@ fn patch_kvantum_svg(svg_template: &Path, svg_output: &Path, vars: &HashMap<Stri
 fn main() {
     let args: Vec<String> = env::args().collect();
     let cache_colors_dir = home_dir().join(".cache/quickshell");
-    if args.get(1).is_some_and(|arg| arg == "--refresh-omarchy") {
+    if let Some(action @ ("--refresh-omarchy" | "--refresh-system-appearance")) =
+        args.get(1).map(String::as_str)
+    {
         let vars = wabi::read_json(&cache_colors_dir.join("colors.json"))
             .unwrap_or_else(|| build_vars(&get_gruvbox_palette()));
-        if let Err(error) = write_omarchy_theme(&cache_colors_dir, &vars) {
-            eprintln!("Could not write the Omarchy theme: {error}");
+        let result = if action == "--refresh-system-appearance" {
+            set_system_color_scheme(vars.get("is_light").is_some_and(|value| value == "true"))
+        } else {
+            write_omarchy_theme(&cache_colors_dir, &vars)
+        };
+        if let Err(error) = result {
+            eprintln!("Theme refresh failed: {error}");
             std::process::exit(1);
         }
         return;
@@ -688,6 +714,7 @@ fn main() {
     };
 
     let vars = build_vars(&palette);
+    let is_light_theme = vars.get("is_light").is_some_and(|value| value == "true");
     let doty = home_dir().join("doty");
 
     // Write colors.json and Colors.qml early so QuickShell picks up new colors
@@ -696,6 +723,9 @@ fn main() {
     let colors_json_dest = cache_colors_dir.join("colors.json");
     if let Ok(json_str) = serde_json::to_string(&vars) {
         let _ = fs::write(colors_json_dest, json_str);
+    }
+    if let Err(error) = set_system_color_scheme(is_light_theme) {
+        eprintln!("Could not publish the desktop color scheme: {error}");
     }
     if let Err(error) = write_omarchy_theme(&cache_colors_dir, &vars) {
         eprintln!("Could not write the Omarchy theme: {error}");
@@ -924,7 +954,6 @@ fn main() {
     }
 
     // Apply Papirus folder colors
-    let is_light_theme = vars.get("is_light").map(|s| s == "true").unwrap_or(false);
     if let Some(accent) = vars.get("accent") {
         apply_papirus_folders(accent, is_light_theme);
     }
@@ -1096,24 +1125,11 @@ fn main() {
         .arg("gtk-theme")
         .arg("wabi")
         .status();
-    let is_light_theme = vars.get("is_light").map(|s| s == "true").unwrap_or(false);
-    let color_scheme = if is_light_theme {
-        "prefer-light"
-    } else {
-        "prefer-dark"
-    };
     let icon_theme = if is_light_theme {
         "Papirus-Light"
     } else {
         "Papirus-Dark"
     };
-
-    let _ = Command::new("gsettings")
-        .arg("set")
-        .arg("org.gnome.desktop.interface")
-        .arg("color-scheme")
-        .arg(color_scheme)
-        .status();
 
     let _ = Command::new("gsettings")
         .arg("set")

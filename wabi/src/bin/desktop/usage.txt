@@ -11,6 +11,10 @@ wabi-desktop menu [GROUP] | select [PROMPT] | input [PROMPT] | file [DIRECTORY]
 wabi-desktop menu images [DIRECTORY] | keys tmux|herdr [--print|--json]
 wabi-desktop view image|recording FILE WIDTH HEIGHT MONITOR
 wabi-desktop view file FILE MONITOR
+wabi-desktop webapp launch URL | open DESKTOP_ID
+wabi-desktop webapp install [NAME URL [--autostart]]
+wabi-desktop webapp autostart [DESKTOP_ID on|off]
+wabi-desktop webapp defaults | preset NAME
 wabi-desktop transcode [FILE [jpg|png|mp4|gif [RESOLUTION]]]
 wabi-desktop transcode ascii [IMAGE [OUTPUT|-]] [--width N] [--height N]
                    [--mode ascii|braille|block] [--invert]
