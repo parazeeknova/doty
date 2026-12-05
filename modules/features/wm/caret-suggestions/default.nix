@@ -48,7 +48,19 @@
         ];
         home-manager.users.parazeeknova = {
           home.packages = [ packages.doty-caret ];
+          home.file.".pi/agent/extensions/doty_caret.ts".source = ./pi/doty_caret.ts;
+          programs.fish.shellAliases =
+            lib.genAttrs [ "codex-compose" "claude-compose" "pi-compose" "opencode-compose" ]
+              (
+                name: "env EDITOR=doty-prompt-editor VISUAL=doty-prompt-editor ${lib.removeSuffix "-compose" name}"
+              );
           wayland.windowManager.hyprland.extraConfig = lib.mkAfter ''
+            hl.window_rule({
+              name = "doty-prompt-composer",
+              match = { initial_title = "^Doty Prompt Composer$" },
+              float = true,
+              center = true
+            })
             -- A system switch can reload this file before the new Hyprland starts.
             if hl.get_config("input.ime_popup_prefer_above") ~= nil then
               hl.config({ input = {

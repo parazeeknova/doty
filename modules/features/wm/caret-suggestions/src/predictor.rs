@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use symspell::{AsciiStringStrategy, SymSpell, SymSpellBuilder, Verbosity};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Candidate {
     pub label: String,
     pub replacement: String,

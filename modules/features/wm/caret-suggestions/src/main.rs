@@ -1,8 +1,10 @@
+mod composer;
 mod keyboard;
 mod neural;
 mod personal;
 mod predictor;
 mod renderer;
+mod stream;
 mod wayland;
 
 use std::{path::PathBuf, time::Instant};
@@ -20,7 +22,27 @@ struct Options {
 }
 
 fn main() -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
+
+    match args
+        .peek()
+        .map(|arg| arg.as_os_str())
+        .and_then(std::ffi::OsStr::to_str)
+    {
+        Some("--compose") => {
+            args.next();
+            return composer::edit(args.next().context("Expected a prompt file")?.into());
+        }
+        Some("--compose-tmux") => {
+            args.next();
+            return composer::tmux(
+                args.next().context("Expected a tmux socket")?.into(),
+                args.next().context("Expected a tmux pane")?,
+            );
+        }
+        Some("--predict-stream") => return stream::run(),
+        _ => {}
+    }
     let mut qml = std::env::var_os("DOTY_CARET_QML").map(PathBuf::from);
     let mut imports = std::env::var_os("DOTY_CARET_QML_IMPORTS").map(PathBuf::from);
     let mut model: Option<PathBuf> = None;
@@ -52,7 +74,7 @@ fn main() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "doty-caret [--qml FILE] [--qml-imports DIR] [--model DIR] [--learn DB] [--tab-center] [--no-keyboard-shortcuts] [--trace]\n          [--predict TEXT]"
+                    "doty-caret [--qml FILE] [--qml-imports DIR] [--model DIR] [--learn DB] [--tab-center] [--no-keyboard-shortcuts] [--trace]\n          [--predict TEXT]\n          [--predict-stream]\n          [--compose FILE]\n          [--compose-tmux SOCKET PANE]"
                 );
                 return Ok(());
             }

@@ -24,12 +24,15 @@ rustPlatform.buildRustPackage {
 
   postInstall = ''
     install -Dm644 ${../../quickshell/caret_suggestions/shell.qml} "$out/share/doty-caret/shell.qml"
+    install -Dm644 ${../../quickshell/caret_composer/shell.qml} "$out/share/doty-caret/composer.qml"
     wrapProgram "$out/bin/doty-caret" \
       --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [ libxkbcommon ]}" \
       --set-default DOTY_CARET_ORT "${onnxruntime}/lib/libonnxruntime.so" \
       --set-default DOTY_CARET_QUICKSHELL "${lib.getExe quickshell}" \
       --set-default DOTY_CARET_QML "$out/share/doty-caret/shell.qml" \
-      --set-default DOTY_CARET_QML_IMPORTS "${renderer}/qml"
+      --set-default DOTY_CARET_QML_IMPORTS "${renderer}/qml" \
+      --set-default DOTY_CARET_COMPOSER "$out/share/doty-caret/composer.qml"
+    makeWrapper "$out/bin/doty-caret" "$out/bin/doty-prompt-editor" --add-flags --compose
   '';
 
   meta = {
