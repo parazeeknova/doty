@@ -62,6 +62,7 @@
             end
           '');
           wayland.windowManager.hyprland.extraConfig = lib.mkAfter ''
+            hl.config({ decoration = { blur = { input_methods = true } } })
             hl.window_rule({
               name = "doty-prompt-composer",
               match = { initial_title = "^Doty Prompt Composer$" },
