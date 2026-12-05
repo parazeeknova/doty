@@ -92,8 +92,9 @@ impl Keyboard {
 
     pub fn action(&self, key: u32) -> Option<Action> {
         use xkbcommon_dl::keysyms::{
-            _1 as DIGIT_ONE, _2 as DIGIT_TWO, _3 as DIGIT_THREE, Escape as ESCAPE, Left as LEFT,
-            Right as RIGHT, Tab as TAB, Up as UP,
+            _1 as DIGIT_ONE, _2 as DIGIT_TWO, _3 as DIGIT_THREE, BackSpace as BACKSPACE,
+            Escape as ESCAPE, Left as LEFT, P as CAPITAL_P, Right as RIGHT, Tab as TAB, Up as UP,
+            p as P,
         };
         let active = |name: &std::ffi::CStr| unsafe {
             (self.api.xkb_state_mod_name_is_active)(
@@ -102,18 +103,22 @@ impl Keyboard {
                 xkb_state_component::XKB_STATE_MODS_EFFECTIVE,
             ) == 1
         };
-        if [c"Shift", c"Control", c"Mod4", c"Mod5"]
+        if [c"Control", c"Mod4", c"Mod5"]
             .iter()
             .any(|name| active(name))
         {
             return None;
         }
         let sym = unsafe { (self.api.xkb_state_key_get_one_sym)(self.state.as_ptr(), key + 8) };
+        if active(c"Shift") {
+            return (active(c"Mod1") && matches!(sym, P | CAPITAL_P)).then_some(Action::Privacy);
+        }
         if active(c"Mod1") {
             return match sym {
                 DIGIT_ONE => Some(Action::Accept(0)),
                 DIGIT_TWO => Some(Action::Accept(1)),
                 DIGIT_THREE => Some(Action::Accept(2)),
+                BACKSPACE => Some(Action::Forget),
                 _ => None,
             };
         }
@@ -137,6 +142,8 @@ impl Drop for Keyboard {
 #[derive(Clone, Copy)]
 pub enum Action {
     Accept(usize),
+    Privacy,
+    Forget,
     Arm,
     Move(isize),
     Tab,

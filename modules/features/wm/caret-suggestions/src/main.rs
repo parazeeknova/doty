@@ -1,4 +1,6 @@
+mod clipboard;
 mod composer;
+mod extras;
 mod keyboard;
 mod neural;
 mod personal;

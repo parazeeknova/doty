@@ -14,6 +14,10 @@ use wayland_client::{
         wl_shm_pool, wl_surface,
     },
 };
+use wayland_protocols::ext::data_control::v1::client::{
+    ext_data_control_device_v1 as data_device, ext_data_control_manager_v1 as data_manager,
+    ext_data_control_offer_v1 as data_offer,
+};
 use wayland_protocols::wp::{
     fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1},
     presentation_time::client::{wp_presentation, wp_presentation_feedback},
@@ -32,21 +36,21 @@ use wayland_protocols_misc::{
 
 use crate::{
     Options,
+    clipboard::{Clipboard, OfferTypes},
+    extras::{self, Field, email_address},
     keyboard::{Action, Keyboard},
     personal::Storage,
     predictor::{
-        Candidate, PersonalWords, Predictor, Request, SLOT_PRIORITY, Surrounding, learnable,
-        ranked_slots, typed_boundary,
+        PersonalWords, Predictor, Request, SLOT_PRIORITY, Slots, Surrounding, learnable,
+        phrase_context, ranked_slots, typed_boundary, valid_phrase_context,
     },
     renderer::{HEIGHT, Layout, Pixels, Renderer, View},
 };
 
-type Slots = [Option<Candidate>; 3];
-
 #[derive(Default)]
 struct Pending {
     active: Option<bool>,
-    allowed: Option<bool>,
+    field: Option<Field>,
     surrounding: Option<Surrounding>,
 }
 
@@ -55,6 +59,13 @@ struct Offer {
     view: View,
     text_revision: u64,
     slots: Slots,
+}
+
+struct ExpectedEdit {
+    text: Surrounding,
+    previous: String,
+    word: String,
+    correction_source: Option<String>,
 }
 
 struct State {
@@ -77,7 +88,11 @@ struct State {
     consumed: HashSet<u32>,
     pending: Pending,
     surrounding: Option<Surrounding>,
-    expect_edit: Option<(Surrounding, String, String)>,
+    expect_edit: Option<ExpectedEdit>,
+    field: Field,
+    clipboard: Clipboard,
+    private: bool,
+    email_touched: bool,
     active: bool,
     allowed: bool,
     caret_valid: bool,
@@ -229,11 +244,74 @@ impl State {
 
     fn learn(&mut self, previous: &str, word: &str) {
         if let Some(storage) = &self.storage
-            && learnable(word)
-            && (previous.is_empty() || learnable(previous))
+            && !self.private
+            && !self.personal.ignored(word)
+            && ((previous == "@email" && email_address(word))
+                || (learnable(word)
+                    && (previous.is_empty()
+                        || learnable(previous)
+                        || previous.strip_prefix("@fix:").is_some_and(learnable)
+                        || previous
+                            .strip_prefix("@phrase:")
+                            .is_some_and(valid_phrase_context))))
         {
             self.personal.add(previous, word, 1);
             storage.record(previous, word);
+        }
+    }
+
+    fn end_email_field(&mut self) {
+        if self.field == Field::Email
+            && self.email_touched
+            && let Some(value) = self
+                .surrounding
+                .as_ref()
+                .map(|snapshot| snapshot.text.trim().to_owned())
+        {
+            self.learn("@email", &value);
+        }
+        self.email_touched = false;
+    }
+
+    fn predict(&mut self, snapshot: &Surrounding, request_neural: bool) {
+        let guest = PersonalWords::default();
+        let personal = if self.private { &guest } else { &self.personal };
+        if let Some(slots) =
+            extras::predict(snapshot, self.field, personal, &self.clipboard.context)
+        {
+            self.slots = slots;
+        } else if let Some(request) = Request::new(snapshot) {
+            self.slots =
+                self.predictor
+                    .predict_with_clipboard(&request, personal, &self.clipboard.context);
+            if request_neural
+                && !self.private
+                && !self.predictor.prefers_hinglish(&request)
+                && self
+                    .clipboard
+                    .context
+                    .next_words(&request.previous, request.prefix)
+                    .next()
+                    .is_none()
+                && let Some(worker) = &self.neural
+            {
+                worker.suggest(self.text_revision, &request, &self.slots);
+            }
+        }
+    }
+
+    fn refresh_current(&mut self) {
+        if !self.allowed {
+            return;
+        }
+        self.invalidate();
+        if self.awaiting_text {
+            return;
+        }
+        self.prediction_start = Instant::now();
+        if let Some(snapshot) = self.surrounding.take() {
+            self.predict(&snapshot, false);
+            self.surrounding = Some(snapshot);
         }
     }
 
@@ -242,23 +320,29 @@ impl State {
         let state = std::mem::take(&mut self.pending);
         let old_active = self.active;
         let old_allowed = self.allowed;
+        let old_field = self.field;
         if let Some(active) = state.active {
+            self.end_email_field();
             self.active = active;
             self.allowed = false;
+            self.field = Field::Protected;
+            self.clipboard.clear();
             self.expect_edit = None;
             self.surrounding = None;
             self.awaiting_text = false;
         }
-        if let Some(allowed) = state.allowed {
-            self.allowed = allowed;
+        if let Some(field) = state.field {
+            self.field = field;
         }
-        self.allowed &= self.active;
+        self.allowed = self.active && self.field != Field::Protected;
 
         if self.allowed && !self.pass_through && self.keyboard_grab.is_none() {
             self.keyboard_grab = Some(self.method.grab_keyboard(qh, ()));
         }
         self.release_inactive_grab();
         if !self.allowed {
+            self.email_touched = false;
+            self.clipboard.clear();
             self.surrounding = None;
             self.expect_edit = None;
             self.invalidate();
@@ -267,39 +351,54 @@ impl State {
             }
             return;
         }
+        if !self.private {
+            self.clipboard.start();
+        }
         let Some(new) = state.surrounding else {
             // Hyprland sends geometry-only updates as well, so a done with no
             // replacement snapshot can keep the last known text in this context.
             return;
         };
-        self.awaiting_text = false;
+        let typed = std::mem::take(&mut self.awaiting_text);
+        self.email_touched |= self.field == Field::Email
+            && typed
+            && self
+                .surrounding
+                .as_ref()
+                .is_some_and(|old| old.text != new.text);
         if old_active == self.active
             && old_allowed == self.allowed
+            && old_field == self.field
             && self.surrounding.as_ref() == Some(&new)
         {
             return;
         }
 
-        if let Some((expected, previous, word)) = self.expect_edit.take() {
-            if new.confirms(&expected) {
-                self.learn(&previous, &word);
+        if let Some(edit) = self.expect_edit.take() {
+            if new.confirms(&edit.text) {
+                self.learn(&edit.previous, &edit.word);
+                if let Some(source) = edit.correction_source {
+                    self.learn(&format!("@fix:{source}"), &edit.word);
+                }
             }
-        } else if let Some((previous, word)) = self
-            .surrounding
-            .as_ref()
-            .and_then(|old| typed_boundary(old, &new))
+        } else if self.field == Field::Text
+            && old_field == Field::Text
+            && let Some((previous, word)) = self
+                .surrounding
+                .as_ref()
+                .and_then(|old| typed_boundary(old, &new))
         {
             self.learn(&previous, &word);
+            if learnable(&word)
+                && let Some(context) = self.surrounding.as_ref().and_then(phrase_context)
+            {
+                self.learn(&format!("@phrase:{context}"), &word);
+            }
         }
 
         self.invalidate();
         self.prediction_start = Instant::now();
-        if let Some(request) = Request::new(&new) {
-            self.slots = self.predictor.predict(&request, &self.personal);
-            if let Some(worker) = &self.neural {
-                worker.suggest(self.text_revision, &request, &self.slots);
-            }
-        }
+        self.predict(&new, true);
         if self.trace {
             eprintln!(
                 "caret snapshot {} indexed in {} µs",
@@ -339,14 +438,30 @@ impl State {
         let Some(expected) = snapshot.edited(chosen) else {
             return false;
         };
-        if let Some(request) = Request::new(snapshot) {
-            let previous = if request.prefix.is_empty() && chosen.range.start != snapshot.cursor {
-                String::new()
-            } else {
-                request.previous
-            };
-            self.expect_edit = Some((expected, previous, chosen.label.clone()));
-        }
+        let word = chosen.replacement.trim();
+        let previous = if email_address(word) {
+            "@email".to_owned()
+        } else {
+            Request::new(snapshot)
+                .filter(|request| {
+                    !request.prefix.is_empty() || chosen.range.start == snapshot.cursor
+                })
+                .map_or_else(String::new, |request| request.previous)
+        };
+        let correction_source = chosen
+            .correction
+            .then(|| {
+                snapshot.text[chosen.range.clone()]
+                    .trim()
+                    .to_ascii_lowercase()
+            })
+            .filter(|source| learnable(source));
+        self.expect_edit = Some(ExpectedEdit {
+            text: expected,
+            previous,
+            word: word.to_owned(),
+            correction_source,
+        });
         let before = snapshot.cursor - chosen.range.start;
         let after = chosen.range.end - snapshot.cursor;
         if before != 0 || after != 0 {
@@ -363,6 +478,20 @@ impl State {
     }
 
     fn handle_action(&mut self, action: Action) -> bool {
+        if matches!(action, Action::Privacy) && self.allowed {
+            self.private = !self.private;
+            self.expect_edit = None;
+            self.email_touched = false;
+            self.clipboard.clear();
+            if !self.private {
+                self.clipboard.start();
+            }
+            if let Some(worker) = &self.neural {
+                worker.clear();
+            }
+            self.refresh_current();
+            return true;
+        }
         let Some((offer, _)) = &self.displayed else {
             return false;
         };
@@ -375,9 +504,28 @@ impl State {
         }
         match action {
             Action::Accept(slot) => self.accept(slot),
+            Action::Forget => {
+                if self.private {
+                    return false;
+                }
+                let Some(word) = offer.slots[self.selected.unwrap_or(1)]
+                    .as_ref()
+                    .map(|candidate| candidate.replacement.trim().to_owned())
+                    .filter(|word| learnable(word) || email_address(word))
+                else {
+                    return false;
+                };
+                self.personal.add("@ignore", &word, 1);
+                if let Some(storage) = &self.storage {
+                    storage.record("@ignore", &word);
+                }
+                self.refresh_current();
+                true
+            }
+            Action::Privacy => false,
             Action::Tab => self
                 .selected
-                .or(self.tab_center.then_some(1))
+                .or((self.tab_center && self.field == Field::Text).then_some(1))
                 .is_some_and(|slot| self.accept(slot)),
             Action::Arm => {
                 self.slots = offer.slots.clone();
@@ -418,6 +566,8 @@ impl State {
             return;
         };
         if !self.allowed
+            || self.private
+            || self.field != Field::Text
             || result.revision != self.text_revision
             || self.selected.is_some()
             || self.pointer_pressed.is_some()
@@ -430,7 +580,11 @@ impl State {
             let correction = self.slots[1]
                 .clone()
                 .filter(|candidate| candidate.correction);
-            let predictions = result.words.iter().map(|word| request.candidate(word));
+            let predictions = result
+                .words
+                .iter()
+                .filter(|word| !self.personal.ignored(word))
+                .map(|word| request.candidate(word));
             let existing = SLOT_PRIORITY.into_iter().filter_map(|i| {
                 self.slots[i]
                     .clone()
@@ -453,6 +607,14 @@ pub fn run(options: Options) -> Result<()> {
     let (globals, mut queue) = registry_queue_init::<State>(&connection)?;
     let qh = queue.handle();
     let seat: wl_seat::WlSeat = globals.bind(&qh, 5..=8, ())?;
+    let _clipboard_device = globals
+        .bind::<data_manager::ExtDataControlManagerV1, _, _>(&qh, 1..=1, ())
+        .ok()
+        .map(|manager| {
+            let device = manager.get_data_device(&seat, &qh, ());
+            manager.destroy();
+            device
+        });
     let compositor: wl_compositor::WlCompositor = globals.bind(&qh, 4..=6, ())?;
     let shm: wl_shm::WlShm = globals.bind(&qh, 1..=1, ())?;
     let im_manager: ime_manager::ZwpInputMethodManagerV2 = globals.bind(&qh, 1..=1, ())?;
@@ -508,6 +670,10 @@ pub fn run(options: Options) -> Result<()> {
         pending: Pending::default(),
         surrounding: None,
         expect_edit: None,
+        field: Field::Protected,
+        clipboard: Clipboard::default(),
+        private: false,
+        email_touched: false,
         active: false,
         allowed: false,
         caret_valid: false,
@@ -544,6 +710,9 @@ pub fn run(options: Options) -> Result<()> {
             "The compositor released the input method"
         );
         state.apply_neural();
+        if state.clipboard.step() {
+            state.refresh_current();
+        }
         state.update_renderer(&qh)?;
         for frame in state.renderer.step()? {
             state.show_frame(frame, &qh)?;
@@ -571,6 +740,11 @@ pub fn run(options: Options) -> Result<()> {
             stream,
             libc::pollfd {
                 fd: state.neural.as_ref().map_or(-1, |worker| worker.poll_fd()),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: state.clipboard.poll_fd(),
                 events: libc::POLLIN,
                 revents: 0,
             },
@@ -635,12 +809,20 @@ impl Dispatch<ime::ZwpInputMethodV2, ()> for State {
                 });
             }
             ime::Event::ContentType { hint, purpose } => {
-                let allowed = matches!(hint, WEnum::Value(hint) if !hint.intersects(ContentHint::HiddenText | ContentHint::SensitiveData))
-                    && matches!(
-                        purpose,
-                        WEnum::Value(ContentPurpose::Normal | ContentPurpose::Alpha)
-                    );
-                state.pending.allowed = Some(allowed);
+                state.pending.field = Some(match (hint, purpose) {
+                    (WEnum::Value(hint), WEnum::Value(purpose))
+                        if !hint
+                            .intersects(ContentHint::HiddenText | ContentHint::SensitiveData) =>
+                    {
+                        match purpose {
+                            ContentPurpose::Normal | ContentPurpose::Alpha => Field::Text,
+                            ContentPurpose::Email => Field::Email,
+                            ContentPurpose::Url => Field::Url,
+                            _ => Field::Protected,
+                        }
+                    }
+                    _ => Field::Protected,
+                });
             }
             ime::Event::Done => state.done(qh),
             ime::Event::Unavailable => state.unavailable = true,
@@ -925,3 +1107,52 @@ delegate_noop!(State: ignore wp_presentation::WpPresentation);
 delegate_noop!(State: ignore wp_viewporter::WpViewporter);
 delegate_noop!(State: ignore wp_viewport::WpViewport);
 delegate_noop!(State: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
+
+delegate_noop!(State: ignore data_manager::ExtDataControlManagerV1);
+
+impl Dispatch<data_offer::ExtDataControlOfferV1, OfferTypes> for State {
+    fn event(
+        _: &mut Self,
+        _: &data_offer::ExtDataControlOfferV1,
+        event: data_offer::Event,
+        types: &OfferTypes,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let data_offer::Event::Offer { mime_type } = event {
+            types.add(mime_type);
+        }
+    }
+}
+
+impl Dispatch<data_device::ExtDataControlDeviceV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        device: &data_device::ExtDataControlDeviceV1,
+        event: data_device::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            data_device::Event::Selection { id } => {
+                state.clipboard.selection(id);
+                if state.allowed && !state.private {
+                    state.clipboard.start();
+                    state.refresh_current();
+                }
+            }
+            data_device::Event::PrimarySelection { id: Some(offer) } => offer.destroy(),
+            data_device::Event::Finished => {
+                device.destroy();
+                state.clipboard.selection(None);
+                state.refresh_current();
+            }
+            _ => {}
+        }
+    }
+
+    wayland_client::event_created_child!(State, data_device::ExtDataControlDeviceV1, [
+        data_device::EVT_DATA_OFFER_OPCODE => (data_offer::ExtDataControlOfferV1, OfferTypes::default())
+    ]);
+}

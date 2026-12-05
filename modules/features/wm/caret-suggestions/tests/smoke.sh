@@ -116,7 +116,70 @@ wtype -k Tab
 until_ok browser_expected '😊 '
 printf 'Browser corrections, center emoji, shortcut navigation, and field-switch rejection passed\n'
 
+wtype -M ctrl -k a -m ctrl -k BackSpace
+wtype -d 60 'maza aa '
+sleep .2
+wtype -M alt -k 2 -m alt
+until_ok browser_expected 'maza aa gaya '
+wtype -M ctrl -k a -m ctrl -k BackSpace
+wtype -d 60 ':indian_rupee'
+sleep .15
+wtype -M alt -k 2 -m alt
+until_ok browser_expected '₹ '
+
+printf 'https://example.org/documentation/a-long-title-with-more-text-and-a-section' | wl-copy --type text/plain
+wtype -M ctrl -k a -m ctrl -k BackSpace
+wtype -d 60 'https://example.org/doc'
+sleep .2
+wtype -M alt -k 2 -m alt
+until_ok browser_expected 'https://example.org/documentation/a-long-title-with-more-text-and-a-section'
+
+printf 'sundar monalisa dikhti' | wl-copy --type text/plain
+wtype -M ctrl -k a -m ctrl -k BackSpace
+wtype -d 60 'sundar monal'
+sleep .2
+wtype -M alt -k 2 -m alt
+until_ok browser_expected 'sundar monalisa '
+
+wtype -M ctrl -k a -m ctrl -k BackSpace
+wtype -d 50 'demo@example.net '
+until_ok browser_expected 'demo@example.net '
+email_saved() {
+    [[ $(sqlite3 "$work/state/words.db" "SELECT count(*) FROM learned WHERE previous = '@email' AND word = 'demo@example.net';") == 1 ]]
+}
+until_ok email_saved
+browser_eval 'email.focus()' >/dev/null
+wtype -d 70 'demo@'
+sleep .2
+wtype -M alt -k 2 -m alt
+email_completed() { [[ $(browser_eval 'email.value') == '"demo@example.net"' ]]; }
+until_ok email_completed
+
+browser_eval 'message.focus()' >/dev/null
+wtype -M ctrl -k a -m ctrl -k BackSpace
+for _ in 1 2 3; do
+    wtype -d 35 'mujhe chai chahiye '
+done
+wtype -M ctrl -k a -m ctrl -k BackSpace
+wtype -d 60 ';mcc'
+sleep .2
+wtype -M alt -k 2 -m alt
+until_ok browser_expected 'mujhe chai chahiye'
+
+wtype -M ctrl -k a -m ctrl -k BackSpace
+wtype -M alt -M shift -k p -m shift -m alt
+wtype -d 65 'offtherecordword '
+until_ok browser_expected 'offtherecordword '
+[[ $(sqlite3 "$work/state/words.db" "SELECT count(*) FROM learned WHERE word = 'offtherecordword';") == 0 ]]
+wtype -M alt -M shift -k p -m shift -m alt
+wl-copy --clear
+printf 'Hinglish, Unicode symbols, clipboard, email learning, and privacy passed\n'
+
 browser_eval 'secret.focus()' >/dev/null
+wtype -d 50 'demo@'
+wtype -M alt -k 2 -m alt
+[[ $(browser_eval 'secret.value') == '"demo@"' ]]
+wtype -M ctrl -k a -m ctrl -k BackSpace
 wtype -d 30 'protectedword '
 [[ $(browser_eval 'document.activeElement.id === "secret" && secret.value === "protectedword "') == true ]]
 [[ $(sqlite3 "$work/state/words.db" "SELECT count(*) FROM learned WHERE word = 'protectedword';") == 0 ]]

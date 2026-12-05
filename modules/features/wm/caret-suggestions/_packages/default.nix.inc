@@ -25,6 +25,9 @@ rustPlatform.buildRustPackage {
   postInstall = ''
     install -Dm644 ${../../quickshell/caret_suggestions/shell.qml} "$out/share/doty-caret/shell.qml"
     install -Dm644 ${../../quickshell/caret_composer/shell.qml} "$out/share/doty-caret/composer.qml"
+    for file in SOURCES Unicode.LICENSE SmartComplete.LICENSE SymSpell.LICENSE; do
+      install -Dm644 "data/$file" "$out/share/doc/doty-caret/$file"
+    done
     wrapProgram "$out/bin/doty-caret" \
       --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [ libxkbcommon ]}" \
       --set-default DOTY_CARET_ORT "${onnxruntime}/lib/libonnxruntime.so" \

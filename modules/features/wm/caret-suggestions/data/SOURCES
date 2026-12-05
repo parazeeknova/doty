@@ -1,0 +1,22 @@
+Roman Hindi prediction data
+
+Derived from LingoIITGN PHINC and the Roman-script rows of LingoIITGN COMI-LINGUA,
+both CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Doty retains aggregate counts and filtered short continuations.
+
+PHINC dataset: https://huggingface.co/datasets/LingoIITGN/PHINC
+COMI-LINGUA dataset: https://huggingface.co/datasets/LingoIITGN/COMI-LINGUA
+
+Symbols
+
+Symbol names and categories are derived from Unicode Character Database 18.0.0
+and are covered by Unicode License V3 (see Unicode.LICENSE).
+
+Regeneration
+
+Run python3 data/tools/generate.py PHINC.csv LID_train.csv UnicodeData.txt
+from the caret package directory using these pinned input files.
+
+https://huggingface.co/datasets/LingoIITGN/PHINC/resolve/44b5471df75e508b9d6fcdbcc93df04bb1e84056/PHINC.csv
+https://huggingface.co/datasets/LingoIITGN/COMI-LINGUA/resolve/0214cb358e59e36da60e01d3d59ddd24df897749/LID_train.csv
+https://www.unicode.org/Public/18.0.0/ucd/UnicodeData.txt

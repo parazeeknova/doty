@@ -12,6 +12,7 @@ pub struct Candidate {
 }
 
 pub const SLOT_PRIORITY: [usize; 3] = [1, 0, 2];
+pub type Slots = [Option<Candidate>; 3];
 
 pub fn ranked_slots(
     correction: Option<Candidate>,
@@ -85,6 +86,22 @@ fn preceding_word(text: &str) -> String {
     text[word_start(text)..].to_lowercase()
 }
 
+pub fn phrase_context(snapshot: &Surrounding) -> Option<String> {
+    let before = snapshot.text.get(..snapshot.cursor)?.rsplit('\n').next()?;
+    let mut words = before.split_whitespace().rev();
+    words.next()?;
+    let second = words.next()?;
+    let first = words.next()?;
+    (learnable(first) && learnable(second))
+        .then(|| format!("{} {}", first.to_lowercase(), second.to_lowercase()))
+}
+
+pub fn valid_phrase_context(context: &str) -> bool {
+    context
+        .split_once(' ')
+        .is_some_and(|(first, second)| learnable(first) && learnable(second))
+}
+
 pub fn learnable(word: &str) -> bool {
     (2..=48).contains(&word.len())
         && word
@@ -105,6 +122,13 @@ pub fn typed_boundary(old: &Surrounding, new: &Surrounding) -> Option<(String, S
     }
     let start = word_start(before);
     let word = &before[start..];
+    let token = &before[crate::extras::token_start(before)..];
+    if crate::extras::email_address(token) {
+        return Some(("@email".to_owned(), token.to_owned()));
+    }
+    if token.contains(['@', '/', '\\']) {
+        return None;
+    }
     learnable(word).then(|| (preceding_word(&before[..start]), word.to_owned()))
 }
 
@@ -208,11 +232,63 @@ impl<'a> Request<'a> {
 pub struct PersonalWords {
     terms: HashMap<String, u32>,
     pairs: HashMap<String, HashMap<String, u32>>,
+    addresses: HashMap<String, (String, u32)>,
+    corrections: HashMap<String, HashMap<String, u32>>,
+    ignored: HashSet<String>,
+    phrases: HashMap<String, HashMap<String, u32>>,
 }
 
 impl PersonalWords {
     pub fn add(&mut self, previous: &str, word: &str, count: u32) {
+        if previous == "@email" && crate::extras::email_address(word) {
+            let key = word.to_ascii_lowercase();
+            if self.addresses.len() < 128 || self.addresses.contains_key(&key) {
+                let entry = self.addresses.entry(key).or_insert((word.to_owned(), 0));
+                entry.1 = entry.1.saturating_add(count);
+            }
+            return;
+        }
         let word = word.to_lowercase();
+        if previous == "@ignore" {
+            self.terms.remove(&word);
+            self.addresses.remove(&word);
+            self.pairs.remove(&word);
+            self.corrections.remove(&word);
+            for pairs in self.pairs.values_mut().chain(self.corrections.values_mut()) {
+                pairs.remove(&word);
+            }
+            self.phrases.retain(|context, endings| {
+                endings.remove(&word);
+                !context.split_whitespace().any(|part| part == word)
+            });
+            self.ignored.insert(word);
+            return;
+        }
+        if self.ignored.contains(&word) {
+            return;
+        }
+        if let Some(source) = previous.strip_prefix("@fix:") {
+            if learnable(source) && learnable(&word) {
+                let entry = self
+                    .corrections
+                    .entry(source.to_owned())
+                    .or_default()
+                    .entry(word)
+                    .or_default();
+                *entry = entry.saturating_add(count);
+            }
+            return;
+        }
+        if let Some(context) = previous.strip_prefix("@phrase:") {
+            let entry = self
+                .phrases
+                .entry(context.to_owned())
+                .or_default()
+                .entry(word)
+                .or_default();
+            *entry = entry.saturating_add(count);
+            return;
+        }
         if self.terms.len() >= 3_000 && !self.terms.contains_key(&word) {
             return;
         }
@@ -225,6 +301,58 @@ impl PersonalWords {
                 *pair = pair.saturating_add(count);
             }
         }
+    }
+
+    pub fn ignored(&self, word: &str) -> bool {
+        self.ignored.contains(&word.to_lowercase())
+    }
+
+    pub fn shortcuts(&self, prefix: &str) -> Vec<(String, u32)> {
+        let mut results = Vec::new();
+        if prefix.len() >= 2 {
+            for (context, endings) in &self.phrases {
+                for (word, &count) in endings {
+                    if count < 3 || self.ignored(word) {
+                        continue;
+                    }
+                    let phrase = format!("{context} {word}");
+                    let initials: String = phrase
+                        .split_whitespace()
+                        .filter_map(|word| word.chars().next())
+                        .collect();
+                    if initials.starts_with(prefix) {
+                        results.push((phrase, count));
+                    }
+                }
+            }
+        }
+        results.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        results.truncate(3);
+        results
+    }
+
+    pub fn emails(&self, prefix: &str) -> Vec<&str> {
+        let mut candidates: Vec<_> = self
+            .addresses
+            .iter()
+            .filter(|(key, _)| key.starts_with(prefix) && !self.ignored.contains(*key))
+            .map(|(_, value)| value)
+            .collect();
+        candidates.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        candidates
+            .into_iter()
+            .map(|(value, _)| value.as_str())
+            .collect()
+    }
+
+    fn correction(&self, source: &str) -> Option<&str> {
+        let candidates = self.corrections.get(source)?;
+        let (best, count) = candidates.iter().max_by_key(|(_, count)| *count)?;
+        (*count >= 2
+            && candidates
+                .iter()
+                .all(|(other, other_count)| other == best || other_count < count))
+        .then_some(best.as_str())
     }
 
     fn score(&self, previous: &str, word: &str) -> f64 {
@@ -244,21 +372,25 @@ pub struct Predictor {
     frequency: HashMap<String, u64>,
     prefixes: HashMap<String, Vec<String>>,
     bigrams: HashMap<String, Vec<(String, u64)>>,
-    typos: HashMap<&'static str, &'static str>,
     emoji: Vec<(&'static str, &'static str, u64)>,
+    hinglish: HashMap<&'static str, u64>,
+    hinglish_words: Vec<(&'static str, u64)>,
+    phrases: HashMap<&'static str, Vec<(&'static str, u64)>>,
 }
 
 impl Predictor {
     pub fn new() -> Self {
-        // One-edit symmetric deletes cover adjacent transpositions without indexing every
-        // possible two-edit spelling of all dictionary entries.
+        // Index one-edit spelling variants to bound memory and lookup time.
         let mut spell = SymSpellBuilder::default()
             .max_dictionary_edit_distance(1)
             .prefix_length(6)
             .build()
             .unwrap();
         let mut frequency = HashMap::new();
-        for line in include_str!("../data/en_words.txt").lines() {
+        for line in include_str!("../data/en_words.txt")
+            .trim_start_matches('\u{feff}')
+            .lines()
+        {
             let Some((word, count)) = line.split_once(' ') else {
                 continue;
             };
@@ -301,38 +433,105 @@ impl Predictor {
         for group in bigrams.values_mut() {
             group.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         }
-        let typos = include_str!("../data/en_typo_map.txt")
-            .lines()
-            .filter(|line| !line.starts_with('#'))
-            .filter_map(|line| line.split_once('\t'))
-            .collect();
         let emoji = include_str!("../data/en_emoji.tsv")
             .lines()
             .filter_map(|line| {
                 let mut parts = line.split('\t');
                 Some((parts.next()?, parts.next()?, parts.next()?.parse().ok()?))
             })
+            .chain(
+                include_str!("../data/symbols.tsv")
+                    .lines()
+                    .filter_map(|line| {
+                        let (key, value) = line.split_once('\t')?;
+                        Some((key, value, 1))
+                    }),
+            )
             .collect();
+        let mut phrases: HashMap<&str, Vec<(&str, u64)>> = HashMap::new();
+        for line in include_str!("../data/hinglish_phrases.txt").lines() {
+            let mut fields = line.split('\t');
+            if let (Some(context), Some(continuation), Some(count)) =
+                (fields.next(), fields.next(), fields.next())
+                && let Ok(count) = count.parse()
+            {
+                phrases
+                    .entry(context)
+                    .or_default()
+                    .push((continuation, count));
+            }
+        }
+        let mut hinglish_words: Vec<_> = include_str!("../data/hinglish.txt")
+            .lines()
+            .filter_map(|line| {
+                let (word, count) = line.split_once(' ')?;
+                Some((word, count.parse().ok()?))
+            })
+            .collect();
+        hinglish_words.sort_unstable_by_key(|&(word, _)| word);
+        let hinglish = hinglish_words.iter().copied().collect();
         Self {
             spell,
             frequency,
             prefixes,
             bigrams,
-            typos,
             emoji,
+            hinglish,
+            hinglish_words,
+            phrases,
         }
     }
 
     pub fn predict(&self, req: &Request<'_>, personal: &PersonalWords) -> [Option<Candidate>; 3] {
+        self.predict_with_clipboard(req, personal, &Default::default())
+    }
+
+    pub fn prefers_hinglish(&self, req: &Request<'_>) -> bool {
+        req.context.split_whitespace().rev().take(4).any(|word| {
+            let word = word
+                .trim_matches(|c: char| !c.is_alphabetic())
+                .to_ascii_lowercase();
+            self.hinglish.contains_key(word.as_str())
+                && self
+                    .frequency
+                    .get(&word)
+                    .is_none_or(|frequency| *frequency < 60_000)
+        })
+    }
+
+    pub fn predict_with_clipboard(
+        &self,
+        req: &Request<'_>,
+        personal: &PersonalWords,
+        clipboard: &crate::extras::ClipboardContext,
+    ) -> Slots {
         let prefix = req.prefix.to_lowercase();
         if prefix.starts_with(':') {
             let mut seen = HashSet::new();
+            let query = prefix.trim_start_matches(':');
             let mut emoji: Vec<_> = self
                 .emoji
                 .iter()
-                .filter(|row| row.0.starts_with(&prefix))
+                .filter(|row| {
+                    row.0.starts_with(&prefix)
+                        || (row.2 == 1
+                            && query.len() >= 3
+                            && query.split('_').all(|part| {
+                                row.0
+                                    .trim_start_matches(':')
+                                    .split('_')
+                                    .any(|word| word.starts_with(part))
+                            }))
+                })
                 .collect();
-            emoji.sort_by_key(|row| std::cmp::Reverse(row.2));
+            emoji.sort_by_key(|row| {
+                (
+                    row.0 != prefix,
+                    !row.0.starts_with(&prefix),
+                    std::cmp::Reverse(row.2),
+                    row.0.len(),
+                )
+            });
             let best = emoji
                 .into_iter()
                 .filter(|row| seen.insert(row.1))
@@ -346,6 +545,8 @@ impl Predictor {
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let mut candidates = HashMap::<&str, f64>::new();
+        let hinglish = self.prefers_hinglish(req);
+        let mut roman_choices = Vec::new();
         let add = |word: &str, context: u64| -> f64 {
             f64::from(context.min(u32::MAX.into()) as u32).ln_1p() * 2.6
                 + (self.frequency.get(word).copied().unwrap_or(0) as f64).ln_1p() * 0.55
@@ -356,13 +557,53 @@ impl Predictor {
                 candidates.insert(word, add(word, 0));
             }
         }
+        if prefix.len() >= 3 || (hinglish && !prefix.is_empty()) {
+            let start = self
+                .hinglish_words
+                .partition_point(|&(word, _)| word < prefix.as_str());
+            for &(word, count) in self.hinglish_words[start..]
+                .iter()
+                .take_while(|(word, _)| word.starts_with(&prefix))
+            {
+                if word.starts_with(&prefix) && word != prefix {
+                    if count >= 2 && !personal.ignored(word) {
+                        roman_choices.push((word, count));
+                    }
+                    let score = add(word, 0)
+                        + (count as f64).ln_1p() * 0.9
+                        + if hinglish { 9.0 } else { 3.0 };
+                    candidates
+                        .entry(word)
+                        .and_modify(|current| *current = current.max(score))
+                        .or_insert(score);
+                }
+            }
+        }
         for (word, count) in contextual
             .iter()
             .filter(|(word, _)| word.starts_with(&prefix))
             .take(24)
         {
             if word != &prefix {
-                candidates.insert(word, add(word, *count));
+                let score = add(word, *count);
+                candidates
+                    .entry(word)
+                    .and_modify(|current| *current = current.max(score))
+                    .or_insert(score);
+            }
+        }
+        let mut copied_match = false;
+        if !prefix.is_empty() || hinglish {
+            for word in clipboard.next_words(&req.previous, &prefix).take(8) {
+                if personal.ignored(word) {
+                    continue;
+                }
+                copied_match = true;
+                let score = add(word, 0) + 32.0;
+                candidates
+                    .entry(word)
+                    .and_modify(|current| *current = current.max(score))
+                    .or_insert(score);
             }
         }
         if let Some(words) = personal.pairs.get(&req.previous) {
@@ -371,6 +612,44 @@ impl Predictor {
                 .filter(|word| word.starts_with(&prefix) && *word != &prefix)
             {
                 candidates.entry(word).or_insert_with(|| add(word, 0));
+            }
+        }
+        let mut previous = req.context.split_whitespace().rev();
+        previous.next();
+        let short_context = previous
+            .next()
+            .map(|word| format!("{} {}", word.to_ascii_lowercase(), req.previous));
+        for context in short_context
+            .iter()
+            .map(String::as_str)
+            .chain(std::iter::once(req.previous.as_str()))
+        {
+            if hinglish && let Some(phrases) = self.phrases.get(context) {
+                for &(phrase, count) in phrases
+                    .iter()
+                    .filter(|(phrase, _)| phrase.starts_with(&prefix) && *phrase != prefix)
+                {
+                    let score = 18.0
+                        + (count as f64).ln_1p() * 3.0
+                        + personal.score(&req.previous, phrase)
+                        + if context.contains(' ') { 6.0 } else { 0.0 }
+                        + if phrase.contains(' ') { 3.0 } else { 0.0 };
+                    candidates
+                        .entry(phrase)
+                        .and_modify(|current| *current = current.max(score))
+                        .or_insert(score);
+                }
+            }
+            if let Some(phrases) = personal.phrases.get(context) {
+                for (word, &count) in phrases.iter().filter(|(word, count)| {
+                    **count >= 2 && word.starts_with(&prefix) && **word != prefix
+                }) {
+                    let score = add(word, u64::from(count)) + 14.0;
+                    candidates
+                        .entry(word)
+                        .and_modify(|current| *current = current.max(score))
+                        .or_insert(score);
+                }
             }
         }
         if !prefix.is_empty() {
@@ -383,7 +662,9 @@ impl Predictor {
             }
         }
 
-        let correction = if prefix.is_empty() {
+        let correction = if copied_match || (hinglish && prefix.is_empty()) {
+            None
+        } else if prefix.is_empty() {
             self.context_fix(req)
                 .map(|word| req.contextual_candidate(word))
         } else {
@@ -392,8 +673,25 @@ impl Predictor {
                 ..req.candidate(&word)
             })
         };
-        let mut candidates: Vec<_> = candidates.into_iter().collect();
+        let correction = correction.filter(|candidate| !personal.ignored(&candidate.label));
+        let mut candidates: Vec<_> = candidates
+            .into_iter()
+            .filter(|(word, _)| !personal.ignored(word))
+            .collect();
         candidates.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+        if !hinglish && prefix.len() >= 3 {
+            roman_choices.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+            for (slot, (word, _)) in roman_choices.into_iter().take(2).enumerate() {
+                if let Some(index) = candidates
+                    .iter()
+                    .position(|&(candidate, _)| candidate == word)
+                    && index > slot + 1
+                {
+                    let candidate = candidates.remove(index);
+                    candidates.insert(slot + 1, candidate);
+                }
+            }
+        }
         ranked_slots(
             correction,
             candidates.into_iter().map(|(word, _)| req.candidate(word)),
@@ -401,7 +699,7 @@ impl Predictor {
     }
 
     fn typo_fix(&self, word: &str, personal: &PersonalWords) -> Option<String> {
-        if let Some(&fix) = self.typos.get(word) {
+        if let Some(fix) = personal.correction(word) {
             return Some(fix.to_owned());
         }
         if !word.is_ascii()
@@ -409,28 +707,71 @@ impl Predictor {
             || !learnable(word)
             || personal.terms.contains_key(word)
             || self.frequency.contains_key(word)
-            || self.prefixes.contains_key(word)
+            || self.hinglish.get(word).is_some_and(|&count| count >= 2)
         {
             return None;
         }
-        let suggestions = self.spell.lookup(word, Verbosity::Closest, 1);
-        let first = suggestions.first()?;
-        let confident = first.count >= 100_000
+        let mut suggestions: Vec<_> = self
+            .spell
+            .lookup(word, Verbosity::Closest, 1)
+            .into_iter()
+            .map(|suggestion| (suggestion.term, suggestion.count as u64))
+            .collect();
+        // The library's one-edit index misses adjacent transpositions.
+        let mut letters = word.as_bytes().to_vec();
+        for index in 1..letters.len() {
+            letters.swap(index - 1, index);
+            let swapped = std::str::from_utf8(&letters).expect("ASCII input");
+            if let Some(&count) = self.frequency.get(swapped) {
+                suggestions.push((swapped.to_owned(), count));
+            }
+            letters.swap(index - 1, index);
+        }
+        suggestions.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        suggestions.dedup_by(|a, b| a.0 == b.0);
+        let (term, frequency) = suggestions.first()?;
+        let strongest_completion = self
+            .prefixes
+            .get(word)
+            .and_then(|matches| matches.first())
+            .and_then(|term| self.frequency.get(term))
+            .copied()
+            .unwrap_or(0);
+        let roman_start = self
+            .hinglish_words
+            .partition_point(|&(term, _)| term < word);
+        let roman_prefix = self
+            .hinglish_words
+            .get(roman_start)
+            .is_some_and(|(term, _)| term.starts_with(word));
+        let confident = *frequency >= 100_000
+            && *frequency >= strongest_completion.saturating_mul(100)
+            && (!roman_prefix || *frequency >= 10_000_000_000)
             && suggestions
                 .get(1)
-                .is_none_or(|next| first.count >= next.count.saturating_mul(3));
-        confident.then(|| first.term.clone())
+                .is_none_or(|(_, next)| *frequency >= next.saturating_mul(3));
+        confident.then(|| term.clone())
     }
 
-    fn context_fix(&self, req: &Request<'_>) -> Option<&'static str> {
+    fn context_fix(&self, req: &Request<'_>) -> Option<&str> {
         let mut words = req.context.split_whitespace().rev();
         let word = words.next()?.to_ascii_lowercase();
         let prior = words.next()?.to_ascii_lowercase();
-        match (prior.as_str(), word.as_str()) {
-            ("over" | "from" | "out" | "down" | "up" | "in", "their") => Some("there"),
-            ("we" | "you" | "they", "was") => Some("were"),
-            _ => None,
+        let prefix = word.get(..2)?;
+        let mut counts = HashMap::<&str, u64>::new();
+        for (candidate, count) in self.bigrams.get(&prior)? {
+            if candidate.starts_with(prefix)
+                && candidate.len().abs_diff(word.len()) <= 1
+                && strsim::damerau_levenshtein(candidate, &word) <= 2
+            {
+                *counts.entry(candidate).or_default() += count;
+            }
         }
+        let observed = *counts.get(word.as_str())?;
+        let (best, count) = counts
+            .into_iter()
+            .max_by_key(|&(candidate, count)| (count, candidate))?;
+        (best != word && count >= 500 && count >= observed.saturating_mul(4)).then_some(best)
     }
 }
 
@@ -479,6 +820,20 @@ mod tests {
         let emoji = predictor.predict(&Request::new(&end(":smil")).unwrap(), &user);
         assert_eq!(emoji[1].as_ref().unwrap().label, "😊");
         assert!(!emoji[1].as_ref().unwrap().correction);
+    }
+
+    #[test]
+    fn corpus_suggests_roman_hindi_and_keeps_english_available() {
+        let predictor = Predictor::new();
+        let user = PersonalWords::default();
+        for (prefix, intended) in [("kel", "kela"), ("banda", "bandar")] {
+            let snapshot = end(prefix);
+            let options = predictor.predict(&Request::new(&snapshot).unwrap(), &user);
+            assert!(options.iter().flatten().any(|item| item.label == intended));
+        }
+        let snapshot = end("maza aa ");
+        let options = predictor.predict(&Request::new(&snapshot).unwrap(), &user);
+        assert_eq!(options[1].as_ref().unwrap().label, "gaya");
     }
 
     #[test]

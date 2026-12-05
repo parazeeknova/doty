@@ -9,7 +9,10 @@ use std::{
 use anyhow::{Context, Result};
 use rusqlite::{Connection, params};
 
-use crate::predictor::{PersonalWords, learnable};
+use crate::{
+    extras::email_address,
+    predictor::{PersonalWords, learnable, valid_phrase_context},
+};
 
 const LIMIT: i64 = 3_000;
 
@@ -52,9 +55,9 @@ impl Storage {
         {
             let mut query = db.prepare(
                 "SELECT previous, word, max(1, count / (1 + max(0, unixepoch() - updated) / 2592000))
-                 FROM learned ORDER BY updated DESC LIMIT ?1",
+                 FROM learned ORDER BY updated DESC, previous, word",
             )?;
-            let entries = query.query_map([LIMIT], |row| {
+            let entries = query.query_map([], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -63,7 +66,16 @@ impl Storage {
             })?;
             for entry in entries {
                 let (previous, word, count) = entry?;
-                if learnable(&word) && (previous.is_empty() || learnable(&previous)) {
+                if (previous == "@email" && email_address(&word))
+                    || (previous == "@ignore" && (learnable(&word) || email_address(&word)))
+                    || (learnable(&word)
+                        && (previous.is_empty()
+                            || learnable(&previous)
+                            || previous.strip_prefix("@fix:").is_some_and(learnable)
+                            || previous
+                                .strip_prefix("@phrase:")
+                                .is_some_and(valid_phrase_context)))
+                {
                     words.add(&previous, &word, count);
                 }
             }
@@ -81,13 +93,29 @@ impl Storage {
                                count = min(100, max(1, count / (1 + max(0, unixepoch() - updated) / 2592000)) + 1),
                                updated = unixepoch()",
                         )?;
+                        let mut forget = tx.prepare_cached(
+                            "DELETE FROM learned WHERE previous != '@ignore' AND (
+                               lower(word) = ?1 OR previous IN (?1, '@fix:' || ?1)
+                               OR (previous LIKE '@phrase:%'
+                                   AND instr(' ' || substr(previous, 9) || ' ', ' ' || ?1 || ' ') > 0)
+                             )",
+                        )?;
                         for (previous, word) in std::iter::once(first).chain(receiver.try_iter().take(63)) {
+                            if previous == "@ignore" {
+                                forget.execute([&word])?;
+                            }
                             upsert.execute(params![previous, word])?;
                         }
                     }
                     tx.execute(
                         "DELETE FROM learned WHERE (previous, word) IN (
-                           SELECT previous, word FROM learned ORDER BY updated DESC, count DESC LIMIT -1 OFFSET ?1
+                           SELECT previous, word FROM (
+                             SELECT previous, word, row_number() OVER (
+                               PARTITION BY CASE WHEN previous IN ('@email', '@ignore') THEN previous ELSE '' END
+                               ORDER BY updated DESC, count DESC, previous, word
+                             ) AS position
+                             FROM learned
+                           ) WHERE position > CASE previous WHEN '@email' THEN 128 WHEN '@ignore' THEN 256 ELSE ?1 END
                          )", [LIMIT],
                     )?;
                     tx.commit()
@@ -101,7 +129,12 @@ impl Storage {
     }
 
     pub fn record(&self, previous: &str, word: &str) {
-        let _ = self.0.try_send((previous.to_owned(), word.to_lowercase()));
+        let value = if previous == "@email" {
+            word.to_owned()
+        } else {
+            word.to_lowercase()
+        };
+        let _ = self.0.try_send((previous.to_owned(), value));
     }
 }
 

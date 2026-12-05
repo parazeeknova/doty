@@ -220,6 +220,7 @@ impl Model {
             "Expected the SmolLM2-135M export with 30 KV layers"
         );
         let accepted = include_str!("../data/en_words.txt")
+            .trim_start_matches('\u{feff}')
             .lines()
             .filter_map(|line| line.split_once(' ').map(|(word, _)| word))
             .collect();
