@@ -39,7 +39,10 @@
       services.greetd = {
         greeterManagesPlymouth = true;
         package = pkgs.greetd.overrideAttrs (old: {
-          patches = (old.patches or [ ]) ++ [ ./greetd-preserve-plymouth.patch ];
+          patches = (old.patches or [ ]) ++ [
+            ./greetd-preserve-plymouth.patch
+            ./greetd-relogin.patch
+          ];
         });
       };
 

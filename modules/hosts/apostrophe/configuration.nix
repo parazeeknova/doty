@@ -119,7 +119,9 @@
       # Start Hyprland on tty1 after the encrypted volumes are open.
       services.greetd = {
         enable = true;
+        restart = true;
         settings = {
+          general.relogin = true;
           initial_session = {
             command = "${hyprlandSession}";
             user = "parazeeknova";
@@ -129,6 +131,28 @@
       };
 
       # -- Security --
+      # Autologin skips PAM authentication. Pass the cached disk-unlock
+      # passphrase to GNOME Keyring before the login session runs.
+      security.pam.services.greetd.rules.session = {
+        fde-keyring-user = {
+          order = config.security.pam.services.greetd.rules.session.fde-keyring.order - 1;
+          control = "[success=ignore default=1]";
+          modulePath = "${config.security.pam.package}/lib/security/pam_succeed_if.so";
+          args = [
+            "quiet"
+            "user"
+            "="
+            config.services.greetd.settings.initial_session.user
+          ];
+        };
+        fde-keyring = {
+          order = config.security.pam.services.greetd.rules.session.login.order - 1;
+          control = "optional";
+          modulePath = "${pkgs.pam_fde_boot_pw}/lib/security/pam_fde_boot_pw.so";
+          args = [ "inject_for=gkr" ];
+        };
+      };
+
       security.sudo.extraConfig = ''
         Defaults pwfeedback
         Defaults insults
@@ -339,6 +363,11 @@
       nixpkgs.overlays = [
         inputs.vscode-insiders.overlays.default
         (final: prev: {
+          # Existing browser keys live in Default Keyring. Unlock that
+          # collection with the same PAM passphrase as the Login collection.
+          gnome-keyring = prev.gnome-keyring.overrideAttrs (oldAttrs: {
+            patches = (oldAttrs.patches or [ ]) ++ [ ./gnome-keyring-unlock-default.patch ];
+          });
           hyprland = prev.hyprland.overrideAttrs (oldAttrs: {
             buildInputs = (oldAttrs.buildInputs or [ ]) ++ [ prev.glaze ];
             patches = (oldAttrs.patches or [ ]) ++ [ ./hyprland-startup-wallpaper.patch ];

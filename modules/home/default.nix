@@ -37,6 +37,12 @@
           programs.home-manager.enable = true;
 
           home.activation.dotyWebApps = inputs.home-manager.lib.hm.dag.entryAfter [ "installPackages" ] ''
+            # Older Wabi installs linked the interactive launcher to a snapshot
+            # that could shadow the NixOS package after a system switch.
+            wabi_launcher="$HOME/.local/bin/wabi-desktop"
+            if [ "$(readlink "$wabi_launcher")" = "$HOME/.local/state/wabi/desktop-package/bin/wabi-desktop" ]; then
+              run ln -sfnT /run/current-system/sw/bin/wabi-desktop "$wabi_launcher"
+            fi
             run ${
               self.packages.${pkgs.stdenv.hostPlatform.system}.wabi-desktop
             }/bin/wabi-desktop webapp defaults

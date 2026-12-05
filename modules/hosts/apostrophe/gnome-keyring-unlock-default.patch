@@ -1,0 +1,78 @@
+--- a/daemon/login/gkd-login.c
++++ b/daemon/login/gkd-login.c
+@@ -113,7 +113,7 @@
+ }
+ 
+ static GckObject*
+-lookup_login_keyring (GckSession *session)
++lookup_keyring (GckSession *session, const gchar *identifier)
+ {
+ 	GckBuilder builder = GCK_BUILDER_INIT;
+ 	GError *error = NULL;
+@@ -125,7 +125,7 @@
+ 
+ 	gck_builder_add_ulong (&builder, CKA_CLASS, CKO_G_COLLECTION);
+ 	gck_builder_add_boolean (&builder, CKA_TOKEN, TRUE);
+-	gck_builder_add_string (&builder, CKA_ID, "login");
++	gck_builder_add_string (&builder, CKA_ID, identifier);
+ 
+ 	objects = gck_session_find_objects (session, gck_builder_end (&builder), NULL, &error);
+ 
+@@ -143,6 +143,12 @@
+ 
+ 	gck_list_unref_free (objects);
+ 	return login;
++}
++
++static GckObject*
++lookup_login_keyring (GckSession *session)
++{
++	return lookup_keyring (session, "login");
+ }
+ 
+ static GckObject*
+@@ -234,6 +240,36 @@
+ 		g_object_unref (session);
+ 
+ 	return cred && login;
++}
++
++/* A migrated browser may still use a separate default collection. */
++static void
++unlock_default_keyring (GList *modules, const gchar *master)
++{
++	g_autofree gchar *path = g_build_filename (g_get_user_data_dir (), "keyrings", "default", NULL);
++	g_autofree gchar *identifier = NULL;
++	g_autoptr(GError) error = NULL;
++	g_autoptr(GckSession) session = NULL;
++	g_autoptr(GckObject) collection = NULL;
++	g_autoptr(GckObject) cred = NULL;
++
++	if (!g_file_get_contents (path, &identifier, NULL, NULL))
++		return;
++	g_strstrip (identifier);
++	if (!identifier[0] || g_str_equal (identifier, "login"))
++		return;
++
++	session = lookup_login_session (modules);
++	if (session == NULL)
++		return;
++	collection = lookup_keyring (session, identifier);
++	if (collection == NULL)
++		return;
++
++	cred = create_credential (session, collection, master, &error);
++	if (cred == NULL)
++		g_message ("couldn't unlock default keyring with the login passphrase: %s",
++		           egg_error_message (error));
+ }
+ 
+ static gboolean
+@@ -284,6 +320,7 @@
+ 	modules = module_instances ();
+ 
+ 	result = unlock_or_create_login (modules, master);
++	unlock_default_keyring (modules, master);
+ 	if (result == TRUE)
+ 		init_pin_for_uninitialized_slots (modules, master);
+ 

@@ -1,0 +1,152 @@
+--- a/greetd/src/config/mod.rs
++++ b/greetd/src/config/mod.rs
+@@ -34,7 +34,7 @@
+     }
+ }
+ 
+-#[derive(Debug, Eq, PartialEq, Default)]
++#[derive(Clone, Debug, Eq, PartialEq, Default)]
+ pub struct ConfigSession {
+     pub command: String,
+     pub user: String,
+@@ -55,6 +55,7 @@
+ #[derive(Debug, Eq, PartialEq)]
+ pub struct ConfigGeneral {
+     pub source_profile: bool,
++    pub relogin: bool,
+     pub runfile: String,
+     pub service: String,
+ }
+@@ -63,6 +64,7 @@
+     fn default() -> Self {
+         ConfigGeneral {
+             source_profile: true,
++            relogin: false,
+             runfile: RUNFILE.to_string(),
+             service: GENERAL_SERVICE.to_string(),
+         }
+@@ -114,6 +116,11 @@
+                     .unwrap_or(&"true")
+                     .parse()
+                     .map_err(|e| format!("could not parse source_profile: {}", e))?,
++                relogin: section
++                    .get("relogin")
++                    .unwrap_or(&"false")
++                    .parse()
++                    .map_err(|e| format!("could not parse relogin: {}", e))?,
+                 runfile,
+                 service,
+             }
+@@ -362,6 +369,7 @@
+                 },
+                 general: ConfigGeneral {
+                     source_profile: false,
++                    relogin: false,
+                     runfile: "/path/to/greetd.state".to_string(),
+                     service: "greetd".to_string(),
+                 },
+--- a/greetd/src/context.rs
++++ b/greetd/src/context.rs
+@@ -11,6 +11,7 @@
+ use tokio::{sync::RwLock, time::sleep};
+ 
+ use crate::{
++    config::ConfigSession,
+     error::Error,
+     scrambler::Scrambler,
+     session::{
+@@ -48,6 +49,7 @@
+     source_profile: bool,
+     runfile: String,
+     listener_path: String,
++    relogin: Option<ConfigSession>,
+ }
+ 
+ impl Context {
+@@ -60,6 +62,7 @@
+         source_profile: bool,
+         runfile: String,
+         listener_path: String,
++        relogin: Option<ConfigSession>,
+     ) -> Context {
+         Context {
+             inner: RwLock::new(ContextInner {
+@@ -75,6 +78,7 @@
+             source_profile,
+             runfile,
+             listener_path,
++            relogin,
+         }
+     }
+ 
+@@ -344,7 +348,7 @@
+                 // We got an exit, see if it's something we need to clean up.
+                 Ok(WaitStatus::Exited(pid, ..)) | Ok(WaitStatus::Signaled(pid, ..)) => {
+                     let mut inner = self.inner.write().await;
+-                    let (was_greeter, sesion_length) = match &inner.current {
++                    let (was_greeter, session_length) = match &inner.current {
+                         Some(s) if s.child.owns_pid(pid) => {
+                             let res = (s.is_greeter, s.time.elapsed());
+                             inner.current = None;
+@@ -373,7 +377,31 @@
+                             if was_greeter {
+                                 return Err("greeter exited without creating a session".into());
+                             }
+-                            if sesion_length < Duration::from_secs(1) {
++                            // Give a failed startup a greeter instead of looping.
++                            if let Some(session) = &self.relogin {
++                                if session_length >= Duration::from_secs(3) {
++                                    match self
++                                        .start_unauthenticated_session(
++                                            SessionClass::User,
++                                            &session.user,
++                                            &self.pam_service,
++                                            vec![session.command.clone()],
++                                        )
++                                        .await
++                                    {
++                                        Ok(child) => {
++                                            inner.current = Some(SessionChildSet {
++                                                child,
++                                                time: Instant::now(),
++                                                is_greeter: false,
++                                            });
++                                            continue;
++                                        }
++                                        Err(error) => eprintln!("unable to relogin: {}", error),
++                                    }
++                                }
++                            }
++                            if session_length < Duration::from_secs(1) {
+                                 sleep(Duration::from_secs(1)).await;
+                             }
+                             inner.current = Some(SessionChildSet {
+--- a/greetd/src/server.rs
++++ b/greetd/src/server.rs
+@@ -237,18 +237,25 @@
+         wait_vt(&term_mode).map_err(|e| format!("unable to wait VT: {}", e))?;
+     }
+ 
++    let relogin = config.file.general.relogin;
+     let ctx = Rc::new(Context::new(
+         config.file.default_session.command,
+         config.file.default_session.user,
+         greeter_service.to_string(),
+         service.to_string(),
+         term_mode.clone(),
+         config.file.general.source_profile,
+         config.file.general.runfile,
+         listener_path,
++        config
++            .file
++            .initial_session
++            .clone()
++            .filter(|_| relogin),
+     ));
+ 
+-    if let (Some(s), true) = (config.file.initial_session, ctx.is_first_run()) {
++    let autologin = ctx.is_first_run() || relogin;
++    if let (Some(s), true) = (config.file.initial_session, autologin) {
+         if let Err(e) = ctx.start_user_session(&s.user, vec![s.command]).await {
+             eprintln!("unable to start greeter: {}", e);
+             reset_vt(&term_mode).map_err(|e| format!("unable to reset VT: {}", e))?;
