@@ -6,8 +6,6 @@
 #include <QtEndian>
 
 namespace {
-constexpr int width = 300;
-constexpr int height = 30;
 constexpr int maximumMessage = 4096;
 } // namespace
 
@@ -27,7 +25,6 @@ CaretRenderer::CaretRenderer(QObject *parent) : QObject(parent) {
     connect(&m_socket, &QLocalSocket::disconnected, this,
             [] { QCoreApplication::quit(); });
     m_window.setColor(Qt::transparent);
-    m_window.resize(width, height);
     m_socket.connectToServer(socket);
 }
 
@@ -77,7 +74,10 @@ void CaretRenderer::draw() {
         return;
     const auto revision = m_view.value("revision").toULongLong();
     const auto scale = m_view.value("scale").toInt();
-    if (revision == 0 || scale < 1 || scale > 4)
+    const auto width = m_view.value("width").toInt();
+    const auto height = m_view.value("height").toInt();
+    if (revision == 0 || scale < 1 || scale > 4 || width < 3 || width > 512 ||
+        height < 1 || height > 128)
         return;
     if (m_window.rendererInterface()->graphicsApi() !=
         QSGRendererInterface::Software) {
@@ -86,6 +86,7 @@ void CaretRenderer::draw() {
         return;
     }
     if (m_image.size() != QSize(width * scale, height * scale)) {
+        m_window.resize(width, height);
         m_image = QImage(width * scale, height * scale,
                          QImage::Format_ARGB32_Premultiplied);
         m_image.fill(Qt::transparent);

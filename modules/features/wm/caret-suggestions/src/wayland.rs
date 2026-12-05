@@ -163,6 +163,8 @@ impl State {
                     .map(|entry| entry.map(|candidate| candidate.label)),
                 selected: self.selected,
                 scale: self.scale,
+                width: WIDTH,
+                height: HEIGHT,
             };
             self.requested = Some(Offer {
                 view: view.clone(),

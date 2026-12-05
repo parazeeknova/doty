@@ -49,11 +49,14 @@
         home-manager.users.parazeeknova = {
           home.packages = [ packages.doty-caret ];
           wayland.windowManager.hyprland.extraConfig = lib.mkAfter ''
-            hl.config({ input = {
-              ime_popup_prefer_above = true,
-              ime_require_current_commit = true,
-              ime_acknowledge_text_input = true
-            } })
+            -- A system switch can reload this file before the new Hyprland starts.
+            if hl.get_config("input.ime_popup_prefer_above") ~= nil then
+              hl.config({ input = {
+                ime_popup_prefer_above = true,
+                ime_require_current_commit = true,
+                ime_acknowledge_text_input = true
+              } })
+            end
           '';
           systemd.user.services.doty-caret = {
             Unit = {

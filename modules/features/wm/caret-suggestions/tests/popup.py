@@ -12,7 +12,7 @@ accent = bytes.fromhex("ff00ff")
 for y in range(height):
     line = pixels[y * width * 3 : (y + 1) * width * 3]
     points = [x for x in range(width) if line[x * 3 : x * 3 + 3] == accent]
-    if len(points) > 180 and 280 <= points[-1] - points[0] <= 300:
-        print((points[0] + points[-1]) // 2, y + 14)
+    if len(points) >= 210 and points[-1] - points[0] == 215:
+        print((points[0] + points[-1]) // 2, y + 12)
         sys.exit(0)
 sys.exit("Did not find the caret popup accent border")

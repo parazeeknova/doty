@@ -12,8 +12,8 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
-pub const WIDTH: i32 = 300;
-pub const HEIGHT: i32 = 30;
+pub const WIDTH: i32 = 216;
+pub const HEIGHT: i32 = 24;
 const MAX_FRAME: usize = (WIDTH * HEIGHT * 4 * 16) as usize + 16;
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -23,6 +23,8 @@ pub struct View {
     pub slots: [Option<String>; 3],
     pub selected: Option<usize>,
     pub scale: i32,
+    pub width: i32,
+    pub height: i32,
 }
 
 pub struct Pixels {
