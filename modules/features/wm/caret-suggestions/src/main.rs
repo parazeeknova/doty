@@ -1,6 +1,7 @@
 mod clipboard;
 mod composer;
 mod extras;
+mod feedback;
 mod keyboard;
 mod neural;
 mod personal;

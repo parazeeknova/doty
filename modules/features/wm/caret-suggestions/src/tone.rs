@@ -9,22 +9,32 @@ pub enum Tone {
 }
 
 impl Tone {
-    pub fn key(self, previous: &str) -> Option<String> {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Neutral => None,
-            Self::Formal => Some(format!("@tone:formal:{previous}")),
-            Self::Casual => Some(format!("@tone:casual:{previous}")),
+            Self::Neutral => "neutral",
+            Self::Formal => "formal",
+            Self::Casual => "casual",
         }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "neutral" => Some(Self::Neutral),
+            "formal" => Some(Self::Formal),
+            "casual" => Some(Self::Casual),
+            _ => None,
+        }
+    }
+
+    pub fn key(self, previous: &str) -> Option<String> {
+        (self != Self::Neutral).then(|| format!("@tone:{}:{previous}", self.name()))
     }
 
     pub fn from_key(key: &str) -> Option<(Self, &str)> {
         let (tone, previous) = key.strip_prefix("@tone:")?.split_once(':')?;
-        let tone = match tone {
-            "formal" => Self::Formal,
-            "casual" => Self::Casual,
-            _ => return None,
-        };
-        (previous.is_empty() || crate::predictor::learnable(previous)).then_some((tone, previous))
+        let tone = Self::from_name(tone)?;
+        (tone != Self::Neutral && (previous.is_empty() || crate::predictor::learnable(previous)))
+            .then_some((tone, previous))
     }
 
     pub fn opposite(self) -> Self {

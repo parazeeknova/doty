@@ -11,6 +11,7 @@ use rusqlite::{Connection, params};
 
 use crate::{
     extras::email_address,
+    feedback,
     predictor::{PersonalWords, learnable, valid_phrase_context},
     tone::Tone,
 };
@@ -30,6 +31,7 @@ pub fn learnable_entry(previous: &str, word: &str) -> bool {
                     .strip_prefix("@phrase:")
                     .is_some_and(valid_phrase_context)
                 || Tone::from_key(previous).is_some()))
+        || feedback::can_record(previous, word)
 }
 
 fn open(path: &Path) -> Result<Connection> {
@@ -103,6 +105,8 @@ impl Storage {
                                lower(word) = ?1 OR previous IN (?1, '@fix:' || ?1, '@tone:formal:' || ?1, '@tone:casual:' || ?1)
                                OR (previous LIKE '@phrase:%'
                                    AND instr(' ' || substr(previous, 9) || ' ', ' ' || ?1 || ' ') > 0)
+                               OR (previous GLOB '@choice:*'
+                                   AND instr(substr(previous, 9), ':' || ?1 || ':') > 0)
                              )",
                         )?;
                         for (previous, word, weight) in std::iter::once(first).chain(receiver.try_iter().take(63)) {
@@ -123,12 +127,14 @@ impl Storage {
                                  WHEN previous IN ('@email', '@ignore') THEN previous
                                  WHEN previous GLOB '@tone:formal:*' THEN '@tone:formal'
                                  WHEN previous GLOB '@tone:casual:*' THEN '@tone:casual'
+                                 WHEN previous GLOB '@choice:*' THEN '@choice'
                                  ELSE ''
                                END AS bucket FROM learned
                              )
                            ) WHERE position > CASE bucket
                              WHEN '@email' THEN 128 WHEN '@ignore' THEN 256
                              WHEN '@tone:formal' THEN 1000 WHEN '@tone:casual' THEN 1000
+                             WHEN '@choice' THEN 1000
                              ELSE ?1 END
                          )", [LIMIT],
                     )?;
@@ -201,27 +207,31 @@ mod tests {
     }
 
     #[test]
-    fn tone_profiles_survive_restart_and_weight_accepted_suggestions() -> Result<()> {
+    fn tone_profiles_and_completion_preferences_survive_restart() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("words.db");
         let (storage, _) = Storage::start(&path)?;
         for (tone, word) in [(Tone::Formal, "zemreview"), (Tone::Casual, "zembuddy")] {
             storage.record_weighted(&tone.key("file").unwrap(), word, 2);
         }
+        let key = crate::feedback::key(Tone::Neutral, "", "kel");
+        storage.record(&key, "kela");
+        storage.record(&key, "kela");
         drop(storage);
 
         let db = Connection::open(&path)?;
         let deadline = Instant::now() + Duration::from_secs(2);
         while db.query_row(
-            "SELECT COALESCE(sum(count), 0) FROM learned WHERE previous GLOB '@tone:*'",
+            "SELECT COALESCE(sum(count), 0) FROM learned WHERE previous GLOB '@tone:*' OR previous GLOB '@choice:*'",
             [],
             |row| row.get::<_, i64>(0),
-        )? != 4
+        )? != 6
         {
             assert!(Instant::now() < deadline, "Tone preferences were not saved");
             thread::sleep(Duration::from_millis(10));
         }
         let (_storage, learned) = Storage::start(&path)?;
+        assert!(learned.preferred_completion(Tone::Neutral, "", "kel", "kela"));
         let predictor = Predictor::new();
         for (draft, word) in [
             ("Dear Priya, please file zem", "zemreview"),

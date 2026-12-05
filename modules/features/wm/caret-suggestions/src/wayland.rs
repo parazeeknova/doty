@@ -38,11 +38,12 @@ use crate::{
     Options,
     clipboard::{Clipboard, OfferTypes},
     extras::{self, Field, email_address},
+    feedback::{self, Feedback},
     keyboard::{Action, Keyboard},
     personal::{Storage, learnable_entry},
     predictor::{
         PersonalWords, Predictor, Request, SLOT_PRIORITY, Slots, Surrounding, context_before_word,
-        learnable, phrase_context, ranked_slots, typed_boundary,
+        learnable, phrase_context, ranked_slots_with_limit, typed_boundary,
     },
     renderer::{HEIGHT, Layout, Pixels, Renderer, View},
     tone::Tone,
@@ -101,6 +102,8 @@ struct State {
     unavailable: bool,
     serial: u32,
     awaiting_text: bool,
+    word_key_pending: bool,
+    feedback: Feedback,
     text_revision: u64,
     offer_revision: u64,
     scale: i32,
@@ -329,6 +332,8 @@ impl State {
             self.expect_edit = None;
             self.surrounding = None;
             self.awaiting_text = false;
+            self.word_key_pending = false;
+            self.feedback = Feedback::default();
         }
         if let Some(field) = state.field {
             self.field = field;
@@ -340,6 +345,8 @@ impl State {
         }
         self.release_inactive_grab();
         if !self.allowed {
+            self.word_key_pending = false;
+            self.feedback = Feedback::default();
             self.email_touched = false;
             self.clipboard.clear();
             self.surrounding = None;
@@ -373,6 +380,22 @@ impl State {
             return;
         }
 
+        let literal_key = std::mem::take(&mut self.word_key_pending);
+        let completion_prefix = if self.field == Field::Text
+            && old_field == Field::Text
+            && !self.private
+            && self.storage.is_some()
+            && let Some(old) = &self.surrounding
+        {
+            let offered = self
+                .displayed
+                .as_ref()
+                .and_then(|(offer, _)| offer.slots[1].as_ref());
+            self.feedback.advance(old, &new, offered, literal_key)
+        } else {
+            self.feedback = Feedback::default();
+            None
+        };
         if let Some(edit) = self.expect_edit.take() {
             if new.confirms(&edit.text) {
                 self.learn(&edit.previous, &edit.word);
@@ -396,6 +419,9 @@ impl State {
                 .and_then(context_before_word)
                 .map_or(Tone::Neutral, |context| self.predictor.tone(context));
             self.learn(&previous, &word);
+            if let Some(prefix) = completion_prefix {
+                self.learn(&feedback::key(tone, &previous, &prefix), &word);
+            }
             if let Some(key) = tone.key(&previous) {
                 self.learn(&key, &word);
             }
@@ -485,6 +511,8 @@ impl State {
         }
         self.method.commit_string(chosen.replacement.clone());
         self.method.commit(self.serial);
+        self.feedback = Feedback::default();
+        self.word_key_pending = false;
         self.invalidate();
         if self.trace {
             eprintln!("caret accepted slot {}", slot + 1);
@@ -493,10 +521,15 @@ impl State {
     }
 
     fn handle_action(&mut self, action: Action) -> bool {
+        if matches!(action, Action::Escape | Action::Forget) {
+            self.feedback.dismiss();
+        }
         if matches!(action, Action::Privacy) && self.allowed {
             self.private = !self.private;
             self.expect_edit = None;
             self.email_touched = false;
+            self.feedback = Feedback::default();
+            self.word_key_pending = false;
             self.clipboard.clear();
             if !self.private {
                 self.clipboard.start();
@@ -593,9 +626,16 @@ impl State {
             && let Some(request) = Request::new(snapshot)
         {
             let tone = self.predictor.tone(request.context);
-            let priority = self.slots[1]
-                .clone()
-                .filter(|candidate| candidate.correction || tone != Tone::Neutral);
+            let priority = self.slots[1].clone().filter(|candidate| {
+                candidate.correction
+                    || tone != Tone::Neutral
+                    || self.personal.preferred_completion(
+                        tone,
+                        &request.previous,
+                        request.prefix,
+                        &candidate.label,
+                    )
+            });
             let mut predictions: Vec<_> = result
                 .words
                 .iter()
@@ -623,7 +663,8 @@ impl State {
             } else {
                 predictions.extend(existing);
             }
-            let slots = ranked_slots(priority, predictions);
+            let limit = self.slots.iter().flatten().count().max(1);
+            let slots = ranked_slots_with_limit(priority, predictions, limit);
             if slots != self.slots {
                 if self.trace {
                     eprintln!("caret neural refinement {}", self.text_revision);
@@ -713,6 +754,8 @@ pub fn run(options: Options) -> Result<()> {
         unavailable: false,
         serial: 0,
         awaiting_text: false,
+        word_key_pending: false,
+        feedback: Feedback::default(),
         text_revision: 0,
         offer_revision: 0,
         scale: 1,
@@ -938,6 +981,10 @@ impl Dispatch<grab::ZwpInputMethodKeyboardGrabV2, ()> for State {
                                 .is_some_and(|keyboard| keyboard.is_modifier(key))
                         {
                             state.awaiting_text = true;
+                            state.word_key_pending = state
+                                .keyboard
+                                .as_ref()
+                                .is_some_and(|keyboard| keyboard.is_word_key(key));
                         }
                         state.virtual_keyboard.key(time, key, key_state as u32);
                     }

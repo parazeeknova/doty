@@ -13,6 +13,16 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
+    fn modifier_active(&self, modifier: &std::ffi::CStr) -> bool {
+        unsafe {
+            (self.api.xkb_state_mod_name_is_active)(
+                self.state.as_ptr(),
+                modifier.as_ptr(),
+                xkb_state_component::XKB_STATE_MODS_EFFECTIVE,
+            ) == 1
+        }
+    }
+
     pub fn from_keymap(fd: BorrowedFd<'_>, size: u32) -> Result<Self> {
         ensure!(
             size > 1 && size <= 4 * 1024 * 1024,
@@ -96,13 +106,7 @@ impl Keyboard {
             Escape as ESCAPE, Left as LEFT, P as CAPITAL_P, Right as RIGHT, Tab as TAB, Up as UP,
             p as P,
         };
-        let active = |name: &std::ffi::CStr| unsafe {
-            (self.api.xkb_state_mod_name_is_active)(
-                self.state.as_ptr(),
-                name.as_ptr(),
-                xkb_state_component::XKB_STATE_MODS_EFFECTIVE,
-            ) == 1
-        };
+        let active = |name: &std::ffi::CStr| self.modifier_active(name);
         if [c"Control", c"Mod4", c"Mod5"]
             .iter()
             .any(|name| active(name))
@@ -130,6 +134,22 @@ impl Keyboard {
             ESCAPE => Some(Action::Escape),
             _ => None,
         }
+    }
+
+    pub fn is_word_key(&self, key: u32) -> bool {
+        if [c"Control", c"Mod1", c"Mod4"]
+            .iter()
+            .any(|name| self.modifier_active(name))
+        {
+            return false;
+        }
+        let character = unsafe {
+            let symbol = (self.api.xkb_state_key_get_one_sym)(self.state.as_ptr(), key + 8);
+            (self.api.xkb_keysym_to_utf32)(symbol)
+        };
+        char::from_u32(character).is_some_and(|ch| {
+            ch.is_alphabetic() || ch.is_ascii_whitespace() || matches!(ch, '\'' | '’')
+        })
     }
 }
 

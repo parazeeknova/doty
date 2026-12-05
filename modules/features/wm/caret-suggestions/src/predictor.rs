@@ -3,6 +3,7 @@ use std::ops::Range;
 
 use symspell::{AsciiStringStrategy, SymSpell, SymSpellBuilder, Verbosity};
 
+use crate::feedback;
 use crate::tone::{Tone, ToneModel};
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -20,9 +21,17 @@ pub fn ranked_slots(
     correction: Option<Candidate>,
     candidates: impl IntoIterator<Item = Candidate>,
 ) -> [Option<Candidate>; 3] {
+    ranked_slots_with_limit(correction, candidates, SLOT_PRIORITY.len())
+}
+
+pub fn ranked_slots_with_limit(
+    correction: Option<Candidate>,
+    candidates: impl IntoIterator<Item = Candidate>,
+    limit: usize,
+) -> Slots {
     let mut slots: [Option<Candidate>; 3] = Default::default();
     let mut candidates = correction.into_iter().chain(candidates);
-    for index in SLOT_PRIORITY {
+    for index in SLOT_PRIORITY.into_iter().take(limit) {
         slots[index] = candidates.find(|candidate| {
             slots
                 .iter()
@@ -53,6 +62,20 @@ impl Surrounding {
         }
         self.text.get(..expected.cursor) == expected.text.get(..expected.cursor)
             && self.text.get(self.cursor..) == expected.text.get(expected.cursor..)
+    }
+
+    pub fn appended_char(&self, new: &Self) -> Option<char> {
+        if !self.usable()
+            || !new.usable()
+            || new.cursor <= self.cursor
+            || self.text.get(..self.cursor)? != new.text.get(..self.cursor)?
+            || self.text.get(self.cursor..)? != new.text.get(new.cursor..)?
+        {
+            return None;
+        }
+        let mut chars = new.text.get(self.cursor..new.cursor)?.chars();
+        let first = chars.next()?;
+        chars.next().is_none().then_some(first)
     }
 
     pub fn edited(&self, candidate: &Candidate) -> Option<Self> {
@@ -117,16 +140,10 @@ pub fn learnable(word: &str) -> bool {
 }
 
 pub fn typed_boundary(old: &Surrounding, new: &Surrounding) -> Option<(String, String)> {
-    if !old.usable() || !new.usable() || new.cursor != old.cursor + 1 {
+    if !old.appended_char(new)?.is_ascii_whitespace() {
         return None;
     }
     let before = old.text.get(..old.cursor)?;
-    if new.text.get(..old.cursor)? != before
-        || !new.text.as_bytes().get(old.cursor)?.is_ascii_whitespace()
-        || old.text.get(old.cursor..)? != new.text.get(new.cursor..)?
-    {
-        return None;
-    }
     let start = word_start(before);
     let word = &before[start..];
     let token = &before[crate::extras::token_start(before)..];
@@ -250,6 +267,7 @@ pub struct PersonalWords {
     ignored: HashSet<String>,
     phrases: HashMap<String, HashMap<String, u32>>,
     tones: HashMap<Tone, ToneWords>,
+    choices: HashMap<String, HashMap<String, u32>>,
 }
 
 impl PersonalWords {
@@ -268,7 +286,12 @@ impl PersonalWords {
             self.addresses.remove(&word);
             self.pairs.remove(&word);
             self.corrections.remove(&word);
-            for pairs in self.pairs.values_mut().chain(self.corrections.values_mut()) {
+            for pairs in self
+                .pairs
+                .values_mut()
+                .chain(self.corrections.values_mut())
+                .chain(self.choices.values_mut())
+            {
                 pairs.remove(&word);
             }
             self.phrases.retain(|context, endings| {
@@ -286,6 +309,16 @@ impl PersonalWords {
             return;
         }
         if self.ignored.contains(&word) {
+            return;
+        }
+        if feedback::can_record(previous, &word) {
+            let entry = self
+                .choices
+                .entry(previous.to_owned())
+                .or_default()
+                .entry(word)
+                .or_default();
+            *entry = entry.saturating_add(count);
             return;
         }
         if let Some((tone, context)) = Tone::from_key(previous) {
@@ -447,6 +480,20 @@ impl PersonalWords {
             .filter(|word| word.starts_with(prefix) && *word != prefix)
             .map(String::as_str)
             .collect()
+    }
+
+    pub fn preferred_completion(
+        &self,
+        tone: Tone,
+        previous: &str,
+        prefix: &str,
+        word: &str,
+    ) -> bool {
+        let key = feedback::key(tone, previous, &prefix.to_lowercase());
+        self.choices
+            .get(&key)
+            .and_then(|choices| choices.get(&word.to_lowercase()))
+            .is_some_and(|&count| count >= 2)
     }
 }
 
@@ -671,6 +718,9 @@ impl Predictor {
             .unwrap_or(&[]);
         let mut candidates = HashMap::<&str, f64>::new();
         let tone = self.tone(req.context);
+        let choices = (prefix.len() >= 3)
+            .then(|| feedback::key(tone, &req.previous, &prefix))
+            .and_then(|key| personal.choices.get(&key));
         let hinglish = self.prefers_hinglish(req);
         let mut roman_choices = Vec::new();
         let add = |word: &str, context: u64| -> f64 {
@@ -678,9 +728,20 @@ impl Predictor {
                 + (self.frequency.get(word).copied().unwrap_or(0) as f64).ln_1p() * 0.55
                 + personal.score(&req.previous, word)
                 + self.tone_score(tone, &req.previous, word, personal)
+                + choices
+                    .and_then(|choices| choices.get(word))
+                    .filter(|&&count| count >= 2)
+                    .map_or(0.0, |&count| f64::from(count).ln_1p() * 6.0)
         };
         for word in personal.tone_words(tone, &req.previous, &prefix) {
             candidates.insert(word, add(word, 0));
+        }
+        if let Some(choices) = choices {
+            for (word, &count) in choices {
+                if count >= 2 {
+                    candidates.insert(word, add(word, 0));
+                }
+            }
         }
         if let Some(entries) = self.prefixes.get(&prefix) {
             for word in entries {
@@ -809,6 +870,21 @@ impl Predictor {
             .filter(|(word, _)| !personal.ignored(word))
             .collect();
         candidates.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+        let mut limit = SLOT_PRIORITY.len();
+        if correction.is_none()
+            && let Some(&(_, best)) = candidates.first()
+        {
+            // An outlying frequency score or a short prefix gives little basis
+            // for offering several choices.
+            candidates.retain(|&(_, score)| best - score <= 7.0);
+            limit = match prefix.chars().count() {
+                0 if req.previous.is_empty() => 1,
+                0 => 3,
+                1 if req.previous.is_empty() => 1,
+                1 | 2 => 2,
+                _ => SLOT_PRIORITY.len(),
+            };
+        }
         if !hinglish && tone != Tone::Formal && prefix.len() >= 3 {
             roman_choices.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
             for (slot, (word, _)) in roman_choices.into_iter().take(2).enumerate() {
@@ -822,9 +898,10 @@ impl Predictor {
                 }
             }
         }
-        ranked_slots(
+        ranked_slots_with_limit(
             correction,
             candidates.into_iter().map(|(word, _)| req.candidate(word)),
+            limit,
         )
     }
 
@@ -995,6 +1072,51 @@ mod tests {
         let snapshot = end("maza aa ");
         let options = predictor.predict(&Request::new(&snapshot).unwrap(), &user);
         assert_eq!(options[1].as_ref().unwrap().label, "gaya");
+    }
+
+    #[test]
+    fn completed_alternatives_only_gain_priority_after_repetition() {
+        let predictor = Predictor::new();
+        let snapshot = end("kel");
+        let request = Request::new(&snapshot).unwrap();
+        let mut user = PersonalWords::default();
+        let key = feedback::key(Tone::Neutral, "", "kel");
+        let initial = predictor.predict(&request, &user);
+        assert_ne!(initial[1].as_ref().unwrap().label, "kela");
+        user.add(&key, "kela", 1);
+        assert_eq!(predictor.predict(&request, &user), initial);
+        user.add(&key, "kela", 1);
+        assert_eq!(
+            predictor.predict(&request, &user)[1]
+                .as_ref()
+                .unwrap()
+                .label,
+            "kela"
+        );
+    }
+
+    #[test]
+    fn a_broad_prefix_uses_fewer_slots_than_a_clear_typo() {
+        let predictor = Predictor::new();
+        let user = PersonalWords::default();
+        let short = end("k");
+        assert_eq!(
+            predictor
+                .predict(&Request::new(&short).unwrap(), &user)
+                .iter()
+                .flatten()
+                .count(),
+            1
+        );
+        let typo = end("teh");
+        assert_eq!(
+            predictor
+                .predict(&Request::new(&typo).unwrap(), &user)
+                .iter()
+                .flatten()
+                .count(),
+            3
+        );
     }
 
     #[test]

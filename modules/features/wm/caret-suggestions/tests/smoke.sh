@@ -187,6 +187,24 @@ for draft in 'Dear Priya, please file zemreview ' 'arey yaar kya file zembuddy '
 done
 printf 'Formal email and casual chat ranked different learned words for the same prefix\n'
 
+for _ in 1 2; do
+    wtype -M ctrl -k a -m ctrl -k BackSpace
+    wtype -d 70 'kel'
+    sleep .2
+    wtype -d 70 'a '
+    until_ok browser_expected 'kela '
+done
+choices_saved() {
+    [[ $(sqlite3 "$work/state/words.db" "SELECT count FROM learned WHERE previous = '@choice:neutral::kel' AND word = 'kela';") == 2 ]]
+}
+until_ok choices_saved
+wtype -M ctrl -k a -m ctrl -k BackSpace
+wtype -d 70 'kel'
+sleep .2
+wtype -M alt -k 2 -m alt
+until_ok browser_expected 'kela '
+printf 'Two manually completed words promoted the preferred suggestion\n'
+
 wtype -M ctrl -k a -m ctrl -k BackSpace
 wtype -M alt -M shift -k p -m shift -m alt
 wtype -d 65 'offtherecordword '
@@ -262,7 +280,9 @@ printf 'Long recommendation expanded the popup and matched its click area\n'
 
 wtype -d 65 'dotyword '
 until_ok sqlite3 "$work/state/words.db" 'select 1;'
-learned() { [[ $(sqlite3 "$work/state/words.db" "SELECT count(*) FROM learned WHERE word = 'dotyword';") == 1 ]]; }
+learned() {
+    [[ $(sqlite3 "$work/state/words.db" "SELECT count FROM learned WHERE previous = 'antidisestablishmentarianism' AND word = 'dotyword';") == 1 ]]
+}
 until_ok learned
 wtype -M ctrl -k a -m ctrl -k BackSpace -s 100 -d 70 'I would like to '
 until_ok grep -q 'caret neural refinement' "$work/caret.log"
