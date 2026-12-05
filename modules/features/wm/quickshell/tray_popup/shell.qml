@@ -5,6 +5,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Hyprland
 import Quickshell.Services.SystemTray
+import "../bar" as BarWidgets
 import "bar_attachment" as Bar
 
 Scope {
@@ -550,11 +551,11 @@ Scope {
                                         color: (index === win.selectedIconIndex || trayIconMouse.containsMouse) ? "#30d5c4a1" : "transparent"
                                         radius: 2
 
-                                        Image {
+                                        BarWidgets.TrayIcon {
                                             anchors.fill: parent
-                                            anchors.margins: 2
-                                            source: modelData.icon
-                                            fillMode: Image.PreserveAspectFit
+                                            anchors.margins: 3
+                                            trayItem: modelData
+                                            accent: theme.accent
                                         }
 
                                         MouseArea {

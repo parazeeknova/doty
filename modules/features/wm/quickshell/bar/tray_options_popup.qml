@@ -329,12 +329,12 @@ PanelWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 6
 
-                        Image {
-                            width: 13
-                            height: 13
+                        TrayIcon {
+                            width: 11
+                            height: 11
                             anchors.verticalCenter: parent.verticalCenter
-                            source: popup.trayItem ? popup.trayItem.icon : ""
-                            fillMode: Image.PreserveAspectFit
+                            trayItem: popup.trayItem
+                            accent: themeObj.accent
                             visible: source !== ""
                         }
 

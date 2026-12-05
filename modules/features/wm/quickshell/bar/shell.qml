@@ -1040,13 +1040,27 @@ Scope {
                 itemObj.secondaryActivate();
             return;
         }
-        if (itemObj.hasMenu)
+        if (itemObj.hasMenu && !isWebAppTrayItem(itemObj))
             trayOptionsPopup.openFor(screenObj, itemObj, anchorPosInBar);
         else
             itemObj.activate();
     }
 
-    readonly property int trayCount: SystemTray.items ? SystemTray.items.values.length : 0
+    function isWebAppTrayItem(item) {
+        return item && (item.id === "wabi-whatsapp" || item.id === "wabi-youtube-music");
+    }
+
+    function trayClickHint(item) {
+        if (isWebAppTrayItem(item))
+            return "Click to open · Right-click for options";
+        return item.hasMenu ? "Click for options" : "Click to activate";
+    }
+
+    readonly property var trayItems: SystemTray.items ? SystemTray.items.values : []
+    readonly property var webAppTrayItems: trayItems.filter(item => root.isWebAppTrayItem(item))
+    readonly property int webAppTrayCount: webAppTrayItems.length
+    readonly property int trayCount: root.trayItems.length - root.webAppTrayCount
+    readonly property var visibleTrayItems: root.sysTrayExpanded ? root.trayItems : root.webAppTrayItems
 
     Variants {
         model: Quickshell.screens
@@ -1068,7 +1082,7 @@ Scope {
                 readonly property bool isBarHovered: theme.floatingMode ? topBarHover.hovered : leftBarHover.hovered
                 readonly property bool stashAttached: root.stashGalleryScreen === modelData.name
                 readonly property bool authorizing: authorization.isOpen && authorization.targetScreen === modelData
-                readonly property bool isWorkspaceEmpty: !stashAttached && (root.wallpaperSwitcherOpen || (screenWrapper.isWorkspacePill && stashActivityModel.count === 0 && !screenWrapper.isBarHovered && !root.sysTrayExpanded && !trayOptionsPopup.isOpen))
+                readonly property bool isWorkspaceEmpty: !stashAttached && (root.wallpaperSwitcherOpen || (screenWrapper.isWorkspacePill && stashActivityModel.count === 0 && root.webAppTrayCount === 0 && !screenWrapper.isBarHovered && !root.sysTrayExpanded && !trayOptionsPopup.isOpen))
                 onIsWorkspaceEmptyChanged: {
                     leftTooltip.clearNow();
                     topTooltip.clearNow();
@@ -1483,9 +1497,9 @@ Scope {
 
                                 width: 22
                                 spacing: 2
-                                height: (root.sysTrayExpanded && root.trayCount > 0) ? implicitHeight : 0
-                                opacity: (root.sysTrayExpanded && root.trayCount > 0) ? 1 : 0
-                                visible: height > 0
+                                height: root.visibleTrayItems.length > 0 ? implicitHeight : 0
+                                opacity: root.visibleTrayItems.length > 0 ? 1 : 0
+                                visible: root.visibleTrayItems.length > 0 || height > 0
                                 clip: true
 
                                 Behavior on height {
@@ -1505,7 +1519,7 @@ Scope {
                                 }
 
                                 Repeater {
-                                    model: SystemTray.items
+                                    model: root.visibleTrayItems
 
                                     delegate: Item {
                                         id: leftSysTrayItem
@@ -1523,13 +1537,12 @@ Scope {
                                             color: theme.accent
                                         }
 
-                                        Image {
+                                        TrayIcon {
                                             anchors.centerIn: parent
-                                            width: 13
-                                            height: 13
-                                            source: modelData.icon
-                                            fillMode: Image.PreserveAspectFit
-                                            smooth: true
+                                            width: 11
+                                            height: 11
+                                            trayItem: modelData
+                                            accent: theme.accent
                                             opacity: (leftSysTrayMouse.containsMouse || leftSysTrayItem.isMenuActive) ? 1.0 : 0.85
 
                                             Behavior on opacity {
@@ -1547,7 +1560,7 @@ Scope {
                                             acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                                             onEntered: {
                                                 var title = String(modelData.tooltipTitle || modelData.title || modelData.id || "Tray App");
-                                                var hint = modelData.hasMenu ? "Click for options" : "Click to activate";
+                                                var hint = root.trayClickHint(modelData);
                                                 leftTooltip.showFor(leftSysTrayItem, title, hint);
                                             }
                                             onExited: leftTooltip.hideFor(leftSysTrayItem)
@@ -2187,9 +2200,9 @@ Scope {
 
                                 height: 20
                                 spacing: 2
-                                width: (root.sysTrayExpanded && root.trayCount > 0) ? implicitWidth : 0
-                                opacity: (root.sysTrayExpanded && root.trayCount > 0) ? 1 : 0
-                                visible: width > 0
+                                width: root.visibleTrayItems.length > 0 ? implicitWidth : 0
+                                opacity: root.visibleTrayItems.length > 0 ? 1 : 0
+                                visible: root.visibleTrayItems.length > 0 || width > 0
                                 clip: true
 
                                 Behavior on width {
@@ -2209,7 +2222,7 @@ Scope {
                                 }
 
                                 Repeater {
-                                    model: SystemTray.items
+                                    model: root.visibleTrayItems
 
                                     delegate: Item {
                                         id: topSysTrayItem
@@ -2227,13 +2240,12 @@ Scope {
                                             color: theme.accent
                                         }
 
-                                        Image {
+                                        TrayIcon {
                                             anchors.centerIn: parent
-                                            width: 13
-                                            height: 13
-                                            source: modelData.icon
-                                            fillMode: Image.PreserveAspectFit
-                                            smooth: true
+                                            width: 11
+                                            height: 11
+                                            trayItem: modelData
+                                            accent: theme.accent
                                             opacity: (topSysTrayMouse.containsMouse || topSysTrayItem.isMenuActive) ? 1.0 : 0.85
 
                                             Behavior on opacity {
@@ -2251,7 +2263,7 @@ Scope {
                                             acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                                             onEntered: {
                                                 var title = String(modelData.tooltipTitle || modelData.title || modelData.id || "Tray App");
-                                                var hint = modelData.hasMenu ? "Click for options" : "Click to activate";
+                                                var hint = root.trayClickHint(modelData);
                                                 topTooltip.showFor(topSysTrayItem, title, hint);
                                             }
                                             onExited: topTooltip.hideFor(topSysTrayItem)

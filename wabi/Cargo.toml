@@ -8,6 +8,7 @@ members = ["notifications/helpers"]
 resolver = "3"
 
 [features]
+webapp-tray = ["dep:async-channel", "dep:gtk", "dep:ksni", "dep:webkit2gtk"]
 wallpaper-stash = [
   "dep:anyhow",
   "dep:image",
@@ -18,6 +19,13 @@ wallpaper-stash = [
 ]
 
 [dependencies]
+async-channel = { version = "2", optional = true }
+gtk = { version = "0.19", optional = true }
+ksni = { version = "0.3.8", default-features = false, features = [
+  "async-io",
+  "blocking",
+], optional = true }
+webkit2gtk = { version = "3.1", features = ["v2_40"], optional = true }
 anyhow = { version = "1", optional = true }
 image = { version = "0.25", default-features = false, features = [
   "png",
@@ -56,6 +64,11 @@ path = "src/bin/apps/recents.rs"
 [[bin]]
 name = "wabi-desktop"
 path = "src/bin/desktop/main.rs"
+
+[[bin]]
+name = "wabi-webapp"
+path = "src/bin/desktop/webapp_host.rs"
+required-features = ["webapp-tray"]
 
 [[bin]]
 name = "get_audio_status"

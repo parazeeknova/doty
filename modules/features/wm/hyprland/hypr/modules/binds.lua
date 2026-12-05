@@ -35,7 +35,10 @@ hl.bind(
 	mainMod .. " + SHIFT + ALT + X",
 	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset x')
 ) -- Open X
-hl.bind(mainMod .. " + SHIFT + ALT + Y", webapps.toggle_youtube_music) -- Toggle YouTube Music
+hl.bind(
+	mainMod .. " + SHIFT + ALT + Y",
+	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset youtube-music')
+) -- Open YouTube Music
 
 -- Browsers
 hl.bind(
@@ -82,9 +85,9 @@ hl.bind(mainMod .. " + SHIFT + Q", function()
 	if window and window.class == "kitty.doty-update" then
 		hl.dispatch(hl.dsp.exec_cmd("pypr hide doty_update"))
 	else
-		webapps.dismiss(window)
+		hl.dispatch(hl.dsp.window.close())
 	end
-end, { description = "Close window or hide background app" })
+end, { description = "Close window" })
 hl.bind(
 	mainMod .. (desktop.universal and " + CTRL + C" or " + C"),
 	hl.dsp.window.float({

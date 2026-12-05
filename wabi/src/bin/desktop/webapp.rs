@@ -32,7 +32,7 @@ const PRESETS: &[Preset] = &[
         key: "whatsapp",
         name: "WhatsApp",
         url: "https://web.whatsapp.com/",
-        icon: "internet-chat",
+        icon: "whatsapp",
         autostart: true,
     },
     Preset {
@@ -53,10 +53,18 @@ const PRESETS: &[Preset] = &[
         key: "youtube-music",
         name: "YouTube Music",
         url: "https://music.youtube.com/",
-        icon: "multimedia-player",
+        icon: "youtube-music",
         autostart: false,
     },
 ];
+
+fn tray_app_id(key: &str) -> Option<&'static str> {
+    match key {
+        "whatsapp" => Some("org.doty.Wabi.WhatsApp"),
+        "youtube-music" => Some("org.doty.Wabi.YouTubeMusic"),
+        _ => None,
+    }
+}
 
 fn absolute_env(key: &str) -> Option<PathBuf> {
     std::env::var_os(key)
@@ -216,8 +224,9 @@ fn desktop_entry(
         || browser_exec(url, profile),
         |app| format!("wabi-desktop webapp preset {}", app.key),
     );
+    let window_class = preset.and_then(|app| tray_app_id(app.key)).unwrap_or(id);
     let mut entry = format!(
-        "[Desktop Entry]\nType=Application\nName={}\nExec={}\nIcon={}\nTerminal=false\nCategories=Network;\nStartupNotify=true\nStartupWMClass={id}\n{URL_KEY}{url}\n{PROFILE_KEY}{profile}\n",
+        "[Desktop Entry]\nType=Application\nName={}\nExec={}\nIcon={}\nTerminal=false\nCategories=Network;\nStartupNotify=true\nStartupWMClass={window_class}\n{URL_KEY}{url}\n{PROFILE_KEY}{profile}\n",
         desktop_string(name),
         desktop_string(&exec),
         desktop_string(icon)
@@ -331,16 +340,22 @@ fn autostart_dir() -> PathBuf {
 
 fn autostart_entry(entry: &str) -> Result<String> {
     let (url, profile) = registered(entry)?;
-    // Launch natively at login so the interactive launcher does not focus the app.
-    if field(entry, PRESET_KEY).is_none() {
+    let Some(key) = field(entry, PRESET_KEY) else {
         return Ok(entry.to_owned());
-    }
-    let exec = desktop_string(&browser_exec(&url, profile));
+    };
+    let tray = tray_app_id(key).is_some();
+    let exec = if tray {
+        format!("wabi-desktop webapp preset {key} --background")
+    } else {
+        desktop_string(&browser_exec(&url, profile))
+    };
     Ok(entry
         .lines()
         .map(|line| {
             if line.starts_with("Exec=") {
                 format!("Exec={exec}\n")
+            } else if tray && line.starts_with("StartupNotify=") {
+                "StartupNotify=false\n".into()
             } else {
                 format!("{line}\n")
             }
@@ -476,18 +491,6 @@ fn app_window(id: &str) -> Result<Option<serde_json::Value>> {
 }
 
 fn show_window(window: &serde_json::Value) -> Result {
-    if let Some(workspace) = window["workspace"]["name"].as_str()
-        && workspace == "special:doty-youtube-music"
-    {
-        let monitors = hypr_json("monitors")?;
-        if !monitors.as_array().is_some_and(|monitors| {
-            monitors
-                .iter()
-                .any(|monitor| monitor["specialWorkspace"]["name"].as_str() == Some(workspace))
-        }) {
-            hypr_dispatch("hl.dsp.workspace.toggle_special(\"doty-youtube-music\")")?;
-        }
-    }
     let address = window["address"]
         .as_str()
         .filter(|address| {
@@ -501,11 +504,23 @@ fn show_window(window: &serde_json::Value) -> Result {
     ))
 }
 
-fn open_preset(key: &str) -> Result {
+fn open_preset(key: &str, background: bool) -> Result {
     let app = PRESETS
         .iter()
         .find(|app| app.key == key)
         .ok_or("Unknown default web app")?;
+    if tray_app_id(key).is_some() {
+        let mut host = Command::new("wabi-webapp");
+        host.arg(key);
+        if background {
+            host.arg("--background");
+        }
+        let error = host.exec();
+        return Err(format!("Could not start {}: {error}", app.name).into());
+    }
+    if background {
+        return Err("Only the tray web apps can start in the background".into());
+    }
     let installed = installed_preset(&applications(), key)?;
     let fallback_profile;
     let (url, profile) = if let Some((_, entry)) = &installed {
@@ -521,22 +536,7 @@ fn open_preset(key: &str) -> Result {
     if let Some(window) = app_window(&id)? {
         return show_window(&window);
     }
-    if !matches!(key, "whatsapp" | "youtube-music") {
-        return launch(&url, Some(profile));
-    }
-    let mut child = helium(&url, Some(profile)).spawn()?;
-    for _ in 0..120 {
-        if let Some(window) = app_window(&id)? {
-            return show_window(&window);
-        }
-        if let Some(status) = child.try_wait()?
-            && !status.success()
-        {
-            return Err(format!("Helium exited with {status}").into());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    Err("Helium did not open the web app in time".into())
+    launch(&url, Some(profile))
 }
 
 fn choose_autostart() -> Result {
@@ -613,12 +613,15 @@ pub(super) fn run(args: &[String]) -> Result {
         [action, id] if action == "open" => {
             let entry = fs::read_to_string(entry_path(&applications(), id)?)?;
             if let Some(key) = field(&entry, PRESET_KEY) {
-                return open_preset(key);
+                return open_preset(key, false);
             }
             let (url, profile) = registered(&entry)?;
             launch(&url, Some(profile))
         }
-        [action, key] if action == "preset" => open_preset(key),
+        [action, key] if action == "preset" => open_preset(key, false),
+        [action, key, flag] if action == "preset" && flag == "--background" => {
+            open_preset(key, true)
+        }
         [action] if action == "defaults" => install_defaults(),
         [action] if action == "install" => install_interactive(),
         [action, name, url, flags @ ..] if action == "install" && (flags.is_empty() || flags == ["--autostart"]) => {

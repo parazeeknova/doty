@@ -188,6 +188,41 @@
           '';
         };
 
+      packages.wabi-webapp = pkgs.rustPlatform.buildRustPackage {
+        pname = "wabi-webapp";
+        version = "0.1.0";
+        src = ../../wabi;
+        cargoLock.lockFile = ../../wabi/Cargo.lock;
+        cargoBuildFlags = [
+          "--bin"
+          "wabi-webapp"
+        ];
+        cargoTestFlags = [
+          "--bin"
+          "wabi-webapp"
+        ];
+        buildFeatures = [ "webapp-tray" ];
+        nativeBuildInputs = with pkgs; [
+          pkg-config
+          wrapGAppsHook3
+        ];
+        buildInputs = with pkgs; [
+          gtk3
+          glib-networking
+          webkitgtk_4_1
+          gst_all_1.gst-plugins-base
+          gst_all_1.gst-plugins-good
+          gst_all_1.gst-plugins-bad
+          gst_all_1.gst-libav
+        ];
+        preFixup = ''
+          gappsWrapperArgs+=(
+            --set WABI_WHATSAPP_CSS ${../hosts/apostrophe/packages/whatsapp-slim.css}
+          )
+        '';
+        meta.mainProgram = "wabi-webapp";
+      };
+
       packages.wabi-desktop = pkgs.rustPlatform.buildRustPackage {
         pname = "wabi-desktop";
         version = "0.1.0";
@@ -257,6 +292,7 @@
                 tmux
                 v4l-utils
                 wf-recorder
+                self.packages.${pkgs.stdenv.hostPlatform.system}.wabi-webapp
                 wl-clipboard
                 xdg-terminal-exec
                 xdg-utils
