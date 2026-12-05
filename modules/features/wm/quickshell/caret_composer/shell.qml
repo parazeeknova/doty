@@ -8,6 +8,7 @@ ShellRoot {
     id: root
 
     property var palette: ({})
+    property bool glassEnabled: false
     readonly property color background: palette.bg_dark || "#191b23"
     readonly property color surface: palette.bg || "#242633"
     readonly property color foreground: palette.fg || "#e8e9f2"
@@ -26,6 +27,14 @@ ShellRoot {
         saving = true;
         errorMessage = "";
         output.setText(editor.text);
+    }
+
+    FileView {
+        path: Quickshell.env("HOME") + "/.cache/quickshell/glass_state"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: root.glassEnabled = text().trim() === "true"
     }
 
     FileView {
@@ -71,7 +80,7 @@ ShellRoot {
         implicitHeight: 244
         minimumSize: Qt.size(340, 180)
         title: "Doty Prompt Composer"
-        color: root.background
+        color: root.glassEnabled ? Qt.alpha(root.background, 0.85) : root.background
         onVisibleChanged: if (!visible)
             Qt.quit()
 
@@ -109,7 +118,7 @@ ShellRoot {
                     font.family: "FiraCode Nerd Font"
                     font.pixelSize: 14
                     background: Rectangle {
-                        color: root.surface
+                        color: root.glassEnabled ? Qt.alpha(root.surface, 0.70) : root.surface
                         border.width: 1
                         border.color: root.accent
                     }

@@ -18,6 +18,9 @@ if [[ $parent_wayland != /* ]]; then
 fi
 work=$(mktemp -d "${DOTY_CARET_TEST_TMPDIR:-/tmp}/dcs.XXXXXX")
 mkdir -m 700 "$work/r" "$work/cache" "$work/cache/quickshell" "$work/state"
+mkdir -p "$work/home/.cache/quickshell"
+glass_state="$work/home/.cache/quickshell/glass_state"
+printf 'false' >"$glass_state"
 printf '%s\n' '{"bg_dark":"#170d23","bg_light":"#0080ff","fg":"#f3eef5","accent":"#ff00ff"}' >"$work/cache/quickshell/colors.json"
 cp "$here/browser.html" "$work/browser.html"
 printf 'Logs and screenshots at %s\n' "$work"
@@ -68,7 +71,7 @@ have_instance() {
 until_ok have_instance
 export HYPRLAND_INSTANCE_SIGNATURE=$instance WAYLAND_DISPLAY=$display
 
-"$caret" --model "$model" --learn "$work/state/words.db" --tab-center --trace >"$work/caret.log" 2>&1 &
+HOME="$work/home" "$caret" --model "$model" --learn "$work/state/words.db" --tab-center --trace >"$work/caret.log" 2>&1 &
 pids+=("$!")
 until_ok grep -q 'Configuration Loaded' "$work/caret.log"
 
@@ -135,6 +138,20 @@ read -r x y short_width <<<"$popup_position"
 window_y=$(hyprctl -i "$instance" -j activewindow | jq -r '.at[1]')
 caret_y=$(jq -r '.caretY' "$work/native.json")
 ((y < window_y + caret_y))
+sample_popup() {
+    magick "$1" -format "%[pixel:p{$x,$y}]" info:
+}
+opaque=$(sample_popup "$work/native.png")
+popup_pixel() {
+    grim "$work/native-glass.png" && sample_popup "$work/native-glass.png"
+}
+became_translucent() { [[ $(popup_pixel) != "$opaque" ]]; }
+became_opaque() { [[ $(popup_pixel) == "$opaque" ]]; }
+printf 'true' >"$glass_state"
+until_ok became_translucent
+printf 'false' >"$glass_state"
+until_ok became_opaque
+printf 'Glass state updated the existing native popup without new typing\n'
 hyprctl -i "$instance" dispatch "hl.dsp.cursor.move({x = $x, y = $y})" >/dev/null
 wlrctl pointer click left
 until_ok jq -e '.focus == "entry" and .text == "the "' "$work/native.json"

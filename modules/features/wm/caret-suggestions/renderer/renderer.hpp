@@ -21,6 +21,7 @@ class CaretRenderer : public QObject {
     QQuickItem *content() const { return m_content; }
     void setContent(QQuickItem *item);
     QVariantMap view() const { return m_view; }
+    Q_INVOKABLE void requestRepaint();
 
   signals:
     void contentChanged();

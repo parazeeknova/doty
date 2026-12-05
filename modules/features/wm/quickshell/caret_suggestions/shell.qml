@@ -7,10 +7,13 @@ ShellRoot {
     id: root
 
     property var palette: ({})
+    property bool glassEnabled: false
     readonly property color background: palette.bg_dark || "#191b23"
     readonly property color surface: palette.bg_light || "#2b3040"
     readonly property color foreground: palette.fg || "#e8e9f2"
     readonly property color accent: palette.accent || "#aabaff"
+    onPaletteChanged: renderer.requestRepaint()
+    onGlassEnabledChanged: renderer.requestRepaint()
 
     component LabelMetrics: TextMetrics {
         required property int slot
@@ -33,6 +36,14 @@ ShellRoot {
     LabelMetrics {
         id: rightMetrics
         slot: 2
+    }
+
+    FileView {
+        path: Quickshell.env("HOME") + "/.cache/quickshell/glass_state"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: root.glassEnabled = text().trim() === "true"
     }
 
     FileView {
@@ -59,7 +70,7 @@ ShellRoot {
 
             width: leftMetrics.cellWidth + centerMetrics.cellWidth + rightMetrics.cellWidth
             height: renderer.view.height || 0
-            color: root.background
+            color: root.glassEnabled ? Qt.alpha(root.background, 0.80) : root.background
             border.color: root.accent
             border.width: 1
 
@@ -83,7 +94,7 @@ ShellRoot {
                         anchors.fill: parent
                         anchors.leftMargin: cell.index === 0 ? 1 : 0
                         anchors.rightMargin: cell.index === 2 ? 1 : 0
-                        color: cell.selected ? root.accent : root.surface
+                        color: cell.selected ? root.accent : root.glassEnabled ? Qt.alpha(root.surface, 0.55) : root.surface
                         visible: cell.selected || cell.center
                     }
 

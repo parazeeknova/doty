@@ -54,6 +54,13 @@
               (
                 name: "env EDITOR=doty-prompt-editor VISUAL=doty-prompt-editor ${lib.removeSuffix "-compose" name}"
               );
+          programs.fish.functions = lib.genAttrs [ "codex" "opencode" ] (name: ''
+            if set -q WAYLAND_DISPLAY; and set -q XDG_RUNTIME_DIR
+                env EDITOR=doty-prompt-editor VISUAL=doty-prompt-editor ${name} $argv
+            else
+                command ${name} $argv
+            end
+          '');
           wayland.windowManager.hyprland.extraConfig = lib.mkAfter ''
             hl.window_rule({
               name = "doty-prompt-composer",
