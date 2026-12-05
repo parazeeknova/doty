@@ -62,6 +62,8 @@
             Unit = {
               Description = "Local caret suggestions";
               PartOf = [ "graphical-session.target" ];
+              # A target dependency can start before the target itself is ready.
+              After = [ "wayland-session-waitenv.service" ];
               ConditionEnvironment = "WAYLAND_DISPLAY";
             };
             Service = {
