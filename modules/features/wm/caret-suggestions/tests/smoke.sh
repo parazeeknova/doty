@@ -124,7 +124,9 @@ wtype -d 75 teh
 until_ok jq -e '.text == "teh"' "$work/native.json"
 sleep .14
 grim "$work/native.png"
-read -r x y < <(python3 "$here/popup.py" "$work/native.png")
+rustc --edition=2024 "$here/popup.rs" -o "$work/find-popup"
+popup_position=$("$work/find-popup" "$work/native.png")
+read -r x y <<<"$popup_position"
 window_y=$(hyprctl -i "$instance" -j activewindow | jq -r '.at[1]')
 caret_y=$(jq -r '.caretY' "$work/native.json")
 ((y < window_y + caret_y))
