@@ -29,6 +29,11 @@ Scope {
             id: "tmux",
             label: "tmux",
             icon: ""
+        },
+        {
+            id: "fish",
+            label: "Fish",
+            icon: "󰈺"
         }
     ]
     property string page: pages.find(item => item.id === Quickshell.env("QS_SHORTCUT_PAGE"))?.id || "desktop"

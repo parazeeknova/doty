@@ -840,3 +840,12 @@ keywords = "shortcuts keyboard terminal tmux help"
 popup = { name = "shortcut_popup", method = "openPage", env = { QS_SHORTCUT_PAGE = "tmux" }, args = [
   "tmux",
 ] }
+
+[[items.items]]
+id = "fish-keybindings"
+label = "Fish keybindings"
+icon = "󰈺"
+keywords = "shortcuts keyboard terminal fish fzf help"
+popup = { name = "shortcut_popup", method = "openPage", env = { QS_SHORTCUT_PAGE = "fish" }, args = [
+  "fish",
+] }

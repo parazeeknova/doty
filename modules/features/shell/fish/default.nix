@@ -16,12 +16,35 @@
 
       programs.fish.enable = true;
 
+      # Shadow the legacy vendor script on systems still running an older generation.
+      home-manager.users.parazeeknova.xdg.configFile."fish/conf.d/fzf.fish".text = ''
+        set -g fzf_preview_dir_cmd eza --all --color=always
+      '';
+
+      home-manager.users.parazeeknova.xdg.configFile."fish/conf.d/doty-plugins.fish".text = ''
+        set -g fifc_keybinding shift-tab
+        # Keep the existing ga, gd, and other Git shortcuts.
+        set -gx FORGIT_NO_ALIASES 1
+      '';
+
       home-manager.users.parazeeknova.programs.fish = {
         enable = true;
         plugins = with pkgs.fishPlugins; [
           {
-            name = "fzf";
-            src = fzf.src;
+            name = "fzf-fish";
+            src = fzf-fish.src;
+          }
+          {
+            name = "fifc";
+            src = fifc.src;
+          }
+          {
+            name = "forgit";
+            src = forgit.src;
+          }
+          {
+            name = "bass";
+            src = bass.src;
           }
           {
             name = "done";
@@ -43,7 +66,14 @@
         interactiveShellInit = ''
           starship init fish | source
           zoxide init --cmd cd fish | source
+          direnv hook fish | source
 
+          fzf_configure_bindings --directory=ctrl-t --history=ctrl-r
+
+          bind up __doty_history_up
+          bind --mode insert up __doty_history_up
+          bind ctrl-backspace backward-kill-word
+          bind --mode insert ctrl-backspace backward-kill-word
           bind ctrl-delete kill-token
           bind --mode insert ctrl-delete kill-token
 

@@ -19,6 +19,16 @@
             body = "";
           };
 
+          __doty_history_up = {
+            body = ''
+              if commandline --paging-mode; or test (commandline --line) -gt 1
+                  commandline -f up-line
+              else
+                  commandline -f history-pager
+              end
+            '';
+          };
+
           __history_previous_command = {
             body = ''
               switch (commandline -t)

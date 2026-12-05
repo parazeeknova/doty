@@ -19,11 +19,6 @@
         zoxide
         fish
         bash
-        fishPlugins.fzf
-        fishPlugins.done
-        fishPlugins.puffer
-        fishPlugins.sponge
-        fishPlugins.autopair
         stow
         tack
         self.packages.${pkgs.stdenv.hostPlatform.system}.doty

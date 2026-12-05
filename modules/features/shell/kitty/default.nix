@@ -33,9 +33,11 @@ in
               cursor_trail = 1;
               window_margin_width = 2;
               confirm_os_window_close = 0;
-              shell = "${pkgs.coreutils}/bin/env -u TMUX ${config.programs.tmux.package}/bin/tmux new-session -A -s monkie";
+              # Kitty starts tmux before Fish sets its UTF-8 locale.
+              shell = "${pkgs.coreutils}/bin/env -u TMUX ${config.programs.tmux.package}/bin/tmux -u new-session -A -s monkie";
             };
             keybindings = {
+              "ctrl+backspace" = "send_text all \\x1b[127;5u";
               "ctrl+c" = "copy_or_interrupt";
               "ctrl+f" =
                 "launch --location=hsplit --allow-remote-control kitty +kitten search.py @active-kitty-window-id";

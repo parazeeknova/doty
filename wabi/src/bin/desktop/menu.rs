@@ -729,6 +729,10 @@ fn tmux_label(command: &str) -> String {
         "if-shell" => "Run conditional binding",
         "run-shell" if args.contains("tmux-sessionizer") => "Open project picker",
         "run-shell" if args.contains("/sessionx/scripts/sessionx.sh") => "Open SessionX picker",
+        "run-shell" if args.contains("/extrakto/scripts/open.sh") => {
+            "Search pane text with extrakto"
+        }
+        "display-popup" if args.ends_with(" lazygit") => "Open Lazygit in a popup",
         "run-shell" if args.contains("/tmux-floax/scripts/menu.sh") => "Open floating pane menu",
         "run-shell" if args.contains("/tmux-floax/scripts/floax.sh") => "Toggle floating pane",
         "run-shell" if args.contains("/resurrect/scripts/save.sh") => "Save tmux sessions",
@@ -783,6 +787,36 @@ fn tmux_keybinding(line: &str, prefix: &str) -> Option<KeyBinding> {
         category: table.to_owned(),
         command: Some(command.to_owned()),
     })
+}
+
+fn fish_keys() -> Result<Vec<KeyBinding>> {
+    let output = text(Command::new("fish").args(["-ic", "bind --user --mode default"]))?;
+    Ok(output
+        .lines()
+        .filter_map(|line| {
+            let (key, command) = line.strip_prefix("bind ")?.split_once(' ')?;
+            let action = command.trim_start_matches('\'').split_whitespace().next()?;
+            let (category, description) = match action {
+                "_fzf_search_directory" => ("fzf.fish", "Search files"),
+                "_fzf_search_history" => ("fzf.fish", "Search command history"),
+                "_fzf_search_git_log" => ("fzf.fish", "Search Git log"),
+                "_fzf_search_git_status" => ("fzf.fish", "Search Git status"),
+                "_fzf_search_processes" => ("fzf.fish", "Search processes"),
+                "_fzf_search_variables" => ("fzf.fish", "Search shell variables"),
+                "_fifc" => ("fifc", "Search command completions"),
+                "__doty_history_up" => ("Command line", "Open filtered history list"),
+                "backward-kill-word" => ("Command line", "Delete the previous word"),
+                "kill-token" => ("Command line", "Delete the next token"),
+                _ => return None,
+            };
+            Some(KeyBinding {
+                keys: key.replace('-', "+"),
+                description: description.into(),
+                category: category.into(),
+                command: Some(command.to_owned()),
+            })
+        })
+        .collect())
 }
 
 pub fn run(args: &[String]) -> Result {
@@ -876,7 +910,8 @@ pub fn run(args: &[String]) -> Result {
                     (bindings, Some(lines))
                 }
                 "herdr" => (herdr_keys()?, None),
-                _ => return Err("Choose tmux or herdr".into()),
+                "fish" => (fish_keys()?, None),
+                _ => return Err("Choose tmux, herdr, or fish".into()),
             };
             if flags == &["--json"] {
                 println!("{}", serde_json::to_string(&bindings)?);
