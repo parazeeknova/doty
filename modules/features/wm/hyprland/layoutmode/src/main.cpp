@@ -73,6 +73,120 @@ namespace {
 
 HANDLE g_handle = nullptr;
 SP<IPC::Socket1::SCommand> g_hyprCmd;
+SP<IPC::Socket1::SCommand> g_webappCommand;
+CHyprSignalListener g_webappOpen;
+CHyprSignalListener g_webappOpenEarly;
+
+struct STrayWebapp {
+    PHLWINDOWREF window;
+    std::chrono::steady_clock::time_point deadline;
+    bool startHidden = false;
+};
+
+std::map<std::string, STrayWebapp> g_trayWebapps;
+
+bool isTrayWebappClass(const std::string &id) {
+    return id.starts_with("chrome-web.whatsapp.com__-") ||
+           id.starts_with("chrome-music.youtube.com__-");
+}
+
+void hideTrayWebapp(PHLWINDOW window) {
+    if (window->isHidden() || !window->m_workspace)
+        return;
+
+    const auto target = window->layoutTarget();
+    const auto workspace = window->m_workspace;
+    const auto focus = Desktop::focusState();
+    const bool focused = focus->isWindowActive(window);
+    const auto next =
+        focused && target->space()
+            ? g_layoutManager->getNextCandidate(workspace->space(), target)
+            : nullptr;
+    if (Fullscreen::controller()->isFullscreen(window))
+        Fullscreen::controller()->setFullscreenMode(window,
+                                                    Fullscreen::FSMODE_NONE);
+    target->damageEntire();
+    window->setHidden(true);
+    g_layoutManager->removeTarget(target);
+    workspace->updateWindows();
+    if (focused)
+        focus->fullWindowFocus(next ? next->window() : nullptr,
+                               Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+}
+
+void showTrayWebapp(PHLWINDOW window) {
+    if (!window->isHidden() || !window->m_workspace)
+        return;
+
+    window->setHidden(false);
+    g_layoutManager->newTarget(window->layoutTarget(),
+                               window->m_workspace->space());
+    window->m_workspace->updateWindows();
+    window->layoutTarget()->damageEntire();
+}
+
+int closeOrHideTrayWebapp(lua_State *) {
+    const auto window = Desktop::focusState()->window();
+    if (!window)
+        return 0;
+
+    const auto app = g_trayWebapps.find(window->metadata().initialAppID());
+    if (app != g_trayWebapps.end() && app->second.window.lock() == window)
+        hideTrayWebapp(window);
+    else
+        window->sendClose();
+    return 0;
+}
+
+IPC::Socket1::SResponse
+hyprctlTrayWebapp(const IPC::Socket1::SRequest &request) {
+    std::istringstream arguments(request.command);
+    std::string action, id;
+    arguments >> action;
+    if (action == "dotywebapp")
+        arguments >> action;
+    arguments >> id;
+    if (action == "ping")
+        return "ok";
+    if (!isTrayWebappClass(id))
+        return "invalid web app class";
+
+    if (action == "prepare" || action == "prepare-hidden") {
+        auto &entry = g_trayWebapps[id];
+        entry.window.reset();
+        entry.deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        entry.startHidden = action == "prepare-hidden";
+        for (const auto &window : Desktop::windowState()->windows()) {
+            if (window->mapped() && window->metadata().initialAppID() == id) {
+                entry.window = window;
+                if (entry.startHidden)
+                    hideTrayWebapp(window);
+                break;
+            }
+        }
+        return "ok";
+    }
+
+    const auto entry = g_trayWebapps.find(id);
+    if (entry == g_trayWebapps.end())
+        return "missing";
+    const auto window = entry->second.window.lock();
+    if (!window || !window->mapped())
+        return "missing";
+
+    if (action == "show") {
+        showTrayWebapp(window);
+        return std::format("{:x}", window);
+    }
+    if (action == "quit") {
+        window->sendClose();
+        return "ok";
+    }
+    if (action == "status")
+        return "ok";
+    return "unknown web app command";
+}
 
 bool g_floating = false;
 
@@ -272,7 +386,7 @@ Layout::Tiled::CScrollingAlgorithm *scrollingFor(const PHLWORKSPACE &ws) {
 }
 
 bool qualifies(const PHLWINDOW &w) {
-    if (!w || !w->mapped() || w->isFloating())
+    if (!w || !w->mapped() || w->isHidden() || w->isFloating())
         return false;
     const auto ws = w->m_workspace;
     if (!ws || ws->type() == Workspace::eWorkspaceType::SPECIAL)
@@ -662,6 +776,35 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
             g_handle, "[layoutmode] failed to register hyprctl command",
             CHyprColor(1.F, 0.3F, 0.3F, 1.F), 5000);
 
+    HyprlandAPI::addLuaFunction(g_handle, "layoutmode", "close_or_hide_webapp",
+                                closeOrHideTrayWebapp);
+    g_webappCommand = HyprlandAPI::registerHyprCtlCommand(
+        g_handle, IPC::Socket1::SCommand{
+                      .name = "dotywebapp",
+                      .match = IPC::Socket1::COMMAND_MATCH_PREFIX,
+                      .handler = hyprctlTrayWebapp,
+                  });
+    g_webappOpen =
+        Event::bus()->m_events.window.openLate.listen([](PHLWINDOW window) {
+            const auto entry =
+                g_trayWebapps.find(window->metadata().initialAppID());
+            if (entry == g_trayWebapps.end() || entry->second.window.lock() ||
+                entry->second.deadline < std::chrono::steady_clock::now())
+                return;
+            entry->second.window = window;
+            if (entry->second.startHidden)
+                hideTrayWebapp(window);
+        });
+    g_webappOpenEarly =
+        Event::bus()->m_events.window.openEarly.listen([](PHLWINDOW window) {
+            const auto entry =
+                g_trayWebapps.find(window->metadata().initialAppID());
+            if (entry != g_trayWebapps.end() && entry->second.startHidden &&
+                !entry->second.window.lock() &&
+                entry->second.deadline >= std::chrono::steady_clock::now())
+                window->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+        });
+
     static const auto openListener = Event::bus()->m_events.window.open.listen(
         [](PHLWINDOW w) { onWindowOpen(w); });
     (void)openListener;
@@ -738,6 +881,17 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
+    for (auto &[id, entry] : g_trayWebapps) {
+        if (const auto window = entry.window.lock(); window && window->mapped())
+            showTrayWebapp(window);
+    }
+    g_trayWebapps.clear();
+    g_webappOpen.reset();
+    g_webappOpenEarly.reset();
+    if (g_webappCommand) {
+        HyprlandAPI::unregisterHyprCtlCommand(g_handle, g_webappCommand);
+        g_webappCommand.reset();
+    }
     for (const auto &w : Desktop::windowState()->windows()) {
         saveWindowGeom(w);
     }

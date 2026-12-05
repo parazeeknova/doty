@@ -85,7 +85,7 @@ hl.bind(mainMod .. " + SHIFT + Q", function()
 	if window and window.class == "kitty.doty-update" then
 		hl.dispatch(hl.dsp.exec_cmd("pypr hide doty_update"))
 	else
-		hl.dispatch(hl.dsp.window.close())
+		webapps.dismiss()
 	end
 end, { description = "Close window" })
 hl.bind(

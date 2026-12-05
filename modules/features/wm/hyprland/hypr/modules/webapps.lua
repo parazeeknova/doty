@@ -1,11 +1,6 @@
 local webapps = {}
 
 local minimum_width, minimum_height = 480, 320
-local tray_classes = {
-	["org.doty.Wabi.WhatsApp"] = true,
-	["org.doty.Wabi.YouTubeMusic"] = true,
-}
-
 local preset_hosts = {
 	["chatgpt.com"] = true,
 	["web.whatsapp.com"] = true,
@@ -22,25 +17,21 @@ for host in pairs(preset_hosts) do
 	})
 end
 
-for class in pairs(tray_classes) do
-	hl.window_rule({
-		name = "doty-webapp-floating-min-size-" .. class,
-		match = { initial_class = "^" .. class:gsub("%.", "[.]") .. "$", float = true },
-		min_size = { minimum_width, minimum_height },
-	})
-end
-
 function webapps.resize(x, y)
 	local window = hl.get_active_window()
-	if
-		window
-		and window.floating
-		and (tray_classes[window.initial_class] or preset_hosts[window.initial_class:match("^chrome%-(.+)__%-.+$")])
-	then
+	if window and window.floating and preset_hosts[window.initial_class:match("^chrome%-(.+)__%-.+$")] then
 		x = math.max(x, minimum_width - window.size.x)
 		y = math.max(y, minimum_height - window.size.y)
 	end
 	hl.dispatch(hl.dsp.window.resize({ x = x, y = y, relative = true }))
+end
+
+function webapps.dismiss()
+	if hl.plugin.layoutmode and hl.plugin.layoutmode.close_or_hide_webapp then
+		hl.plugin.layoutmode.close_or_hide_webapp()
+	else
+		hl.dispatch(hl.dsp.window.close())
+	end
 end
 
 return webapps

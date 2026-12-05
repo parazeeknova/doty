@@ -377,7 +377,7 @@ Scope {
         }
 
         function openTrayIndex(idx: int): void {
-            var items = SystemTray.items ? SystemTray.items.values : [];
+            var items = root.trayItems;
             if (idx < 0 || idx >= items.length)
                 return;
             root.sysTrayExpanded = true;
@@ -1057,10 +1057,8 @@ Scope {
     }
 
     readonly property var trayItems: SystemTray.items ? SystemTray.items.values : []
-    readonly property var webAppTrayItems: trayItems.filter(item => root.isWebAppTrayItem(item))
-    readonly property int webAppTrayCount: webAppTrayItems.length
-    readonly property int trayCount: root.trayItems.length - root.webAppTrayCount
-    readonly property var visibleTrayItems: root.sysTrayExpanded ? root.trayItems : root.webAppTrayItems
+    readonly property int trayCount: root.trayItems.length
+    readonly property var visibleTrayItems: root.sysTrayExpanded ? root.trayItems : []
 
     Variants {
         model: Quickshell.screens
@@ -1082,7 +1080,7 @@ Scope {
                 readonly property bool isBarHovered: theme.floatingMode ? topBarHover.hovered : leftBarHover.hovered
                 readonly property bool stashAttached: root.stashGalleryScreen === modelData.name
                 readonly property bool authorizing: authorization.isOpen && authorization.targetScreen === modelData
-                readonly property bool isWorkspaceEmpty: !stashAttached && (root.wallpaperSwitcherOpen || (screenWrapper.isWorkspacePill && stashActivityModel.count === 0 && root.webAppTrayCount === 0 && !screenWrapper.isBarHovered && !root.sysTrayExpanded && !trayOptionsPopup.isOpen))
+                readonly property bool isWorkspaceEmpty: !stashAttached && (root.wallpaperSwitcherOpen || (screenWrapper.isWorkspacePill && stashActivityModel.count === 0 && !screenWrapper.isBarHovered && !root.sysTrayExpanded && !trayOptionsPopup.isOpen))
                 onIsWorkspaceEmptyChanged: {
                     leftTooltip.clearNow();
                     topTooltip.clearNow();

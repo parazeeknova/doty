@@ -58,12 +58,8 @@ const PRESETS: &[Preset] = &[
     },
 ];
 
-fn tray_app_id(key: &str) -> Option<&'static str> {
-    match key {
-        "whatsapp" => Some("org.doty.Wabi.WhatsApp"),
-        "youtube-music" => Some("org.doty.Wabi.YouTubeMusic"),
-        _ => None,
-    }
+fn is_tray_app(key: &str) -> bool {
+    matches!(key, "whatsapp" | "youtube-music")
 }
 
 fn absolute_env(key: &str) -> Option<PathBuf> {
@@ -224,9 +220,8 @@ fn desktop_entry(
         || browser_exec(url, profile),
         |app| format!("wabi-desktop webapp preset {}", app.key),
     );
-    let window_class = preset.and_then(|app| tray_app_id(app.key)).unwrap_or(id);
     let mut entry = format!(
-        "[Desktop Entry]\nType=Application\nName={}\nExec={}\nIcon={}\nTerminal=false\nCategories=Network;\nStartupNotify=true\nStartupWMClass={window_class}\n{URL_KEY}{url}\n{PROFILE_KEY}{profile}\n",
+        "[Desktop Entry]\nType=Application\nName={}\nExec={}\nIcon={}\nTerminal=false\nCategories=Network;\nStartupNotify=true\nStartupWMClass={id}\n{URL_KEY}{url}\n{PROFILE_KEY}{profile}\n",
         desktop_string(name),
         desktop_string(&exec),
         desktop_string(icon)
@@ -343,7 +338,7 @@ fn autostart_entry(entry: &str) -> Result<String> {
     let Some(key) = field(entry, PRESET_KEY) else {
         return Ok(entry.to_owned());
     };
-    let tray = tray_app_id(key).is_some();
+    let tray = is_tray_app(key);
     let exec = if tray {
         format!("wabi-desktop webapp preset {key} --background")
     } else {
@@ -509,16 +504,7 @@ fn open_preset(key: &str, background: bool) -> Result {
         .iter()
         .find(|app| app.key == key)
         .ok_or("Unknown default web app")?;
-    if tray_app_id(key).is_some() {
-        let mut host = Command::new("wabi-webapp");
-        host.arg(key);
-        if background {
-            host.arg("--background");
-        }
-        let error = host.exec();
-        return Err(format!("Could not start {}: {error}", app.name).into());
-    }
-    if background {
+    if background && !is_tray_app(key) {
         return Err("Only the tray web apps can start in the background".into());
     }
     let installed = installed_preset(&applications(), key)?;
@@ -529,6 +515,15 @@ fn open_preset(key: &str, background: bool) -> Result {
         fallback_profile = last_profile();
         (web_url(app.url)?, fallback_profile.as_str())
     };
+    if is_tray_app(key) {
+        let mut host = Command::new("wabi-webapp");
+        host.args([key, profile]);
+        if background {
+            host.arg("--background");
+        }
+        let error = host.exec();
+        return Err(format!("Could not start {}: {error}", app.name).into());
+    }
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
         return launch(&url, Some(profile));
     }

@@ -1,98 +1,65 @@
-use gtk::prelude::*;
-use gtk::{gio, glib};
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
-use std::fs::DirBuilder;
+use std::fs::{self, File, TryLockError};
+use std::io;
 use std::os::unix::fs::DirBuilderExt;
-use url::Url;
-use webkit2gtk::{
-    CookieManagerExt, CookiePersistentStorage, NavigationPolicyDecision,
-    NavigationPolicyDecisionExt, NavigationType, NotificationPermissionRequest,
-    PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, SettingsExt, URIRequestExt,
-    UserContentInjectedFrames, UserContentManagerExt, UserMediaPermissionRequest, UserScript,
-    UserScriptInjectionTime, UserStyleLevel, UserStyleSheet, WebContext, WebContextExt, WebView,
-    WebViewExt, WebsiteDataManager, WebsiteDataManagerExt,
-};
+use std::os::unix::net::UnixDatagram;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy)]
-enum WebApp {
-    WhatsApp,
-    YouTubeMusic,
+type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+struct App {
+    key: &'static str,
+    title: &'static str,
+    host: &'static str,
 }
 
-impl WebApp {
-    fn key(self) -> &'static str {
-        match self {
-            Self::WhatsApp => "whatsapp",
-            Self::YouTubeMusic => "youtube-music",
-        }
-    }
-
-    fn id(self) -> &'static str {
-        match self {
-            Self::WhatsApp => "org.doty.Wabi.WhatsApp",
-            Self::YouTubeMusic => "org.doty.Wabi.YouTubeMusic",
-        }
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            Self::WhatsApp => "WhatsApp",
-            Self::YouTubeMusic => "YouTube Music",
-        }
-    }
-
-    fn host(self) -> &'static str {
-        match self {
-            Self::WhatsApp => "web.whatsapp.com",
-            Self::YouTubeMusic => "music.youtube.com",
-        }
-    }
-
-    fn icon(self) -> &'static str {
-        match self {
-            Self::WhatsApp => "whatsapp",
-            Self::YouTubeMusic => "youtube-music",
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum TrayAction {
-    Show,
-    Quit,
-}
+const APPS: &[App] = &[
+    App {
+        key: "whatsapp",
+        title: "WhatsApp",
+        host: "web.whatsapp.com",
+    },
+    App {
+        key: "youtube-music",
+        title: "YouTube Music",
+        host: "music.youtube.com",
+    },
+];
 
 struct AppTray {
-    app: WebApp,
-    actions: async_channel::Sender<TrayAction>,
+    app: &'static App,
+    control: PathBuf,
 }
 
 impl ksni::Tray for AppTray {
     fn id(&self) -> String {
-        format!("wabi-{}", self.app.key())
+        format!("wabi-{}", self.app.key)
     }
 
     fn title(&self) -> String {
-        self.app.title().into()
+        self.app.title.into()
     }
 
     fn icon_name(&self) -> String {
-        self.app.icon().into()
+        self.app.key.into()
     }
 
     fn activate(&mut self, _: i32, _: i32) {
-        let _ = self.actions.try_send(TrayAction::Show);
+        let _ = send(&self.control, b"show");
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        [("Open", TrayAction::Show), ("Quit", TrayAction::Quit)]
+        [("Open", b"show"), ("Quit", b"quit")]
             .into_iter()
             .map(|(label, action)| {
                 StandardItem {
-                    label: format!("{label} {}", self.app.title()),
+                    label: format!("{label} {}", self.app.title),
                     activate: Box::new(move |tray: &mut Self| {
-                        let _ = tray.actions.try_send(action);
+                        let _ = send(&tray.control, action);
                     }),
                     ..Default::default()
                 }
@@ -102,251 +69,205 @@ impl ksni::Tray for AppTray {
     }
 }
 
-fn main() -> glib::ExitCode {
-    let args: Vec<_> = std::env::args().collect();
-    let app = match args.get(1).map(String::as_str) {
-        Some("whatsapp") => WebApp::WhatsApp,
-        Some("youtube-music") => WebApp::YouTubeMusic,
-        _ => return usage(),
-    };
-    let mode = match args.get(2..).unwrap_or_default() {
-        [] => "show",
-        [flag] if flag == "--background" => "background",
-        _ => return usage(),
-    };
-
-    // GTK 3 uses the program name for the Wayland toplevel's app ID.
-    glib::set_prgname(Some(app.id()));
-    let application =
-        gtk::Application::new(Some(app.id()), gio::ApplicationFlags::HANDLES_COMMAND_LINE);
-    application.connect_command_line(move |application, command| {
-        let background = command
-            .arguments()
-            .get(1)
-            .is_some_and(|arg| arg == "background");
-        if let Some(window) = application.windows().first() {
-            if !background {
-                window.present();
-            }
-            return glib::ExitCode::SUCCESS;
-        }
-        match start(application, app, background) {
-            Ok(()) => glib::ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("{}: {error}", app.title());
-                glib::ExitCode::FAILURE
-            }
-        }
-    });
-    application.run_with_args(&[args[0].as_str(), mode])
+fn send(path: &Path, action: &[u8]) -> io::Result<()> {
+    UnixDatagram::unbound()?.send_to(action, path)?;
+    Ok(())
 }
 
-fn usage() -> glib::ExitCode {
-    eprintln!("Usage: wabi-webapp whatsapp|youtube-music [--background]");
-    glib::ExitCode::FAILURE
+struct Control {
+    path: PathBuf,
+    socket: UnixDatagram,
 }
 
-fn start(
-    application: &gtk::Application,
-    app: WebApp,
-    background: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let (actions, inbox) = async_channel::bounded(16);
-    let tray = AppTray { app, actions }
-        .assume_sni_available(true)
-        .spawn()?;
-    let data = glib::user_data_dir().join("wabi/webapps").join(app.key());
-    let cache = glib::user_cache_dir().join("wabi/webapps").join(app.key());
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&data)?;
-    let cookies = data.join("cookies.sqlite");
-    let manager = WebsiteDataManager::builder()
-        .base_data_directory(data.to_str().ok_or("Invalid data directory")?)
-        .base_cache_directory(cache.to_str().ok_or("Invalid cache directory")?)
-        .build();
-    manager
-        .cookie_manager()
-        .ok_or("WebKit could not create a cookie store")?
-        .set_persistent_storage(
-            cookies.to_str().ok_or("Invalid cookie store path")?,
-            CookiePersistentStorage::Sqlite,
-        );
-    let context = WebContext::with_website_data_manager(&manager);
-    context.set_sandbox_enabled(true);
-    let view = WebView::with_context(&context);
-    let window = gtk::ApplicationWindow::builder()
-        .application(application)
-        .title(app.title())
-        .icon_name(app.icon())
-        .default_width(1050)
-        .default_height(710)
-        .build();
-    let header = gtk::HeaderBar::builder()
-        .title(app.title())
-        .show_close_button(true)
-        .build();
-    window.set_titlebar(Some(&header));
-    window.add(&view);
-    header.show_all();
-    view.show();
-
-    window.connect_delete_event(|window, _| {
-        window.hide();
-        glib::Propagation::Stop
-    });
-    configure_view(&view, &window, app);
-
-    let window_ref = window.downgrade();
-    let application_ref = application.downgrade();
-    glib::MainContext::default().spawn_local(async move {
-        let _tray = tray;
-        while let Ok(action) = inbox.recv().await {
-            match action {
-                TrayAction::Show => {
-                    if let Some(window) = window_ref.upgrade() {
-                        window.present();
-                    }
-                }
-                TrayAction::Quit => {
-                    if let Some(application) = application_ref.upgrade() {
-                        application.quit();
-                    }
-                    break;
-                }
-            }
+impl Control {
+    fn bind(path: PathBuf) -> io::Result<Self> {
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
-    });
+        let socket = UnixDatagram::bind(&path)?;
+        socket.set_read_timeout(Some(Duration::from_secs(1)))?;
+        Ok(Self { path, socket })
+    }
+}
 
-    view.load_uri(&format!("https://{}/", app.host()));
-    if !background {
-        window.present();
+impl Drop for Control {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn hyprctl(args: &[&str]) -> Result<String> {
+    let reply = Command::new("hyprctl").args(args).output()?;
+    if !reply.status.success() {
+        return Err(String::from_utf8_lossy(&reply.stderr)
+            .trim()
+            .to_owned()
+            .into());
+    }
+    Ok(String::from_utf8(reply.stdout)?.trim().into())
+}
+
+fn window(action: &str, id: &str) -> Result<String> {
+    hyprctl(&["dotywebapp", action, id])
+}
+
+fn show(id: &str) -> Result {
+    let address = window("show", id)?;
+    if address.is_empty() || !address.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!("Hyprland could not show the app: {address}").into());
+    }
+    let reply = hyprctl(&[
+        "dispatch",
+        &format!("hl.dsp.focus({{ window = \"address:0x{address}\" }})"),
+    ])?;
+    if reply != "ok" {
+        return Err(reply.into());
     }
     Ok(())
 }
 
-fn configure_view(view: &WebView, window: &gtk::ApplicationWindow, app: WebApp) {
-    if let Some(settings) = WebViewExt::settings(view) {
-        // Both websites check the browser's user agent before serving the app.
-        // Use a Safari identity for Music so YouTube selects its WebKit player.
-        settings.set_user_agent(Some(match app {
-            WebApp::WhatsApp => "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
-            WebApp::YouTubeMusic => "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15",
-        }));
-        if matches!(app, WebApp::WhatsApp) {
-            settings.set_enable_media_stream(true);
+fn run(app: &'static App, profile: &str, background: bool) -> Result {
+    let mut browser = Command::new("helium");
+    browser
+        .arg(format!("--profile-directory={profile}"))
+        .arg(format!("--app=https://{}/", app.host));
+
+    if !matches!(hyprctl(&["dotywebapp", "ping"]).as_deref(), Ok("ok")) {
+        if background {
+            return Err("The Hyprland web app controller is unavailable".into());
         }
-    }
-    if matches!(app, WebApp::WhatsApp)
-        && let Some(content) = view.user_content_manager()
-    {
-        let sites = ["https://web.whatsapp.com/*"];
-        if let Some(css) = std::env::var_os("WABI_WHATSAPP_CSS")
-            && let Ok(css) = std::fs::read_to_string(css)
-        {
-            content.add_style_sheet(&UserStyleSheet::new(
-                &css,
-                UserContentInjectedFrames::TopFrame,
-                UserStyleLevel::User,
-                &sites,
-                &[],
-            ));
-        }
-        content.add_script(&UserScript::new(
-            "if (localStorage.getItem('system-theme-mode') !== 'true') {
-                localStorage.setItem('system-theme-mode', 'true');
-                location.reload();
-            }",
-            UserContentInjectedFrames::TopFrame,
-            UserScriptInjectionTime::Start,
-            &sites,
-            &[],
-        ));
+        return Err(browser.exec().into());
     }
 
-    let window = window.downgrade();
-    view.connect_permission_request(move |view, request| {
-        let trusted = view
-            .uri()
-            .and_then(|uri| Url::parse(&uri).ok())
-            .is_some_and(|url| url.scheme() == "https" && url.host_str() == Some(app.host()));
-        if trusted && request.is::<NotificationPermissionRequest>() {
-            request.allow();
-            return true;
-        }
-        if trusted
-            && request.is::<UserMediaPermissionRequest>()
-            && let Some(window) = window.upgrade().filter(|window| window.is_visible())
-        {
-            let dialog = gtk::MessageDialog::builder()
-                .transient_for(&window)
-                .modal(true)
-                .message_type(gtk::MessageType::Question)
-                .text("Allow access to the microphone or camera?")
-                .secondary_text(app.host())
-                .build();
-            dialog.add_button("Deny", gtk::ResponseType::Reject);
-            dialog.add_button("Allow", gtk::ResponseType::Accept);
-            dialog.set_default_response(gtk::ResponseType::Reject);
-            let request = request.clone();
-            dialog.connect_response(move |dialog, response| {
-                if response == gtk::ResponseType::Accept {
-                    request.allow();
-                } else {
-                    request.deny();
+    let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").ok_or("Missing XDG_RUNTIME_DIR")?)
+        .join("wabi");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    let lock = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(format!("tray-{}.lock", app.key)))?;
+    let socket = dir.join(format!("tray-{}.sock", app.key));
+    // The concurrent launcher may still be binding its control socket.
+    for attempt in 0..=20 {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) => {
+                if background {
+                    return Ok(());
                 }
-                // The one-shot prompt is finished. Destroying it avoids a second response
-                // from the window manager's close request.
-                unsafe { dialog.destroy() };
-            });
-            dialog.show();
-            return true;
+                match send(&socket, b"show") {
+                    Ok(()) => return Ok(()),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                        ) =>
+                    {
+                        if attempt == 20 {
+                            return Err(error.into());
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Err(error) => return Err(error.into()),
         }
-        request.deny();
-        true
-    });
+    }
 
-    view.connect_decide_policy(move |view, decision, kind| {
-        let Some(navigation) = decision.downcast_ref::<NavigationPolicyDecision>() else {
-            return false;
-        };
-        let Some(action) = navigation.navigation_action() else {
-            return false;
-        };
-        if kind != PolicyDecisionType::NewWindowAction
-            && action.navigation_type() != NavigationType::LinkClicked
-        {
-            return false;
-        }
-        let Some(uri) = action.request().and_then(|request| request.uri()) else {
-            return false;
-        };
-        let Ok(url) = Url::parse(&uri) else {
-            decision.ignore();
-            return true;
-        };
-        let internal = url.scheme() == "https"
-            && (url.host_str() == Some(app.host())
-                || matches!(app, WebApp::YouTubeMusic)
-                    && url.host_str() == Some("accounts.google.com"));
-        if internal {
-            // Same-site popups open in the existing window, keeping its session.
-            if kind == PolicyDecisionType::NewWindowAction {
-                decision.ignore();
-                view.load_uri(&uri);
-                return true;
-            }
-            return false;
-        }
-        decision.ignore();
-        if action.is_user_gesture() && matches!(url.scheme(), "https" | "http" | "mailto") {
-            if let Err(error) =
-                gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>)
+    let control = Control::bind(socket)?;
+    let _tray = AppTray {
+        app,
+        control: control.path.clone(),
+    }
+    .assume_sni_available(true)
+    .spawn()?;
+    let id = format!("chrome-{}__-{}", app.host, profile.replace(' ', "_"));
+    let prepare = if background {
+        "prepare-hidden"
+    } else {
+        "prepare"
+    };
+    let reply = window(prepare, &id)?;
+    if reply != "ok" {
+        return Err(reply.into());
+    }
+
+    let mut child = None;
+    if window("status", &id)? != "ok" {
+        // The shared Helium process must outlive the tray service's cgroup.
+        child = Some(
+            Command::new("uwsm")
+                .args(["app", "--", "helium"])
+                .args(browser.get_args())
+                .spawn()?,
+        );
+        let deadline = Instant::now() + Duration::from_secs(25);
+        while window("status", &id)? != "ok" {
+            if let Some(status) = child.as_mut().unwrap().try_wait()?
+                && !status.success()
             {
-                eprintln!("Could not open link: {error}");
+                return Err(format!("Helium exited with {status}").into());
             }
+            if Instant::now() >= deadline {
+                return Err("Helium did not open the app window".into());
+            }
+            std::thread::sleep(Duration::from_millis(200));
         }
-        true
-    });
+    }
+    if !background {
+        show(&id)?;
+    }
+
+    let mut action = [0; 8];
+    loop {
+        match control.socket.recv(&mut action) {
+            Ok(size) if &action[..size] == b"show" => show(&id)?,
+            Ok(size) if &action[..size] == b"quit" => {
+                window("quit", &id)?;
+            }
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) => {}
+            Err(error) => return Err(error.into()),
+        }
+        if let Some(child) = child.as_mut() {
+            let _ = child.try_wait()?;
+        }
+        if window("status", &id)? != "ok" {
+            return Ok(());
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let (app, profile, background) = match args.as_slice() {
+        [app, profile] => (app, profile, false),
+        [app, profile, option] if option == "--background" => (app, profile, true),
+        _ => {
+            eprintln!("Usage: wabi-webapp whatsapp|youtube-music PROFILE [--background]");
+            return ExitCode::FAILURE;
+        }
+    };
+    let Some(app) = APPS.iter().find(|candidate| candidate.key == app) else {
+        eprintln!("Unknown tray web app");
+        return ExitCode::FAILURE;
+    };
+    match run(app, profile, background) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{}: {error}", app.title);
+            ExitCode::FAILURE
+        }
+    }
 }
