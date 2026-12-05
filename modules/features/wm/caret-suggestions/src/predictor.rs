@@ -8,6 +8,26 @@ pub struct Candidate {
     pub label: String,
     pub replacement: String,
     pub range: Range<usize>,
+    pub correction: bool,
+}
+
+pub const SLOT_PRIORITY: [usize; 3] = [1, 0, 2];
+
+pub fn ranked_slots(
+    correction: Option<Candidate>,
+    candidates: impl IntoIterator<Item = Candidate>,
+) -> [Option<Candidate>; 3] {
+    let mut slots: [Option<Candidate>; 3] = Default::default();
+    let mut candidates = correction.into_iter().chain(candidates);
+    for index in SLOT_PRIORITY {
+        slots[index] = candidates.find(|candidate| {
+            slots
+                .iter()
+                .flatten()
+                .all(|existing| !existing.label.eq_ignore_ascii_case(&candidate.label))
+        });
+    }
+    slots
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,6 +186,7 @@ impl<'a> Request<'a> {
             label,
             replacement,
             range: self.start..self.before.len(),
+            correction: false,
         }
     }
 
@@ -178,6 +199,7 @@ impl<'a> Request<'a> {
             label,
             replacement,
             range: start..self.before.len(),
+            correction: true,
         }
     }
 }
@@ -311,11 +333,11 @@ impl Predictor {
                 .filter(|row| row.0.starts_with(&prefix))
                 .collect();
             emoji.sort_by_key(|row| std::cmp::Reverse(row.2));
-            let mut best = emoji
+            let best = emoji
                 .into_iter()
                 .filter(|row| seen.insert(row.1))
                 .map(|row| req.candidate(row.1));
-            return [best.next(), None, best.next()];
+            return ranked_slots(None, best);
         }
 
         let contextual = self
@@ -361,26 +383,21 @@ impl Predictor {
             }
         }
 
-        let center = if prefix.is_empty() {
+        let correction = if prefix.is_empty() {
             self.context_fix(req)
                 .map(|word| req.contextual_candidate(word))
         } else {
-            self.typo_fix(&prefix, personal)
-                .map(|word| req.candidate(&word))
+            self.typo_fix(&prefix, personal).map(|word| Candidate {
+                correction: true,
+                ..req.candidate(&word)
+            })
         };
         let mut candidates: Vec<_> = candidates.into_iter().collect();
         candidates.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
-        let mut best = candidates
-            .into_iter()
-            .map(|(word, _)| req.candidate(word))
-            .filter(|candidate| {
-                center
-                    .as_ref()
-                    .is_none_or(|fix| fix.label != candidate.label)
-            });
-        let first = best.next();
-        let second = best.next();
-        [first, center, second]
+        ranked_slots(
+            correction,
+            candidates.into_iter().map(|(word, _)| req.candidate(word)),
+        )
     }
 
     fn typo_fix(&self, word: &str, personal: &PersonalWords) -> Option<String> {
@@ -460,8 +477,17 @@ mod tests {
         assert_eq!(fixes[1].as_ref().unwrap().label, "the");
         assert!(fixes[0].as_ref().is_some_and(|item| item.label != "the"));
         let emoji = predictor.predict(&Request::new(&end(":smil")).unwrap(), &user);
-        assert_eq!(emoji[0].as_ref().unwrap().label, "😊");
-        assert!(emoji[1].is_none());
+        assert_eq!(emoji[1].as_ref().unwrap().label, "😊");
+        assert!(!emoji[1].as_ref().unwrap().correction);
+    }
+
+    #[test]
+    fn fills_center_first_and_deduplicates_alternatives() {
+        let text = end("he");
+        let request = Request::new(&text).unwrap();
+        let candidates = ["help", "hello", "Help", "here"].map(|word| request.candidate(word));
+        let labels = ranked_slots(None, candidates).map(|item| item.unwrap().label);
+        assert_eq!(labels, ["hello", "help", "here"]);
     }
 
     #[test]
@@ -494,7 +520,7 @@ mod tests {
             user.add("welcome", "dotyword", 1);
         }
         let slots = predictor.predict(&Request::new(&end("welcome doty")).unwrap(), &user);
-        assert_eq!(slots[0].as_ref().unwrap().label, "dotyword");
+        assert_eq!(slots[1].as_ref().unwrap().label, "dotyword");
     }
 
     #[test]

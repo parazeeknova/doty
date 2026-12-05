@@ -144,7 +144,7 @@ mod tests {
             anchor: text.len(),
         };
         let slots = Predictor::new().predict(&Request::new(&snapshot).unwrap(), &learned);
-        assert_eq!(slots[0].as_ref().unwrap().label, "dotyword");
+        assert_eq!(slots[1].as_ref().unwrap().label, "dotyword");
         assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o600);
         Ok(())
     }

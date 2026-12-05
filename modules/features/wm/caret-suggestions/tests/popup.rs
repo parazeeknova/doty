@@ -29,9 +29,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for (y, row) in pixels.chunks_exact(row_size).enumerate() {
         let mut matches = row
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .enumerate()
-            .filter_map(|(x, pixel)| (pixel == [0xff, 0x00, 0xff]).then_some(x));
+            .filter_map(|(x, pixel)| (*pixel == [0xff, 0x00, 0xff]).then_some(x));
         if let Some(left) = matches.next()
             && let (count, Some(right)) = matches.fold((1, None), |(n, _), x| (n + 1, Some(x)))
             && count >= 210

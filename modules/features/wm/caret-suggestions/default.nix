@@ -33,7 +33,7 @@
         enable = lib.mkEnableOption "the native Wayland caret suggestions input method";
         neural = lib.mkEnableOption "local SmolLM2 reranking";
         personalization = lib.mkEnableOption "the local user dictionary and word-pair learning";
-        tabCenter = lib.mkEnableOption "Tab acceptance of the correction outside selection mode";
+        tabCenter = lib.mkEnableOption "Tab acceptance of the center suggestion outside selection mode";
       };
 
       config = lib.mkIf cfg.enable {

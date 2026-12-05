@@ -106,7 +106,12 @@ until_ok browser_expected 'teh'
 browser_eval 'second.focus()' >/dev/null
 wtype -M alt -k 2 -m alt
 [[ $(browser_eval '[document.activeElement.id, message.innerText, second.innerText]') == '["second","teh",""]' ]]
-printf 'Browser corrections, shortcut navigation, and field-switch rejection passed\n'
+browser_eval 'message.focus()' >/dev/null
+wtype -M ctrl -k a -m ctrl -k BackSpace -s 100 -d 65 ':smil'
+sleep .18
+wtype -k Tab
+until_ok browser_expected '😊 '
+printf 'Browser corrections, center emoji, shortcut navigation, and field-switch rejection passed\n'
 
 browser_eval 'secret.focus()' >/dev/null
 wtype -d 30 'protectedword '

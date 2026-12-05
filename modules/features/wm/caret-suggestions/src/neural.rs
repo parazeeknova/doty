@@ -95,9 +95,11 @@ impl Worker {
             revision,
             context: req.context[cutoff..].to_owned(),
             prefix: req.prefix.to_lowercase(),
-            lexical: [0, 2]
-                .into_iter()
-                .filter_map(|i| slots[i].as_ref().map(|item| item.label.to_lowercase()))
+            lexical: slots
+                .iter()
+                .flatten()
+                .filter(|item| !item.correction)
+                .map(|item| item.label.to_lowercase())
                 .collect(),
             born: Instant::now(),
         }));
@@ -361,6 +363,6 @@ impl Model {
         }
         let mut words: Vec<_> = words.into_iter().collect();
         words.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        Ok(words.into_iter().take(2).map(|(word, _)| word).collect())
+        Ok(words.into_iter().take(3).map(|(word, _)| word).collect())
     }
 }

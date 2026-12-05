@@ -35,7 +35,8 @@ use crate::{
     keyboard::{Action, Keyboard},
     personal::Storage,
     predictor::{
-        Candidate, PersonalWords, Predictor, Request, Surrounding, learnable, typed_boundary,
+        Candidate, PersonalWords, Predictor, Request, SLOT_PRIORITY, Surrounding, learnable,
+        ranked_slots, typed_boundary,
     },
     renderer::{HEIGHT, Pixels, Renderer, View, WIDTH},
 };
@@ -382,7 +383,7 @@ impl State {
                 .is_some_and(|slot| self.accept(slot)),
             Action::Arm => {
                 self.slots = offer.slots.clone();
-                self.selected = [1, 0, 2]
+                self.selected = SLOT_PRIORITY
                     .into_iter()
                     .find(|&index| offer.slots[index].is_some());
                 self.dirty = true;
@@ -428,28 +429,22 @@ impl State {
         if let Some(snapshot) = &self.surrounding
             && let Some(request) = Request::new(snapshot)
         {
-            let mut slots = self.slots.clone();
-            let mut suggestions = result.words.into_iter().filter(|word| {
-                slots[1]
-                    .as_ref()
-                    .is_none_or(|fix| !fix.label.eq_ignore_ascii_case(word))
+            let correction = self.slots[1]
+                .clone()
+                .filter(|candidate| candidate.correction);
+            let predictions = result.words.iter().map(|word| request.candidate(word));
+            let existing = SLOT_PRIORITY.into_iter().filter_map(|i| {
+                self.slots[i]
+                    .clone()
+                    .filter(|candidate| !candidate.correction)
             });
-            let first = suggestions.next();
-            let second = suggestions.next();
-            if let Some(first) = first {
-                slots[0] = Some(request.candidate(&first));
-                if let Some(second) = second {
-                    slots[2] = Some(request.candidate(&second));
-                } else if slots[2] == slots[0] {
-                    slots[2] = None;
+            let slots = ranked_slots(correction, predictions.chain(existing));
+            if slots != self.slots {
+                if self.trace {
+                    eprintln!("caret neural refinement {}", self.text_revision);
                 }
-                if slots != self.slots {
-                    if self.trace {
-                        eprintln!("caret neural refinement {}", self.text_revision);
-                    }
-                    self.slots = slots;
-                    self.dirty = true;
-                }
+                self.slots = slots;
+                self.dirty = true;
             }
         }
     }

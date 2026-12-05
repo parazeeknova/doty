@@ -61,7 +61,7 @@ ShellRoot {
                     }
 
                     Text {
-                        text: cell.label || (cell.center ? "—" : "")
+                        text: cell.label
                         textFormat: Text.PlainText
                         anchors.centerIn: parent
                         width: parent.width - 8
