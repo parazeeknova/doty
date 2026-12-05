@@ -3,6 +3,8 @@ use std::ops::Range;
 
 use symspell::{AsciiStringStrategy, SymSpell, SymSpellBuilder, Verbosity};
 
+use crate::tone::{Tone, ToneModel};
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Candidate {
     pub label: String,
@@ -94,6 +96,11 @@ pub fn phrase_context(snapshot: &Surrounding) -> Option<String> {
     let first = words.next()?;
     (learnable(first) && learnable(second))
         .then(|| format!("{} {}", first.to_lowercase(), second.to_lowercase()))
+}
+
+pub fn context_before_word(snapshot: &Surrounding) -> Option<&str> {
+    let before = snapshot.text.get(..snapshot.cursor)?;
+    Some(&before[..word_start(before)])
 }
 
 pub fn valid_phrase_context(context: &str) -> bool {
@@ -229,6 +236,12 @@ impl<'a> Request<'a> {
 }
 
 #[derive(Default)]
+struct ToneWords {
+    terms: HashMap<String, u32>,
+    pairs: HashMap<String, HashMap<String, u32>>,
+}
+
+#[derive(Default)]
 pub struct PersonalWords {
     terms: HashMap<String, u32>,
     pairs: HashMap<String, HashMap<String, u32>>,
@@ -236,6 +249,7 @@ pub struct PersonalWords {
     corrections: HashMap<String, HashMap<String, u32>>,
     ignored: HashSet<String>,
     phrases: HashMap<String, HashMap<String, u32>>,
+    tones: HashMap<Tone, ToneWords>,
 }
 
 impl PersonalWords {
@@ -261,10 +275,39 @@ impl PersonalWords {
                 endings.remove(&word);
                 !context.split_whitespace().any(|part| part == word)
             });
+            for profile in self.tones.values_mut() {
+                profile.terms.remove(&word);
+                profile.pairs.remove(&word);
+                for endings in profile.pairs.values_mut() {
+                    endings.remove(&word);
+                }
+            }
             self.ignored.insert(word);
             return;
         }
         if self.ignored.contains(&word) {
+            return;
+        }
+        if let Some((tone, context)) = Tone::from_key(previous) {
+            if !learnable(&word) {
+                return;
+            }
+            let profile = self.tones.entry(tone).or_default();
+            if profile.terms.len() < 1_000 || profile.terms.contains_key(&word) {
+                let term = profile.terms.entry(word.clone()).or_default();
+                *term = term.saturating_add(count);
+            }
+            if !context.is_empty()
+                && (profile.pairs.len() < 1_000 || profile.pairs.contains_key(context))
+            {
+                let pair = profile
+                    .pairs
+                    .entry(context.to_owned())
+                    .or_default()
+                    .entry(word)
+                    .or_default();
+                *pair = pair.saturating_add(count);
+            }
             return;
         }
         if let Some(source) = previous.strip_prefix("@fix:") {
@@ -365,6 +408,46 @@ impl PersonalWords {
             .unwrap_or(0);
         f64::from(term).ln_1p() * 1.7 + f64::from(pair).ln_1p() * 2.5
     }
+
+    fn tone_score(&self, tone: Tone, previous: &str, word: &str) -> f64 {
+        if tone == Tone::Neutral {
+            return 0.0;
+        }
+        let score = |tone| {
+            let Some(profile) = self.tones.get(&tone) else {
+                return 0.0;
+            };
+            let term = profile.terms.get(word).copied().unwrap_or(0);
+            let pair = profile
+                .pairs
+                .get(previous)
+                .and_then(|words| words.get(word))
+                .copied()
+                .unwrap_or(0);
+            f64::from(term).ln_1p() * 2.4 + f64::from(pair).ln_1p() * 3.6
+        };
+        score(tone) - score(tone.opposite()) * 0.6
+    }
+
+    fn tone_words(&self, tone: Tone, previous: &str, prefix: &str) -> Vec<&str> {
+        let Some(profile) = self.tones.get(&tone) else {
+            return Vec::new();
+        };
+        if prefix.is_empty() {
+            return profile
+                .pairs
+                .get(previous)
+                .into_iter()
+                .flat_map(|words| words.keys().map(String::as_str))
+                .collect();
+        }
+        profile
+            .terms
+            .keys()
+            .filter(|word| word.starts_with(prefix) && *word != prefix)
+            .map(String::as_str)
+            .collect()
+    }
 }
 
 pub struct Predictor {
@@ -376,6 +459,7 @@ pub struct Predictor {
     hinglish: HashMap<&'static str, u64>,
     hinglish_words: Vec<(&'static str, u64)>,
     phrases: HashMap<&'static str, Vec<(&'static str, u64)>>,
+    tone: ToneModel,
 }
 
 impl Predictor {
@@ -479,6 +563,7 @@ impl Predictor {
             hinglish,
             hinglish_words,
             phrases,
+            tone: ToneModel::new(),
         }
     }
 
@@ -497,6 +582,46 @@ impl Predictor {
                     .get(&word)
                     .is_none_or(|frequency| *frequency < 60_000)
         })
+    }
+
+    pub fn tone(&self, context: &str) -> Tone {
+        let tone = self.tone.detect(context);
+        if tone == Tone::Neutral
+            && context
+                .split_whitespace()
+                .rev()
+                .take(8)
+                .filter(|word| {
+                    let word = word
+                        .trim_matches(|c: char| !c.is_alphabetic())
+                        .to_ascii_lowercase();
+                    self.hinglish
+                        .get(word.as_str())
+                        .is_some_and(|count| *count >= 3)
+                        && self
+                            .frequency
+                            .get(&word)
+                            .is_none_or(|count| *count < 60_000)
+                })
+                .take(2)
+                .count()
+                == 2
+        {
+            Tone::Casual
+        } else {
+            tone
+        }
+    }
+
+    pub fn tone_score(
+        &self,
+        tone: Tone,
+        previous: &str,
+        suggestion: &str,
+        personal: &PersonalWords,
+    ) -> f64 {
+        self.tone.score(tone, previous, suggestion)
+            + personal.tone_score(tone, previous, suggestion)
     }
 
     pub fn predict_with_clipboard(
@@ -545,13 +670,18 @@ impl Predictor {
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let mut candidates = HashMap::<&str, f64>::new();
+        let tone = self.tone(req.context);
         let hinglish = self.prefers_hinglish(req);
         let mut roman_choices = Vec::new();
         let add = |word: &str, context: u64| -> f64 {
             f64::from(context.min(u32::MAX.into()) as u32).ln_1p() * 2.6
                 + (self.frequency.get(word).copied().unwrap_or(0) as f64).ln_1p() * 0.55
                 + personal.score(&req.previous, word)
+                + self.tone_score(tone, &req.previous, word, personal)
         };
+        for word in personal.tone_words(tone, &req.previous, &prefix) {
+            candidates.insert(word, add(word, 0));
+        }
         if let Some(entries) = self.prefixes.get(&prefix) {
             for word in entries {
                 candidates.insert(word, add(word, 0));
@@ -679,7 +809,7 @@ impl Predictor {
             .filter(|(word, _)| !personal.ignored(word))
             .collect();
         candidates.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
-        if !hinglish && prefix.len() >= 3 {
+        if !hinglish && tone != Tone::Formal && prefix.len() >= 3 {
             roman_choices.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
             for (slot, (word, _)) in roman_choices.into_iter().take(2).enumerate() {
                 if let Some(index) = candidates
@@ -820,6 +950,37 @@ mod tests {
         let emoji = predictor.predict(&Request::new(&end(":smil")).unwrap(), &user);
         assert_eq!(emoji[1].as_ref().unwrap().label, "😊");
         assert!(!emoji[1].as_ref().unwrap().correction);
+    }
+
+    #[test]
+    fn writing_tone_uses_live_text_and_leaves_ambiguous_greetings_neutral() {
+        let predictor = Predictor::new();
+        assert_eq!(predictor.tone("Dear Priya, "), Tone::Formal);
+        assert_eq!(
+            predictor.tone("I would appreciate your feedback "),
+            Tone::Formal
+        );
+        assert_eq!(predictor.tone("arey yaar "), Tone::Casual);
+        assert_eq!(predictor.tone("Hi Alex "), Tone::Neutral);
+        assert_eq!(predictor.tone(""), Tone::Neutral);
+    }
+
+    #[test]
+    fn learned_style_changes_the_top_match_for_the_same_prefix() {
+        let predictor = Predictor::new();
+        let mut user = PersonalWords::default();
+        for (tone, word) in [(Tone::Formal, "zemreview"), (Tone::Casual, "zembuddy")] {
+            user.add("file", word, 3);
+            user.add(&tone.key("file").unwrap(), word, 6);
+        }
+        for (text, expected) in [
+            ("Dear Priya, please file zem", "zemreview"),
+            ("arey yaar kya file zem", "zembuddy"),
+        ] {
+            let snapshot = end(text);
+            let slots = predictor.predict(&Request::new(&snapshot).unwrap(), &user);
+            assert_eq!(slots[1].as_ref().unwrap().label, expected);
+        }
     }
 
     #[test]

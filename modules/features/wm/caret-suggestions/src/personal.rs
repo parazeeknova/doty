@@ -12,11 +12,25 @@ use rusqlite::{Connection, params};
 use crate::{
     extras::email_address,
     predictor::{PersonalWords, learnable, valid_phrase_context},
+    tone::Tone,
 };
 
 const LIMIT: i64 = 3_000;
 
-pub struct Storage(mpsc::SyncSender<(String, String)>);
+pub struct Storage(mpsc::SyncSender<(String, String, u32)>);
+
+pub fn learnable_entry(previous: &str, word: &str) -> bool {
+    (previous == "@email" && email_address(word))
+        || (previous == "@ignore" && (learnable(word) || email_address(word)))
+        || (learnable(word)
+            && (previous.is_empty()
+                || learnable(previous)
+                || previous.strip_prefix("@fix:").is_some_and(learnable)
+                || previous
+                    .strip_prefix("@phrase:")
+                    .is_some_and(valid_phrase_context)
+                || Tone::from_key(previous).is_some()))
+}
 
 fn open(path: &Path) -> Result<Connection> {
     let dir = path
@@ -66,56 +80,56 @@ impl Storage {
             })?;
             for entry in entries {
                 let (previous, word, count) = entry?;
-                if (previous == "@email" && email_address(&word))
-                    || (previous == "@ignore" && (learnable(&word) || email_address(&word)))
-                    || (learnable(&word)
-                        && (previous.is_empty()
-                            || learnable(&previous)
-                            || previous.strip_prefix("@fix:").is_some_and(learnable)
-                            || previous
-                                .strip_prefix("@phrase:")
-                                .is_some_and(valid_phrase_context)))
-                {
+                if learnable_entry(&previous, &word) {
                     words.add(&previous, &word, count);
                 }
             }
         }
 
-        let (sender, receiver) = mpsc::sync_channel::<(String, String)>(128);
+        let (sender, receiver) = mpsc::sync_channel::<(String, String, u32)>(128);
         thread::Builder::new().name("caret-personalization".into()).spawn(move || {
             while let Ok(first) = receiver.recv() {
                 let write = (|| -> rusqlite::Result<()> {
                     let tx = db.transaction()?;
                     {
                         let mut upsert = tx.prepare_cached(
-                            "INSERT INTO learned VALUES (?1, ?2, 1, unixepoch())
+                            "INSERT INTO learned VALUES (?1, ?2, ?3, unixepoch())
                              ON CONFLICT(previous, word) DO UPDATE SET
-                               count = min(100, max(1, count / (1 + max(0, unixepoch() - updated) / 2592000)) + 1),
+                               count = min(100, max(1, count / (1 + max(0, unixepoch() - updated) / 2592000)) + excluded.count),
                                updated = unixepoch()",
                         )?;
                         let mut forget = tx.prepare_cached(
                             "DELETE FROM learned WHERE previous != '@ignore' AND (
-                               lower(word) = ?1 OR previous IN (?1, '@fix:' || ?1)
+                               lower(word) = ?1 OR previous IN (?1, '@fix:' || ?1, '@tone:formal:' || ?1, '@tone:casual:' || ?1)
                                OR (previous LIKE '@phrase:%'
                                    AND instr(' ' || substr(previous, 9) || ' ', ' ' || ?1 || ' ') > 0)
                              )",
                         )?;
-                        for (previous, word) in std::iter::once(first).chain(receiver.try_iter().take(63)) {
+                        for (previous, word, weight) in std::iter::once(first).chain(receiver.try_iter().take(63)) {
                             if previous == "@ignore" {
                                 forget.execute([&word])?;
                             }
-                            upsert.execute(params![previous, word])?;
+                            upsert.execute(params![previous, word, weight])?;
                         }
                     }
                     tx.execute(
                         "DELETE FROM learned WHERE (previous, word) IN (
                            SELECT previous, word FROM (
-                             SELECT previous, word, row_number() OVER (
-                               PARTITION BY CASE WHEN previous IN ('@email', '@ignore') THEN previous ELSE '' END
+                             SELECT previous, word, bucket, row_number() OVER (
+                               PARTITION BY bucket
                                ORDER BY updated DESC, count DESC, previous, word
-                             ) AS position
-                             FROM learned
-                           ) WHERE position > CASE previous WHEN '@email' THEN 128 WHEN '@ignore' THEN 256 ELSE ?1 END
+                             ) AS position FROM (
+                               SELECT *, CASE
+                                 WHEN previous IN ('@email', '@ignore') THEN previous
+                                 WHEN previous GLOB '@tone:formal:*' THEN '@tone:formal'
+                                 WHEN previous GLOB '@tone:casual:*' THEN '@tone:casual'
+                                 ELSE ''
+                               END AS bucket FROM learned
+                             )
+                           ) WHERE position > CASE bucket
+                             WHEN '@email' THEN 128 WHEN '@ignore' THEN 256
+                             WHEN '@tone:formal' THEN 1000 WHEN '@tone:casual' THEN 1000
+                             ELSE ?1 END
                          )", [LIMIT],
                     )?;
                     tx.commit()
@@ -129,12 +143,16 @@ impl Storage {
     }
 
     pub fn record(&self, previous: &str, word: &str) {
+        self.record_weighted(previous, word, 1);
+    }
+
+    pub fn record_weighted(&self, previous: &str, word: &str, weight: u32) {
         let value = if previous == "@email" {
             word.to_owned()
         } else {
             word.to_lowercase()
         };
-        let _ = self.0.try_send((previous.to_owned(), value));
+        let _ = self.0.try_send((previous.to_owned(), value, weight));
     }
 }
 
@@ -179,6 +197,44 @@ mod tests {
         let slots = Predictor::new().predict(&Request::new(&snapshot).unwrap(), &learned);
         assert_eq!(slots[1].as_ref().unwrap().label, "dotyword");
         assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o600);
+        Ok(())
+    }
+
+    #[test]
+    fn tone_profiles_survive_restart_and_weight_accepted_suggestions() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("words.db");
+        let (storage, _) = Storage::start(&path)?;
+        for (tone, word) in [(Tone::Formal, "zemreview"), (Tone::Casual, "zembuddy")] {
+            storage.record_weighted(&tone.key("file").unwrap(), word, 2);
+        }
+        drop(storage);
+
+        let db = Connection::open(&path)?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while db.query_row(
+            "SELECT COALESCE(sum(count), 0) FROM learned WHERE previous GLOB '@tone:*'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? != 4
+        {
+            assert!(Instant::now() < deadline, "Tone preferences were not saved");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let (_storage, learned) = Storage::start(&path)?;
+        let predictor = Predictor::new();
+        for (draft, word) in [
+            ("Dear Priya, please file zem", "zemreview"),
+            ("arey yaar kya file zem", "zembuddy"),
+        ] {
+            let snapshot = Surrounding {
+                text: draft.into(),
+                cursor: draft.len(),
+                anchor: draft.len(),
+            };
+            let result = predictor.predict(&Request::new(&snapshot).unwrap(), &learned);
+            assert_eq!(result[1].as_ref().unwrap().label, word);
+        }
         Ok(())
     }
 }

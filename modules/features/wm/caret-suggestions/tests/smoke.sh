@@ -166,6 +166,27 @@ sleep .2
 wtype -M alt -k 2 -m alt
 until_ok browser_expected 'mujhe chai chahiye'
 
+for draft in 'Dear Priya, please file zemreview ' 'arey yaar kya file zembuddy '; do
+    for _ in 1 2; do
+        wtype -M ctrl -k a -m ctrl -k BackSpace
+        wtype -d 40 "$draft"
+        until_ok browser_expected "$draft"
+    done
+done
+tone_words_saved() {
+    [[ $(sqlite3 "$work/state/words.db" "SELECT count(*) FROM learned WHERE count >= 2 AND ((previous = '@tone:formal:file' AND word = 'zemreview') OR (previous = '@tone:casual:file' AND word = 'zembuddy'));") == 2 ]]
+}
+until_ok tone_words_saved
+for draft in 'Dear Priya, please file zemreview ' 'arey yaar kya file zembuddy '; do
+    prefix=${draft%zem*}zem
+    wtype -M ctrl -k a -m ctrl -k BackSpace
+    wtype -d 40 "$prefix"
+    sleep .2
+    wtype -M alt -k 2 -m alt
+    until_ok browser_expected "$draft"
+done
+printf 'Formal email and casual chat ranked different learned words for the same prefix\n'
+
 wtype -M ctrl -k a -m ctrl -k BackSpace
 wtype -M alt -M shift -k p -m shift -m alt
 wtype -d 65 'offtherecordword '

@@ -39,12 +39,13 @@ use crate::{
     clipboard::{Clipboard, OfferTypes},
     extras::{self, Field, email_address},
     keyboard::{Action, Keyboard},
-    personal::Storage,
+    personal::{Storage, learnable_entry},
     predictor::{
-        PersonalWords, Predictor, Request, SLOT_PRIORITY, Slots, Surrounding, learnable,
-        phrase_context, ranked_slots, typed_boundary, valid_phrase_context,
+        PersonalWords, Predictor, Request, SLOT_PRIORITY, Slots, Surrounding, context_before_word,
+        learnable, phrase_context, ranked_slots, typed_boundary,
     },
     renderer::{HEIGHT, Layout, Pixels, Renderer, View},
+    tone::Tone,
 };
 
 #[derive(Default)]
@@ -66,6 +67,7 @@ struct ExpectedEdit {
     previous: String,
     word: String,
     correction_source: Option<String>,
+    tone: Tone,
 }
 
 struct State {
@@ -243,20 +245,17 @@ impl State {
     }
 
     fn learn(&mut self, previous: &str, word: &str) {
+        self.learn_weighted(previous, word, 1);
+    }
+
+    fn learn_weighted(&mut self, previous: &str, word: &str, count: u32) {
         if let Some(storage) = &self.storage
             && !self.private
             && !self.personal.ignored(word)
-            && ((previous == "@email" && email_address(word))
-                || (learnable(word)
-                    && (previous.is_empty()
-                        || learnable(previous)
-                        || previous.strip_prefix("@fix:").is_some_and(learnable)
-                        || previous
-                            .strip_prefix("@phrase:")
-                            .is_some_and(valid_phrase_context))))
+            && learnable_entry(previous, word)
         {
-            self.personal.add(previous, word, 1);
-            storage.record(previous, word);
+            self.personal.add(previous, word, count);
+            storage.record_weighted(previous, word, count);
         }
     }
 
@@ -377,6 +376,9 @@ impl State {
         if let Some(edit) = self.expect_edit.take() {
             if new.confirms(&edit.text) {
                 self.learn(&edit.previous, &edit.word);
+                if let Some(key) = edit.tone.key(&edit.previous) {
+                    self.learn_weighted(&key, &edit.word, 2);
+                }
                 if let Some(source) = edit.correction_source {
                     self.learn(&format!("@fix:{source}"), &edit.word);
                 }
@@ -388,7 +390,15 @@ impl State {
                 .as_ref()
                 .and_then(|old| typed_boundary(old, &new))
         {
+            let tone = self
+                .surrounding
+                .as_ref()
+                .and_then(context_before_word)
+                .map_or(Tone::Neutral, |context| self.predictor.tone(context));
             self.learn(&previous, &word);
+            if let Some(key) = tone.key(&previous) {
+                self.learn(&key, &word);
+            }
             if learnable(&word)
                 && let Some(context) = self.surrounding.as_ref().and_then(phrase_context)
             {
@@ -439,10 +449,14 @@ impl State {
             return false;
         };
         let word = chosen.replacement.trim();
+        let request = Request::new(snapshot);
+        let tone = request.as_ref().map_or(Tone::Neutral, |request| {
+            self.predictor.tone(request.context)
+        });
         let previous = if email_address(word) {
             "@email".to_owned()
         } else {
-            Request::new(snapshot)
+            request
                 .filter(|request| {
                     !request.prefix.is_empty() || chosen.range.start == snapshot.cursor
                 })
@@ -461,6 +475,7 @@ impl State {
             previous,
             word: word.to_owned(),
             correction_source,
+            tone,
         });
         let before = snapshot.cursor - chosen.range.start;
         let after = chosen.range.end - snapshot.cursor;
@@ -577,20 +592,38 @@ impl State {
         if let Some(snapshot) = &self.surrounding
             && let Some(request) = Request::new(snapshot)
         {
-            let correction = self.slots[1]
+            let tone = self.predictor.tone(request.context);
+            let priority = self.slots[1]
                 .clone()
-                .filter(|candidate| candidate.correction);
-            let predictions = result
+                .filter(|candidate| candidate.correction || tone != Tone::Neutral);
+            let mut predictions: Vec<_> = result
                 .words
                 .iter()
                 .filter(|word| !self.personal.ignored(word))
-                .map(|word| request.candidate(word));
+                .map(|word| request.candidate(word))
+                .collect();
             let existing = SLOT_PRIORITY.into_iter().filter_map(|i| {
                 self.slots[i]
                     .clone()
-                    .filter(|candidate| !candidate.correction)
+                    .filter(|candidate| priority.as_ref() != Some(candidate))
             });
-            let slots = ranked_slots(correction, predictions.chain(existing));
+            if tone != Tone::Neutral {
+                predictions.extend(existing);
+                predictions.sort_by(|a, b| {
+                    let score = |candidate: &crate::predictor::Candidate| {
+                        self.predictor.tone_score(
+                            tone,
+                            &request.previous,
+                            &candidate.label.to_lowercase(),
+                            &self.personal,
+                        )
+                    };
+                    score(b).total_cmp(&score(a))
+                });
+            } else {
+                predictions.extend(existing);
+            }
+            let slots = ranked_slots(priority, predictions);
             if slots != self.slots {
                 if self.trace {
                     eprintln!("caret neural refinement {}", self.text_revision);

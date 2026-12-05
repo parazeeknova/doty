@@ -7,6 +7,7 @@ mod personal;
 mod predictor;
 mod renderer;
 mod stream;
+mod tone;
 mod wayland;
 
 use std::{path::PathBuf, time::Instant};

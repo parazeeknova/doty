@@ -20,3 +20,17 @@ from the caret package directory using these pinned input files.
 https://huggingface.co/datasets/LingoIITGN/PHINC/resolve/44b5471df75e508b9d6fcdbcc93df04bb1e84056/PHINC.csv
 https://huggingface.co/datasets/LingoIITGN/COMI-LINGUA/resolve/0214cb358e59e36da60e01d3d59ddd24df897749/LID_train.csv
 https://www.unicode.org/Public/18.0.0/ucd/UnicodeData.txt
+
+Writing tone
+
+The bundled tone index retains aggregate word and word-pair weights from the
+MIT-licensed wardacoder Business Email Dataset (fictional business emails) and
+the CC BY 4.0 PHINC Hinglish corpus. It contains no source messages or addresses.
+Business Email Dataset credit and licensing
+https://huggingface.co/datasets/wardacoder/business-email-dataset#licensing-and-usage
+
+Run the Rust generator from the caret package directory with the pinned PHINC
+CSV above and the pinned email JSONL below.
+
+cargo run --release --manifest-path data/tools/tone-index/Cargo.toml -- BUSINESS.jsonl PHINC.csv data/tone.tsv
+https://huggingface.co/datasets/wardacoder/business-email-dataset/resolve/d7e78f34f943242840d04433378d4f26a7928aee/alpaca_email_dataset_complete.jsonl
