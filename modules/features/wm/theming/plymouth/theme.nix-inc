@@ -1,11 +1,14 @@
 {
   lib,
-  runCommand,
+  callPackage,
+  runCommandCC,
   imagemagick,
   nixos-icons,
+  rustc,
   colors,
 }:
 let
+  ttfx = callPackage ./ttfx.nix-inc { };
   # The console palette is rendered by wabi from the same colors as the desktop.
   background = builtins.elemAt colors 0;
   accent = builtins.elemAt colors 2;
@@ -21,32 +24,48 @@ let
         4
       ];
 in
-runCommand "doty-plymouth-theme" { nativeBuildInputs = [ imagemagick ]; } ''
-  dest="$out/share/plymouth/themes/doty"
-  mkdir -p "$dest"
-  cd "$dest"
+runCommandCC "doty-plymouth-theme"
+  {
+    nativeBuildInputs = [
+      imagemagick
+      rustc
+      ttfx
+    ];
+  }
+  ''
+    dest="$out/share/plymouth/themes/doty"
+    assets="$out/assets"
+    mkdir -p "$dest" "$assets"
 
-  cat > doty.plymouth <<EOF
-  [Plymouth Theme]
-  Name=Doty
-  Description=Doty disk unlock and boot progress
-  ModuleName=script
+    cat > "$dest/doty.plymouth" <<EOF
+    [Plymouth Theme]
+    Name=Doty
+    Description=Doty disk unlock and Apostrophe startup animation
+    ModuleName=script
 
-  [script]
-  ImageDir=$dest
-  ScriptFile=$dest/doty.script
-  EOF
+    [script]
+    ImageDir=$assets
+    ScriptFile=$dest/doty.script
+    EOF
 
-  substitute ${./doty.script} doty.script \
-    --replace-fail @background@ '${rgb background}' \
-    --replace-fail @foreground@ '${rgb foreground}'
+    rustc --edition=2021 -O ${./render_beams.rs} -o render-beams
+    # The A, O, R and H are adapted from the Omarchy wordmark. See apostrophe.LICENSE.
+    ttfx --seed 3 --frame-rate 0 --parity-dump --ignore-terminal-dimensions \
+      --canvas-width 124 --canvas-height 16 --anchor-text c -i ${./apostrophe.txt} \
+      beams --beam-delay 2 --beam-gradient-stops '${foreground}' '${accent}' '${surface}' \
+      --final-gradient-stops '${accent}' --final-wipe-speed 5 > beams.dump
+    frameCount=$(./render-beams 124 16 '${foreground}' < beams.dump)
+    for frame in beams-*.pam; do
+      magick "$frame" -define png:color-type=6 "$assets/''${frame%.pam}.png"
+    done
 
-  magick ${nixos-icons}/share/icons/hicolor/128x128/apps/nix-snowflake-white.png \
-    -resize 92x92 -fill '#${accent}' -colorize 100 -define png:color-type=6 logo.png
-  magick -size 360x48 xc:none -fill '#${surface}' -stroke '#${accent}' -strokewidth 1 \
-    -draw 'roundrectangle 1,1 358,46 13,13' -define png:color-type=6 field.png
-  magick -size 260x4 xc:none -fill '#${surface}' \
-    -draw 'roundrectangle 0,0 259,3 2,2' -define png:color-type=6 track.png
-  magick -size 260x4 xc:none -fill '#${accent}' \
-    -draw 'roundrectangle 0,0 259,3 2,2' -define png:color-type=6 fill.png
-''
+    substitute ${./doty.script} "$dest/doty.script" \
+      --replace-fail @background@ '${rgb background}' \
+      --replace-fail @foreground@ '${rgb foreground}' \
+      --replace-fail @lastFrame@ "$((frameCount - 1))"
+
+    magick ${nixos-icons}/share/icons/hicolor/128x128/apps/nix-snowflake-white.png \
+      -resize 92x92 -fill '#${accent}' -colorize 100 -define png:color-type=6 "$assets/logo.png"
+    magick -size 360x48 xc:none -fill '#${surface}' -stroke '#${accent}' -strokewidth 1 \
+      -draw 'roundrectangle 1,1 358,46 13,13' -define png:color-type=6 "$assets/field.png"
+  ''

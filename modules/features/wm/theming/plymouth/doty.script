@@ -3,14 +3,11 @@ Window.SetBackgroundBottomColor(@background@);
 
 logoImage = Image("logo.png");
 fieldImage = Image("field.png");
-trackImage = Image("track.png");
-fillImage = Image("fill.png");
 placeholderImage = Image.Text("Disk passphrase", @foreground@, 0.78, "DejaVu Sans 13");
 
 logo = Sprite(logoImage);
 field = Sprite(fieldImage);
-track = Sprite(trackImage);
-fill = Sprite();
+wordmark = Sprite();
 promptLabel = Sprite();
 entry = Sprite();
 messageLabel = Sprite();
@@ -20,7 +17,11 @@ message = "";
 promptImage = NULL;
 entryImage = NULL;
 messageImage = NULL;
-fillWidth = 0;
+animationStarted = 0;
+nextFrame = 0;
+wordmarkImage = NULL;
+scaledWordmarkImage = NULL;
+scaledWordmarkWidth = 0;
 
 fun center(sprite, picture, x, y, z) {
     sprite.SetPosition(x - picture.GetWidth() / 2, y - picture.GetHeight() / 2, z);
@@ -41,11 +42,13 @@ fun refresh() {
 
     asking = global.asking;
     question = asking && global.prompt != "";
+    showWordmark = !asking && global.wordmarkImage != NULL;
+    logo.SetOpacity(!showWordmark);
     field.SetOpacity(asking);
     entry.SetOpacity(asking);
     promptLabel.SetOpacity(question);
-    track.SetOpacity(!asking);
-    fill.SetOpacity(!asking && global.fillWidth > 0);
+    wordmark.SetOpacity(showWordmark);
+    messageY = y + 83;
 
     if (asking) {
         center(field, fieldImage, x, y, 1);
@@ -53,15 +56,28 @@ fun refresh() {
         if (question) {
             center(promptLabel, global.promptImage, x, y - 50, 2);
         }
-    } else {
-        center(track, trackImage, x, y + 30, 1);
-        fill.SetPosition(x - trackImage.GetWidth() / 2, y + 28, 2);
+    } else if (showWordmark) {
+        width = global.wordmarkImage.GetWidth();
+        if (width > Window.GetWidth() * 0.92) {
+            width = Math.Int(Window.GetWidth() * 0.92);
+        }
+        if (width != global.scaledWordmarkWidth) {
+            global.scaledWordmarkImage = global.wordmarkImage;
+            if (width < global.wordmarkImage.GetWidth()) {
+                height = global.wordmarkImage.GetHeight() * width / global.wordmarkImage.GetWidth();
+                global.scaledWordmarkImage = global.wordmarkImage.Scale(width, height);
+            }
+            wordmark.SetImage(global.scaledWordmarkImage);
+            global.scaledWordmarkWidth = width;
+        }
+        center(wordmark, global.scaledWordmarkImage, x, y, 1);
+        messageY = y + global.scaledWordmarkImage.GetHeight() / 2 + 24;
     }
 
     showStatus = global.message != "" && (!asking || question);
     messageLabel.SetOpacity(showStatus);
     if (showStatus) {
-        center(messageLabel, global.messageImage, x, y + 83, 2);
+        center(messageLabel, global.messageImage, x, messageY, 2);
     }
 }
 
@@ -94,12 +110,8 @@ fun displayQuestion(text, answer) {
 }
 
 fun displayNormal() {
-    wasAsking = global.asking;
     global.asking = 0;
-    if (wasAsking) {
-        bootProgress(0, 0.05);
-        refresh();
-    }
+    refresh();
 }
 
 fun showMessage(text) {
@@ -114,22 +126,30 @@ fun hideMessage(text) {
     }
 }
 
-fun bootProgress(duration, fraction) {
-    if (fraction > 1) {
-        fraction = 1;
-    }
-    width = Math.Int(trackImage.GetWidth() * fraction);
-    if (width > global.fillWidth) {
-        global.fillWidth = width;
-        fill.SetImage(fillImage.Scale(width, trackImage.GetHeight()));
+fun rootMounted() {
+    if (Plymouth.GetMode() == "boot") {
+        global.animationStarted = 1;
+        Plymouth.SetRefreshRate(25);
     }
 }
 
-Plymouth.SetRefreshFunction(refresh);
+fun tick() {
+    if (global.animationStarted && !global.asking && global.nextFrame <= @lastFrame@) {
+        picture = Image("beams-" + global.nextFrame + ".png");
+        if (picture != NULL) {
+            global.wordmarkImage = picture;
+            global.scaledWordmarkWidth = 0;
+        }
+        global.nextFrame++;
+    }
+    refresh();
+}
+
+Plymouth.SetRefreshFunction(tick);
 Plymouth.SetDisplayPasswordFunction(displayPassword);
 Plymouth.SetDisplayQuestionFunction(displayQuestion);
 Plymouth.SetDisplayNormalFunction(displayNormal);
 Plymouth.SetDisplayMessageFunction(showMessage);
 Plymouth.SetHideMessageFunction(hideMessage);
-Plymouth.SetBootProgressFunction(bootProgress);
+Plymouth.SetRootMountedFunction(rootMounted);
 refresh();

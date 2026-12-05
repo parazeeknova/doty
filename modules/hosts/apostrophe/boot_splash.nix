@@ -11,10 +11,15 @@
       plymouth = lib.getExe' config.boot.plymouth.package "plymouth";
       systemctl = lib.getExe' config.systemd.package "systemctl";
       timeout = lib.getExe' pkgs.coreutils "timeout";
+      theme = pkgs.callPackage ../../features/wm/theming/plymouth/theme.nix-inc {
+        inherit (config.console) colors;
+      };
     in
     {
       # The internal panel is connected to NVIDIA in Ultimate (dGPU) mode.
       boot.initrd.kernelModules = [ "nvidia_drm" ];
+      # Keep ImageDir at the same store path when Plymouth changes root.
+      boot.initrd.systemd.storePaths = [ theme ];
       # TDX logs at priority 3. Keep it in the journal and off the console.
       boot.consoleLogLevel = 3;
       boot.kernelParams = [
@@ -29,11 +34,7 @@
       boot.plymouth = {
         enable = true;
         theme = "doty";
-        themePackages = [
-          (pkgs.callPackage ../../features/wm/theming/plymouth/theme.nix-inc {
-            inherit (config.console) colors;
-          })
-        ];
+        themePackages = [ theme ];
       };
 
       services.greetd = {
