@@ -12,7 +12,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
-pub const HEIGHT: i32 = 24;
+pub const HEIGHT: i32 = 22;
 const MAX_WIDTH: i32 = 2048;
 const FRAME_HEADER_SIZE: usize = 24;
 const MAX_FRAME: usize = (MAX_WIDTH * HEIGHT * 4 * 16) as usize + FRAME_HEADER_SIZE;

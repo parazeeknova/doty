@@ -21,7 +21,7 @@ ShellRoot {
 
         text: renderer.view.slots?.[slot] || ""
         font.family: "FiraCode Nerd Font"
-        font.pixelSize: 12
+        font.pixelSize: 11
         font.weight: slot === 1 ? Font.DemiBold : Font.Normal
     }
 
