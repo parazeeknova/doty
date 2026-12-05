@@ -12,9 +12,10 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
-pub const WIDTH: i32 = 216;
 pub const HEIGHT: i32 = 24;
-const MAX_FRAME: usize = (WIDTH * HEIGHT * 4 * 16) as usize + 16;
+const MAX_WIDTH: i32 = 2048;
+const FRAME_HEADER_SIZE: usize = 24;
+const MAX_FRAME: usize = (MAX_WIDTH * HEIGHT * 4 * 16) as usize + FRAME_HEADER_SIZE;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct View {
@@ -23,14 +24,29 @@ pub struct View {
     pub slots: [Option<String>; 3],
     pub selected: Option<usize>,
     pub scale: i32,
-    pub width: i32,
     pub height: i32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Layout {
+    slot_ends: [i32; 3],
+}
+
+impl Layout {
+    pub fn slot_at(&self, x: f64, y: f64) -> Option<usize> {
+        if x < 0.0 || !(0.0..f64::from(HEIGHT)).contains(&y) {
+            return None;
+        }
+        self.slot_ends.iter().position(|&end| x < f64::from(end))
+    }
 }
 
 pub struct Pixels {
     pub revision: u64,
     pub width: i32,
     pub height: i32,
+    pub scale: i32,
+    pub layout: Layout,
     pub bytes: Vec<u8>,
 }
 
@@ -150,16 +166,27 @@ impl Renderer {
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
                 Err(error) => return Err(error.into()),
             }
-            while self.received.len() >= 16 {
+            while self.received.len() >= FRAME_HEADER_SIZE {
                 let revision = u64::from_le_bytes(self.received[0..8].try_into()?);
                 let width = i32::from_le_bytes(self.received[8..12].try_into()?);
                 let height = i32::from_le_bytes(self.received[12..16].try_into()?);
-                let scale = width / WIDTH;
+                let left_end = i32::from_le_bytes(self.received[16..20].try_into()?);
+                let center_end = i32::from_le_bytes(self.received[20..24].try_into()?);
+                let scale = height / HEIGHT;
                 ensure!(
-                    (1..=4).contains(&scale) && width == WIDTH * scale && height == HEIGHT * scale,
+                    (1..=4).contains(&scale) && height == HEIGHT * scale,
                     "Invalid Quickshell frame dimensions"
                 );
-                let end = 16 + (width * height * 4) as usize;
+                let logical_width = width / scale;
+                ensure!(
+                    width % scale == 0
+                        && 0 < left_end
+                        && left_end < center_end
+                        && center_end < logical_width
+                        && logical_width <= MAX_WIDTH,
+                    "Invalid Quickshell slot layout"
+                );
+                let end = FRAME_HEADER_SIZE + (width * height * 4) as usize;
                 if self.received.len() < end {
                     break;
                 }
@@ -168,7 +195,11 @@ impl Renderer {
                     revision,
                     width,
                     height,
-                    bytes: self.received[16..end].to_vec(),
+                    scale,
+                    layout: Layout {
+                        slot_ends: [left_end, center_end, logical_width],
+                    },
+                    bytes: self.received[FRAME_HEADER_SIZE..end].to_vec(),
                 });
                 self.received.drain(..end);
             }

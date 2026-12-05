@@ -27,20 +27,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "Invalid screenshot width"))?;
     let pixels = convert(&image, &["-alpha", "off", "-depth", "8", "rgb:-"])?;
 
-    for (y, row) in pixels.chunks_exact(row_size).enumerate() {
-        let mut matches = row
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .enumerate()
-            .filter_map(|(x, pixel)| (*pixel == [0xff, 0x00, 0xff]).then_some(x));
-        if let Some(left) = matches.next()
-            && let (count, Some(right)) = matches.fold((1, None), |(n, _), x| (n + 1, Some(x)))
-            && count >= 210
-            && right - left == 215
-        {
-            println!("{} {}", (left + right) / 2, y + 12);
-            return Ok(());
+    let rows = pixels.chunks_exact(row_size);
+    for (y, row) in rows.clone().enumerate() {
+        let mut x = 0;
+        for run in row.as_chunks::<3>().0.chunk_by(|a, b| a == b) {
+            if run.len() >= 96
+                && run[0] == [0xff, 0x00, 0xff]
+                && let Some(middle) = rows.clone().nth(y + 12)
+                && let Some(center_right) = middle.as_chunks::<3>().0[x..x + run.len()]
+                    .iter()
+                    .rposition(|pixel| *pixel == [0x00, 0x80, 0xff])
+            {
+                println!("{} {} {}", x + center_right, y + 12, run.len());
+                return Ok(());
+            }
+            x += run.len();
         }
     }
     Err(io::Error::new(

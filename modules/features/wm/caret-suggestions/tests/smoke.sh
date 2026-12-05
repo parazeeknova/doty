@@ -18,7 +18,7 @@ if [[ $parent_wayland != /* ]]; then
 fi
 work=$(mktemp -d "${DOTY_CARET_TEST_TMPDIR:-/tmp}/dcs.XXXXXX")
 mkdir -m 700 "$work/r" "$work/cache" "$work/cache/quickshell" "$work/state"
-printf '%s\n' '{"bg_dark":"#170d23","fg":"#f3eef5","accent":"#ff00ff"}' >"$work/cache/quickshell/colors.json"
+printf '%s\n' '{"bg_dark":"#170d23","bg_light":"#0080ff","fg":"#f3eef5","accent":"#ff00ff"}' >"$work/cache/quickshell/colors.json"
 cp "$here/browser.html" "$work/browser.html"
 printf 'Logs and screenshots at %s\n' "$work"
 
@@ -131,7 +131,7 @@ sleep .14
 grim "$work/native.png"
 rustc --edition=2024 "$here/popup.rs" -o "$work/find-popup"
 popup_position=$("$work/find-popup" "$work/native.png")
-read -r x y <<<"$popup_position"
+read -r x y short_width <<<"$popup_position"
 window_y=$(hyprctl -i "$instance" -j activewindow | jq -r '.at[1]')
 caret_y=$(jq -r '.caretY' "$work/native.json")
 ((y < window_y + caret_y))
@@ -139,6 +139,18 @@ hyprctl -i "$instance" dispatch "hl.dsp.cursor.move({x = $x, y = $y})" >/dev/nul
 wlrctl pointer click left
 until_ok jq -e '.focus == "entry" and .text == "the "' "$work/native.json"
 printf 'Native popup pixels and click without focus theft passed\n'
+
+wtype -M ctrl -k a -m ctrl -k BackSpace -d 70 antidisest
+until_ok jq -e '.text == "antidisest"' "$work/native.json"
+sleep .2
+grim "$work/native-long.png"
+popup_position=$("$work/find-popup" "$work/native-long.png")
+read -r x y long_width <<<"$popup_position"
+((long_width > 216 && long_width > short_width + 64))
+hyprctl -i "$instance" dispatch "hl.dsp.cursor.move({x = $x, y = $y})" >/dev/null
+wlrctl pointer click left
+until_ok jq -e '.focus == "entry" and .text == "antidisestablishmentarianism "' "$work/native.json"
+printf 'Long recommendation expanded the popup and matched its click area\n'
 
 wtype -d 65 'dotyword '
 until_ok sqlite3 "$work/state/words.db" 'select 1;'

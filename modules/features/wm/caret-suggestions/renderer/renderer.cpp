@@ -7,6 +7,8 @@
 
 namespace {
 constexpr int maximumMessage = 4096;
+constexpr int maximumWidth = 2048;
+constexpr int frameHeaderSize = 24;
 } // namespace
 
 CaretRenderer::CaretRenderer(QObject *parent) : QObject(parent) {
@@ -74,10 +76,16 @@ void CaretRenderer::draw() {
         return;
     const auto revision = m_view.value("revision").toULongLong();
     const auto scale = m_view.value("scale").toInt();
-    const auto width = m_view.value("width").toInt();
     const auto height = m_view.value("height").toInt();
-    if (revision == 0 || scale < 1 || scale > 4 || width < 3 || width > 512 ||
-        height < 1 || height > 128)
+    const auto widths = m_content->property("slotWidths").toList();
+    if (widths.size() != 3)
+        return;
+    const auto left = widths[0].toInt();
+    const auto middle = widths[1].toInt();
+    const auto right = widths[2].toInt();
+    const auto width = left + middle + right;
+    if (revision == 0 || scale < 1 || scale > 4 || left <= 0 || middle <= 0 ||
+        right <= 0 || width > maximumWidth || height < 1 || height > 128)
         return;
     if (m_window.rendererInterface()->graphicsApi() !=
         QSGRendererInterface::Software) {
@@ -99,10 +107,14 @@ void CaretRenderer::draw() {
     m_control.sync();
     m_control.render();
 
-    QByteArray frame(16 + m_image.sizeInBytes(), Qt::Uninitialized);
+    QByteArray frame(frameHeaderSize + m_image.sizeInBytes(),
+                     Qt::Uninitialized);
     qToLittleEndian<quint64>(revision, frame.data());
     qToLittleEndian<qint32>(m_image.width(), frame.data() + 8);
     qToLittleEndian<qint32>(m_image.height(), frame.data() + 12);
-    memcpy(frame.data() + 16, m_image.constBits(), m_image.sizeInBytes());
+    qToLittleEndian<qint32>(left, frame.data() + 16);
+    qToLittleEndian<qint32>(left + middle, frame.data() + 20);
+    memcpy(frame.data() + frameHeaderSize, m_image.constBits(),
+           m_image.sizeInBytes());
     m_socket.write(frame);
 }

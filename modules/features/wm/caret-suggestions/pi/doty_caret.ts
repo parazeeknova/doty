@@ -5,7 +5,7 @@ import {
   CustomEditor,
   type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
-import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { matchesKey, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 type Candidate = {
   label: string;
@@ -76,8 +76,8 @@ export default function dotyCaret(pi: ExtensionAPI) {
           if (!this.slots.some(Boolean) || this.capturesViewportInput)
             return lines;
           const labels = this.slots.map((item) => item?.label || " ");
-          const bar = truncateToWidth(labels.join(" │ "), width);
-          return [this.borderColor(bar), ...lines];
+          const bar = wrapTextWithAnsi(labels.join(" │ "), width);
+          return [...bar.map((line) => this.borderColor(line)), ...lines];
         }
 
         handleInput(data: string): void {

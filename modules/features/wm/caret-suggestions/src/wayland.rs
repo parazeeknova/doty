@@ -38,7 +38,7 @@ use crate::{
         Candidate, PersonalWords, Predictor, Request, SLOT_PRIORITY, Surrounding, learnable,
         ranked_slots, typed_boundary,
     },
-    renderer::{HEIGHT, Pixels, Renderer, View, WIDTH},
+    renderer::{HEIGHT, Layout, Pixels, Renderer, View},
 };
 
 type Slots = [Option<Candidate>; 3];
@@ -90,14 +90,14 @@ struct State {
     selected: Option<usize>,
     slots: Slots,
     requested: Option<Offer>,
-    displayed: Option<Offer>,
+    displayed: Option<(Offer, Layout)>,
     mapped_pixels: bool,
     tab_center: bool,
     pass_through: bool,
     dirty: bool,
     trace: bool,
     prediction_start: Instant,
-    pointer_slot: Option<usize>,
+    pointer_position: Option<(f64, f64)>,
     pointer_pressed: Option<(u64, usize)>,
     neural: Option<crate::neural::Worker>,
 }
@@ -164,7 +164,6 @@ impl State {
                     .map(|entry| entry.map(|candidate| candidate.label)),
                 selected: self.selected,
                 scale: self.scale,
-                width: WIDTH,
                 height: HEIGHT,
             };
             self.requested = Some(Offer {
@@ -189,8 +188,7 @@ impl State {
         if let Some(offer) = &self.requested
             && offer.view.revision == frame.revision
             && offer.text_revision == self.text_revision
-            && frame.width == WIDTH * offer.view.scale
-            && frame.height == HEIGHT * offer.view.scale
+            && frame.scale == offer.view.scale
             && self.caret_valid
             && self.active
             && self.allowed
@@ -208,7 +206,7 @@ impl State {
                 true,
                 qh,
             )?;
-            self.displayed = Some(offer.clone());
+            self.displayed = Some((offer.clone(), frame.layout));
             self.mapped_pixels = true;
             if self.trace {
                 eprintln!(
@@ -323,7 +321,7 @@ impl State {
     }
 
     fn accept(&mut self, slot: usize) -> bool {
-        let Some(offer) = &self.displayed else {
+        let Some((offer, _)) = &self.displayed else {
             return false;
         };
         if !self.active
@@ -365,7 +363,7 @@ impl State {
     }
 
     fn handle_action(&mut self, action: Action) -> bool {
-        let Some(offer) = &self.displayed else {
+        let Some((offer, _)) = &self.displayed else {
             return false;
         };
         if !self.allowed
@@ -529,7 +527,7 @@ pub fn run(options: Options) -> Result<()> {
         dirty: true,
         trace: options.trace,
         prediction_start: Instant::now(),
-        pointer_slot: None,
+        pointer_position: None,
         pointer_pressed: None,
         neural,
     };
@@ -786,10 +784,6 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let slot_at = |x: f64, y: f64| {
-            ((0.0..f64::from(WIDTH)).contains(&x) && (0.0..f64::from(HEIGHT)).contains(&y))
-                .then_some((x / (f64::from(WIDTH) / 3.0)) as usize)
-        };
         match event {
             wl_pointer::Event::Enter {
                 surface,
@@ -797,17 +791,17 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 surface_y,
                 ..
             } if surface == state.surface => {
-                state.pointer_slot = slot_at(surface_x, surface_y);
+                state.pointer_position = Some((surface_x, surface_y));
             }
             wl_pointer::Event::Motion {
                 surface_x,
                 surface_y,
                 ..
             } => {
-                state.pointer_slot = slot_at(surface_x, surface_y);
+                state.pointer_position = Some((surface_x, surface_y));
             }
             wl_pointer::Event::Leave { .. } => {
-                state.pointer_slot = None;
+                state.pointer_position = None;
                 state.pointer_pressed = None;
             }
             wl_pointer::Event::Button {
@@ -818,8 +812,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 let hover = state
                     .displayed
                     .as_ref()
-                    .zip(state.pointer_slot)
-                    .map(|(offer, slot)| (offer.view.revision, slot));
+                    .zip(state.pointer_position)
+                    .and_then(|((offer, layout), (x, y))| {
+                        layout.slot_at(x, y).map(|slot| (offer.view.revision, slot))
+                    });
                 if button == wl_pointer::ButtonState::Pressed {
                     state.pointer_pressed = hover;
                 } else if let Some((_, slot)) = state
