@@ -3,7 +3,6 @@
   callPackage,
   runCommandCC,
   imagemagick,
-  nixos-icons,
   rustc,
   colors,
 }:
@@ -64,8 +63,8 @@ runCommandCC "doty-plymouth-theme"
       --replace-fail @foreground@ '${rgb foreground}' \
       --replace-fail @lastFrame@ "$((frameCount - 1))"
 
-    magick ${nixos-icons}/share/icons/hicolor/128x128/apps/nix-snowflake-white.png \
-      -resize 92x92 -fill '#${accent}' -colorize 100 -define png:color-type=6 "$assets/logo.png"
+    magick "$assets/beams-$((frameCount - 1)).png" \
+      -trim +repage -resize '640x>' -define png:color-type=6 "$assets/wordmark.png"
     magick -size 360x48 xc:none -fill '#${surface}' -stroke '#${accent}' -strokewidth 1 \
       -draw 'roundrectangle 1,1 358,46 13,13' -define png:color-type=6 "$assets/field.png"
   ''

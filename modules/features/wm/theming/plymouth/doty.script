@@ -1,11 +1,10 @@
 Window.SetBackgroundTopColor(@background@);
 Window.SetBackgroundBottomColor(@background@);
 
-logoImage = Image("logo.png");
+staticWordmark = Image("beams-@lastFrame@.png");
 fieldImage = Image("field.png");
 placeholderImage = Image.Text("Disk passphrase", @foreground@, 0.78, "DejaVu Sans 13");
 
-logo = Sprite(logoImage);
 field = Sprite(fieldImage);
 wordmark = Sprite();
 promptLabel = Sprite();
@@ -19,9 +18,10 @@ entryImage = NULL;
 messageImage = NULL;
 animationStarted = 0;
 nextFrame = 0;
-wordmarkImage = NULL;
+wordmarkImage = staticWordmark;
 scaledWordmarkImage = NULL;
 scaledWordmarkWidth = 0;
+scaledWordmarkAsking = 0;
 
 fun center(sprite, picture, x, y, z) {
     sprite.SetPosition(x - picture.GetWidth() / 2, y - picture.GetHeight() / 2, z);
@@ -38,45 +38,51 @@ fun label(text, size, maxWidth) {
 fun refresh() {
     x = Window.GetX() + Window.GetWidth() / 2;
     y = Window.GetY() + Window.GetHeight() / 2;
-    center(logo, logoImage, x, y - 88, 1);
-
     asking = global.asking;
     question = asking && global.prompt != "";
-    showWordmark = !asking && global.wordmarkImage != NULL;
-    logo.SetOpacity(!showWordmark);
     field.SetOpacity(asking);
     entry.SetOpacity(asking);
     promptLabel.SetOpacity(question);
-    wordmark.SetOpacity(showWordmark);
-    messageY = y + 83;
 
+    picture = global.wordmarkImage;
+    maxWidth = Window.GetWidth() * 0.92;
+    wordmarkY = y;
     if (asking) {
+        picture = staticWordmark;
+        maxWidth = Window.GetWidth() * 0.72;
+        if (maxWidth > 720) {
+            maxWidth = 720;
+        }
+        wordmarkY = y - 124;
         center(field, fieldImage, x, y, 1);
         center(entry, global.entryImage, x, y, 2);
         if (question) {
             center(promptLabel, global.promptImage, x, y - 50, 2);
         }
-    } else if (showWordmark) {
-        width = global.wordmarkImage.GetWidth();
-        if (width > Window.GetWidth() * 0.92) {
-            width = Math.Int(Window.GetWidth() * 0.92);
-        }
-        if (width != global.scaledWordmarkWidth) {
-            global.scaledWordmarkImage = global.wordmarkImage;
-            if (width < global.wordmarkImage.GetWidth()) {
-                height = global.wordmarkImage.GetHeight() * width / global.wordmarkImage.GetWidth();
-                global.scaledWordmarkImage = global.wordmarkImage.Scale(width, height);
-            }
-            wordmark.SetImage(global.scaledWordmarkImage);
-            global.scaledWordmarkWidth = width;
-        }
-        center(wordmark, global.scaledWordmarkImage, x, y, 1);
-        messageY = y + global.scaledWordmarkImage.GetHeight() / 2 + 24;
     }
+    width = picture.GetWidth();
+    if (width > maxWidth) {
+        width = Math.Int(maxWidth);
+    }
+    if (width != global.scaledWordmarkWidth || asking != global.scaledWordmarkAsking) {
+        global.scaledWordmarkImage = picture;
+        if (width < picture.GetWidth()) {
+            height = picture.GetHeight() * width / picture.GetWidth();
+            global.scaledWordmarkImage = picture.Scale(width, height);
+        }
+        wordmark.SetImage(global.scaledWordmarkImage);
+        global.scaledWordmarkWidth = width;
+        global.scaledWordmarkAsking = asking;
+    }
+    center(wordmark, global.scaledWordmarkImage, x, wordmarkY, 1);
 
     showStatus = global.message != "" && (!asking || question);
     messageLabel.SetOpacity(showStatus);
     if (showStatus) {
+        messageY = y + 83;
+        if (!asking) {
+            messageY = y + global.scaledWordmarkImage.GetHeight() / 2 + 24;
+        }
         center(messageLabel, global.messageImage, x, messageY, 2);
     }
 }
@@ -126,10 +132,16 @@ fun hideMessage(text) {
     }
 }
 
-fun rootMounted() {
-    if (Plymouth.GetMode() == "boot") {
+fun startAnimation() {
+    if (!global.animationStarted && Plymouth.GetMode() == "boot") {
         global.animationStarted = 1;
         Plymouth.SetRefreshRate(25);
+    }
+}
+
+fun updateStatus(status) {
+    if (status == "doty-unlocked") {
+        startAnimation();
     }
 }
 
@@ -151,5 +163,6 @@ Plymouth.SetDisplayQuestionFunction(displayQuestion);
 Plymouth.SetDisplayNormalFunction(displayNormal);
 Plymouth.SetDisplayMessageFunction(showMessage);
 Plymouth.SetHideMessageFunction(hideMessage);
-Plymouth.SetRootMountedFunction(rootMounted);
+Plymouth.SetRootMountedFunction(startAnimation);
+Plymouth.SetUpdateStatusFunction(updateStatus);
 refresh();

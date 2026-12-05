@@ -11,6 +11,7 @@
       plymouth = lib.getExe' config.boot.plymouth.package "plymouth";
       systemctl = lib.getExe' config.systemd.package "systemctl";
       timeout = lib.getExe' pkgs.coreutils "timeout";
+      unlockedStatus = "update --status=doty-unlocked";
       theme = pkgs.callPackage ../../features/wm/theming/plymouth/theme.nix-inc {
         inherit (config.console) colors;
       };
@@ -20,6 +21,26 @@
       boot.initrd.kernelModules = [ "nvidia_drm" ];
       # Keep ImageDir at the same store path when Plymouth changes root.
       boot.initrd.systemd.storePaths = [ theme ];
+      boot.initrd.systemd.services.doty-plymouth-unlocked = {
+        description = "Start the Apostrophe Plymouth animation after unlocking disks";
+        wantedBy = [ "initrd-root-fs.target" ];
+        after = [
+          "cryptsetup.target"
+          "plymouth-start.service"
+          "sysroot.mount"
+        ];
+        before = [ "initrd-root-fs.target" ];
+        unitConfig = {
+          DefaultDependencies = false;
+          ConditionPathIsMountPoint = "/sysroot";
+          ConditionPathExists = "/run/plymouth/pid";
+        };
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "-${plymouth} ${unlockedStatus}";
+          TimeoutStartSec = "1s";
+        };
+      };
       # TDX logs at priority 3. Keep it in the journal and off the console.
       boot.consoleLogLevel = 3;
       boot.kernelParams = [
@@ -34,8 +55,12 @@
       boot.plymouth = {
         enable = true;
         theme = "doty";
+        logo = "${theme}/assets/wordmark.png";
         themePackages = [ theme ];
       };
+      # Retry after switch-root in case Plymouth reloaded its theme.
+      systemd.services.plymouth-read-write.serviceConfig.ExecStartPost =
+        "-${timeout} 1s ${plymouth} ${unlockedStatus}";
 
       services.greetd = {
         greeterManagesPlymouth = true;
