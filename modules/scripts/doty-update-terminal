@@ -72,9 +72,9 @@ start_update() {
     (
         cd -- "$checkout" || exit
         launcher=$(command -v doty || true)
-        if [[ -z $launcher ]] || ! "$launcher" --supports-bar-authorization >/dev/null 2>&1; then
+        if [[ -z $launcher ]] || ! "$launcher" --supports-bar-authorization-retries >/dev/null 2>&1; then
             launcher="$PWD/build/doty-launcher/bin/doty"
-            if [[ ! -x $launcher ]] || ! "$launcher" --supports-bar-authorization >/dev/null 2>&1; then
+            if [[ ! -x $launcher ]] || ! "$launcher" --supports-bar-authorization-retries >/dev/null 2>&1; then
                 mkdir -p build
                 nix build --no-write-lock-file --no-update-lock-file .#doty --out-link build/doty-launcher
             fi

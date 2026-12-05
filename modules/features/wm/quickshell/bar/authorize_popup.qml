@@ -15,6 +15,8 @@ PanelWindow {
     property var targetScreen: null
     property string socketPath: ""
     property string action: ""
+    property bool submitted: false
+    property bool checking: false
     readonly property bool isOpen: socketPath !== ""
 
     function acceptsPath(path) {
@@ -31,21 +33,36 @@ PanelWindow {
 
     function closePrompt() {
         password.clear();
+        submitted = false;
+        checking = false;
         socketPath = "";
         passwordSocket.connected = false;
     }
 
     function confirm() {
-        if (!passwordSocket.connected || !password.length)
+        if (!passwordSocket.connected || checking || !password.length)
             return;
-        passwordSocket.write("1" + password.text + "\n");
+        const marker = submitted ? "" : "1";
+        checking = true;
+        submitted = true;
+        passwordSocket.write(marker + password.text + "\n");
         passwordSocket.flush();
-        closePrompt();
+        password.clear();
     }
 
     Socket {
         id: passwordSocket
         path: popup.socketPath
+        parser: SplitParser {
+            onRead: message => {
+                if (message === "retry") {
+                    popup.checking = false;
+                    password.forceActiveFocus();
+                } else if (message === "done") {
+                    popup.closePrompt();
+                }
+            }
+        }
         onConnectedChanged: {
             if (connected)
                 password.forceActiveFocus();
@@ -137,7 +154,8 @@ PanelWindow {
                 anchors.margins: 6
                 leftPadding: 25
                 rightPadding: 6
-                placeholderText: "Password to " + popup.action + " system"
+                placeholderText: popup.checking ? "Checking password…" : popup.submitted ? "Incorrect password. Try again." : "Password to " + popup.action + " system"
+                readOnly: popup.checking
                 placeholderTextColor: popup.themeObj.secondary
                 color: popup.themeObj.fg
                 font.family: popup.barFont

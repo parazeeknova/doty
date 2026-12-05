@@ -1,8 +1,8 @@
 use std::env;
 use std::fs::{self, File, OpenOptions, Permissions};
-use std::io::{self, IsTerminal, Read, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -17,6 +17,7 @@ const SYSTEM: &str = ".#nixosConfigurations.apostrophe.config.system.build.tople
 const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
 const GENERATIONS_TO_KEEP: usize = 18;
 const AUTH_CANCELLED: &str = "System authorization cancelled";
+const SUDO_PROMPT: &str = "doty-sudo-password";
 const APP_UPDATERS: &[(&str, &[&str])] = &[
     (
         "modules/features/applications/flea/release.json",
@@ -349,17 +350,61 @@ impl SudoSession {
                     ));
                 }
             }
-            // Only sudo reads the password, directly from this socket.
-            run(
-                Command::new("sudo")
-                    .args(["-S", "-p", "", "-v"])
-                    .stdin(OwnedFd::from(stream)),
-                "Sudo authentication",
-            )
+            Self::validate_passwords(stream)
         })();
         let _ = fs::remove_file(&socket);
         let _ = fs::remove_dir(directory);
         result
+    }
+
+    fn validate_passwords(mut stream: UnixStream) -> Result {
+        let input = stream
+            .try_clone()
+            .map_err(|err| format!("Could not configure sudo input ({err})"))?;
+        // Sudo reads password submissions directly. Only prompt notifications
+        // travel back through Doty, and sudo controls the number of attempts.
+        let mut child = Command::new("sudo")
+            .args(["-S", "-p", &format!("\n{SUDO_PROMPT}\n"), "-v"])
+            .stdin(OwnedFd::from(input))
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err| format!("Sudo authentication could not run ({err})"))?;
+        let mut prompted = false;
+        let exchange = (|| {
+            for line in BufReader::new(child.stderr.take().unwrap()).split(b'\n') {
+                let mut line = line?;
+                if line == SUDO_PROMPT.as_bytes() {
+                    if prompted {
+                        stream.write_all(b"retry\n")?;
+                    }
+                    prompted = true;
+                } else if !line.is_empty() {
+                    line.push(b'\n');
+                    progress::log(&line);
+                    let _ = io::stderr().write_all(&line);
+                }
+            }
+            stream.write_all(b"done\n")
+        })();
+        if exchange.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait();
+        if let Err(err) = exchange {
+            return match err.kind() {
+                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset => {
+                    Err(AUTH_CANCELLED.into())
+                }
+                _ => Err(format!("Sudo authentication stopped responding ({err})")),
+            };
+        }
+        let status =
+            status.map_err(|err| format!("Sudo authentication could not finish ({err})"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("Sudo authentication failed ({status})"))
+        }
     }
 }
 
@@ -1131,7 +1176,8 @@ fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
-    if args == ["--supports-bar-authorization"] {
+    if args == ["--supports-bar-authorization"] || args == ["--supports-bar-authorization-retries"]
+    {
         return ExitCode::SUCCESS;
     }
     if args
