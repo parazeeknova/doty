@@ -55,6 +55,13 @@
         "parazeeknova"
       ];
 
+      doty.caretSuggestions = {
+        enable = true;
+        neural = true;
+        personalization = true;
+        tabCenter = true;
+      };
+
       # -- Boot --
       boot.loader.timeout = 0;
       boot.loader.systemd-boot.enable = false;

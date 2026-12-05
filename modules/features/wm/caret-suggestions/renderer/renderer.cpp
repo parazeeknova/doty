@@ -1,0 +1,107 @@
+#include "renderer.hpp"
+
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQuickRenderTarget>
+#include <QtEndian>
+
+namespace {
+constexpr int width = 300;
+constexpr int height = 30;
+constexpr int maximumMessage = 4096;
+} // namespace
+
+CaretRenderer::CaretRenderer(QObject *parent) : QObject(parent) {
+    const auto socket = qEnvironmentVariable("DOTY_CARET_RENDER_SOCKET");
+    if (socket.isEmpty()) {
+        qWarning("DOTY_CARET_RENDER_SOCKET is required");
+        return;
+    }
+
+    m_socket.setReadBufferSize(maximumMessage);
+    connect(&m_socket, &QLocalSocket::readyRead, this, &CaretRenderer::receive);
+    connect(&m_socket, &QLocalSocket::errorOccurred, this, [this] {
+        qWarning() << "Caret renderer socket:" << m_socket.errorString();
+        QCoreApplication::exit(1);
+    });
+    connect(&m_socket, &QLocalSocket::disconnected, this,
+            [] { QCoreApplication::quit(); });
+    m_window.setColor(Qt::transparent);
+    m_window.resize(width, height);
+    m_socket.connectToServer(socket);
+}
+
+CaretRenderer::~CaretRenderer() {
+    m_window.setRenderTarget({});
+    m_control.invalidate();
+}
+
+void CaretRenderer::setContent(QQuickItem *item) {
+    if (m_content == item)
+        return;
+    if (m_content)
+        m_content->setParentItem(nullptr);
+    m_content = item;
+    if (m_content)
+        m_content->setParentItem(m_window.contentItem());
+    emit contentChanged();
+    if (!m_view.isEmpty())
+        draw();
+}
+
+void CaretRenderer::receive() {
+    QJsonObject latest;
+    while (m_socket.canReadLine()) {
+        auto document =
+            QJsonDocument::fromJson(m_socket.readLine(maximumMessage));
+        if (!document.isObject()) {
+            m_socket.abort();
+            return;
+        }
+        latest = document.object();
+    }
+    if (m_socket.bytesAvailable() >= maximumMessage) {
+        m_socket.abort();
+        return;
+    }
+    if (latest.isEmpty())
+        return;
+
+    m_view = latest.toVariantMap();
+    emit viewChanged();
+    draw();
+}
+
+void CaretRenderer::draw() {
+    if (!m_content)
+        return;
+    const auto revision = m_view.value("revision").toULongLong();
+    const auto scale = m_view.value("scale").toInt();
+    if (revision == 0 || scale < 1 || scale > 4)
+        return;
+    if (m_window.rendererInterface()->graphicsApi() !=
+        QSGRendererInterface::Software) {
+        qWarning("The caret renderer must run with QT_QUICK_BACKEND=software");
+        QCoreApplication::exit(1);
+        return;
+    }
+    if (m_image.size() != QSize(width * scale, height * scale)) {
+        m_image = QImage(width * scale, height * scale,
+                         QImage::Format_ARGB32_Premultiplied);
+        m_image.fill(Qt::transparent);
+        auto target = QQuickRenderTarget::fromPaintDevice(&m_image);
+        target.setDevicePixelRatio(scale);
+        m_window.setRenderTarget(target);
+    }
+
+    m_control.polishItems();
+    m_control.sync();
+    m_control.render();
+
+    QByteArray frame(16 + m_image.sizeInBytes(), Qt::Uninitialized);
+    qToLittleEndian<quint64>(revision, frame.data());
+    qToLittleEndian<qint32>(m_image.width(), frame.data() + 8);
+    qToLittleEndian<qint32>(m_image.height(), frame.data() + 12);
+    memcpy(frame.data() + 16, m_image.constBits(), m_image.sizeInBytes());
+    m_socket.write(frame);
+}

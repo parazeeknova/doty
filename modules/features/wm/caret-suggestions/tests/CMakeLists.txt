@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.25)
+project(CaretNativeFixture LANGUAGES CXX)
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+add_executable(caret-native-fixture native.cpp)
+target_link_libraries(caret-native-fixture PRIVATE Qt6::Widgets)

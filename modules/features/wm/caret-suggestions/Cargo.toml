@@ -1,0 +1,30 @@
+[package]
+name = "doty-caret"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+libc = "0.2"
+ort = { version = "=2.0.0-rc.12", default-features = false, features = [
+  "std",
+  "load-dynamic",
+  "api-24",
+] }
+rusqlite = { version = "0.40", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+symspell = "0.5.2"
+tempfile = "3"
+tokenizers = { version = "0.22", default-features = false, features = [
+  "fancy-regex",
+] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = [
+  "client",
+  "unstable",
+  "staging",
+] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+xkbcommon-dl = "0.4"

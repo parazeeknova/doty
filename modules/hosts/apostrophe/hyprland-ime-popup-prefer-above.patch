@@ -1,0 +1,264 @@
+diff --git a/src/config/values/ConfigValues.cpp b/src/config/values/ConfigValues.cpp
+index deabc8a..92ab35f 100644
+--- a/src/config/values/ConfigValues.cpp
++++ b/src/config/values/ConfigValues.cpp
+@@ -382,6 +382,9 @@ std::vector<SP<IValue>> Values::getConfigValues() {
+         MS<Int>("input:follow_mouse", "Specify if and how cursor movement should affect window focus.", 1,
+                 {.min = 0, .max = 3, .map = OptionMap{{"disabled", 0}, {"follow", 1}, {"detached", 2}, {"separate", 3}}, .refresh = Supplementary::REFRESH_INPUT_DEVICES}),
+         MS<Float>("input:follow_mouse_threshold", "The smallest distance in logical pixels the mouse needs to travel for the window under it to get focused.", 0),
++        MS<Bool>("input:ime_popup_prefer_above", "Prefer placing input method popups above the text caret when a caret rectangle is available.", false),
++        MS<Bool>("input:ime_require_current_commit", "Discard inactive or stale input method commits.", false),
++        MS<Bool>("input:ime_acknowledge_text_input", "Acknowledge committed text-input-v3 state for active clients.", false),
+         MS<Bool>("input:swallow_focus_click", "If enabled, the click that changes window focus is not forwarded to the window.", false),
+         MS<Int>("input:focus_on_close", "Controls the window focus behavior when a window is closed.", 0,
+                 {.min = 0, .max = 2, .map = OptionMap{{"next", 0}, {"cursor", 1}, {"mru", 2}}, .refresh = Supplementary::REFRESH_INPUT_DEVICES}),
+diff --git a/src/managers/input/InputMethodPopup.cpp b/src/managers/input/InputMethodPopup.cpp
+index cbb516e..c2e9b53 100644
+--- a/src/managers/input/InputMethodPopup.cpp
++++ b/src/managers/input/InputMethodPopup.cpp
+@@ -1,13 +1,17 @@
+ #include "InputMethodPopup.hpp"
+ #include "InputManager.hpp"
+ #include "../../Compositor.hpp"
++#include "../../config/ConfigValue.hpp"
+ #include "../../protocols/FractionalScale.hpp"
+ #include "../../protocols/InputMethodV2.hpp"
+ #include "../../protocols/core/Compositor.hpp"
+ #include "../../output/Monitor.hpp"
+ #include "../../state/MonitorState.hpp"
+ #include "../../render/Renderer.hpp"
+ 
++#include <algorithm>
++#include <optional>
++
+ CInputPopup::CInputPopup(SP<CInputMethodPopupV2> popup_) : m_popup(popup_) {
+     m_listeners.commit  = popup_->m_events.commit.listen([this] { onCommit(); });
+     m_listeners.map     = popup_->m_events.map.listen([this] { onMap(); });
+@@ -78,70 +82,94 @@ void CInputPopup::damageSurface() {
+ }
+ 
+ void CInputPopup::updateBox() {
++    static auto PPREFERABOVE = CConfigValue<Config::INTEGER>("input:ime_popup_prefer_above");
++
+     if (!m_popup->m_mapped)
+         return;
+ 
+     const auto OWNER      = queryOwner();
+     const auto PFOCUSEDTI = g_pInputManager->m_relay.getFocusedTextInput();
+ 
+     if (!PFOCUSEDTI)
+         return;
+ 
+     bool cursorRect      = PFOCUSEDTI->hasCursorRectangle();
+     CBox cursorBoxParent = PFOCUSEDTI->cursorBox();
+ 
+-    CBox parentBox;
+-
+-    if (!OWNER)
+-        parentBox = {0, 0, 500, 500};
+-    else
+-        parentBox = OWNER->getSurfaceBoxGlobal().value_or(CBox{0, 0, 500, 500});
++    const auto ownerBox = OWNER ? OWNER->getSurfaceBoxGlobal() : std::nullopt;
++    CBox       parentBox = ownerBox.value_or(CBox{0, 0, 500, 500});
+ 
+     if (!cursorRect) {
+-        Vector2D coords = OWNER ? OWNER->getSurfaceBoxGlobal().value_or(CBox{0, 0, 500, 500}).pos() : Vector2D{0, 0};
+-        parentBox       = {coords, {500, 500}};
+-        cursorBoxParent = {0, 0, sc<int>(parentBox.w), sc<int>(parentBox.h)};
++        parentBox       = {parentBox.pos(), {500, 500}};
++        cursorBoxParent = {Vector2D{}, parentBox.size()};
+     }
+ 
+-    Vector2D   currentPopupSize = m_surface->getViewporterCorrectedSize() / m_surface->resource()->m_current.scale;
++    const Vector2D currentPopupSize = m_surface->getViewporterCorrectedSize() / m_surface->resource()->m_current.scale;
+ 
+-    PHLMONITOR pMonitor = State::monitorState()->query().vec(parentBox.middle()).run();
++    const bool     preferAbove = *PPREFERABOVE && ownerBox && cursorRect && cursorBoxParent.height > 0;
++    const Vector2D caret       = parentBox.pos() + cursorBoxParent.pos();
+ 
+-    Vector2D   popupOffset(0, 0);
+-
+-    if (parentBox.y + cursorBoxParent.y + cursorBoxParent.height + currentPopupSize.y > pMonitor->m_position.y + pMonitor->m_size.y)
+-        popupOffset.y -= currentPopupSize.y;
+-    else
+-        popupOffset.y = cursorBoxParent.height;
++    auto pMonitor = State::monitorState()->query().vec(preferAbove ? caret + cursorBoxParent.size() / 2.0 : parentBox.middle()).run();
++    if (!pMonitor && preferAbove)
++        pMonitor = State::monitorState()->query().vec(parentBox.middle()).run();
++    if (!pMonitor)
++        return;
+ 
+-    double popupOverflow = parentBox.x + cursorBoxParent.x + currentPopupSize.x - (pMonitor->m_position.x + pMonitor->m_size.x);
+-    if (popupOverflow > 0)
+-        popupOffset.x -= popupOverflow;
++    Vector2D popupOffset(0, 0);
++
++    if (preferAbove) {
++        constexpr double GAP       = 4.0;
++        const auto       topLeft   = pMonitor->m_position;
++        const auto       freeSpace = pMonitor->m_size - currentPopupSize;
++        const auto       limit     = topLeft + Vector2D{std::max(0.0, freeSpace.x), std::max(0.0, freeSpace.y)};
++        const double     above     = caret.y - GAP - currentPopupSize.y;
++        const double     below     = caret.y + cursorBoxParent.height + GAP;
++        const double     centeredX = caret.x + (cursorBoxParent.width - currentPopupSize.x) / 2.0;
++
++        double popupY = std::clamp(above, topLeft.y, limit.y);
++        if (above != popupY && freeSpace.y >= 0 && below >= topLeft.y && below <= limit.y)
++            popupY = below;
++
++        popupOffset.x = std::clamp(centeredX, topLeft.x, limit.x) - caret.x;
++        popupOffset.y = popupY - caret.y;
++    } else {
++        if (caret.y + cursorBoxParent.height + currentPopupSize.y > pMonitor->m_position.y + pMonitor->m_size.y)
++            popupOffset.y -= currentPopupSize.y;
++        else
++            popupOffset.y = cursorBoxParent.height;
++
++        const double popupOverflow = caret.x + currentPopupSize.x - (pMonitor->m_position.x + pMonitor->m_size.x);
++        if (popupOverflow > 0)
++            popupOffset.x -= popupOverflow;
++    }
+ 
+     CBox cursorBoxLocal({-popupOffset.x, -popupOffset.y}, cursorBoxParent.size());
+-    m_popup->sendInputRectangle(cursorBoxLocal);
++    m_popup->sendInputRectangle(*PPREFERABOVE && !preferAbove ? CBox{} : cursorBoxLocal);
+ 
+     CBox       popupBoxParent(cursorBoxParent.pos() + popupOffset, currentPopupSize);
+     const bool boxChanged = popupBoxParent != m_lastBoxLocal;
+     if (boxChanged)
+         damageEntire(); // damage the old location before updating
+ 
+     m_lastBoxLocal = popupBoxParent;
+ 
+     // Since a redraw request is not always sent when only the position is updated,
+     // a manual redraw may be required in some cases.
+     if (boxChanged)
+         damageEntire();
+ 
+     damageSurface();
+ 
+-    if (const auto PM = State::monitorState()->query().vec(g_pInputManager->getMouseCoordsInternal()).run(); PM && PM->m_id != m_lastMonitor) {
++    const auto PM = preferAbove ? pMonitor : State::monitorState()->query().vec(g_pInputManager->getMouseCoordsInternal()).run();
++    if (PM && PM->m_id != m_lastMonitor) {
+         const auto PML = State::monitorState()->query().id(m_lastMonitor).run();
+ 
+         if (PML)
+             m_surface->resource()->leave(PML->m_self.lock());
+ 
+         m_surface->resource()->enter(PM->m_self.lock());
++        if (preferAbove)
++            PROTO::fractional->sendScale(m_surface->resource(), PM->m_scale);
+ 
+         m_lastMonitor = PM->m_id;
+     }
+diff --git a/src/managers/input/TextInput.cpp b/src/managers/input/TextInput.cpp
+index a004bde..ccdf880 100644
+--- a/src/managers/input/TextInput.cpp
++++ b/src/managers/input/TextInput.cpp
+@@ -1,5 +1,6 @@
+ #include "TextInput.hpp"
+ #include "InputManager.hpp"
++#include "../../config/ConfigValue.hpp"
+ #include "../../protocols/TextInputV1.hpp"
+ #include "../../desktop/state/FocusState.hpp"
+ #include "../../protocols/TextInputV3.hpp"
+@@ -283,6 +284,17 @@ void CTextInput::updateIMEState(SP<CInputMethodV2> ime) {
+             INPUT->preeditString(m_v1Input->m_serial, "", "");
+         }
+ 
++        static auto PREQUIRECURRENT = CConfigValue<Config::INTEGER>("input:ime_require_current_commit");
++        const auto& edit = ime->m_current;
++        if (*PREQUIRECURRENT && edit.committedString.committed && edit.deleteSurrounding.committed && !edit.preeditString.committed) {
++            // text-input-v1 applies the pending deletion with the next commit_string.
++            if (edit.deleteSurrounding.before <= 4000 && edit.deleteSurrounding.after <= 4000) {
++                INPUT->deleteSurroundingText(-sc<int32_t>(edit.deleteSurrounding.before), edit.deleteSurrounding.before + edit.deleteSurrounding.after);
++                INPUT->commitString(m_v1Input->m_serial, edit.committedString.string.c_str());
++            }
++            return;
++        }
++
+         if (ime->m_current.committedString.committed)
+             INPUT->commitString(m_v1Input->m_serial, ime->m_current.committedString.string.c_str());
+ 
+diff --git a/src/protocols/InputMethodV2.cpp b/src/protocols/InputMethodV2.cpp
+index 199fc24..a5cde62 100644
+--- a/src/protocols/InputMethodV2.cpp
++++ b/src/protocols/InputMethodV2.cpp
+@@ -1,4 +1,5 @@
+ #include "InputMethodV2.hpp"
++#include "../config/ConfigValue.hpp"
+ #include "../desktop/state/FocusState.hpp"
+ #include "../managers/SeatManager.hpp"
+ #include "../devices/IKeyboard.hpp"
+@@ -179,6 +180,12 @@ CInputMethodV2::CInputMethodV2(SP<CZwpInputMethodV2> resource_) : m_resource(res
+     });
+ 
+     m_resource->setCommit([this](CZwpInputMethodV2* r, uint32_t serial) {
++        static auto PREQUIRECURRENT = CConfigValue<Config::INTEGER>("input:ime_require_current_commit");
++        if (*PREQUIRECURRENT && (!m_active || serial != m_doneSerial)) {
++            m_pending.reset();
++            return;
++        }
++
+         m_current = m_pending;
+         m_pending.reset();
+         m_events.onCommit.emit();
+@@ -252,6 +259,7 @@ void CInputMethodV2::textContentType(zwpTextInputV3ContentHint hint, zwpTextInpu
+ }
+ 
+ void CInputMethodV2::done() {
++    ++m_doneSerial;
+     m_resource->sendDone();
+ }
+ 
+diff --git a/src/protocols/InputMethodV2.hpp b/src/protocols/InputMethodV2.hpp
+index b948d60..f24ad71 100644
+--- a/src/protocols/InputMethodV2.hpp
++++ b/src/protocols/InputMethodV2.hpp
+@@ -71,7 +71,8 @@ class CInputMethodV2 {
+ 
+     WP<CInputMethodV2>                          m_self;
+ 
+-    bool                                        m_active = false;
++    bool                                       m_active     = false;
++    uint32_t                                   m_doneSerial = 0;
+ 
+     CBox                                        m_inputRectangle;
+ 
+diff --git a/src/protocols/TextInputV3.cpp b/src/protocols/TextInputV3.cpp
+index c79379d..1e703cf 100644
+--- a/src/protocols/TextInputV3.cpp
++++ b/src/protocols/TextInputV3.cpp
+@@ -1,4 +1,5 @@
+ #include "TextInputV3.hpp"
++#include "../config/ConfigValue.hpp"
+ #include <algorithm>
+ #include "core/Compositor.hpp"
+ 
+@@ -19,20 +20,25 @@ CTextInputV3::CTextInputV3(SP<CZwpTextInputV3> resource_) : m_resource(resource_
+     m_resource->setOnDestroy([this](CZwpTextInputV3* r) { PROTO::textInputV3->destroyTextInput(this); });
+ 
+     m_resource->setCommit([this](CZwpTextInputV3* r) {
+-        bool wasEnabled = m_current.enabled.value;
++        static auto PACKNOWLEDGE = CConfigValue<Config::INTEGER>("input:ime_acknowledge_text_input");
++        bool        wasEnabled   = m_current.enabled.value;
+ 
+         m_current = m_pending;
+         m_serial++;
+ 
+         if (wasEnabled && !m_current.enabled.value)
+             m_events.disable.emit();
+         else if (!wasEnabled && m_current.enabled.value)
+             m_events.enable.emit();
+         else if (m_current.enabled.value && m_current.enabled.isEnablePending && m_current.enabled.isDisablePending)
+             m_events.reset.emit();
+         else
+             m_events.onCommit.emit();
+ 
++        // Let clients that throttle commits on done publish their next text state.
++        if (*PACKNOWLEDGE && (wasEnabled || m_current.enabled.value))
++            sendDone();
++
+         m_pending.enabled.isEnablePending  = false;
+         m_pending.enabled.isDisablePending = false;
+     });
