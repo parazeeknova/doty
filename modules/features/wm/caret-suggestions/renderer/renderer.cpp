@@ -101,12 +101,12 @@ void CaretRenderer::draw() {
         m_window.resize(width, height);
         m_image = QImage(width * scale, height * scale,
                          QImage::Format_ARGB32_Premultiplied);
+        m_image.fill(Qt::transparent);
         auto target = QQuickRenderTarget::fromPaintDevice(&m_image);
         target.setDevicePixelRatio(scale);
         m_window.setRenderTarget(target);
     }
 
-    m_image.fill(Qt::transparent);
     m_control.polishItems();
     m_control.sync();
     m_control.render();

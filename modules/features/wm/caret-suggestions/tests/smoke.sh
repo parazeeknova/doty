@@ -142,10 +142,17 @@ sample_popup() {
     magick "$1" -format "%[pixel:p{$x,$y}]" info:
 }
 opaque=$(sample_popup "$work/native.png")
+sample_outline() {
+    magick "$1" -format "%[pixel:p{$x,$((y - 12))}]" info:
+}
+outline=$(sample_outline "$work/native.png")
 popup_pixel() {
     grim "$work/native-glass.png" && sample_popup "$work/native-glass.png"
 }
-became_translucent() { [[ $(popup_pixel) != "$opaque" ]]; }
+became_translucent() {
+    [[ $(popup_pixel) != "$opaque" ]] &&
+        [[ $(sample_outline "$work/native-glass.png") == "$outline" ]]
+}
 became_opaque() { [[ $(popup_pixel) == "$opaque" ]]; }
 printf 'true' >"$glass_state"
 until_ok became_translucent
