@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Effects
 import Quickshell
 
@@ -94,7 +95,6 @@ Item {
     }
 
     readonly property bool bodyOpen: expanded || (hovered && sole)
-    readonly property int bodyLines: bodyOpen ? 8 : 2
 
     readonly property var parsedActions: {
         if (actions && actions.length > 0)
@@ -525,25 +525,52 @@ Item {
                             }
                         }
 
-                        // Rich Body
-                        Text {
-                            id: bodyText
+                        Flickable {
+                            id: bodyScroll
                             visible: card.hasBody
                             width: parent.width
-                            text: String(card.row.bodyRich || card.row.body || "")
-                            textFormat: Text.RichText
-                            wrapMode: Text.Wrap
-                            maximumLineCount: card.bodyLines
-                            elide: Text.ElideRight
-                            color: card.themeObj.fg_light
-                            opacity: 0.88
-                            linkColor: card.themeObj.accent
-                            font.family: "FiraCode Nerd Font"
-                            font.pixelSize: 9
-                            renderType: Text.NativeRendering
-                            onLinkActivated: url => {
-                                if (NotificationHelpers.openExternalUrl(url))
-                                    card.linkOpened();
+                            height: Math.min(contentHeight, card.bodyOpen ? 120 : Math.ceil(bodyFont.height + bodyFont.lineSpacing))
+                            contentWidth: width
+                            contentHeight: Math.ceil(bodyText.implicitHeight)
+                            clip: true
+                            interactive: card.bodyOpen && contentHeight > height
+                            flickableDirection: Flickable.VerticalFlick
+                            boundsBehavior: Flickable.StopAtBounds
+                            acceptedButtons: Qt.NoButton
+
+                            onInteractiveChanged: {
+                                if (!interactive) {
+                                    cancelFlick();
+                                    contentY = originY;
+                                }
+                            }
+
+                            ScrollBar.vertical: ScrollBar {
+                                policy: bodyScroll.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                                width: 4
+                            }
+
+                            FontMetrics {
+                                id: bodyFont
+                                font: bodyText.font
+                            }
+
+                            Text {
+                                id: bodyText
+                                width: bodyScroll.width - (card.bodyOpen ? 6 : 0)
+                                text: String(card.row.bodyRich || card.row.body || "")
+                                textFormat: Text.RichText
+                                wrapMode: Text.Wrap
+                                color: card.themeObj.fg_light
+                                opacity: 0.88
+                                linkColor: card.themeObj.accent
+                                font.family: "FiraCode Nerd Font"
+                                font.pixelSize: 9
+                                renderType: Text.NativeRendering
+                                onLinkActivated: url => {
+                                    if (NotificationHelpers.openExternalUrl(url))
+                                        card.linkOpened();
+                                }
                             }
                         }
 
