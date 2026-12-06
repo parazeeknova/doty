@@ -503,19 +503,16 @@ fn patch_kvantum_svg(svg_template: &Path, svg_output: &Path, vars: &HashMap<Stri
         return;
     };
 
-    let bg = &vars["bg"];
-    let bg_dark = &vars["bg_dark"];
-    let bg_light = &vars["bg_light"];
-    let fg = &vars["fg"];
-    let fg_light = &vars["fg_light"];
-    let accent = &vars["accent"];
-    let secondary = &vars["secondary"];
-    let _tertiary = &vars["tertiary"];
-    let error = &vars["error"];
+    let bg = vars["bg"].as_str();
+    let bg_dark = vars["bg_dark"].as_str();
+    let bg_light = vars["bg_light"].as_str();
+    let fg = vars["fg"].as_str();
+    let fg_light = vars["fg_light"].as_str();
+    let accent = vars["accent"].as_str();
+    let secondary = vars["secondary"].as_str();
+    let error = vars["error"].as_str();
 
-    // Build replacement list: order matters — replace more specific colors first
-    // to avoid partial matches when colors share prefixes.
-    let replacements: Vec<(&str, &str)> = vec![
+    let replacements: HashMap<&str, &str> = HashMap::from([
         // === Accent / selection / checkboxes ===
         // Gruvbox green — checkboxes, radio buttons, itemview selection, progress bars
         ("#b8bb26", accent),
@@ -543,7 +540,7 @@ fn patch_kvantum_svg(svg_template: &Path, svg_output: &Path, vars: &HashMap<Stri
         ("#f0e3c4", fg_light),
         // Gruvbox grey — muted text, scrollbar handles, borders
         ("#a89984", fg_light),
-        // === Backgrounds (replace most-specific first) ===
+        // === Backgrounds ===
         // Gruvbox bg3/bg2 — mid-tone surfaces
         ("#504945", bg_light),
         ("#3c3836", bg_light),
@@ -587,12 +584,21 @@ fn patch_kvantum_svg(svg_template: &Path, svg_output: &Path, vars: &HashMap<Stri
         ("#31363b", bg_light),  // Breeze-style dark grey (used in border class)
         ("#222", bg),           // Shorthand dark grey (main window background!)
         ("#333", bg_light),     // Shorthand lighter grey
-    ];
+    ]);
 
-    let mut rendered = content;
-    for (from, to) in replacements {
-        rendered = rendered.replace(from, to);
+    // Replace whole tokens from the template so new colors cannot be replaced again.
+    let mut rendered = String::with_capacity(content.len());
+    let mut remaining = content.as_str();
+    while let Some(start) = remaining.find('#') {
+        rendered.push_str(&remaining[..start]);
+        let end = remaining[start + 1..]
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+            .map_or(remaining.len(), |offset| start + 1 + offset);
+        let token = &remaining[start..end];
+        rendered.push_str(replacements.get(token).copied().unwrap_or(token));
+        remaining = &remaining[end..];
     }
+    rendered.push_str(remaining);
 
     // Remove blur filter from menu background to make corners square/sharp
     rendered = rendered.replace("filter:url(#filter2077)", "filter:none");
@@ -1553,6 +1559,38 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&out).unwrap(),
             "return {\n  enabled = true\n}"
+        );
+    }
+
+    #[test]
+    fn kvantum_svg_replaces_only_original_color_tokens() {
+        let dir = tempfile::tempdir().unwrap();
+        let template = dir.path().join("theme.svg.template");
+        let output = dir.path().join("theme.svg");
+        fs::write(
+            &template,
+            r##"<path style="fill:#282828;stroke:#222"/><path fill="#222999" filter="url(#filter2077)"/>"##,
+        )
+        .unwrap();
+        let vars = [
+            ("bg", "#15130c"),
+            ("bg_dark", "#222017"),
+            ("bg_light", "#4a4739"),
+            ("fg", "#e8e2d4"),
+            ("fg_light", "#cdc6b4"),
+            ("accent", "#d9c76f"),
+            ("secondary", "#d0c7a2"),
+            ("error", "#ffb4ab"),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .into_iter()
+        .collect();
+
+        patch_kvantum_svg(&template, &output, &vars);
+
+        assert_eq!(
+            fs::read_to_string(output).unwrap(),
+            r##"<path style="fill:#222017;stroke:#15130c"/><path fill="#222999" filter="url(#filter2077)"/>"##,
         );
     }
 

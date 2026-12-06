@@ -8,6 +8,14 @@
       ...
     }:
     let
+      blenderBin = inputs.blender-bin.lib.mkBlender rec {
+        pname = "blender-bin";
+        version = "5.2.3";
+        src = pkgs.fetchurl {
+          url = "https://download.blender.org/release/Blender${lib.versions.majorMinor version}/blender-${version}-linux-x64.tar.xz";
+          sha256 = "78486c018b4443efe5e75ab54c290ed8c15abafd249b862c2c9ce2530a918eec";
+        };
+      };
       whatsappSlim =
         pkgs.runCommand "doty-whatsapp-slim"
           {
@@ -107,6 +115,7 @@
         vesktop
         telegram-desktop
         phototonic
+        qbittorrent-enhanced
 
         (bottles.override { removeWarningPopup = true; })
 
@@ -114,6 +123,9 @@
         freetube
         vlc
         obs-studio
+        kdePackages.kdenlive
+        blenderBin
+        losslesscut
 
         # -- Wayland / Hyprland --
         self.packages.${pkgs.stdenv.hostPlatform.system}.wabi-desktop

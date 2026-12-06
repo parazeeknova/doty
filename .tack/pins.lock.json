@@ -7,6 +7,14 @@
     "narHash": "sha256-etpipxVzj6ha8GEJWZgAf34ilfNRlz6XwL0JqZI8rns=",
     "lastModified": 1795778859
   },
+  "blender-bin": {
+    "type": "github",
+    "owner": "edolstra",
+    "repo": "nix-warez",
+    "rev": "32a73188c4026cea3f8ed97078ace45bf9f7f578",
+    "narHash": "sha256-R0SImlpvVtp4gBCjWtrjyWlir2vMEs03XdVBJtsryUU=",
+    "lastModified": 1766785730
+  },
   "codex-desktop-linux": {
     "type": "github",
     "owner": "ilysenko",

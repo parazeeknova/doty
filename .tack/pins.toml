@@ -127,6 +127,13 @@ type = "fetch"
 url = "github:omacom/plain"
 type = "fetch"
 
+[inputs.blender-bin]
+url = "github:edolstra/nix-warez/32a73188c4026cea3f8ed97078ace45bf9f7f578"
+dir = "blender"
+
+[inputs.blender-bin.follows]
+nixpkgs = "nixpkgs"
+
 # Optional patched compositor. Set the local path and run tack update lennette-private.
 # [inputs.lennette-private]
 # url = "path:/absolute/path/to/lennette/packaging/hyprland"
