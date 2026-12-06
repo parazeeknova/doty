@@ -110,7 +110,7 @@ doty
 
 Doty manages personal system credentials and API tokens securely using [sops-nix](https://github.com/mic92/sops-nix) and [age](https://github.com/FiloSottile/age) encryption. Secrets are encrypted locally and committed safely to GitHub, so only your authorized machine can decrypt them.
 
-With `apostrophe.secrets.enable` enabled, Doty expects `github-token`, `context7-api-key`, `modal-api-key`, `openrouter-api-key`, `anthropic-api-key`, and `tinyfish-api-key`.
+OpenCode uses the Home Manager SOPS secrets `hive-api-key`, `meta-api-key`, and `openrouter-api-key`. Wallpaper Stash uses the system SOPS secret `wallhaven-api-key` when enabled. Enabling `apostrophe.secrets.enable` also provisions the shared GitHub, Context7, OpenRouter, Anthropic, and TinyFish credentials.
 
 ### Guide: How to configure secrets for your own setup
 
@@ -142,10 +142,12 @@ Keep the editable file at `~/.config/sops/doty-secrets.yaml` with permissions `6
 ```yaml
 github-token: "replace-me-github"
 context7-api-key: "replace-me-context7"
-modal-api-key: "replace-me-modal"
 openrouter-api-key: "replace-me-openrouter"
 anthropic-api-key: "replace-me-anthropic"
 tinyfish-api-key: "replace-me-tinyfish"
+hive-api-key: "replace-me-hive"
+meta-api-key: "replace-me-meta"
+wallhaven-api-key: "replace-me-wallhaven"
 ```
 
 #### 4. Encrypt it using SOPS

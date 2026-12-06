@@ -13,7 +13,6 @@ fn get_secrets() -> HashMap<&'static str, String> {
         ("GITHUB_PERSONAL_ACCESS_TOKEN", "/run/secrets/github-token"),
         ("TINYFISH_API_KEY", "/run/secrets/tinyfish-api-key"),
         ("ANTHROPIC_API_KEY", "/run/secrets/anthropic-api-key"),
-        ("MODAL_API_KEY", "/run/secrets/modal-api-key"),
     ];
 
     for (var_name, path) in secret_mappings {

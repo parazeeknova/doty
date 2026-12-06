@@ -23,11 +23,12 @@ in
         }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
+          ageKeyFile = "${config.home.homeDirectory}/.config/sops/age/keys.txt";
+          apiKeyHelper = "SOPS_AGE_KEY_FILE=${lib.escapeShellArg ageKeyFile} ${lib.getExe pkgs.sops} decrypt --extract '[\"anthropic-api-key\"]' ${repo}/secrets/secrets.yaml";
         in
         {
           sops = lib.mkIf osConfig.apostrophe.secrets.enable {
             secrets.anthropic-api-key = { };
-            secrets.openrouter-api-key = { };
             secrets.context7-api-key = { };
             secrets.github-token = { };
             secrets.tinyfish-api-key = { };
@@ -46,7 +47,6 @@ in
                     "ENABLE_LSP_TOOL": "1",
                     "CLAUDE_CODE_EFFORT_LEVEL": "high",
                     "ANTHROPIC_API_KEY": "${config.sops.placeholder.anthropic-api-key}",
-                    "OPENROUTER_API_KEY": "${config.sops.placeholder.openrouter-api-key}",
                     "CONTEXT7_API_KEY": "${config.sops.placeholder.context7-api-key}",
                     "GITHUB_PERSONAL_ACCESS_TOKEN": "${config.sops.placeholder.github-token}"
                   }
@@ -148,7 +148,9 @@ in
               inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] ''
                 run ${pkgs.python3}/bin/python3 - \
                   ${lib.escapeShellArg "${config.home.homeDirectory}/.claude/settings.json"} \
-                  ${lib.escapeShellArg defaultPermissionMode} <<'PY'
+                  ${lib.escapeShellArg defaultPermissionMode} \
+                  ${lib.escapeShellArg ageKeyFile} \
+                  ${lib.escapeShellArg apiKeyHelper} <<'PY'
                 import json
                 import sys
                 from pathlib import Path
@@ -156,9 +158,11 @@ in
 
                 path = Path(sys.argv[1]).resolve()
                 settings = json.loads(path.read_text()) if path.exists() else {}
-                permissions = settings.setdefault("permissions", {})
-                if permissions.get("defaultMode") != sys.argv[2]:
-                    permissions["defaultMode"] = sys.argv[2]
+                original = json.dumps(settings, sort_keys=True)
+                settings.setdefault("permissions", {})["defaultMode"] = sys.argv[2]
+                if Path(sys.argv[3]).is_file():
+                    settings["apiKeyHelper"] = sys.argv[4]
+                if json.dumps(settings, sort_keys=True) != original:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
                         json.dump(settings, output, indent=2)

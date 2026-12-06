@@ -33,12 +33,6 @@
             group = "users";
             mode = "0400";
           };
-          secrets.modal-api-key = {
-            path = "/run/secrets/modal-api-key";
-            owner = config.users.users.parazeeknova.name;
-            group = "users";
-            mode = "0400";
-          };
           secrets.openrouter-api-key = {
             path = "/run/secrets/openrouter-api-key";
             owner = config.users.users.parazeeknova.name;

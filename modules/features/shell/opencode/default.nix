@@ -1,4 +1,4 @@
-{ self, inputs, ... }:
+{ ... }:
 
 let
   repo = "/home/parazeeknova/doty";
@@ -7,20 +7,21 @@ in
 {
 
   flake.nixosModules.parazeeknovaOpencode =
-    {
-      config,
-      pkgs,
-      lib,
-      ...
-    }:
+    { ... }:
     {
 
       home-manager.users.parazeeknova =
-        { config, pkgs, ... }:
+        { config, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
         in
         {
+          sops.secrets = {
+            hive-api-key = { };
+            meta-api-key = { };
+            openrouter-api-key = { };
+          };
+
           xdg.configFile = {
             "opencode/opencode.json".source = mkOutOfStoreSymlink "${opencodeDir}/opencode.json";
             "opencode/tui.json".source = mkOutOfStoreSymlink "${opencodeDir}/tui.json";
