@@ -98,6 +98,9 @@ in
             "fontconfig/fonts.conf".source = mkOutOfStoreSymlink "${theming}/.config/fontconfig/fonts.conf";
           };
 
+          xdg.dataFile."color-schemes/Kvantum.colors".source =
+            mkOutOfStoreSymlink "${theming}/.config/color-schemes/Kvantum.colors";
+
           home.sessionVariables = {
             QT_QPA_PLATFORMTHEME = "qt5ct";
             QT_STYLE_OVERRIDE = "kvantum";

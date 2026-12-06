@@ -42,7 +42,7 @@ ForegroundInactive=205, 198, 180
 ForegroundLink=208, 199, 162
 ForegroundNegative=255, 180, 171
 ForegroundNeutral=217, 199, 111
-ForegroundNormal=232, 226, 212
+ForegroundNormal=21, 19, 12
 ForegroundPositive=217, 199, 111
 ForegroundVisited=208, 199, 162
 
@@ -94,7 +94,11 @@ Name=Kvantum
 shadeSortColumn=true
 
 [KDE]
-contrast=7
+# KDE derives frame shades from this setting.
+contrast=0
+
+[UiSettings]
+ColorScheme=Kvantum
 
 [WM]
 activeBackground=74, 71, 57

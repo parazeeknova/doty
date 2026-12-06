@@ -334,6 +334,15 @@ hl.window_rule({
 	border_color = colors.border_color or "rgb(a9b665)",
 })
 
+hl.window_rule({
+	name = "kdenlive-borderless",
+	match = {
+		initial_class = "^(org[.]kde[.])?kdenlive$",
+		float = false,
+	},
+	border_size = 0,
+})
+
 -- Force full opacity for QEMU/KVM/Virt-manager VMs
 hl.window_rule({
 	name = "qemu-kvm-opacity",

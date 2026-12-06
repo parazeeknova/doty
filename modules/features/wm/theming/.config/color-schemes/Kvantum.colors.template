@@ -42,7 +42,7 @@ ForegroundInactive={{fg_light_rgb}}
 ForegroundLink={{secondary_rgb}}
 ForegroundNegative={{error_rgb}}
 ForegroundNeutral={{accent_rgb}}
-ForegroundNormal={{fg_rgb}}
+ForegroundNormal={{bg_rgb}}
 ForegroundPositive={{accent_rgb}}
 ForegroundVisited={{secondary_rgb}}
 
@@ -94,7 +94,11 @@ Name=Kvantum
 shadeSortColumn=true
 
 [KDE]
-contrast=7
+# KDE derives frame shades from this setting.
+contrast=0
+
+[UiSettings]
+ColorScheme=Kvantum
 
 [WM]
 activeBackground={{bg_light_rgb}}
