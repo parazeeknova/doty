@@ -138,6 +138,7 @@
             "notif_store"
             "osdctl"
             "parse_binds"
+            "presets_lister"
             "screensaver_inhibit"
             "screentime_daemon"
             "sd_gen"

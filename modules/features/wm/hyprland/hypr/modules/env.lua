@@ -2,9 +2,12 @@
 ---- ENVIRONMENT VARIABLES ----
 -------------------------------
 -- See https://wiki.hypr.land/Configuring/Advanced-and-Cool/Environment-variables/
-hl.env("XCURSOR_SIZE", "24")
-hl.env("XCURSOR_THEME", "capitaine-cursors")
-hl.env("HYPRCURSOR_SIZE", "24")
+local cursor_theme = require("modules.cursor_theme")
+hl.env("XCURSOR_SIZE", "28")
+hl.env("XCURSOR_THEME", cursor_theme)
+hl.env("HYPRCURSOR_SIZE", "28")
+hl.env("HYPRCURSOR_THEME", cursor_theme)
+hl.config({ cursor = { enable_hyprcursor = cursor_theme ~= "capitaine-cursors", sync_gsettings_theme = false } })
 
 -- Toolkit Backend Variables
 hl.env("GDK_BACKEND", "wayland,x11,*")

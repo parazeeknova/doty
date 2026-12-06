@@ -1,0 +1,39 @@
+pkgs:
+let
+  wabi = ../../../../../wabi;
+  converter = pkgs.rustPlatform.buildRustPackage {
+    pname = "convert-cursor-theme";
+    version = "0.1.0";
+    src = pkgs.lib.fileset.toSource {
+      root = wabi;
+      fileset = pkgs.lib.fileset.unions [
+        (wabi + "/Cargo.lock")
+        (wabi + "/Cargo.toml")
+        (wabi + "/notifications/helpers")
+        (wabi + "/src")
+      ];
+    };
+    cargoLock.lockFile = wabi + "/Cargo.lock";
+    cargoBuildFlags = [ "--bin" "convert_cursor_theme" ];
+    buildFeatures = [ "cursor-converter" ];
+    nativeBuildInputs = [ pkgs.pkg-config ];
+    buildInputs = [ pkgs.sqlite ];
+    doCheck = false;
+  };
+  buildTheme =
+    name: source:
+    pkgs.runCommand "${baseNameOf (toString source)}-cursors"
+      { nativeBuildInputs = [ converter pkgs.hyprcursor ]; }
+      ''
+        theme="${name}"
+        dest="$out/share/icons/$theme"
+        convert_cursor_theme "$theme" ${source} "$dest" "$TMPDIR/cursor-theme"
+        hyprcursor-util --create "$TMPDIR/cursor-theme" --output "$TMPDIR"
+        cp -r "$TMPDIR/theme_$theme/." "$dest/"
+      '';
+in
+{
+  hornet-cursors = buildTheme "Hornet" ./hornet;
+  jeanne-cursors = buildTheme "Jeanne-Darc-Alter" ./jeanne;
+  kurumi-cursors = buildTheme "Kurumi-Tokisaki" ./kurumi;
+}

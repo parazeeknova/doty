@@ -8,6 +8,7 @@ members = ["notifications/helpers"]
 resolver = "3"
 
 [features]
+cursor-converter = ["dep:image", "image/ico"]
 webapp-tray = ["dep:ksni"]
 wallpaper-stash = [
   "dep:anyhow",
@@ -267,3 +268,8 @@ required-features = ["wallpaper-stash"]
 [[bin]]
 name = "doty-windows-vm"
 path = "src/bin/virtualization/windows_vm.rs"
+
+[[bin]]
+name = "convert_cursor_theme"
+path = "src/bin/theme/convert_cursor_theme.rs"
+required-features = ["cursor-converter"]

@@ -12,7 +12,7 @@ hl.on("hyprland.start", function()
 	-- System Startups
 	hl.exec_cmd(dotfiles .. "/modules/scripts/load_secrets --import-systemd")
 	hl.exec_cmd(dotfiles .. "/modules/scripts/theme_switcher restore")
-	hl.exec_cmd("hyprctl setcursor capitaine-cursors 24")
+	hl.exec_cmd([["${WABI_DOTFILES_DIR:-$HOME/doty}/modules/scripts/cursor_theme" restore]])
 	hl.exec_cmd("uwsm app -- udiskie --tray --notify")
 	-- Restore glass state from persistent cache to tmpfs
 	hl.exec_cmd(

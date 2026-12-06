@@ -32,7 +32,7 @@
             gtk-theme = "wabi";
             icon-theme = "Papirus-Dark";
             cursor-theme = "capitaine-cursors";
-            cursor-size = lib.gvariant.mkInt32 24;
+            cursor-size = lib.gvariant.mkInt32 28;
             font-name = "FiraCode Nerd Font 9";
             document-font-name = "FiraCode Nerd Font 9";
             monospace-font-name = "FiraCode Nerd Font 9";

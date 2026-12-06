@@ -26,3 +26,10 @@ pub fn dotfiles_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| home_dir().join("doty"))
 }
+
+pub fn presets_dir() -> PathBuf {
+    env::var_os("WABI_PRESETS_DIR")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dotfiles_dir().join("wabi/presets"))
+}

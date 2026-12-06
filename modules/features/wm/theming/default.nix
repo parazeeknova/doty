@@ -6,6 +6,9 @@ let
   theming = "${repo}/modules/features/wm/theming";
 in
 {
+  perSystem = { pkgs, ... }: {
+    packages = import ./cursors/package.nix-inc pkgs;
+  };
 
   flake.nixosModules.parazeeknovaTheming =
     {
@@ -23,10 +26,21 @@ in
         { config, pkgs, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system})
+            hornet-cursors
+            jeanne-cursors
+            kurumi-cursors
+            ;
         in
         {
 
-          home.packages = [ pkgs.papirus-folders ];
+          home.packages = [
+            pkgs.papirus-folders
+            pkgs.capitaine-cursors
+            hornet-cursors
+            jeanne-cursors
+            kurumi-cursors
+          ];
 
           gtk = {
             enable = true;
@@ -40,10 +54,6 @@ in
             iconTheme = {
               name = "Papirus-Dark";
               package = pkgs.papirus-icon-theme;
-            };
-            cursorTheme = {
-              name = "capitaine-cursors";
-              package = pkgs.capitaine-cursors;
             };
             font = {
               name = "FiraCode Nerd Font";

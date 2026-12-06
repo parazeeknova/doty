@@ -175,7 +175,7 @@ fn default_palette() -> HashMap<String, String> {
 }
 
 fn load_preset_palette(name: &str) -> Option<HashMap<String, String>> {
-    let directory = home_dir().join("doty/wabi/presets");
+    let directory = wabi::presets_dir();
     let content = fs::read_to_string(directory.join(format!("{name}.toml")))
         .or_else(|err| {
             if err.kind() == std::io::ErrorKind::NotFound && name.contains('-') {
@@ -698,8 +698,9 @@ fn main() {
     let palette = match mode.as_str() {
         "preset" => load_preset_palette(&value).unwrap_or_else(|| {
             eprintln!(
-                "Unknown preset '{}': no matching file in ~/doty/wabi/presets",
-                value
+                "Unknown preset '{}': no matching file in {}",
+                value,
+                wabi::presets_dir().display()
             );
             std::process::exit(1);
         }),

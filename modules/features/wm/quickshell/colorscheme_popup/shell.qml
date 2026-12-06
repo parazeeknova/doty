@@ -25,7 +25,12 @@ Panel.Popup {
     property bool wallpaperPaused: false
     property string widgetsMode: "default"
     property var presets: []
-    property string lastPresetsJson: ""
+    property string presetsStatus: "Loading presets…"
+    property string cursorTheme: "capitaine-cursors"
+    property string cursorError: ""
+    readonly property string dotfilesDir: Quickshell.env("WABI_DOTFILES_DIR") || homeDir + "/doty"
+    readonly property string configDir: Quickshell.env("XDG_CONFIG_HOME") || homeDir + "/.config"
+    holdWhileClosing: cursorSetter.running
 
     readonly property bool isLiveWallpaper: currentWallpaperPath.endsWith(".mp4") || currentWallpaperPath.endsWith(".webm")
     readonly property string effectiveBarBgMode: (barBgMode === "opaque" || barBgMode === "glass" || barBgMode === "transparent") ? barBgMode : (glassEnabled ? "glass" : "opaque")
@@ -42,21 +47,21 @@ Panel.Popup {
         if (currentWallpaperPath === "")
             return;
         currentThemeMode = "wallpaper";
-        Quickshell.execDetached([homeDir + "/doty/modules/scripts/set_wallpaper", "--commit", currentWallpaperPath, colorschemeMode]);
+        Quickshell.execDetached([dotfilesDir + "/modules/scripts/set_wallpaper", "--commit", currentWallpaperPath, colorschemeMode]);
         closeRequested();
     }
 
     function applyPreset(name) {
         currentThemeMode = "preset";
         currentThemeValue = name;
-        Quickshell.execDetached([homeDir + "/doty/modules/scripts/theme_switcher", "preset", name]);
+        Quickshell.execDetached([dotfilesDir + "/modules/scripts/theme_switcher", "preset", name]);
         closeRequested();
     }
 
     function setColorschemeMode(mode) {
         colorschemeMode = mode;
         if (currentThemeMode === "wallpaper" && currentWallpaperPath !== "") {
-            Quickshell.execDetached([homeDir + "/doty/modules/scripts/theme_switcher", "wallpaper", currentWallpaperPath, mode]);
+            Quickshell.execDetached([dotfilesDir + "/modules/scripts/theme_switcher", "wallpaper", currentWallpaperPath, mode]);
         } else {
             Quickshell.execDetached(["sh", "-c", "mkdir -p \"$1\" && printf %s \"$2\" > \"$1/colorscheme_mode\"", "cs-mode", homeDir + "/.cache/quickshell", mode]);
         }
@@ -157,33 +162,55 @@ Panel.Popup {
     }
 
     FileView {
-        id: presetsDirWatcher
-        path: "file://" + root.homeDir + "/doty/wabi/presets"
+        id: cursorThemeState
+        path: "file://" + root.configDir + "/doty/cursor-theme"
         watchChanges: true
         printErrors: false
-        onFileChanged: presetsLister.running = true
-        onLoaded: presetsLister.running = true
+        onLoaded: root.cursorTheme = cursorThemeState.text().trim() || "capitaine-cursors"
+        onLoadFailed: root.cursorTheme = "capitaine-cursors"
+        onFileChanged: reload()
     }
-
-    Component.onCompleted: presetsLister.running = true
 
     Process {
         id: presetsLister
-        command: [root.homeDir + "/doty/modules/scripts/presets_lister"]
-        running: false
+        command: [root.dotfilesDir + "/modules/scripts/presets_lister"]
+        running: true
 
         stdout: StdioCollector {
-            onStreamFinished: {
-                if (this.text === root.lastPresetsJson)
-                    return;
-                root.lastPresetsJson = this.text;
+            id: presetsOutput
+        }
+        stderr: StdioCollector {
+            id: presetsError
+        }
+        onExited: (code, status) => {
+            if (code === 0 && status === 0) {
                 try {
-                    var parsed = JSON.parse(this.text);
-                    if (Array.isArray(parsed))
-                        root.presets = parsed;
-                } catch (e) {
-                    console.warn("presets_lister parse error:", e);
+                    root.presets = JSON.parse(presetsOutput.text);
+                    root.presetsStatus = root.presets.length === 0 ? "No .toml presets found" : "";
+                    return;
+                } catch (error) {
+                    console.warn("Could not parse presets:", error);
                 }
+            } else {
+                console.warn("Could not list presets:", presetsError.text.trim());
+            }
+            root.presetsStatus = "Could not load presets";
+        }
+    }
+
+    Process {
+        id: cursorSetter
+        property string selectedTheme: ""
+        command: [root.dotfilesDir + "/modules/scripts/cursor_theme", selectedTheme]
+        stderr: StdioCollector {
+            id: cursorStderr
+        }
+        onExited: (code, status) => {
+            if (code === 0 && status === 0) {
+                root.cursorTheme = selectedTheme;
+            } else {
+                console.warn("Could not switch cursor:", cursorStderr.text.trim());
+                root.cursorError = "Could not switch cursor";
             }
         }
     }
@@ -359,8 +386,8 @@ Panel.Popup {
                         }
 
                         Panel.Caption {
-                            visible: root.presets.length === 0
-                            text: "No .toml presets found"
+                            visible: root.presetsStatus !== ""
+                            text: root.presetsStatus
                             color: Panel.Colors.muted
                         }
                     }
@@ -370,6 +397,118 @@ Panel.Popup {
             // Bar & options
             Panel.Section {
                 title: "Options"
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 5
+
+                    Panel.Caption {
+                        Layout.fillWidth: true
+                        text: "Cursor theme"
+                    }
+
+                    ComboBox {
+                        id: cursorChoice
+
+                        readonly property var themes: [
+                            {
+                                label: "Capitaine",
+                                theme: "capitaine-cursors"
+                            },
+                            {
+                                label: "Hornet (animated)",
+                                theme: "Hornet"
+                            },
+                            {
+                                label: "Jeanne d’Arc Alter",
+                                theme: "Jeanne-Darc-Alter"
+                            },
+                            {
+                                label: "Kurumi Tokisaki",
+                                theme: "Kurumi-Tokisaki"
+                            }
+                        ]
+                        readonly property int activeIndex: Math.max(0, themes.findIndex(entry => entry.theme === root.cursorTheme))
+
+                        Layout.preferredWidth: 108
+                        implicitHeight: 16
+                        padding: 0
+                        leftPadding: 5
+                        rightPadding: 14
+                        enabled: !cursorSetter.running
+                        hoverEnabled: true
+                        opacity: enabled ? 1 : 0.55
+                        Accessible.name: "Cursor theme"
+
+                        textRole: "label"
+                        valueRole: "theme"
+                        model: themes
+                        currentIndex: activeIndex
+                        displayText: themes[activeIndex].label
+
+                        indicator: Panel.Caption {
+                            x: cursorChoice.width - width - 5
+                            y: (cursorChoice.height - height) / 2
+                            text: "▾"
+                        }
+
+                        contentItem: Panel.Caption {
+                            text: cursorChoice.displayText
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                        }
+
+                        background: Rectangle {
+                            color: cursorChoice.down ? Panel.Colors.highlight : cursorChoice.hovered ? Panel.Colors.line : "transparent"
+                            border.width: 1
+                            border.color: cursorChoice.visualFocus ? Panel.Colors.accent : Panel.Colors.line
+                        }
+
+                        palette.mid: Panel.Colors.line
+                        palette.window: Panel.Colors.bg
+                        popup.popupType: Popup.Item
+                        popup.y: height + 2
+
+                        delegate: ItemDelegate {
+                            id: cursorOption
+                            required property int index
+                            width: ListView.view.width
+                            implicitHeight: 16
+                            padding: 0
+                            leftPadding: 5
+                            rightPadding: 5
+                            text: cursorChoice.textAt(index)
+                            highlighted: cursorChoice.highlightedIndex === index
+                            hoverEnabled: true
+
+                            contentItem: Panel.Caption {
+                                text: cursorOption.text
+                                verticalAlignment: Text.AlignVCenter
+                                font.bold: cursorChoice.activeIndex === cursorOption.index
+                            }
+
+                            background: Rectangle {
+                                color: cursorOption.highlighted ? Panel.Colors.highlight : cursorOption.hovered ? Panel.Colors.line : "transparent"
+                            }
+                        }
+
+                        onActivated: index => {
+                            const theme = valueAt(index);
+                            currentIndex = Qt.binding(() => cursorChoice.activeIndex);
+                            if (theme === root.cursorTheme)
+                                return;
+                            root.cursorError = "";
+                            cursorSetter.selectedTheme = theme;
+                            cursorSetter.running = true;
+                        }
+                    }
+                }
+
+                Panel.Caption {
+                    visible: root.cursorError !== ""
+                    text: root.cursorError
+                    color: Panel.Colors.muted
+                }
 
                 Panel.Caption {
                     text: "Bar background"
@@ -432,7 +571,7 @@ Panel.Popup {
                     detail: root.wallpaperPaused ? "Paused" : "Playing"
                     selected: root.wallpaperPaused
                     enabled: root.isLiveWallpaper
-                    onClicked: Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/toggle_wallpaper_pause"])
+                    onClicked: Quickshell.execDetached([root.dotfilesDir + "/modules/scripts/toggle_wallpaper_pause"])
                 }
 
                 Panel.Caption {

@@ -24,7 +24,7 @@ hl.config({
 			blur = true,
 		},
 		dynamic_cursors = {
-			enabled = true,
+			enabled = require("modules.cursor_theme") == "capitaine-cursors",
 			mode = "tilt",
 			threshold = 1,
 			rotate = {

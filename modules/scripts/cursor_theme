@@ -1,0 +1,95 @@
+#!/bin/sh
+set -eu
+
+state_dir=${XDG_CONFIG_HOME:-"$HOME/.config"}/doty
+state_file=$state_dir/cursor-theme
+size=28
+mkdir -p "$state_dir"
+exec 9>"$state_dir/cursor-theme.lock"
+flock 9
+
+requested=${1:-restore}
+theme=$requested
+if [ "$requested" = restore ]; then
+    theme=capitaine-cursors
+    if [ -r "$state_file" ]; then
+        read -r theme <"$state_file" || theme=capitaine-cursors
+    fi
+fi
+
+case "$theme" in
+Hornet | Jeanne-Darc-Alter | Kurumi-Tokisaki | capitaine-cursors) ;;
+*)
+    if [ "$requested" = restore ]; then
+        theme=capitaine-cursors
+    else
+        printf 'Unknown cursor theme: %s\n' "$theme" >&2
+        exit 2
+    fi
+    ;;
+esac
+
+theme_installed() (
+    data_dirs=${XDG_DATA_HOME:-"$HOME/.local/share"}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
+    IFS=:
+    set -f
+    for data_dir in $data_dirs; do
+        icons=$data_dir/icons/$theme
+        if [ -r "$icons/manifest.hl" ] && [ -r "$icons/cursors/left_ptr" ]; then
+            return 0
+        fi
+    done
+    return 1
+)
+
+if [ "$theme" != capitaine-cursors ]; then
+    if ! theme_installed; then
+        printf 'The %s cursor theme is missing.\n' "$theme" >&2
+        exit 1
+    fi
+    native=true
+    dynamic=false
+else
+    native=false
+    dynamic=true
+fi
+
+hypr_eval() {
+    result=$(hyprctl eval "$1")
+    if [ "$result" != ok ]; then
+        printf '%s\n' "$result" >&2
+        exit 1
+    fi
+}
+
+# Load Xcursor first. Hyprland's setcursor skips Xcursor when the native theme loads.
+hypr_eval "hl.env('XCURSOR_THEME', '$theme'); hl.env('HYPRCURSOR_THEME', '$theme'); hl.env('XCURSOR_SIZE', '$size'); hl.env('HYPRCURSOR_SIZE', '$size'); hl.config({ cursor = { enable_hyprcursor = false, sync_gsettings_theme = false } })"
+result=$(hyprctl setcursor "$theme" "$size")
+[ "$result" = ok ] || {
+    printf '%s\n' "$result" >&2
+    exit 1
+}
+
+# Dynamic cursor transforms use only the first frame of a native cursor.
+hypr_eval "hl.config({ cursor = { enable_hyprcursor = $native } }); if hl.get_config('plugin:dynamic_cursors:enabled') ~= nil then hl.config({ plugin = { dynamic_cursors = { enabled = $dynamic } } }) end"
+if [ "$native" = true ]; then
+    result=$(hyprctl setcursor "$theme" "$size")
+    [ "$result" = ok ] || {
+        printf '%s\n' "$result" >&2
+        exit 1
+    }
+fi
+
+dconf write /org/gnome/desktop/interface/cursor-theme "'$theme'"
+dconf write /org/gnome/desktop/interface/cursor-size "$size"
+export XCURSOR_THEME="$theme" XCURSOR_SIZE="$size" HYPRCURSOR_THEME="$theme" HYPRCURSOR_SIZE="$size"
+# GTK2 reads its cursor preference from gtkrc, including the legacy config.
+printf 'gtk-cursor-theme-name = "%s"\ngtk-cursor-theme-size = %s\n' "$theme" "$size" >"$state_dir/gtkrc-2.0"
+export GTK2_RC_FILES="/etc/gtk-2.0/gtkrc:$HOME/.gtkrc-2.0:$state_dir/gtkrc-2.0"
+hypr_eval 'local home = os.getenv("HOME"); local config = os.getenv("XDG_CONFIG_HOME") or home .. "/.config"; hl.env("GTK2_RC_FILES", "/etc/gtk-2.0/gtkrc:" .. home .. "/.gtkrc-2.0:" .. config .. "/doty/gtkrc-2.0")'
+dbus-update-activation-environment --systemd XCURSOR_THEME XCURSOR_SIZE HYPRCURSOR_THEME HYPRCURSOR_SIZE GTK2_RC_FILES
+
+temporary=$(mktemp "$state_file.XXXXXX")
+trap 'rm -f -- "$temporary"' EXIT
+printf '%s\n' "$theme" >"$temporary"
+mv -f -- "$temporary" "$state_file"

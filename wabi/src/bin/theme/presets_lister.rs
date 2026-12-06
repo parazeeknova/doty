@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
-use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Serialize;
 
@@ -10,19 +9,6 @@ struct PresetEntry {
     name: String,
     path: String,
     colors: BTreeMap<String, String>,
-}
-
-fn home_dir() -> PathBuf {
-    env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-}
-
-fn presets_dir() -> PathBuf {
-    if let Ok(value) = env::var("WABI_PRESETS_DIR") {
-        return PathBuf::from(value);
-    }
-    home_dir().join("doty/wabi/presets")
 }
 
 fn parse_preset(path: &Path) -> Option<PresetEntry> {
@@ -47,31 +33,26 @@ fn parse_preset(path: &Path) -> Option<PresetEntry> {
     })
 }
 
-fn main() {
-    let dir = presets_dir();
-    let mut entries: Vec<PresetEntry> = Vec::new();
-
-    if let Ok(read) = fs::read_dir(&dir) {
-        for entry in read.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
-                continue;
-            }
-            if let Some(preset) = parse_preset(&path) {
-                entries.push(preset);
-            }
-        }
-    }
-
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = wabi::presets_dir();
+    let files = fs::read_dir(&dir).map_err(|err| {
+        std::io::Error::new(
+            err.kind(),
+            format!("Could not read {}: {err}", dir.display()),
+        )
+    })?;
+    let mut entries: Vec<PresetEntry> = files
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "toml")
+        })
+        .filter_map(|path| parse_preset(&path))
+        .collect();
     entries.sort_by(|a, b| a.name.cmp(&b.name));
-
-    match serde_json::to_string(&entries) {
-        Ok(json) => println!("{}", json),
-        Err(err) => {
-            eprintln!("failed to serialize presets: {err}");
-            std::process::exit(1);
-        }
-    }
+    println!("{}", serde_json::to_string(&entries)?);
+    Ok(())
 }
 
 #[cfg(test)]
