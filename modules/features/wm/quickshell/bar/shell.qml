@@ -1078,12 +1078,27 @@ Scope {
                 }
                 readonly property bool isWorkspacePill: root.wsCountsReady && (theme.floatingMode ? ((root.workspaceWindowCounts[screenWrapper.activeWsId] || 0) === 0) : ((root.workspaceTiledCounts[screenWrapper.activeWsId] || 0) === 0))
                 readonly property bool isBarHovered: theme.floatingMode ? topBarHover.hovered : leftBarHover.hovered
+                property bool barHoverHeld: false
                 readonly property bool stashAttached: root.stashGalleryScreen === modelData.name
                 readonly property bool authorizing: authorization.isOpen && authorization.targetScreen === modelData
-                readonly property bool isWorkspaceEmpty: !stashAttached && (root.wallpaperSwitcherOpen || (screenWrapper.isWorkspacePill && stashActivityModel.count === 0 && !screenWrapper.isBarHovered && !root.sysTrayExpanded && !trayOptionsPopup.isOpen))
+                readonly property bool isWorkspaceEmpty: !stashAttached && (root.wallpaperSwitcherOpen || (screenWrapper.isWorkspacePill && stashActivityModel.count === 0 && !screenWrapper.barHoverHeld && !root.sysTrayExpanded && !trayOptionsPopup.isOpen))
+                onIsBarHoveredChanged: {
+                    if (isBarHovered) {
+                        barCollapseTimer.stop();
+                        barHoverHeld = true;
+                    } else if (barHoverHeld) {
+                        barCollapseTimer.restart();
+                    }
+                }
                 onIsWorkspaceEmptyChanged: {
                     leftTooltip.clearNow();
                     topTooltip.clearNow();
+                }
+
+                Timer {
+                    id: barCollapseTimer
+                    interval: 850
+                    onTriggered: screenWrapper.barHoverHeld = false
                 }
 
                 Bar.BarAttachment {

@@ -43,16 +43,44 @@
             cp ${./whatsapp-slim.css} "$out/whatsapp.css"
           '';
       heliumPackage = inputs.helium.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      heliumWebAppPolicy = pkgs.writeText "doty-helium-webapps.json" (
+        builtins.toJSON { DeveloperToolsAvailability = 2; }
+      );
       helium = pkgs.symlinkJoin {
         name = "doty-helium";
         paths = [ heliumPackage ];
         inherit (heliumPackage) meta;
         postBuild = ''
           rm "$out/bin/helium"
-          install -m755 "${heliumPackage}/bin/helium" "$out/bin/helium"
-          substituteInPlace "$out/bin/helium" \
+          install -m755 "${heliumPackage}/bin/helium" "$out/bin/.helium-wrapped"
+          substituteInPlace "$out/bin/.helium-wrapped" \
             --replace-fail '--enable-features=WaylandWindowDecorations' \
               '--enable-features=WaylandWindowDecorations,HeliumWebPush --load-extension=${whatsappSlim}'
+
+          cat > "$out/bin/helium" <<'EOF'
+          #!${pkgs.runtimeShell}
+          for arg in "$@"; do
+            case "$arg" in
+              --) break ;;
+              --app=*)
+                case "''${XDG_CONFIG_HOME:-}" in
+                  /*) config_dir=$XDG_CONFIG_HOME ;;
+                  *) config_dir=$HOME/.config ;;
+                esac
+
+                # Helium applies managed policies to the entire browser process.
+                exec ${pkgs.bubblewrap}/bin/bwrap --bind / / --dev-bind /dev /dev \
+                  --overlay-src /etc --tmp-overlay /etc \
+                  --ro-bind ${heliumWebAppPolicy} /etc/chromium/policies/managed/doty-webapps.json \
+                  -- @helium@ "$@" --user-data-dir="$config_dir/net.imput.helium-webapps"
+                ;;
+            esac
+          done
+
+          exec @helium@ "$@"
+          EOF
+          substituteInPlace "$out/bin/helium" --replace-fail @helium@ "$out/bin/.helium-wrapped"
+          chmod +x "$out/bin/helium"
         '';
       };
     in
