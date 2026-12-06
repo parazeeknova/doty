@@ -11,7 +11,7 @@ in
     {
 
       home-manager.users.parazeeknova =
-        { config, ... }:
+        { config, pkgs, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
         in
@@ -20,10 +20,12 @@ in
             hive-api-key = { };
             meta-api-key = { };
             openrouter-api-key = { };
+            tinyfish-api-key = { };
           };
 
           xdg.configFile = {
             "opencode/opencode.json".source = mkOutOfStoreSymlink "${opencodeDir}/opencode.json";
+            "opencode/rea-java".source = pkgs.jdk25.home;
             "opencode/tui.json".source = mkOutOfStoreSymlink "${opencodeDir}/tui.json";
             "opencode/themes".source = mkOutOfStoreSymlink "${opencodeDir}/themes";
             "opencode/AGENTS.md".source = mkOutOfStoreSymlink "${opencodeDir}/AGENTS.md";

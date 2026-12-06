@@ -67,15 +67,16 @@
         "type": "remote",
         "url": "https://agent.tinyfish.ai/mcp",
         "headers": {
-          "Authorization": "Bearer {env:TINYFISH_API_KEY}"
-        }
+          "X-API-Key": "{file:~/.config/sops-nix/secrets/tinyfish-api-key}"
+        },
+        "oauth": false
       },
       "rea": {
         "type": "local",
-        "command": ["npx", "-y", "rea-agents@6.7.0", "mcp"],
+        "command": ["/home/parazeeknova/.npm-global/bin/rea", "mcp"],
         "environment": {
           "GHIDRA_INSTALL_DIR": "/run/current-system/sw/lib/ghidra",
-          "JAVA_HOME": "/nix/store/v6wbpgyray6ysrs5d554wjzxgg6pamns-openjdk-21.0.12.1+1/lib/openjdk",
+          "JAVA_HOME": "/home/parazeeknova/.config/opencode/rea-java",
           "REA_GHIDRA_STARTUP_TIMEOUT_MS": "5400000"
         }
       }
