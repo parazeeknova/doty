@@ -51,7 +51,9 @@
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/GlobalWindowController.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
+#include <hyprland/src/desktop/view/Group.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/desktop/view/window/WindowGroupMembership.hpp>
 #include <hyprland/src/desktop/view/window/WindowMetadata.hpp>
 #include <hyprland/src/devices/IPointer.hpp>
 #include <hyprland/src/event/EventBus.hpp>
@@ -65,6 +67,7 @@
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
+#include <hyprland/src/state/WorkspaceState.hpp>
 #include <hyprland/src/workspace/HLWorkspace.hpp>
 #undef private
 
@@ -80,6 +83,8 @@ CHyprSignalListener g_webappOpenEarly;
 
 struct STrayWebapp {
     PHLWINDOWREF window;
+    State::Workspace::STarget restoreWorkspace;
+    PHLMONITORREF restoreMonitor;
     std::chrono::steady_clock::time_point deadline;
     bool startHidden = false;
 };
@@ -91,12 +96,33 @@ bool isTrayWebappClass(const std::string &id) {
            id.starts_with("chrome-music.youtube.com__-");
 }
 
-void hideTrayWebapp(PHLWINDOW window) {
-    if (window->isHidden() || !window->m_workspace)
+void hideTrayWebapp(STrayWebapp &app, PHLWINDOW window) {
+    const auto monitor = window->m_monitor.lock();
+    const auto workspace = window->m_workspace;
+    if (window->isHidden() || !workspace || !monitor)
         return;
 
+    const State::Workspace::STarget tray{
+        .id = Workspace::SWorkspaceSpecialID{},
+        .address = std::format("special:doty-webapp-tray-{}", monitor->m_id),
+        .displayName = "Web app tray",
+        .type = Workspace::eWorkspaceType::SPECIAL,
+    };
+    const auto state = State::workspaceState().get();
+    auto parking = state->find(tray);
+    if (!parking)
+        parking = state->create(tray, monitor, false);
+    if (!parking)
+        return;
+
+    // Store the workspace identity without keeping an empty workspace alive.
+    app.restoreWorkspace = {workspace->id(), workspace->addressableName(),
+                            workspace->displayName(), workspace->type()};
+    app.restoreMonitor = monitor;
+    if (const auto group = window->grouping().group())
+        group->remove(window);
+
     const auto target = window->layoutTarget();
-    const auto workspace = window->m_workspace;
     const auto focus = Desktop::focusState();
     const bool focused = focus->isWindowActive(window);
     const auto next =
@@ -108,8 +134,12 @@ void hideTrayWebapp(PHLWINDOW window) {
                                                     Fullscreen::FSMODE_NONE);
     target->damageEntire();
     window->setHidden(true);
+    // Parking a web app should not redirect later windows launched by Helium.
+    auto token = std::exchange(window->m_initialWorkspaceToken, {});
+    target->assignToSpace(parking->space());
+    window->m_initialWorkspaceToken = std::move(token);
     g_layoutManager->removeTarget(target);
-    workspace->updateWindows();
+    parking->ready();
     if (focused)
         focus->fullWindowFocus(next ? next->window() : nullptr,
                                Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
@@ -117,15 +147,36 @@ void hideTrayWebapp(PHLWINDOW window) {
         {.event = "dotywebappvisibility", .data = std::format("{:x}", window)});
 }
 
-void showTrayWebapp(PHLWINDOW window) {
+void showTrayWebapp(STrayWebapp &app, PHLWINDOW window) {
     if (!window->isHidden() || !window->m_workspace)
         return;
 
+    const auto state = State::workspaceState().get();
+    auto workspace = state->find(app.restoreWorkspace);
+    if (!workspace) {
+        auto monitor = app.restoreMonitor.lock();
+        if (!monitor || !monitor->m_enabled)
+            monitor = Desktop::focusState()->monitor();
+        if (monitor) {
+            workspace = state->create(app.restoreWorkspace, monitor, false);
+            if (!workspace)
+                workspace = monitor->m_activeWorkspace;
+        }
+    }
+    if (!workspace)
+        return;
+
+    const auto target = window->layoutTarget();
+    if (window->onSpecialWorkspace() && window->m_workspace != workspace) {
+        // Keep the parking workspace occupied during the move so Hyprland
+        // doesn't close a different special workspace on this monitor.
+        target->assignToSpace(window->m_workspace->space());
+    }
+    target->assignToSpace(workspace->space());
     window->setHidden(false);
-    g_layoutManager->newTarget(window->layoutTarget(),
-                               window->m_workspace->space());
-    window->m_workspace->updateWindows();
-    window->layoutTarget()->damageEntire();
+    workspace->ready();
+    workspace->updateWindows();
+    target->damageEntire();
     IPC::Socket2::sock()->postEvent(
         {.event = "dotywebappvisibility", .data = std::format("{:x}", window)});
 }
@@ -137,7 +188,7 @@ int closeOrHideTrayWebapp(lua_State *) {
 
     const auto app = g_trayWebapps.find(window->metadata().initialAppID());
     if (app != g_trayWebapps.end() && app->second.window.lock() == window)
-        hideTrayWebapp(window);
+        hideTrayWebapp(app->second, window);
     else
         window->sendClose();
     return 0;
@@ -158,7 +209,6 @@ hyprctlTrayWebapp(const IPC::Socket1::SRequest &request) {
 
     if (action == "prepare" || action == "prepare-hidden") {
         auto &entry = g_trayWebapps[id];
-        entry.window.reset();
         entry.deadline =
             std::chrono::steady_clock::now() + std::chrono::seconds(30);
         entry.startHidden = action == "prepare-hidden";
@@ -166,10 +216,11 @@ hyprctlTrayWebapp(const IPC::Socket1::SRequest &request) {
             if (window->mapped() && window->metadata().initialAppID() == id) {
                 entry.window = window;
                 if (entry.startHidden)
-                    hideTrayWebapp(window);
-                break;
+                    hideTrayWebapp(entry, window);
+                return "ok";
             }
         }
+        entry.window.reset();
         return "ok";
     }
 
@@ -181,7 +232,7 @@ hyprctlTrayWebapp(const IPC::Socket1::SRequest &request) {
         return "missing";
 
     if (action == "show") {
-        showTrayWebapp(window);
+        showTrayWebapp(entry->second, window);
         return std::format("{:x}", window);
     }
     if (action == "quit") {
@@ -798,7 +849,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                 return;
             entry->second.window = window;
             if (entry->second.startHidden)
-                hideTrayWebapp(window);
+                hideTrayWebapp(entry->second, window);
         });
     g_webappOpenEarly =
         Event::bus()->m_events.window.openEarly.listen([](PHLWINDOW window) {
@@ -888,7 +939,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 APICALL EXPORT void PLUGIN_EXIT() {
     for (auto &[id, entry] : g_trayWebapps) {
         if (const auto window = entry.window.lock(); window && window->mapped())
-            showTrayWebapp(window);
+            showTrayWebapp(entry, window);
     }
     g_trayWebapps.clear();
     g_webappOpen.reset();

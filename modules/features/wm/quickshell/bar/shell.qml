@@ -211,7 +211,7 @@ Scope {
                 activeWindowInitProc.running = true;
             }
 
-            if (event.name === "openwindow" || event.name === "closewindow" || event.name === "movewindow" || event.name === "movewindowv2" || event.name === "changefloatingmode" || event.name === "workspace" || event.name === "workspacev2" || event.name === "createworkspace" || event.name === "createworkspacev2" || event.name === "destroyworkspace" || event.name === "destroyworkspacev2" || event.name === "focusedmon" || event.name === "focusedmonv2") {
+            if (event.name === "dotywebappvisibility" || event.name === "openwindow" || event.name === "closewindow" || event.name === "movewindow" || event.name === "movewindowv2" || event.name === "changefloatingmode" || event.name === "workspace" || event.name === "workspacev2" || event.name === "createworkspace" || event.name === "createworkspacev2" || event.name === "destroyworkspace" || event.name === "destroyworkspacev2" || event.name === "focusedmon" || event.name === "focusedmonv2") {
                 root.requestWsCountsRefresh();
             }
         }
