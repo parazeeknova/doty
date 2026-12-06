@@ -1,0 +1,40 @@
+--- a/scrollOverview.cpp
++++ b/scrollOverview.cpp
+@@ -260,14 +260,22 @@
+     return !!Desktop::viewState()->hitTest().layerSurfaceAt(MOUSECOORDS, &monitor->m_layerSurfaceLayers[ZWLR_LAYER_SHELL_V1_LAYER_TOP], &surfaceCoords, &layerSurface);
+ }
+
++static bool isHiddenOutsideLayout(const PHLWINDOW& window) {
++    if (!window->isHidden())
++        return false;
++
++    // Tray apps stay mapped, but hiding them removes their layout target from its space.
++    const auto TARGET = window->layoutTarget();
++    return !TARGET || !TARGET->space();
++}
++
+ static PHLWINDOW getOverviewWindowToShow(const PHLWINDOW& window) {
+     if (!window)
+         return nullptr;
+
+-    if (window->grouping().group())
+-        return window->grouping().group()->current();
+-
+-    return window;
++    const auto GROUP = window->grouping().group();
++    const auto WINDOW = GROUP ? GROUP->current() : window;
++    return WINDOW && !isHiddenOutsideLayout(WINDOW) ? WINDOW : nullptr;
+ }
+
+ static bool shouldShowOverviewWindow(const PHLWINDOW& window) {
+@@ -4001,6 +4009,10 @@
+         constexpr auto FULLSCREENALPHA = Desktop::View::WINDOW_ALPHA_FULLSCREEN;
+         WINDOW->updateFullscreenInputState();
+         *WINDOW->presentation().alpha(FULLSCREENALPHA) = WINDOW->isBlockedByFullscreen() ? 0.F : 1.F;
++
++        // The window may have been sent to the tray while the overview was open.
++        if (isHiddenOutsideLayout(WINDOW))
++            continue;
+
+         if (WINDOW->grouping().group()) {
+             if (std::ranges::find(groupsToRefresh, WINDOW->grouping().group()) == groupsToRefresh.end())

@@ -13,7 +13,22 @@ Scope {
     signal toggleOn(string output)
     signal hideAll
 
-    Theme { id: stageTheme }
+    Theme {
+        id: stageTheme
+    }
+
+    Timer {
+        id: trayRefresh
+        interval: 95
+        onTriggered: Hyprland.refreshToplevels()
+    }
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            if (event.name === "dotywebappvisibility")
+                trayRefresh.restart();
+        }
+    }
 
     IpcHandler {
         target: "stage_manager"
@@ -23,7 +38,9 @@ Scope {
             root.toggleOn(output);
         }
 
-        function close(): void { root.hideAll(); }
+        function close(): void {
+            root.hideAll();
+        }
     }
 
     Variants {
@@ -36,19 +53,14 @@ Scope {
 
             readonly property var monitor: Hyprland.monitorFor(modelData)
             readonly property int currentWorkspace: monitor?.activeWorkspace?.id ?? -1
-            readonly property var workspaces: Hyprland.workspaces.values
-                .filter(ws => ws.id > 0 && ws.monitor?.name === panel.modelData.name)
+            readonly property var workspaces: Hyprland.workspaces.values.filter(ws => ws.id > 0 && ws.monitor?.name === panel.modelData.name)
             readonly property var windows: {
                 const workspaceIds = new Set(workspaces.map(ws => ws.id));
-                return Hyprland.toplevels.values
-                    .filter(window => workspaceIds.has(window.workspace?.id) && window.lastIpcObject?.address)
-                    .sort((a, b) => a.workspace.id - b.workspace.id ||
-                        (a.lastIpcObject.focusHistoryID ?? 999) - (b.lastIpcObject.focusHistoryID ?? 999));
+                return Hyprland.toplevels.values.filter(window => workspaceIds.has(window.workspace?.id) && window.lastIpcObject?.address && window.lastIpcObject.hidden !== true).sort((a, b) => a.workspace.id - b.workspace.id || (a.lastIpcObject.focusHistoryID ?? 999) - (b.lastIpcObject.focusHistoryID ?? 999));
             }
             readonly property var emptyWorkspaces: {
                 const occupied = new Set(windows.map(window => window.workspace.id));
-                return workspaces.filter(ws => ws.id !== currentWorkspace && !occupied.has(ws.id))
-                    .sort((a, b) => a.id - b.id);
+                return workspaces.filter(ws => ws.id !== currentWorkspace && !occupied.has(ws.id)).sort((a, b) => a.id - b.id);
             }
             property bool revealed: false
             readonly property bool available: windows.length > 0 || emptyWorkspaces.length > 0
@@ -57,10 +69,13 @@ Scope {
             readonly property int slotHeight: Math.round(planeWidth * 0.60) + 18
             readonly property int chipHeight: 25
             readonly property int chipsSpace: emptyWorkspaces.length ? chipHeight + 12 : 0
-            readonly property int visibleRows: Math.max(1, Math.min(4,
-                Math.floor((height - 2 * verticalInset - chipsSpace - 16) / slotHeight)))
+            readonly property int visibleRows: Math.max(1, Math.min(4, Math.floor((height - 2 * verticalInset - chipsSpace - 16) / slotHeight)))
 
-            anchors { top: true; right: true; bottom: true }
+            anchors {
+                top: true
+                right: true
+                bottom: true
+            }
             implicitWidth: Math.max(160, Math.min(344, modelData.width * 0.28))
             color: "transparent"
             focusable: false
@@ -70,10 +85,10 @@ Scope {
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
             function showStages() {
+                Hyprland.refreshToplevels();
                 if (!available)
                     return;
                 foldDelay.stop();
-                Hyprland.refreshToplevels();
                 revealed = true;
             }
 
@@ -96,7 +111,8 @@ Scope {
                 Hyprland.dispatch("hl.dsp.focus({ window = " + JSON.stringify("address:" + address) + " })");
             }
 
-            onAvailableChanged: if (!available) fold()
+            onAvailableChanged: if (!available)
+                fold()
             onCurrentWorkspaceChanged: fold()
 
             Connections {
@@ -107,7 +123,9 @@ Scope {
                     else
                         panel.fold();
                 }
-                function onHideAll() { panel.fold(); }
+                function onHideAll() {
+                    panel.fold();
+                }
             }
 
             IpcHandler {
@@ -119,17 +137,25 @@ Scope {
                         visibleRows: panel.visibleRows,
                         scrollable: list.interactive,
                         windows: panel.windows.map((window, index) => ({
-                            address: window.lastIpcObject.address,
-                            workspace: window.workspace.id,
-                            preview: list.itemAtIndex(index)?.previewReady ?? false
-                        })),
+                                    address: window.lastIpcObject.address,
+                                    workspace: window.workspace.id,
+                                    preview: list.itemAtIndex(index)?.previewReady ?? false
+                                })),
                         emptyWorkspaces: panel.emptyWorkspaces.map(ws => ws.id)
                     });
                 }
             }
 
-            Timer { id: foldDelay; interval: 280; onTriggered: panel.fold() }
-            Timer { id: refreshDelay; interval: 95; onTriggered: Hyprland.refreshToplevels() }
+            Timer {
+                id: foldDelay
+                interval: 280
+                onTriggered: panel.fold()
+            }
+            Timer {
+                id: refreshDelay
+                interval: 95
+                onTriggered: Hyprland.refreshToplevels()
+            }
             Connections {
                 target: Hyprland
                 enabled: panel.revealed
@@ -149,12 +175,25 @@ Scope {
             Rectangle {
                 anchors.fill: parent
                 opacity: panel.revealed ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: 200 } }
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: 200
+                    }
+                }
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
-                    GradientStop { position: 0; color: "transparent" }
-                    GradientStop { position: 0.48; color: Qt.alpha(stageTheme.bg_dark, 0.12) }
-                    GradientStop { position: 1; color: Qt.alpha(stageTheme.bg_dark, 0.48) }
+                    GradientStop {
+                        position: 0
+                        color: "transparent"
+                    }
+                    GradientStop {
+                        position: 0.48
+                        color: Qt.alpha(stageTheme.bg_dark, 0.12)
+                    }
+                    GradientStop {
+                        position: 1
+                        color: Qt.alpha(stageTheme.bg_dark, 0.48)
+                    }
                 }
             }
 
@@ -163,14 +202,21 @@ Scope {
                 x: panel.revealed ? 0 : width
                 y: Math.max(panel.verticalInset, (panel.height - height) / 2)
                 width: panel.width
-                height: Math.max(0, Math.min(Math.min(list.contentHeight, panel.visibleRows * panel.slotHeight)
-                                             + panel.chipsSpace + 16,
-                                             panel.height - 2 * panel.verticalInset))
+                height: Math.max(0, Math.min(Math.min(list.contentHeight, panel.visibleRows * panel.slotHeight) + panel.chipsSpace + 16, panel.height - 2 * panel.verticalInset))
                 opacity: panel.revealed ? 1 : 0
                 visible: opacity > 0
 
-                Behavior on x { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
-                Behavior on opacity { NumberAnimation { duration: 200 } }
+                Behavior on x {
+                    NumberAnimation {
+                        duration: 240
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: 200
+                    }
+                }
 
                 HoverHandler {
                     id: railPointer
@@ -191,8 +237,13 @@ Scope {
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     interactive: contentHeight > height
-                    model: ScriptModel { values: panel.windows }
-                    ScrollBar.vertical: ScrollBar { width: 3; policy: ScrollBar.AsNeeded }
+                    model: ScriptModel {
+                        values: panel.windows
+                    }
+                    ScrollBar.vertical: ScrollBar {
+                        width: 3
+                        policy: ScrollBar.AsNeeded
+                    }
 
                     delegate: StageCard {
                         id: card

@@ -72,6 +72,7 @@
         patches = [
           ./patches/scrolloverview-lua-bind.patch
           ./patches/scrolloverview-hyprbars-abi.patch
+          ./patches/scrolloverview-hidden-windows.patch
         ];
         postPatch = lib.optionalString (!privateOverlay) ''
           substituteInPlace scrollOverview.cpp \

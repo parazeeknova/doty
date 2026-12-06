@@ -57,6 +57,7 @@
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/helpers/Color.hpp>
 #include <hyprland/src/helpers/memory/Memory.hpp>
+#include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/algorithm/tiled/scrolling/ScrollingAlgorithm.hpp>
@@ -112,6 +113,8 @@ void hideTrayWebapp(PHLWINDOW window) {
     if (focused)
         focus->fullWindowFocus(next ? next->window() : nullptr,
                                Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+    IPC::Socket2::sock()->postEvent(
+        {.event = "dotywebappvisibility", .data = std::format("{:x}", window)});
 }
 
 void showTrayWebapp(PHLWINDOW window) {
@@ -123,6 +126,8 @@ void showTrayWebapp(PHLWINDOW window) {
                                window->m_workspace->space());
     window->m_workspace->updateWindows();
     window->layoutTarget()->damageEntire();
+    IPC::Socket2::sock()->postEvent(
+        {.event = "dotywebappvisibility", .data = std::format("{:x}", window)});
 }
 
 int closeOrHideTrayWebapp(lua_State *) {
