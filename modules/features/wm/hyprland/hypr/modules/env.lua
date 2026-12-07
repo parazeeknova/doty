@@ -3,9 +3,9 @@
 -------------------------------
 -- See https://wiki.hypr.land/Configuring/Advanced-and-Cool/Environment-variables/
 local cursor_theme = require("modules.cursor_theme")
-hl.env("XCURSOR_SIZE", "28")
+hl.env("XCURSOR_SIZE", "24")
 hl.env("XCURSOR_THEME", cursor_theme)
-hl.env("HYPRCURSOR_SIZE", "28")
+hl.env("HYPRCURSOR_SIZE", "24")
 hl.env("HYPRCURSOR_THEME", cursor_theme)
 hl.config({ cursor = { enable_hyprcursor = cursor_theme ~= "capitaine-cursors", sync_gsettings_theme = false } })
 
