@@ -205,18 +205,17 @@ The [Quickshell source](../modules/features/wm/quickshell) contains the QML pane
 SigLIP scores general categories, scene details, and composition. PixAI supplies anime tags and ratings, with an optional Camie fallback for unresolved identities. Marqo adds a content-rating check. SHA-256 and perceptual fingerprints detect duplicates. Routing combines model scores and metadata to choose a readable filename and a destination under `~/Pictures/Stash`. Uncertain results and duplicate candidates go to Review. Safe, eligible images can be copied into the wallpaper library from the gallery.
 
 ```mermaid
-flowchart TD
-    A["Local inbox or Zen Add to Stash"] --> B["Wait for a complete download and AC power"]
-    B --> C["Inspect image and compare fingerprints"]
-    C -->|Duplicate candidate| D["Review / Duplicates"]
-    C -->|New image| E["Run local models on a preview"]
-    E --> F["Combine scores, source metadata, and routing rules"]
-    F -->|Uncertain| G["Review"]
-    F -->|Classified| H["Named folder in Pictures / Stash"]
-    D --> I["SQLite gallery index"]
-    G --> I
-    H --> I
-    I --> J["Browse, search, bookmark, or copy eligible wallpapers"]
+flowchart LR
+    A["Inbox or Zen<br/>Add to Stash"] --> B["Download settles<br/>on AC power"]
+    B --> C["Check image<br/>fingerprints"]
+    C -->|Duplicate| D["Review duplicates"]
+    C -->|New image| E["Classify locally<br/>and apply routing rules"]
+    E -->|Confident| F["Named Stash folder"]
+    E -->|Uncertain| G["Review"]
+    D --> H["SQLite gallery index"]
+    F --> H
+    G --> H
+    H --> I["Browse, search,<br/>bookmark, or copy"]
 ```
 
 The gallery supports typo-tolerant metadata search and semantic search through local SigLIP embeddings. Models download on first use. Network access is also needed to fetch source images, while the classification and index run locally.
