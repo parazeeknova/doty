@@ -9,7 +9,7 @@ Scope {
         const configured = Quickshell.env("XDG_STATE_HOME");
         return configured && configured.startsWith("/") ? configured : Quickshell.env("HOME") + "/.local/state";
     }
-    readonly property string directory: stateHome + "/doty/update"
+    readonly property string directory: stateHome + "/apos/update"
     property var record: ({})
     property string bootId: ""
     property string liveStart: ""
@@ -32,8 +32,8 @@ Scope {
     }
 
     function toggleTranscript(): void {
-        const repo = Quickshell.env("WABI_DOTFILES_DIR") || Quickshell.env("HOME") + "/doty";
-        Quickshell.execDetached([repo + "/modules/scripts/doty-update-terminal", "toggle", "logs"]);
+        const repo = Quickshell.env("APOS_DOTFILES_DIR") || Quickshell.env("HOME") + "/apostrophe";
+        Quickshell.execDetached([repo + "/modules/scripts/apos-update-terminal", "toggle", "logs"]);
     }
 
     FileView {

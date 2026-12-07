@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+
+name=${0##*/}
+case "$name" in
+bar_toggle) name=waybar_toggle ;;
+set_wallpaper_bin) name=set_wallpaper ;;
+esac
+
+launcher=$(readlink -f -- "$0")
+apos_dir=${launcher%/*}
+if [ -z "${APOS_DOTFILES_DIR:-}" ] && [ -d "$apos_dir/../modules/backgrounds" ]; then
+    APOS_DOTFILES_DIR=$(dirname -- "$apos_dir")
+    export APOS_DOTFILES_DIR
+fi
+for directory in "$apos_dir/target/runtime/libexec/apos" /run/current-system/sw/libexec/apos "$apos_dir/target/release"; do
+    if [ -x "$directory/$name" ]; then
+        exec "$directory/$name" "$@"
+    fi
+done
+
+printf 'Apostrophe helper %s is unavailable. Run make sync from the Apostrophe checkout.\n' "$name" >&2
+exit 127

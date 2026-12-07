@@ -10,7 +10,7 @@ Scope {
     property int downloads: 0
     property int queue: 0
     property bool previews: false
-    readonly property string executable: Quickshell.env("DOTY_STASH_COMMAND") || "/run/current-system/sw/bin/wallpaper-stash"
+    readonly property string executable: Quickshell.env("APOS_STASH_COMMAND") || "/run/current-system/sw/bin/wallpaper-stash"
 
     ListModel {
         id: entries

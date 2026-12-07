@@ -12,7 +12,7 @@ Scope {
     id: root
 
     property string homeDir: Quickshell.env("HOME")
-    readonly property var wabiDesktop: ["env", "PATH=" + homeDir + "/.local/bin:" + Quickshell.env("PATH"), "wabi-desktop"]
+    readonly property var aposDesktop: ["env", "PATH=" + homeDir + "/.local/bin:" + Quickshell.env("PATH"), "apos"]
     readonly property string stateFilePath: homeDir + "/.cache/quickshell/shortcut_popup_state.json"
     readonly property var pages: [
         {
@@ -629,7 +629,7 @@ Scope {
         id: referenceProc
 
         property string source: ""
-        command: root.wabiDesktop.concat(["menu", "keys", source, "--json"])
+        command: root.aposDesktop.concat(["menu", "keys", source, "--json"])
 
         stdout: StdioCollector {
             id: referenceOutput

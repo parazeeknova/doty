@@ -11,7 +11,7 @@
       plymouth = lib.getExe' config.boot.plymouth.package "plymouth";
       systemctl = lib.getExe' config.systemd.package "systemctl";
       timeout = lib.getExe' pkgs.coreutils "timeout";
-      unlockedStatus = "update --status=doty-unlocked";
+      unlockedStatus = "update --status=apos-unlocked";
       theme = pkgs.callPackage ../../features/wm/theming/plymouth/theme.nix-inc {
         inherit (config.console) colors;
       };
@@ -21,7 +21,7 @@
       boot.initrd.kernelModules = [ "nvidia_drm" ];
       # Keep ImageDir at the same store path when Plymouth changes root.
       boot.initrd.systemd.storePaths = [ theme ];
-      boot.initrd.systemd.services.doty-plymouth-unlocked = {
+      boot.initrd.systemd.services.apos-plymouth-unlocked = {
         description = "Start the Apostrophe Plymouth animation after unlocking disks";
         wantedBy = [ "initrd-root-fs.target" ];
         after = [
@@ -54,7 +54,7 @@
 
       boot.plymouth = {
         enable = true;
-        theme = "doty";
+        theme = "apos";
         logo = "${theme}/assets/wordmark.png";
         themePackages = [ theme ];
       };
@@ -73,7 +73,7 @@
       };
 
       systemd.services.greetd = {
-        environment.DOTY_PLYMOUTH_HANDOFF = "1";
+        environment.APOS_PLYMOUTH_HANDOFF = "1";
         # Type=idle can wait up to five seconds for unrelated startup jobs.
         serviceConfig.Type = lib.mkForce "exec";
         onFailure = [ "plymouth-quit.service" ];
@@ -93,7 +93,7 @@
         };
       };
 
-      systemd.services.doty-plymouth-handoff = {
+      systemd.services.apos-plymouth-handoff = {
         description = "Release the Plymouth display for Hyprland";
         after = [ "plymouth-start.service" ];
         unitConfig.ConditionPathExists = "/run/plymouth/pid";
@@ -106,11 +106,11 @@
       };
 
       environment.etc = {
-        "doty/startup-wallpaper.png".source = ../../backgrounds/japan_scene.png;
+        "apos/startup-wallpaper.png".source = ../../backgrounds/japan_scene.png;
         # Called by Hyprland after preloading the wallpaper, immediately before DRM startup.
-        "doty/plymouth-handoff".source = pkgs.writeShellScript "doty-plymouth-handoff" ''
+        "apos/plymouth-handoff".source = pkgs.writeShellScript "apos-plymouth-handoff" ''
           [ "''${XDG_VTNR:-}" = 1 ] && [ -e /run/plymouth/pid ] || exit 0
-          exec ${timeout} 3s ${systemctl} --no-ask-password start doty-plymouth-handoff.service
+          exec ${timeout} 3s ${systemctl} --no-ask-password start apos-plymouth-handoff.service
         '';
       };
     };

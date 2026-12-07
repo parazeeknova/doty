@@ -136,7 +136,7 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Result<Self> {
         let id = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let directory = env::temp_dir().join(format!("doty-hooks-{}-{id}", std::process::id()));
+        let directory = env::temp_dir().join(format!("apos-hooks-{}-{id}", std::process::id()));
         fs::DirBuilder::new().mode(0o700).create(&directory)?;
         Ok(Self(directory.canonicalize()?))
     }
@@ -223,10 +223,10 @@ fn context_paths(entries: &Index, rules: &BTreeMap<Rule, Vec<PathBuf>>) -> BTree
     entries
         .keys()
         .filter(|path| {
-            (rules.contains_key(&Rule::Wabi) && path.starts_with("wabi"))
+            (rules.contains_key(&Rule::Apos) && path.starts_with("apos"))
                 || (rules.contains_key(&Rule::Rebuild)
-                    && (path.as_path() == Path::new("wabi/rebuild.rs")
-                        || path.starts_with("wabi/launcher")))
+                    && (path.as_path() == Path::new("apos/rebuild.rs")
+                        || path.starts_with("apos/launcher")))
                 || (rules.contains_key(&Rule::Hook) && path.starts_with(".githooks"))
                 || (rules
                     .get(&Rule::Qml)
@@ -312,7 +312,7 @@ fn companion_index() -> Result<Option<PathBuf>> {
 
 fn replace_worktree(path: &Path, data: &[u8]) -> Result<()> {
     let permissions = fs::metadata(path)?.permissions();
-    let temporary = path.with_file_name(format!(".doty-hook-{}", std::process::id()));
+    let temporary = path.with_file_name(format!(".apos-hook-{}", std::process::id()));
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -396,13 +396,13 @@ fn apply_fixes(
         };
         if let Err(error) = result {
             eprintln!(
-                "doty hooks: {} was staged with formatting; working copy left as-is ({error})",
+                "apos hooks: {} was staged with formatting; working copy left as-is ({error})",
                 path.display()
             );
         }
     }
     for path in fixes.keys() {
-        eprintln!("doty hooks: formatted and staged {}", path.display());
+        eprintln!("apos hooks: formatted and staged {}", path.display());
     }
     Ok(())
 }
@@ -476,19 +476,19 @@ fn run() -> Result<i32> {
         }
         originals.insert(path.clone(), data);
     }
-    if entries.contains_key(Path::new("wabi/Cargo.toml"))
+    if entries.contains_key(Path::new("apos/Cargo.toml"))
         && changed.iter().any(|path| {
-            path.starts_with("wabi/src")
-                || path.starts_with("wabi/notifications/helpers")
-                || path == Path::new("wabi/Cargo.toml")
-                || path == Path::new("wabi/Cargo.lock")
+            path.starts_with("apos/src")
+                || path.starts_with("apos/notifications/helpers")
+                || path == Path::new("apos/Cargo.toml")
+                || path == Path::new("apos/Cargo.lock")
         })
     {
-        rules.entry(Rule::Wabi).or_default();
+        rules.entry(Rule::Apos).or_default();
     }
     if changed
         .iter()
-        .any(|path| path == Path::new("wabi/rebuild.rs") || path.starts_with("wabi/launcher"))
+        .any(|path| path == Path::new("apos/rebuild.rs") || path.starts_with("apos/launcher"))
     {
         rules.entry(Rule::Rebuild).or_default();
     }
@@ -502,7 +502,7 @@ fn run() -> Result<i32> {
     let missing = quality::missing_tools(rules.keys().copied());
     if !missing.is_empty() {
         eprintln!(
-            "doty hooks: loading tools for {}",
+            "apos hooks: loading tools for {}",
             missing.into_iter().collect::<Vec<_>>().join(", ")
         );
         return Ok(78);
@@ -513,7 +513,7 @@ fn run() -> Result<i32> {
         &entries,
         &context.difference(&present).cloned().collect(),
     )?;
-    let target = std::path::absolute(git_path(&["rev-parse", "--git-path", "doty-hooks-target"])?)?;
+    let target = std::path::absolute(git_path(&["rev-parse", "--git-path", "apos-hooks-target"])?)?;
     quality::run_checks(&snapshot, &scratch.0, &target, &rules)?;
 
     let mut fixes = BTreeMap::new();
@@ -540,7 +540,7 @@ fn main() {
     match run() {
         Ok(code) => std::process::exit(code),
         Err(error) => {
-            eprintln!("doty hooks: {error}");
+            eprintln!("apos hooks: {error}");
             std::process::exit(1);
         }
     }

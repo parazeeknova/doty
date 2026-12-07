@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=apos
+Comment=No comment
+Encoding=UTF-8
+
+[X-GNOME-Metatheme]
+Name=apos
+GtkTheme=apos
+IconTheme=Papirus-Dark
+MetacityTheme=apos

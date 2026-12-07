@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -eu
 
-dotfiles=${WABI_DOTFILES_DIR:-"$HOME/doty"}
+dotfiles=${APOS_DOTFILES_DIR:-"$HOME/apostrophe"}
 fallback="$dotfiles/modules/backgrounds/japan_scene.png"
 wallpaper=$(cat "$HOME/.cache/last_wallpaper" 2>/dev/null) || wallpaper=
-apply=/run/current-system/sw/libexec/wabi/set_wallpaper
+apply=/run/current-system/sw/libexec/apos/set_wallpaper
 if [[ ! -x "$apply" ]]; then
     apply="$dotfiles/modules/scripts/set_wallpaper"
 fi

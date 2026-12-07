@@ -13,8 +13,8 @@
         enable = true;
         shellAliases = {
           # -- NixOS --
-          doty-tack = "cd ~/doty && tack";
-          dotes = "cd ~/doty && sudo nixos-rebuild test --flake .#apostrophe";
+          apos-tack = "cd ~/apostrophe && tack";
+          dotes = "cd ~/apostrophe && sudo nixos-rebuild test --flake .#apostrophe";
           nfu = "nix flake update";
           nfc = "nix flake check";
           nfsh = "nix flake show";

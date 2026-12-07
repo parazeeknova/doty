@@ -1,7 +1,7 @@
 { self, inputs, ... }:
 
 let
-  repo = "/home/parazeeknova/doty";
+  repo = "/home/parazeeknova/apostrophe";
   ezaDir = "${repo}/modules/features/shell/eza";
 in
 {

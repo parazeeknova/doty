@@ -486,7 +486,7 @@ Scope {
 
     FileView {
         id: notifQuietFile
-        path: "file://" + root.homeDir + "/.local/state/doty/notifications/quiet.json"
+        path: "file://" + root.homeDir + "/.local/state/apos/notifications/quiet.json"
         watchChanges: true
         onLoaded: {
             try {
@@ -502,7 +502,7 @@ Scope {
 
     FileView {
         id: notifLiveFile
-        path: "file://" + root.homeDir + "/.local/state/doty/notifications/live.json"
+        path: "file://" + root.homeDir + "/.local/state/apos/notifications/live.json"
         watchChanges: true
         onLoaded: root.refreshNotifsStatus()
         onFileChanged: reload()
@@ -510,7 +510,7 @@ Scope {
 
     FileView {
         id: notifHistoryFile
-        path: "file://" + root.homeDir + "/.local/state/doty/notifications/history.json"
+        path: "file://" + root.homeDir + "/.local/state/apos/notifications/history.json"
         watchChanges: true
         onLoaded: root.refreshNotifsStatus()
         onFileChanged: reload()

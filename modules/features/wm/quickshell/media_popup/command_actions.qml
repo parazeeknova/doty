@@ -96,7 +96,7 @@ ColumnLayout {
 
     Process {
         id: entries
-        command: ["wabi-desktop", "menu", "entries"]
+        command: ["apos", "menu", "entries"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {

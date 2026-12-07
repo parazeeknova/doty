@@ -21,7 +21,7 @@
 +            // active VT. Text greeters and later logins still reset the console.
 +            let preserve_splash = !authenticate
 +                && matches!(class, SessionClass::User)
-+                && env::var_os("DOTY_PLYMOUTH_HANDOFF").as_deref() == Some("1".as_ref())
++                && env::var_os("APOS_PLYMOUTH_HANDOFF").as_deref() == Some("1".as_ref())
 +                && Path::new("/run/plymouth/pid").exists()
 +                && vt == target_term.vt_get_current()?;
 +            if !preserve_splash {

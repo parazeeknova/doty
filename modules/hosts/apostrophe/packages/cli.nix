@@ -21,7 +21,7 @@
         bash
         stow
         tack
-        self.packages.${pkgs.stdenv.hostPlatform.system}.doty
+        self.packages.${pkgs.stdenv.hostPlatform.system}.apos
 
         # -- File Utils --
         ripgrep

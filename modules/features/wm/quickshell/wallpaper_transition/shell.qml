@@ -8,9 +8,9 @@ import Quickshell.Wayland
 ShellRoot {
     id: root
 
-    readonly property string imagePath: Quickshell.env("DOTY_WALLPAPER_IMAGE")
-    readonly property string fieldPath: Quickshell.env("DOTY_WALLPAPER_FIELD")
-    readonly property bool outline: Quickshell.env("DOTY_WALLPAPER_MODE") === "outline"
+    readonly property string imagePath: Quickshell.env("APOS_WALLPAPER_IMAGE")
+    readonly property string fieldPath: Quickshell.env("APOS_WALLPAPER_FIELD")
+    readonly property bool outline: Quickshell.env("APOS_WALLPAPER_MODE") === "outline"
     property real progress: 0
     property bool started: false
 
@@ -40,7 +40,7 @@ ShellRoot {
         property: "progress"
         from: 0
         to: 1
-        duration: Quickshell.env("DOTY_WALLPAPER_PREVIEW") === "1" ? 520 : 1100
+        duration: Quickshell.env("APOS_WALLPAPER_PREVIEW") === "1" ? 520 : 1100
         onFinished: handoff.running = true
     }
 
@@ -93,7 +93,7 @@ ShellRoot {
             mask: Region {}
             WlrLayershell.layer: WlrLayer.Bottom
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-            WlrLayershell.namespace: "doty-wallpaper-transition"
+            WlrLayershell.namespace: "apos-wallpaper-transition"
 
             Image {
                 id: field

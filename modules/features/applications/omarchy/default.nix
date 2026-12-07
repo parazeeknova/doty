@@ -93,7 +93,7 @@ in
       home-manager.users.parazeeknova.home.activation.refreshOmarchyTheme =
         inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ]
           ''
-            run ${packages.wabi-runtime}/libexec/wabi/theme_switcher --refresh-omarchy
+            run ${packages.apos-runtime}/libexec/apos/theme_switcher --refresh-omarchy
           '';
     };
 }

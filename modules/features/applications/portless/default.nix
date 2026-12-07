@@ -54,7 +54,7 @@
           AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
           CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
           NoNewPrivileges = true;
-          # Doty installs the Portless CA through security.pki.certificateFiles.
+          # Apostrophe installs the Portless CA through security.pki.certificateFiles.
           ExecStart = "${portless}/bin/portless proxy start --foreground --port 443 --https --skip-trust";
           Restart = "on-failure";
           RestartSec = 2;

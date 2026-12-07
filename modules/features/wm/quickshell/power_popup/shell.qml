@@ -51,7 +51,7 @@ Scope {
     signal requestClose
 
     function executeAction(action) {
-        Quickshell.execDetached([root.homeDir + "/.config/quickshell/power_popup/wabi_power", action]);
+        Quickshell.execDetached([root.homeDir + "/.config/quickshell/power_popup/apos_power", action]);
         root.requestClose();
     }
 
@@ -81,7 +81,7 @@ Scope {
     }
 
     Process {
-        command: [root.homeDir + "/.config/quickshell/power_popup/wabi_power", "can-hibernate"]
+        command: [root.homeDir + "/.config/quickshell/power_popup/apos_power", "can-hibernate"]
         running: true
         stdout: StdioCollector {
             onStreamFinished: root.hibernateAvailable = text.trim() === "true"

@@ -8,8 +8,8 @@
       ...
     }:
     let
-      sleepHelper = lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.doty-sleep;
-      hyprlandSession = pkgs.writeShellScript "doty-hyprland-session" ''
+      sleepHelper = lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.apos-sleep;
+      hyprlandSession = pkgs.writeShellScript "apos-hyprland-session" ''
         exec ${lib.getExe' config.systemd.package "systemd-cat"} --identifier=uwsm \
           ${lib.getExe pkgs.uwsm} start -e -D Hyprland hyprland.desktop
       '';
@@ -55,7 +55,7 @@
         "parazeeknova"
       ];
 
-      doty.caretSuggestions = {
+      apos.caretSuggestions = {
         enable = true;
         neural = true;
         personalization = true;
@@ -93,7 +93,7 @@
       # -- Automatic cleanup --
       nix.gc.automatic = true;
       nix.gc.dates = "daily";
-      # Doty prunes system generations only after a healthy activation.
+      # Apostrophe prunes system generations only after a healthy activation.
       nix.settings.auto-optimise-store = true;
 
       # -- Storage Optimization --
@@ -238,7 +238,7 @@
         '';
       };
       systemd.services.asusd.restartTriggers = [ config.environment.etc."asusd/asusd.ron".source ];
-      systemd.services.doty-battery-sleep = {
+      systemd.services.apos-battery-sleep = {
         description = "Record battery drain and hardware residency across sleep";
         wantedBy = [ "sleep.target" ];
         before = [ "sleep.target" ];
@@ -250,9 +250,9 @@
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
-          RuntimeDirectory = "doty-battery-sleep";
+          RuntimeDirectory = "apos-battery-sleep";
           RuntimeDirectoryPreserve = true;
-          StateDirectory = "doty-battery-sleep";
+          StateDirectory = "apos-battery-sleep";
           ExecStart = "${sleepHelper} before";
           ExecStop = "${sleepHelper} after";
         };
@@ -284,8 +284,8 @@
         extraPackages = [ pkgs.intel-media-driver ];
       };
       services.udev.extraRules = ''
-        SUBSYSTEM=="drm", ENV{DEVTYPE}=="drm_minor", KERNEL=="card[0-9]*", KERNELS=="0000:01:00.0", SYMLINK+="dri/doty-nvidia"
-        SUBSYSTEM=="drm", ENV{DEVTYPE}=="drm_minor", KERNEL=="card[0-9]*", KERNELS=="0000:00:02.0", SYMLINK+="dri/doty-intel"
+        SUBSYSTEM=="drm", ENV{DEVTYPE}=="drm_minor", KERNEL=="card[0-9]*", KERNELS=="0000:01:00.0", SYMLINK+="dri/apos-nvidia"
+        SUBSYSTEM=="drm", ENV{DEVTYPE}=="drm_minor", KERNEL=="card[0-9]*", KERNELS=="0000:00:02.0", SYMLINK+="dri/apos-intel"
       '';
       hardware.nvidia = {
         modesetting.enable = true;

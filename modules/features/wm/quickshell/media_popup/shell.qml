@@ -10,7 +10,7 @@ import "bar_attachment" as Bar
 Scope {
     id: root
 
-    readonly property string commandGroup: Quickshell.env("WABI_MEDIA_GROUP")
+    readonly property string commandGroup: Quickshell.env("APOS_MEDIA_GROUP")
     property bool searchOpen: commandGroup.length > 0
     readonly property var themeObject: theme
     property string homeDir: Quickshell.env("HOME")
@@ -98,16 +98,16 @@ Scope {
     }
 
     function mediaCommand(args) {
-        return ["wabi-desktop", "media-status"].concat(args || []);
+        return ["apos", "media-status"].concat(args || []);
     }
 
     property var afterClose: []
 
     function desktop(...args) {
         if ((args[0] === "capture" && args.length === 2) || (args[0] === "capture" && args[1] !== "ocr") || (args[0] === "record" && args[1] === "start")) {
-            afterClose = ["wabi-desktop"].concat(args);
+            afterClose = ["apos"].concat(args);
         } else {
-            Quickshell.execDetached(["wabi-desktop"].concat(args));
+            Quickshell.execDetached(["apos"].concat(args));
         }
     }
 
@@ -186,7 +186,7 @@ Scope {
     function openInViewer(asset, screenObj) {
         if (!asset || asset.deleted || !asset.source_path)
             return;
-        Quickshell.execDetached(["/run/current-system/sw/bin/wabi-desktop", "view", asset.type === "recording" ? "recording" : "image", asset.source_path, String(asset.width || 0), String(asset.height || 0), screenObj?.name ?? ""]);
+        Quickshell.execDetached(["/run/current-system/sw/bin/apos", "view", asset.type === "recording" ? "recording" : "image", asset.source_path, String(asset.width || 0), String(asset.height || 0), screenObj?.name ?? ""]);
         root.requestClose();
     }
 
@@ -450,7 +450,7 @@ Scope {
     Process {
         id: recordingStatusProc
 
-        command: ["wabi-desktop", "record", "status"]
+        command: ["apos", "record", "status"]
         running: false
 
         stdout: StdioCollector {
@@ -892,7 +892,7 @@ Scope {
                                 initialGroup: root.commandGroup
                                 onOpened: win.setSearchOpen(true)
                                 onChosen: command => {
-                                    root.afterClose = ["wabi-desktop", "menu", "run-action", command];
+                                    root.afterClose = ["apos", "menu", "run-action", command];
                                     win.closePopup();
                                 }
                                 onDismissed: win.setSearchOpen(false)

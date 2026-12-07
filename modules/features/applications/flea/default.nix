@@ -81,7 +81,7 @@
     in
     {
       packages.flea-theme = pkgs.writeShellApplication {
-        name = "doty-flea-theme";
+        name = "apos-flea-theme";
         runtimeInputs = with pkgs; [
           coreutils
           jq
@@ -238,15 +238,15 @@
 
       home-manager.users.parazeeknova.systemd.user = {
         services.flea-theme = {
-          Unit.Description = "Apply the Doty palette to Flea";
+          Unit.Description = "Apply the Apostrophe palette to Flea";
           Service = {
             Type = "oneshot";
-            ExecStart = "${packages.flea-theme}/bin/doty-flea-theme";
+            ExecStart = "${packages.flea-theme}/bin/apos-flea-theme";
           };
           Install.WantedBy = [ "default.target" ];
         };
         paths.flea-theme = {
-          Unit.Description = "Watch for Doty palette changes";
+          Unit.Description = "Watch for Apostrophe palette changes";
           Path.PathChanged = "%h/.cache/quickshell/colors.json";
           Install.WantedBy = [ "default.target" ];
         };

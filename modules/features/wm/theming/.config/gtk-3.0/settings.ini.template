@@ -1,5 +1,5 @@
 [Settings]
-gtk-theme-name=wabi
+gtk-theme-name=apos
 gtk-icon-theme-name={{gtk_icon_theme}}
 gtk-font-name=FiraCode Nerd Font 9
 gtk-cursor-theme-name=capitaine-cursors

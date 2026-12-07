@@ -10,23 +10,23 @@ use anyhow::{Context, Result, ensure};
 
 fn compose(initial: &str, single_line: bool) -> Result<Option<String>> {
     let config =
-        std::env::var_os("DOTY_CARET_COMPOSER").context("Composer QML is not configured")?;
+        std::env::var_os("APOS_CARET_COMPOSER").context("Composer QML is not configured")?;
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").context("Wayland runtime is unavailable")?;
     let directory = tempfile::Builder::new()
-        .prefix("doty-compose-")
+        .prefix("apos-compose-")
         .tempdir_in(runtime)?;
     let input = directory.path().join("input");
     let output = directory.path().join("output");
     fs::write(&input, initial)?;
     let quickshell =
-        std::env::var_os("DOTY_CARET_QUICKSHELL").unwrap_or_else(|| "quickshell".into());
+        std::env::var_os("APOS_CARET_QUICKSHELL").unwrap_or_else(|| "quickshell".into());
     let status = Command::new(quickshell)
         .arg("--path")
         .arg(config)
-        .env("DOTY_COMPOSE_INPUT", input)
-        .env("DOTY_COMPOSE_OUTPUT", &output)
+        .env("APOS_COMPOSE_INPUT", input)
+        .env("APOS_COMPOSE_OUTPUT", &output)
         .env(
-            "DOTY_COMPOSE_SINGLE_LINE",
+            "APOS_COMPOSE_SINGLE_LINE",
             if single_line { "1" } else { "0" },
         )
         .env("QT_QPA_PLATFORM", "wayland")
@@ -92,7 +92,7 @@ pub fn tmux(socket: PathBuf, pane: OsString) -> Result<()> {
     );
 
     // A private buffer targets the original pane, independent of X/Wayland focus.
-    let buffer = format!("doty-caret-{}", std::process::id());
+    let buffer = format!("apos-caret-{}", std::process::id());
     let mut child = Command::new("tmux")
         .arg("-S")
         .arg(&socket)

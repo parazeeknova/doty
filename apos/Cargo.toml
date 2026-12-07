@@ -1,0 +1,282 @@
+[package]
+name = "apos"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+members = ["notifications/helpers"]
+resolver = "3"
+
+[features]
+update-log = ["dep:console"]
+cursor-converter = ["dep:image", "image/ico"]
+webapp-tray = ["dep:ksni"]
+wallpaper-stash = [
+  "dep:anyhow",
+  "dep:image",
+  "dep:notify",
+  "dep:ort",
+  "dep:sha2",
+  "dep:tokenizers",
+]
+
+[dependencies]
+console = { version = "0.16.6", optional = true }
+ksni = { version = "0.3.8", default-features = false, features = [
+  "async-io",
+  "blocking",
+], optional = true }
+anyhow = { version = "1", optional = true }
+image = { version = "0.25", default-features = false, features = [
+  "png",
+], optional = true }
+notify = { version = "8", optional = true }
+ort = { version = "=2.0.0-rc.12", default-features = false, features = [
+  "std",
+  "load-dynamic",
+  "api-24",
+  "cuda",
+], optional = true }
+sha2 = { version = "0.10", optional = true }
+tokenizers = { version = "0.22", default-features = false, features = [
+  "fancy-regex",
+], optional = true }
+libc = "0.2"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+toml = "1.1.2"
+rusqlite = { version = "0.40.1", features = ["bundled"] }
+tempfile = "3"
+url = "2.5"
+
+[lib]
+name = "apos"
+path = "src/lib.rs"
+
+[[bin]]
+name = "apos-log"
+path = "launcher/log.rs"
+required-features = ["update-log"]
+
+[[bin]]
+name = "get_apps_list"
+path = "src/bin/apps/apps.rs"
+
+[[bin]]
+name = "get_recents_list"
+path = "src/bin/apps/recents.rs"
+
+[[bin]]
+name = "apos-desktop"
+path = "src/bin/desktop/main.rs"
+
+[[bin]]
+name = "apos-webapp"
+path = "src/bin/desktop/webapp_host.rs"
+required-features = ["webapp-tray"]
+
+[[bin]]
+name = "get_audio_status"
+path = "src/bin/devices/audio.rs"
+
+[[bin]]
+name = "get_bluetooth_status"
+path = "src/bin/devices/bluetooth.rs"
+
+[[bin]]
+name = "get_brightness_status"
+path = "src/bin/devices/brightness.rs"
+
+[[bin]]
+name = "kbd_aura"
+path = "src/bin/devices/kbd_aura.rs"
+
+[[bin]]
+name = "mtp_notify"
+path = "src/bin/devices/mtp_notify.rs"
+
+[[bin]]
+name = "get_github_graph"
+path = "src/bin/github/github.rs"
+
+[[bin]]
+name = "get_github_repos"
+path = "src/bin/github/github_repos.rs"
+
+[[bin]]
+name = "get_ports_status"
+path = "src/bin/network/ports.rs"
+
+[[bin]]
+name = "get_network_status"
+path = "src/bin/network/status/main.rs"
+
+[[bin]]
+name = "get_notif_status"
+path = "src/bin/notifications/notif.rs"
+
+[[bin]]
+name = "notif_store"
+path = "src/bin/notifications/notif_store.rs"
+
+[[bin]]
+name = "battery_daemon"
+path = "src/bin/power/battery/daemon.rs"
+
+[[bin]]
+name = "log_battery"
+path = "src/bin/power/battery/log.rs"
+
+[[bin]]
+name = "get_battery_status"
+path = "src/bin/power/battery/status.rs"
+
+[[bin]]
+name = "apos_power"
+path = "src/bin/power/power.rs"
+
+[[bin]]
+name = "apos-sleep"
+path = "src/bin/power/sleep.rs"
+
+[[bin]]
+name = "caffeine"
+path = "src/bin/session/activity/caffeine.rs"
+
+[[bin]]
+name = "get_screentime_status"
+path = "src/bin/session/activity/get_screentime_status.rs"
+
+[[bin]]
+name = "screensaver_inhibit"
+path = "src/bin/session/activity/screensaver_inhibit.rs"
+
+[[bin]]
+name = "screentime_daemon"
+path = "src/bin/session/activity/screentime_daemon.rs"
+
+[[bin]]
+name = "parse_binds"
+path = "src/bin/session/parse_binds.rs"
+
+[[bin]]
+name = "osdctl"
+path = "src/bin/session/widgets/osdctl.rs"
+
+[[bin]]
+name = "toggle_widgets"
+path = "src/bin/session/widgets/toggle_widgets.rs"
+
+[[bin]]
+name = "waybar_toggle"
+path = "src/bin/session/widgets/waybar_toggle.rs"
+
+[[bin]]
+name = "check_daemons"
+path = "src/bin/system/check_daemons.rs"
+
+[[bin]]
+name = "apos-freeze-sample"
+path = "src/bin/system/freeze/main.rs"
+
+[[bin]]
+name = "load_secrets"
+path = "src/bin/system/load_secrets.rs"
+
+[[bin]]
+name = "sd_gen"
+path = "src/bin/system/sd_gen.rs"
+
+[[bin]]
+name = "get_sysmon_status"
+path = "src/bin/system/sysmon.rs"
+
+[[bin]]
+name = "presets_lister"
+path = "src/bin/theme/presets_lister.rs"
+
+[[bin]]
+name = "theme_switcher"
+path = "src/bin/theme/switcher.rs"
+
+[[bin]]
+name = "set_wallpaper"
+path = "src/bin/theme/wallpaper/set_wallpaper.rs"
+
+[[bin]]
+name = "toggle_wallpaper_pause"
+path = "src/bin/theme/wallpaper/toggle_wallpaper_pause.rs"
+
+[[bin]]
+name = "wallpaper_thumb_watcher"
+path = "src/bin/theme/wallpaper/watcher.rs"
+
+[[bin]]
+name = "get_sunset_status"
+path = "src/bin/time/sunset.rs"
+
+[[bin]]
+name = "world_clock"
+path = "src/bin/time/world_clock/main.rs"
+
+[[bin]]
+name = "update_bun"
+path = "src/bin/updates/update_bun.rs"
+
+[[bin]]
+name = "update_cua"
+path = "src/bin/updates/update_cua.rs"
+
+[[bin]]
+name = "update_flea"
+path = "src/bin/updates/update_flea.rs"
+
+[[bin]]
+name = "update_herdr"
+path = "src/bin/updates/update_herdr.rs"
+
+[[bin]]
+name = "update_hypr_plugins"
+path = "src/bin/updates/update_hypr_plugins.rs"
+
+[[bin]]
+name = "update_portless"
+path = "src/bin/updates/update_portless.rs"
+
+[[bin]]
+name = "update_t3code"
+path = "src/bin/updates/update_t3code.rs"
+
+[[bin]]
+name = "update_terminal_browser"
+path = "src/bin/updates/update_terminal_browser.rs"
+
+[[bin]]
+name = "update_terminal_code"
+path = "src/bin/updates/update_terminal_code.rs"
+
+[[bin]]
+name = "get_podman_status"
+path = "src/bin/virtualization/podman.rs"
+
+[[bin]]
+name = "get_vm_status"
+path = "src/bin/virtualization/vm.rs"
+
+[[bin]]
+name = "windholes"
+path = "src/bin/virtualization/windholes.rs"
+
+[[bin]]
+name = "wallpaper-stash"
+path = "src/bin/theme/stash/main.rs"
+required-features = ["wallpaper-stash"]
+
+[[bin]]
+name = "apos-windows-vm"
+path = "src/bin/virtualization/windows_vm.rs"
+
+[[bin]]
+name = "convert_cursor_theme"
+path = "src/bin/theme/convert_cursor_theme.rs"
+required-features = ["cursor-converter"]

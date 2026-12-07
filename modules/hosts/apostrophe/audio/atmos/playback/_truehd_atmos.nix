@@ -1,7 +1,7 @@
 { pkgs, pipewire }:
 let
   renderer = pkgs.rustPlatform.buildRustPackage (finalAttrs: {
-    pname = "doty-truehd-render";
+    pname = "apos-truehd-render";
     version = "0.1.0";
     src = pkgs.fetchFromGitHub {
       owner = "kristofferR";
@@ -32,12 +32,12 @@ let
           '';
         };
     postPatch = ''
-      install -Dm644 ${./doty_truehd_render.rs} src/bin/doty-truehd-render.rs
+      install -Dm644 ${./apos_truehd_render.rs} src/bin/apos-truehd-render.rs
     '';
   });
 in
 pkgs.writeShellApplication {
-  name = "doty-truehd-play";
+  name = "apos-truehd-play";
   runtimeInputs = [
     pkgs.ffmpeg
     pkgs.jq
@@ -54,7 +54,7 @@ pkgs.writeShellApplication {
       shift
     fi
     if (( $# < 1 || $# > 2 )); then
-      echo 'Usage: doty-truehd-play [--video] [--] FILE [AUDIO_TRACK]' >&2
+      echo 'Usage: apos-truehd-play [--video] [--] FILE [AUDIO_TRACK]' >&2
       exit 2
     fi
     if [[ ! -f "$1" ]]; then
@@ -78,7 +78,7 @@ pkgs.writeShellApplication {
       # numbers so millisecond Matroska timestamps cannot produce duplicate DTS.
       ffmpeg -nostdin -v error -i "$input" -map "0:a:$track" -c copy \
         -bsf:a 'setts=ts=N' -f truehd - \
-        | doty-truehd-render "$rate"
+        | apos-truehd-render "$rate"
     }
 
     if ! "$video"; then

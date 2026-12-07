@@ -15,7 +15,7 @@
 +    const QFileInfo file(path);
 +    const auto suffix = file.suffix().toLower();
 +    if (path == m_path && file.isFile() && (suffix == QStringLiteral("png") || suffix == QStringLiteral("heic"))) {
-+        const QString viewer = hyprcapture::ui::trustedSystemProgram(QStringLiteral("wabi-desktop"));
++        const QString viewer = hyprcapture::ui::trustedSystemProgram(QStringLiteral("apos"));
 +        if (!viewer.isEmpty()) {
 +            auto size = QImageReader(path).size();
 +            if (size.isEmpty() && suffix == QStringLiteral("heic")) {

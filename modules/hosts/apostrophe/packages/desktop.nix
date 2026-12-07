@@ -65,7 +65,7 @@
         meta.mainProgram = "blender";
       });
       whatsappSlim =
-        pkgs.runCommand "doty-whatsapp-slim"
+        pkgs.runCommand "apos-whatsapp-slim"
           {
             manifest = builtins.toJSON {
               manifest_version = 3;
@@ -99,11 +99,11 @@
             cp ${./whatsapp-slim.css} "$out/whatsapp.css"
           '';
       heliumPackage = inputs.helium.packages.${pkgs.stdenv.hostPlatform.system}.default;
-      heliumWebAppPolicy = pkgs.writeText "doty-helium-webapps.json" (
+      heliumWebAppPolicy = pkgs.writeText "apos-helium-webapps.json" (
         builtins.toJSON { DeveloperToolsAvailability = 2; }
       );
       helium = pkgs.symlinkJoin {
-        name = "doty-helium";
+        name = "apos-helium";
         paths = [ heliumPackage ];
         inherit (heliumPackage) meta;
         postBuild = ''
@@ -127,7 +127,7 @@
                 # Helium applies managed policies to the entire browser process.
                 exec ${pkgs.bubblewrap}/bin/bwrap --bind / / --dev-bind /dev /dev \
                   --overlay-src /etc --tmp-overlay /etc \
-                  --ro-bind ${heliumWebAppPolicy} /etc/chromium/policies/managed/doty-webapps.json \
+                  --ro-bind ${heliumWebAppPolicy} /etc/chromium/policies/managed/apos-webapps.json \
                   -- @helium@ "$@" --user-data-dir="$config_dir/net.imput.helium-webapps"
                 ;;
             esac
@@ -154,7 +154,7 @@
 
       programs.gpu-screen-recorder.enable = true;
 
-      environment.pathsToLink = [ "/libexec/wabi" ];
+      environment.pathsToLink = [ "/libexec/apos" ];
       environment.systemPackages = with pkgs; [
         # -- Web --
         google-chrome
@@ -176,8 +176,8 @@
         losslesscut
 
         # -- Wayland / Hyprland --
-        self.packages.${pkgs.stdenv.hostPlatform.system}.wabi-desktop
-        self.packages.${pkgs.stdenv.hostPlatform.system}.wabi-runtime
+        self.packages.${pkgs.stdenv.hostPlatform.system}.apos-desktop
+        self.packages.${pkgs.stdenv.hostPlatform.system}.apos-runtime
         uwsm
         pyprland
         awww

@@ -7,9 +7,9 @@
       ...
     }:
     {
-      imports = [ self.nixosModules.dotyWindowsVm ];
+      imports = [ self.nixosModules.aposWindowsVm ];
 
-      doty.windowsVm = {
+      apos.windowsVm = {
         enable = true;
         ramGiB = 16;
         vcpus = 10;

@@ -30,7 +30,7 @@
         set -g fzf_preview_dir_cmd eza --all --color=always
       '';
 
-      home-manager.users.parazeeknova.xdg.configFile."fish/conf.d/doty-plugins.fish".text = ''
+      home-manager.users.parazeeknova.xdg.configFile."fish/conf.d/apos-plugins.fish".text = ''
         set -g fifc_keybinding shift-tab
         # Keep the existing ga, gd, and other Git shortcuts.
         set -gx FORGIT_NO_ALIASES 1
@@ -79,8 +79,8 @@
 
           fzf_configure_bindings --directory=ctrl-t --history=ctrl-r
 
-          bind up __doty_history_up
-          bind --mode insert up __doty_history_up
+          bind up __apos_history_up
+          bind --mode insert up __apos_history_up
           bind ctrl-backspace backward-kill-word
           bind --mode insert ctrl-backspace backward-kill-word
           bind ctrl-delete kill-token

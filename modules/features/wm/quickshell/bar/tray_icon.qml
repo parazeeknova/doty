@@ -11,9 +11,9 @@ Image {
 
     readonly property string artworkFile: {
         switch (trayItem?.id) {
-        case "wabi-whatsapp":
+        case "apos-whatsapp":
             return "icons/whatsapp.svg";
-        case "wabi-youtube-music":
+        case "apos-youtube-music":
             return "icons/youtube-music.svg";
         default:
             return "";

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Stage the profile and the signed firmware INF from the same driver bundle
 # Dockur uses. The archive has hard links between versions of the INF.
-if [ -d /doty-oem ]; then
+if [ -d /apos-oem ]; then
     driver_dir=$(mktemp -d) || return 1
     tar -xJf /var/drivers.txz -C "$driver_dir" ./qemufwcfg || return 1
     mkdir -p /oem/qemufwcfg || return 1
-    cp -R /doty-oem/. /oem/ || return 1
+    cp -R /apos-oem/. /oem/ || return 1
     cp "$driver_dir"/qemufwcfg/w11/amd64/qemufwcfg.{inf,cat} /oem/qemufwcfg/ || return 1
 fi
 

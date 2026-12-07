@@ -106,7 +106,7 @@ type = "fetch"
 url = "github:yayuuu/hyprland-scroll-overview/9a658551a962dd788017734bfb8b37c80d11d522"
 type = "fetch"
 
-# Omarchy apps are built from source by Doty.
+# Omarchy apps are built from source by Apostrophe.
 [inputs.omarchy-monologue]
 url = "github:omacom/monologue"
 type = "fetch"

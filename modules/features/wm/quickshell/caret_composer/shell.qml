@@ -13,7 +13,7 @@ ShellRoot {
     readonly property color surface: palette.bg || "#242633"
     readonly property color foreground: palette.fg || "#e8e9f2"
     readonly property color accent: palette.accent || "#aabaff"
-    readonly property bool singleLine: Quickshell.env("DOTY_COMPOSE_SINGLE_LINE") === "1"
+    readonly property bool singleLine: Quickshell.env("APOS_COMPOSE_SINGLE_LINE") === "1"
     property bool saving: false
     property string errorMessage: ""
 
@@ -54,7 +54,7 @@ ShellRoot {
     FileView {
         id: input
 
-        path: Quickshell.env("DOTY_COMPOSE_INPUT")
+        path: Quickshell.env("APOS_COMPOSE_INPUT")
         onLoaded: {
             editor.text = text();
             editor.cursorPosition = editor.length;
@@ -65,7 +65,7 @@ ShellRoot {
     FileView {
         id: output
 
-        path: Quickshell.env("DOTY_COMPOSE_OUTPUT")
+        path: Quickshell.env("APOS_COMPOSE_OUTPUT")
         preload: false
         printErrors: false
         onSaved: Qt.quit()
@@ -79,7 +79,7 @@ ShellRoot {
         implicitWidth: 610
         implicitHeight: 244
         minimumSize: Qt.size(340, 180)
-        title: "Doty Prompt Composer"
+        title: "Apostrophe Prompt Composer"
         color: root.glassEnabled ? Qt.alpha(root.background, 0.85) : root.background
         onVisibleChanged: if (!visible)
             Qt.quit()

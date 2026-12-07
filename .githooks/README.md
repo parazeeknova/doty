@@ -1,12 +1,12 @@
-# Doty pre-commit checks
+# Apostrophe pre-commit checks
 
 Run `make hooks-install` once per clone. Git compiles and caches the Rust
 runner on first use. The hook loads the pinned Nix development shell when it
-needs additional tools. The first Wabi check may fetch Cargo dependencies.
+needs additional tools. The first Apos check may fetch Cargo dependencies.
 
 | Files | Checks |
 | --- | --- |
-| Rust | rustfmt, Wabi Clippy, and standalone compilation for the Doty launcher |
+| Rust | rustfmt, Apos Clippy, and standalone compilation for the Apos launcher |
 | QML and Quickshell JavaScript | qmlformat and selected qmllint checks |
 | Nix | nixfmt, Nix parsing, and Statix |
 | Lua | StyLua and Luacheck syntax and global checks |
@@ -21,16 +21,16 @@ passes. It preserves unstaged edits and stops if formatting overlaps them.
 `make hooks-check` checks staged content without applying fixes. App-specific
 theme formats, generated data, and encrypted YAML retain their structure.
 
-Use snake_case for source filenames, Wabi preset filenames, and Quickshell
+Use snake_case for source filenames, Apos preset filenames, and Quickshell
 directories, helpers, and QML files. Register reusable components under their
 PascalCase type names in the local `qmldir`. The shared theme uses `Theme.qml`,
 and Quickshell loads `shell.qml` as its entry point. Cargo manifests and upstream
-loader files follow their external filename conventions. Existing Wabi command
+loader files follow their external filename conventions. Existing Apos command
 names and preset IDs keep their spellings.
 
 ## Notification helpers
 
-Doty's Hyprland session adds the packaged `Wabi.Notifications` module to Qt's
+Apostrophe's Hyprland session adds the packaged `Apos.Notifications` module to Qt's
 import path. To try a local build in the current session, run
-`nix develop --command make -C wabi notification-plugin` and point
-`QML_IMPORT_PATH` at `wabi/target/notification_plugin/lib/qt-6/qml`.
+`nix develop --command make -C apos notification-plugin` and point
+`QML_IMPORT_PATH` at `apos/target/notification_plugin/lib/qt-6/qml`.

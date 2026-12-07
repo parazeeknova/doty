@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Effects
 import Quickshell
 
-import Wabi.Notifications
+import Apos.Notifications
 
 Item {
     id: card
@@ -81,7 +81,7 @@ Item {
     readonly property bool hasProgress: Number(row.progress) >= 0 && Number(row.progress) <= 100
     readonly property bool hasReply: row.hasInlineReply === true
     readonly property string ageText: ago()
-    readonly property bool anonymous: row.app === "doty-notify" || row.app === "omarchy-action" || row.app === "notify-send"
+    readonly property bool anonymous: row.app === "apos-notify" || row.app === "omarchy-action" || row.app === "notify-send"
     readonly property bool glyphLed: NotificationHelpers.invoke("summaryStartsWithGlyph", [row.summary])
     readonly property real contentPaddingY: hasBody || hasProgress ? 9 : 7
 
@@ -140,8 +140,8 @@ Item {
     }
 
     readonly property bool hasThumb: rawThumbUrl !== "" || resolvedIconUrl !== ""
-    readonly property bool screenshotPreview: row.app === "Wabi" && row.summary === "Screenshot saved" && rawThumbUrl !== ""
-    readonly property bool wallpaperPreview: row.app === "Doty Wallpaper" && rawThumbUrl !== ""
+    readonly property bool screenshotPreview: row.app === "Apostrophe" && row.summary === "Screenshot saved" && rawThumbUrl !== ""
+    readonly property bool wallpaperPreview: row.app === "Apostrophe Wallpaper" && rawThumbUrl !== ""
     readonly property string glyphText: String(row.glyph || "")
     readonly property string badgeChar: {
         var src = String(row.source || row.app || "N").trim();

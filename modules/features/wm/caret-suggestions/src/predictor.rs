@@ -1142,8 +1142,8 @@ mod tests {
     #[test]
     fn manual_boundaries_and_late_confirmation() {
         assert_eq!(
-            typed_boundary(&end("the dotyword"), &end("the dotyword ")),
-            Some(("the".into(), "dotyword".into()))
+            typed_boundary(&end("the aposword"), &end("the aposword ")),
+            Some(("the".into(), "aposword".into()))
         );
         assert!(typed_boundary(&end("my @handle"), &end("my name ")).is_none());
         assert!(end("the next").confirms(&end("the ")));
@@ -1155,10 +1155,10 @@ mod tests {
         let predictor = Predictor::new();
         let mut user = PersonalWords::default();
         for _ in 0..20 {
-            user.add("welcome", "dotyword", 1);
+            user.add("welcome", "aposword", 1);
         }
-        let slots = predictor.predict(&Request::new(&end("welcome doty")).unwrap(), &user);
-        assert_eq!(slots[1].as_ref().unwrap().label, "dotyword");
+        let slots = predictor.predict(&Request::new(&end("welcome apos")).unwrap(), &user);
+        assert_eq!(slots[1].as_ref().unwrap().label, "aposword");
     }
 
     #[test]

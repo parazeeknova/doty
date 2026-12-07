@@ -2,7 +2,7 @@ Roman Hindi prediction data
 
 Derived from LingoIITGN PHINC and the Roman-script rows of LingoIITGN COMI-LINGUA,
 both CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
-Doty retains aggregate counts and filtered short continuations.
+Apostrophe retains aggregate counts and filtered short continuations.
 
 PHINC dataset: https://huggingface.co/datasets/LingoIITGN/PHINC
 COMI-LINGUA dataset: https://huggingface.co/datasets/LingoIITGN/COMI-LINGUA

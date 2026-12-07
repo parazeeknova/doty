@@ -36,7 +36,7 @@
 -    arguments << (title.isEmpty() ? QStringLiteral("HyprCapture") : title) << body;
 +    if (!actions.isEmpty()) {
 +        const auto serialized = QString::fromUtf8(QJsonDocument(actions).toJson(QJsonDocument::Compact));
-+        arguments << QStringLiteral("--hint=string:doty-actions:%1").arg(serialized);
++        arguments << QStringLiteral("--hint=string:apos-actions:%1").arg(serialized);
 +    }
 +    arguments << QStringLiteral("--") << (title.isEmpty() ? QStringLiteral("HyprCapture") : title) << body;
      // notify-send returns after the notification daemon replies to Notify;
@@ -58,7 +58,7 @@
 +        }
 +        const QJsonArray actions{
 +            QJsonObject{{QStringLiteral("label"), QStringLiteral("Copy text")},
-+                        {QStringLiteral("argv"), QJsonArray{QStringLiteral("wabi-desktop"), QStringLiteral("capture"),
++                        {QStringLiteral("argv"), QJsonArray{QStringLiteral("apos"), QStringLiteral("capture"),
 +                                                           QStringLiteral("ocr"), previewPath}}},
 +            QJsonObject{{QStringLiteral("label"), QStringLiteral("Open folder")},
 +                        {QStringLiteral("argv"), QJsonArray{QStringLiteral("xdg-open"), fileInfo.absolutePath()}}},

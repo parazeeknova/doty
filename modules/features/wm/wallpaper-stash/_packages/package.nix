@@ -1,6 +1,6 @@
 {
   lib,
-  buildWabi,
+  buildApos,
   makeWrapper,
   pkg-config,
   sqlite,
@@ -20,11 +20,11 @@
 let
   ortCuda = callPackage ./ort_cuda.nix { };
 in
-buildWabi {
+buildApos {
   pname = "wallpaper-stash";
   version = "0.1.0";
-  src = lib.cleanSource ../../../../../wabi;
-  cargoLock.lockFile = ../../../../../wabi/Cargo.lock;
+  src = lib.cleanSource ../../../../../apos;
+  cargoLock.lockFile = ../../../../../apos/Cargo.lock;
   buildFeatures = [ "wallpaper-stash" ];
   cargoBuildFlags = [
     "--bin"

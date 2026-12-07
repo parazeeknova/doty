@@ -12,9 +12,9 @@ constexpr int frameHeaderSize = 24;
 } // namespace
 
 CaretRenderer::CaretRenderer(QObject *parent) : QObject(parent) {
-    const auto socket = qEnvironmentVariable("DOTY_CARET_RENDER_SOCKET");
+    const auto socket = qEnvironmentVariable("APOS_CARET_RENDER_SOCKET");
     if (socket.isEmpty()) {
-        qWarning("DOTY_CARET_RENDER_SOCKET is required");
+        qWarning("APOS_CARET_RENDER_SOCKET is required");
         return;
     }
 

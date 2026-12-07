@@ -21,7 +21,7 @@ PanelWindow {
 
     function acceptsPath(path) {
         const runtime = Quickshell.env("XDG_RUNTIME_DIR") + "/";
-        return path.startsWith(runtime) && /^doty-auth\.[a-zA-Z0-9]{10}\/password$/.test(path.slice(runtime.length));
+        return path.startsWith(runtime) && /^apos-auth\.[a-zA-Z0-9]{10}\/password$/.test(path.slice(runtime.length));
     }
 
     function open(screen, path, mode) {

@@ -6,7 +6,7 @@ hl.layer_rule({
 
 hl.window_rule({
 	name = "recording-webcam",
-	match = { class = "^wabi-webcam$" },
+	match = { class = "^apos-webcam$" },
 	float = true,
 	pin = true,
 	no_initial_focus = true,
@@ -58,7 +58,7 @@ hl.window_rule({
 })
 
 hl.window_rule({
-	name = "doty-windows-vm",
+	name = "apos-windows-vm",
 	match = {
 		initial_class = "^com[.]freerdp[.]client[.]sdl3$",
 		initial_title = "^Windows 11 VM$",
@@ -216,7 +216,7 @@ hl.layer_rule({
 hl.layer_rule({
 	name = "wallpaper-transition",
 	match = {
-		namespace = "^doty-wallpaper-transition$",
+		namespace = "^apos-wallpaper-transition$",
 	},
 	no_anim = true,
 })
@@ -324,9 +324,9 @@ hl.window_rule({
 })
 
 hl.window_rule({
-	name = "pypr-doty-update-scratchpad",
+	name = "pypr-apos-update-scratchpad",
 	match = {
-		class = "^kitty\\.doty-update$",
+		class = "^kitty\\.apos-update$",
 	},
 	float = true,
 	animation = "slide left",
@@ -434,6 +434,6 @@ hl.window_rule({
 
 hl.layer_rule({
 	name = "stage-manager",
-	match = { namespace = "^doty-stage-manager$" },
+	match = { namespace = "^apos-stage-manager$" },
 	no_anim = true,
 })

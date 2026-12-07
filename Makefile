@@ -1,11 +1,11 @@
 .PHONY: sync rebuild hooks-install hooks-check
 
 sync:
-	$(MAKE) -C wabi install
+	$(MAKE) -C apos install
 
 rebuild:
-	@if command -v doty >/dev/null; then exec doty $(ARGS); fi; \
-	exec nix run .#doty -- $(ARGS)
+	@if command -v apos >/dev/null; then exec apos $(ARGS); fi; \
+	exec nix run .#apos -- $(ARGS)
 
 hooks-install:
 	git config --local core.hooksPath .githooks

@@ -1,0 +1,168 @@
+Window.SetBackgroundTopColor(@background@);
+Window.SetBackgroundBottomColor(@background@);
+
+staticWordmark = Image("beams-@lastFrame@.png");
+fieldImage = Image("field.png");
+placeholderImage = Image.Text("Disk passphrase", @foreground@, 0.78, "DejaVu Sans 13");
+
+field = Sprite(fieldImage);
+wordmark = Sprite();
+promptLabel = Sprite();
+entry = Sprite();
+messageLabel = Sprite();
+asking = 0;
+prompt = "";
+message = "";
+promptImage = NULL;
+entryImage = NULL;
+messageImage = NULL;
+animationStarted = 0;
+nextFrame = 0;
+wordmarkImage = staticWordmark;
+scaledWordmarkImage = NULL;
+scaledWordmarkWidth = 0;
+scaledWordmarkAsking = 0;
+
+fun center(sprite, picture, x, y, z) {
+    sprite.SetPosition(x - picture.GetWidth() / 2, y - picture.GetHeight() / 2, z);
+}
+
+fun label(text, size, maxWidth) {
+    picture = Image.Text(text, @foreground@, 1, "DejaVu Sans " + size);
+    if (picture.GetWidth() > maxWidth) {
+        picture = picture.Scale(maxWidth, picture.GetHeight() * maxWidth / picture.GetWidth());
+    }
+    return picture;
+}
+
+fun refresh() {
+    x = Window.GetX() + Window.GetWidth() / 2;
+    y = Window.GetY() + Window.GetHeight() / 2;
+    asking = global.asking;
+    question = asking && global.prompt != "";
+    field.SetOpacity(asking);
+    entry.SetOpacity(asking);
+    promptLabel.SetOpacity(question);
+
+    picture = global.wordmarkImage;
+    maxWidth = Window.GetWidth() * 0.92;
+    wordmarkY = y;
+    if (asking) {
+        picture = staticWordmark;
+        maxWidth = Window.GetWidth() * 0.72;
+        if (maxWidth > 720) {
+            maxWidth = 720;
+        }
+        wordmarkY = y - 124;
+        center(field, fieldImage, x, y, 1);
+        center(entry, global.entryImage, x, y, 2);
+        if (question) {
+            center(promptLabel, global.promptImage, x, y - 50, 2);
+        }
+    }
+    width = picture.GetWidth();
+    if (width > maxWidth) {
+        width = Math.Int(maxWidth);
+    }
+    if (width != global.scaledWordmarkWidth || asking != global.scaledWordmarkAsking) {
+        global.scaledWordmarkImage = picture;
+        if (width < picture.GetWidth()) {
+            height = picture.GetHeight() * width / picture.GetWidth();
+            global.scaledWordmarkImage = picture.Scale(width, height);
+        }
+        wordmark.SetImage(global.scaledWordmarkImage);
+        global.scaledWordmarkWidth = width;
+        global.scaledWordmarkAsking = asking;
+    }
+    center(wordmark, global.scaledWordmarkImage, x, wordmarkY, 1);
+
+    showStatus = global.message != "" && (!asking || question);
+    messageLabel.SetOpacity(showStatus);
+    if (showStatus) {
+        messageY = y + 83;
+        if (!asking) {
+            messageY = y + global.scaledWordmarkImage.GetHeight() / 2 + 24;
+        }
+        center(messageLabel, global.messageImage, x, messageY, 2);
+    }
+}
+
+fun updateEntry(picture) {
+    global.asking = 1;
+    global.entryImage = picture;
+    entry.SetImage(picture);
+}
+
+fun displayPassword(text, count) {
+    global.prompt = "";
+    if (count <= 0) {
+        updateEntry(placeholderImage);
+    } else {
+        dots = "";
+        for (i = 0; i < count && i < 32; i++) {
+            dots += "•";
+        }
+        updateEntry(label(dots, 14, 312));
+    }
+}
+
+fun displayQuestion(text, answer) {
+    if (global.prompt != text) {
+        global.prompt = text;
+        global.promptImage = label(text, 13, Window.GetWidth() - 40);
+        promptLabel.SetImage(global.promptImage);
+    }
+    updateEntry(label(answer + " ", 13, 312));
+}
+
+fun displayNormal() {
+    global.asking = 0;
+    refresh();
+}
+
+fun showMessage(text) {
+    global.message = text;
+    global.messageImage = label(text, 11, Window.GetWidth() - 40);
+    messageLabel.SetImage(global.messageImage);
+}
+
+fun hideMessage(text) {
+    if (global.message == text) {
+        global.message = "";
+    }
+}
+
+fun startAnimation() {
+    if (!global.animationStarted && Plymouth.GetMode() == "boot") {
+        global.animationStarted = 1;
+        Plymouth.SetRefreshRate(25);
+    }
+}
+
+fun updateStatus(status) {
+    if (status == "apos-unlocked") {
+        startAnimation();
+    }
+}
+
+fun tick() {
+    if (global.animationStarted && !global.asking && global.nextFrame <= @lastFrame@) {
+        picture = Image("beams-" + global.nextFrame + ".png");
+        if (picture != NULL) {
+            global.wordmarkImage = picture;
+            global.scaledWordmarkWidth = 0;
+        }
+        global.nextFrame++;
+    }
+    refresh();
+}
+
+Plymouth.SetRefreshFunction(tick);
+Plymouth.SetDisplayPasswordFunction(displayPassword);
+Plymouth.SetDisplayQuestionFunction(displayQuestion);
+Plymouth.SetDisplayNormalFunction(displayNormal);
+Plymouth.SetDisplayMessageFunction(showMessage);
+Plymouth.SetHideMessageFunction(hideMessage);
+Plymouth.SetRootMountedFunction(startAnimation);
+Plymouth.SetUpdateStatusFunction(updateStatus);
+refresh();

@@ -20,30 +20,30 @@
         {
           config,
           osConfig,
-          dotyMcp,
+          aposMcp,
           ...
         }:
         let
           mcpConfig = ''
             [mcp_servers.openobserve]
-            url = "${dotyMcp.openobserve.url}"
+            url = "${aposMcp.openobserve.url}"
             startup_timeout_sec = 30
 
             [mcp_servers.openobserve.http_headers]
-            Authorization = "${dotyMcp.openobserve.headers.Authorization}"
+            Authorization = "${aposMcp.openobserve.headers.Authorization}"
 
             [mcp_servers.dokploy-primary]
-            command = "${dotyMcp.dokploy-primary.command}"
-            args = ${builtins.toJSON dotyMcp.dokploy-primary.args}
+            command = "${aposMcp.dokploy-primary.command}"
+            args = ${builtins.toJSON aposMcp.dokploy-primary.args}
             startup_timeout_sec = 60
 
             [mcp_servers.dokploy-primary.env]
-            DOKPLOY_URL = "${dotyMcp.dokploy-primary.env.DOKPLOY_URL}"
-            DOKPLOY_API_KEY = "${dotyMcp.dokploy-primary.env.DOKPLOY_API_KEY}"
-            DOKPLOY_REDACT_ENV = "${dotyMcp.dokploy-primary.env.DOKPLOY_REDACT_ENV}"
+            DOKPLOY_URL = "${aposMcp.dokploy-primary.env.DOKPLOY_URL}"
+            DOKPLOY_API_KEY = "${aposMcp.dokploy-primary.env.DOKPLOY_API_KEY}"
+            DOKPLOY_REDACT_ENV = "${aposMcp.dokploy-primary.env.DOKPLOY_REDACT_ENV}"
 
             [mcp_servers.podman]
-            command = "${dotyMcp.podman.command}"
+            command = "${aposMcp.podman.command}"
           '';
           python = pkgs.python3.withPackages (ps: [ ps.tomlkit ]);
           configPath = "${config.home.homeDirectory}/.codex/config.toml";
@@ -190,7 +190,7 @@
                 args = [
                     "-y",
                     "@modelcontextprotocol/server-filesystem",
-                    "/home/parazeeknova/doty",
+                    "/home/parazeeknova/apostrophe",
                     "/home/parazeeknova/Repository",
                     "/home/parazeeknova/Projects",
                     "/home/parazeeknova",

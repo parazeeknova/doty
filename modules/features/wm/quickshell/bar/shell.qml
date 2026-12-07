@@ -18,7 +18,7 @@ Scope {
     property string homeDir: Quickshell.env("HOME")
     property bool barEnabled: true
     property bool widgetsVisible: true
-    property bool ipcHidden: Quickshell.env("DOTY_BAR_START_HIDDEN") === "1"
+    property bool ipcHidden: Quickshell.env("APOS_BAR_START_HIDDEN") === "1"
     readonly property bool isVisible: root.barEnabled && root.widgetsVisible && !root.ipcHidden
 
     readonly property string barFont: "FiraCode Nerd Font"
@@ -211,7 +211,7 @@ Scope {
                 activeWindowInitProc.running = true;
             }
 
-            if (event.name === "dotywebappvisibility" || event.name === "openwindow" || event.name === "closewindow" || event.name === "movewindow" || event.name === "movewindowv2" || event.name === "changefloatingmode" || event.name === "workspace" || event.name === "workspacev2" || event.name === "createworkspace" || event.name === "createworkspacev2" || event.name === "destroyworkspace" || event.name === "destroyworkspacev2" || event.name === "focusedmon" || event.name === "focusedmonv2") {
+            if (event.name === "aposwebappvisibility" || event.name === "openwindow" || event.name === "closewindow" || event.name === "movewindow" || event.name === "movewindowv2" || event.name === "changefloatingmode" || event.name === "workspace" || event.name === "workspacev2" || event.name === "createworkspace" || event.name === "createworkspacev2" || event.name === "destroyworkspace" || event.name === "destroyworkspacev2" || event.name === "focusedmon" || event.name === "focusedmonv2") {
                 root.requestWsCountsRefresh();
             }
         }
@@ -457,12 +457,12 @@ Scope {
 
     Process {
         id: dspRead
-        command: ["pw-metadata", "-n", "doty-audio"]
+        command: ["pw-metadata", "-n", "apos-audio"]
         running: true
 
         stdout: StdioCollector {
             onStreamFinished: {
-                var currentMetadataId = (this.text.match(/^Found "doty-audio" metadata (\d+)$/m) || [])[1] || "";
+                var currentMetadataId = (this.text.match(/^Found "apos-audio" metadata (\d+)$/m) || [])[1] || "";
                 if (dspSubscribe.boundMetadataId !== "" && currentMetadataId !== dspSubscribe.boundMetadataId)
                     dspSubscribe.running = false;
                 var profiles = {};
@@ -485,7 +485,7 @@ Scope {
     Process {
         id: dspSubscribe
         property string boundMetadataId: ""
-        command: ["pw-metadata", "-m", "-n", "doty-audio"]
+        command: ["pw-metadata", "-m", "-n", "apos-audio"]
         running: true
         onExited: {
             boundMetadataId = "";
@@ -495,7 +495,7 @@ Scope {
 
         stdout: SplitParser {
             onRead: line => {
-                var bound = line.match(/^Found "doty-audio" metadata (\d+)$/);
+                var bound = line.match(/^Found "apos-audio" metadata (\d+)$/);
                 if (bound)
                     dspSubscribe.boundMetadataId = bound[1];
                 if (/key:'active\.[^']+'/.test(line))
@@ -1047,7 +1047,7 @@ Scope {
     }
 
     function isWebAppTrayItem(item) {
-        return item && (item.id === "wabi-whatsapp" || item.id === "wabi-youtube-music");
+        return item && (item.id === "apos-whatsapp" || item.id === "apos-youtube-music");
     }
 
     function trayClickHint(item) {

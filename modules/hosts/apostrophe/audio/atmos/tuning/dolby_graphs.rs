@@ -740,15 +740,15 @@ fn main() -> Result<(), String> {
         .map_err(|e| format!("create_dir_all {}: {e}", conf_dir.display()))?;
 
     let conf_body = format!(
-        "doty.audio.speaker = {}\ndoty.audio.headphone = {}\ndoty.audio.enhancers = {}\ndoty.audio.mic = {}\n",
+        "apos.audio.speaker = {}\napos.audio.headphone = {}\napos.audio.enhancers = {}\napos.audio.mic = {}\n",
         format_endpoint_json(&speaker_entries),
         format_endpoint_json(&headphone_entries),
         enhancers_json,
         mic_json,
     );
 
-    fs::write(conf_dir.join("61-doty-dolby-graphs.conf"), conf_body)
-        .map_err(|e| format!("write 61-doty-dolby-graphs.conf: {e}"))?;
+    fs::write(conf_dir.join("61-apos-dolby-graphs.conf"), conf_body)
+        .map_err(|e| format!("write 61-apos-dolby-graphs.conf: {e}"))?;
     Ok(())
 }
 

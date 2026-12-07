@@ -90,9 +90,9 @@
           dkcr = "docker compose restart";
 
           # -- Nix --
-          doty-tack = "cd ~/doty && tack";
-          dotes = "cd ~/doty && sudo nixos-rebuild test --flake .#apostrophe";
-          flake = "cd ~/doty && sudo nixos-rebuild switch --flake .#apostrophe";
+          apos-tack = "cd ~/apostrophe && tack";
+          dotes = "cd ~/apostrophe && sudo nixos-rebuild test --flake .#apostrophe";
+          flake = "cd ~/apostrophe && sudo nixos-rebuild switch --flake .#apostrophe";
           nfu = "nix flake update";
           nfc = "nix flake check";
           nfsh = "nix flake show";

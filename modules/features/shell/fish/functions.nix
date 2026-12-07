@@ -19,7 +19,7 @@
             body = "";
           };
 
-          __doty_history_up = {
+          __apos_history_up = {
             body = ''
               if commandline --paging-mode; or test (commandline --line) -gt 1
                   commandline -f up-line

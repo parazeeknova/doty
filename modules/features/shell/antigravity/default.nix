@@ -1,7 +1,7 @@
 { self, inputs, ... }:
 
 let
-  repo = "/home/parazeeknova/doty";
+  repo = "/home/parazeeknova/apostrophe";
   antigravityDir = "${repo}/modules/features/shell/antigravity";
 in
 {
@@ -14,7 +14,7 @@ in
     }:
     {
       home-manager.users.parazeeknova =
-        { config, dotyMcp, ... }:
+        { config, aposMcp, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
           existingMcp = builtins.fromJSON (builtins.readFile ./mcp_config.json);
@@ -25,10 +25,10 @@ in
             // {
               mcpServers = existingMcp.mcpServers // {
                 openobserve = {
-                  serverUrl = dotyMcp.openobserve.url;
-                  inherit (dotyMcp.openobserve) headers;
+                  serverUrl = aposMcp.openobserve.url;
+                  inherit (aposMcp.openobserve) headers;
                 };
-                inherit (dotyMcp) dokploy-primary podman;
+                inherit (aposMcp) dokploy-primary podman;
               };
             }
           );

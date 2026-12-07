@@ -136,7 +136,7 @@ static const struct hid_device_id cmedia_jack_devices[] = {
 MODULE_DEVICE_TABLE(hid, cmedia_jack_devices);
 
 static struct hid_driver cmedia_jack_driver = {
-    .name = "doty-cmedia-jack",
+    .name = "apos-cmedia-jack",
     .id_table = cmedia_jack_devices,
     .match = cmedia_jack_match,
     .probe = cmedia_jack_probe,

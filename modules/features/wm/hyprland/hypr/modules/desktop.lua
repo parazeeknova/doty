@@ -1,6 +1,6 @@
 local desktop = {}
 
-desktop.universal = os.getenv("WABI_UNIVERSAL_CLIPBOARD") == "1"
+desktop.universal = os.getenv("APOS_UNIVERSAL_CLIPBOARD") == "1"
 
 local terminal_classes = {
 	kitty = true,
@@ -35,7 +35,7 @@ local function terminal_focused()
 	return terminal_classes[class] or class:match("^kitty[.]")
 end
 
-function wabi_clipboard_paste()
+function apos_clipboard_paste()
 	send_key(terminal_focused() and "CTRL SHIFT" or "CTRL", "V")
 end
 
@@ -43,7 +43,7 @@ if desktop.universal then
 	hl.bind("SUPER + C", function()
 		send_key(terminal_focused() and "CTRL SHIFT" or "CTRL", "C")
 	end)
-	hl.bind("SUPER + V", wabi_clipboard_paste)
+	hl.bind("SUPER + V", apos_clipboard_paste)
 	hl.bind("SUPER + X", function()
 		send_key("CTRL", "X")
 	end)
@@ -71,7 +71,7 @@ end
 
 local function capture_active()
 	local runtime = os.getenv("XDG_RUNTIME_DIR")
-	local directory = runtime and runtime .. "/wabi" or os.getenv("HOME") .. "/.local/state/wabi/runtime"
+	local directory = runtime and runtime .. "/apos" or os.getenv("HOME") .. "/.local/state/apos/runtime"
 	local marker = io.open(directory .. "/capture-active", "r")
 	if not marker then
 		return false
@@ -97,7 +97,7 @@ hl.on("layer.opened", function(layer)
 	if selection_layers == 1 then
 		for key, action in pairs(capture_keys) do
 			if not live(capture_binds[key]) then
-				capture_binds[key] = hl.bind(key, hl.dsp.exec_cmd("wabi-desktop capture picker " .. action))
+				capture_binds[key] = hl.bind(key, hl.dsp.exec_cmd("apos capture picker " .. action))
 			end
 			capture_binds[key]:set_enabled(true)
 		end

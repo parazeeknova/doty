@@ -5,7 +5,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Hyprland
 import Quickshell.Services.SystemTray
-import "../bar" as BarWidgets
+import "bar_widgets" as BarWidgets
 import "bar_attachment" as Bar
 
 Scope {

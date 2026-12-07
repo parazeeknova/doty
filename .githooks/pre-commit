@@ -2,8 +2,8 @@
 set -eu
 
 with_nix() {
-    if [ "${DOTY_HOOKS_SHELL:-}" = 1 ] || ! command -v nix >/dev/null 2>&1; then
-        echo "doty hooks: run nix develop to load the required tools" >&2
+    if [ "${APOS_HOOKS_SHELL:-}" = 1 ] || ! command -v nix >/dev/null 2>&1; then
+        echo "apos hooks: run nix develop to load the required tools" >&2
         exit 1
     fi
     if [ "${GIT_INDEX_FILE+x}" = x ]; then
@@ -13,7 +13,7 @@ with_nix() {
     exec nix develop --option warn-dirty false --command sh .githooks/pre-commit "$@"
 }
 
-runner=$(git rev-parse --git-path doty-hooks-runner)
+runner=$(git rev-parse --git-path apos-hooks-runner)
 if [ ! -x "$runner" ] || [ .githooks/pre_commit.rs -nt "$runner" ] || [ .githooks/quality.rs -nt "$runner" ]; then
     if ! rustc --version >/dev/null 2>&1; then
         with_nix "$@"

@@ -5,14 +5,14 @@
 -- Autostart necessary processes (like notifications daemons, status bars, etc.)
 -- Or execute your favorite apps at launch like this:
 --
-local dotfiles = os.getenv("WABI_DOTFILES_DIR") or (os.getenv("HOME") .. "/doty")
+local dotfiles = os.getenv("APOS_DOTFILES_DIR") or (os.getenv("HOME") .. "/apostrophe")
 
 hl.on("hyprland.start", function()
-	hl.exec_cmd([["${WABI_DOTFILES_DIR:-$HOME/doty}/modules/scripts/restore_wallpaper"]])
+	hl.exec_cmd([["${APOS_DOTFILES_DIR:-$HOME/apostrophe}/modules/scripts/restore_wallpaper"]])
 	-- System Startups
 	hl.exec_cmd(dotfiles .. "/modules/scripts/load_secrets --import-systemd")
 	hl.exec_cmd(dotfiles .. "/modules/scripts/theme_switcher restore")
-	hl.exec_cmd([["${WABI_DOTFILES_DIR:-$HOME/doty}/modules/scripts/cursor_theme" restore]])
+	hl.exec_cmd([["${APOS_DOTFILES_DIR:-$HOME/apostrophe}/modules/scripts/cursor_theme" restore]])
 	hl.exec_cmd("uwsm app -- udiskie --tray --notify")
 	-- Restore glass state from persistent cache to tmpfs
 	hl.exec_cmd(
@@ -40,18 +40,18 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("~/.config/quickshell/bar/toggle_widgets restore")
 	hl.exec_cmd("uwsm app -- hyprsunset")
 	hl.exec_cmd(
-		"systemctl --user cat doty-hypridle.service >/dev/null 2>&1 || pidof hypridle >/dev/null || uwsm app -- hypridle"
+		"systemctl --user cat apos-hypridle.service >/dev/null 2>&1 || pidof hypridle >/dev/null || uwsm app -- hypridle"
 	)
 	hl.exec_cmd("uwsm app -- pypr")
-	hl.exec_cmd("uwsm app -- wl-paste --type text --watch wabi-desktop clipboard watch")
-	hl.exec_cmd("uwsm app -- wl-paste --type image --watch wabi-desktop clipboard watch")
+	hl.exec_cmd("uwsm app -- wl-paste --type text --watch apos clipboard watch")
+	hl.exec_cmd("uwsm app -- wl-paste --type image --watch apos clipboard watch")
 	hl.exec_cmd("uwsm app -- ~/.config/quickshell/wallpaper_switcher/wallpaper_thumb_watcher")
 	hl.exec_cmd(
-		"systemctl --user cat doty-battery-automation.service >/dev/null 2>&1 || uwsm app -- ~/.config/quickshell/battery_popup/battery_daemon"
+		"systemctl --user cat apos-battery-automation.service >/dev/null 2>&1 || uwsm app -- ~/.config/quickshell/battery_popup/battery_daemon"
 	)
 	hl.exec_cmd("uwsm app -- ~/.local/bin/screentime_daemon")
 	hl.exec_cmd(
-		"systemctl --user cat doty-screensaver-inhibit.service >/dev/null 2>&1 || pidof screensaver_inhibit >/dev/null || uwsm app -- ~/.local/bin/screensaver_inhibit"
+		"systemctl --user cat apos-screensaver-inhibit.service >/dev/null 2>&1 || pidof screensaver_inhibit >/dev/null || uwsm app -- ~/.local/bin/screensaver_inhibit"
 	)
 	hl.exec_cmd("uwsm app -- ~/.local/bin/mtp_notify")
 	hl.exec_cmd("systemctl --user start hyprpolkitagent")

@@ -74,7 +74,7 @@
         exec ${lib.getExe forge} "$@"
       '';
 
-      buildWabi =
+      buildApos =
         args:
         pkgs.rustPlatform.buildRustPackage (
           args
@@ -96,21 +96,21 @@
         );
     in
     {
-      _module.args.buildWabi = buildWabi;
+      _module.args.buildApos = buildApos;
       packages.forge = forge;
-      packages.doty-log = buildWabi {
-        pname = "doty-log";
+      packages.apos-log = buildApos {
+        pname = "apos-log";
         version = "0.1.0";
-        src = ../../wabi;
-        cargoLock.lockFile = ../../wabi/Cargo.lock;
+        src = ../../apos;
+        cargoLock.lockFile = ../../apos/Cargo.lock;
         buildFeatures = [ "update-log" ];
         cargoBuildFlags = [
           "--bin"
-          "doty-log"
+          "apos-log"
         ];
         cargoTestFlags = [
           "--bin"
-          "doty-log"
+          "apos-log"
         ];
         nativeBuildInputs = [
           pkgs.makeWrapper
@@ -118,22 +118,104 @@
         ];
         buildInputs = [ pkgs.sqlite ];
         postFixup = ''
-          wrapProgram "$out/bin/doty-log" \
+          wrapProgram "$out/bin/apos-log" \
             --add-flags ${../features/wm/theming/plymouth/apostrophe.txt}
         '';
-        meta.mainProgram = "doty-log";
+        meta.mainProgram = "apos-log";
       };
-      packages.doty =
+      packages.apos-desktop = buildApos {
+        pname = "apos-desktop";
+        version = "0.1.0";
+        src = ../../apos;
+        cargoLock.lockFile = ../../apos/Cargo.lock;
+        cargoBuildFlags = [
+          "--bin"
+          "apos-desktop"
+        ];
+        cargoTestFlags = [
+          "--bin"
+          "apos-desktop"
+        ];
+        nativeBuildInputs = [
+          pkgs.pkg-config
+          pkgs.makeWrapper
+          pkgs.copyDesktopItems
+        ];
+        buildInputs = [ pkgs.sqlite ];
+        desktopItems = [
+          (pkgs.makeDesktopItem {
+            name = "apos-transcode";
+            desktopName = "Convert media with Apostrophe";
+            exec = "apos transcode %f";
+            icon = "video-x-generic";
+            mimeTypes = [
+              "image/jpeg"
+              "image/png"
+              "image/webp"
+              "image/gif"
+              "image/heic"
+              "image/avif"
+              "video/mp4"
+              "video/quicktime"
+              "video/webm"
+              "video/x-matroska"
+            ];
+          })
+        ];
+        postFixup = ''
+          wrapProgram "$out/bin/apos-desktop" --prefix PATH : "$out/bin:${
+            pkgs.lib.makeBinPath (
+              with pkgs;
+              [
+                chafa
+                cliphist
+                coreutils
+                curl
+                fd
+                ffmpeg
+                ffmpegthumbnailer
+                file
+                fuzzel
+                fzf
+                gpu-screen-recorder
+                grim
+                hyprpicker
+                imagemagick
+                libnotify
+                mpv
+                pulseaudio
+                quickshell
+                slurp
+                swappy
+                systemd
+                tesseract
+                tmux
+                v4l-utils
+                wf-recorder
+                self.packages.${pkgs.stdenv.hostPlatform.system}.apos-webapp
+                wl-clipboard
+                xdg-terminal-exec
+                xdg-utils
+                zbar
+                zenity
+              ]
+            )
+          }"
+        '';
+        meta.mainProgram = "apos-desktop";
+      };
+      packages.apos =
         let
           src = pkgs.lib.fileset.toSource {
-            root = ../../wabi;
+            root = ../../apos;
             fileset = pkgs.lib.fileset.unions [
-              ../../wabi/rebuild.rs
-              ../../wabi/launcher
+              ../../apos/rebuild.rs
+              ../../apos/launcher
             ];
           };
+          system = pkgs.stdenv.hostPlatform.system;
         in
-        pkgs.runCommandCC "doty"
+        pkgs.runCommandCC "apos"
           {
             nativeBuildInputs = [
               pkgs.rustc
@@ -142,9 +224,11 @@
           }
           ''
             mkdir -p "$out/bin"
-            rustc --edition=2024 -C opt-level=2 ${src}/rebuild.rs -o "$out/bin/doty"
-            ln -s ${self.packages.${pkgs.stdenv.hostPlatform.system}.doty-log}/bin/doty-log "$out/bin/doty-log"
-            wrapProgram "$out/bin/doty" --prefix PATH : ${
+            rustc --edition=2024 -C opt-level=2 ${src}/rebuild.rs -o "$out/bin/apos"
+            ln -s ${self.packages.${system}.apos-log}/bin/apos-log "$out/bin/apos-log"
+            ln -s ${self.packages.${system}.apos-desktop}/bin/apos-desktop "$out/bin/apos-desktop"
+            ln -s ${self.packages.${system}.apos-desktop}/share "$out/share"
+            wrapProgram "$out/bin/apos" --prefix PATH : "$out/bin:${
               pkgs.lib.makeBinPath [
                 pkgs.git
                 pkgs.tack
@@ -156,60 +240,60 @@
                 pkgs.util-linux
                 pkgs.quickshell
               ]
-            }
+            }"
           '';
 
-      packages.doty-freeze-sample = buildWabi {
-        pname = "doty-freeze-sample";
+      packages.apos-freeze-sample = buildApos {
+        pname = "apos-freeze-sample";
         version = "0.1.0";
-        src = ../../wabi;
-        cargoLock.lockFile = ../../wabi/Cargo.lock;
+        src = ../../apos;
+        cargoLock.lockFile = ../../apos/Cargo.lock;
         nativeBuildInputs = [ pkgs.makeWrapper ];
         cargoBuildFlags = [
           "--bin"
-          "doty-freeze-sample"
+          "apos-freeze-sample"
         ];
         cargoTestFlags = [
           "--bin"
-          "doty-freeze-sample"
+          "apos-freeze-sample"
         ];
         postFixup = ''
-          wrapProgram "$out/bin/doty-freeze-sample" --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.systemd ]}
+          wrapProgram "$out/bin/apos-freeze-sample" --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.systemd ]}
         '';
-        meta.mainProgram = "doty-freeze-sample";
+        meta.mainProgram = "apos-freeze-sample";
       };
 
-      packages.doty-sleep = buildWabi {
-        pname = "doty-sleep";
+      packages.apos-sleep = buildApos {
+        pname = "apos-sleep";
         version = "0.1.0";
-        src = ../../wabi;
-        cargoLock.lockFile = ../../wabi/Cargo.lock;
+        src = ../../apos;
+        cargoLock.lockFile = ../../apos/Cargo.lock;
         nativeBuildInputs = [ pkgs.pkg-config ];
         buildInputs = [ pkgs.sqlite ];
         cargoBuildFlags = [
           "--bin"
-          "doty-sleep"
+          "apos-sleep"
         ];
         cargoTestFlags = [
           "--bin"
-          "doty-sleep"
+          "apos-sleep"
         ];
-        meta.mainProgram = "doty-sleep";
+        meta.mainProgram = "apos-sleep";
       };
 
-      packages.wabi-notification-qml = buildWabi {
-        pname = "wabi-notification-qml";
+      packages.apos-notification-qml = buildApos {
+        pname = "apos-notification-qml";
         version = "0.1.0";
-        src = ../../wabi;
-        cargoLock.lockFile = ../../wabi/Cargo.lock;
+        src = ../../apos;
+        cargoLock.lockFile = ../../apos/Cargo.lock;
         cargoBuildFlags = [
           "-p"
-          "wabi_notification_helpers"
+          "apos_notification_helpers"
           "--lib"
         ];
         cargoTestFlags = [
           "-p"
-          "wabi_notification_helpers"
+          "apos_notification_helpers"
           "--lib"
         ];
         nativeBuildInputs = [ pkgs.cmake ];
@@ -217,10 +301,10 @@
         dontUseCmakeConfigure = true;
         dontWrapQtApps = true;
         postBuild = ''
-          archive=$(find target -name libwabi_notification_helpers.a -print -quit)
+          archive=$(find target -name libapos_notification_helpers.a -print -quit)
           cmake -S notifications/qml -B qt-build \
             -DCMAKE_BUILD_TYPE=Release \
-            -DWABI_STATIC_LIB="$(realpath "$archive")" \
+            -DAPOS_STATIC_LIB="$(realpath "$archive")" \
             -DQML_INSTALL_DIR=${pkgs.qt6.qtbase.qtQmlPrefix}
           cmake --build qt-build --parallel "$NIX_BUILD_CORES"
         '';
@@ -231,9 +315,10 @@
         '';
       };
 
-      packages.wabi-runtime =
+      packages.apos-runtime =
         let
           bins = [
+            "apos_power"
             "battery_daemon"
             "caffeine"
             "check_daemons"
@@ -269,26 +354,25 @@
             "toggle_wallpaper_pause"
             "toggle_widgets"
             "update_t3code"
-            "wabi_power"
             "wallpaper_thumb_watcher"
             "waybar_toggle"
             "world_clock"
           ];
         in
-        buildWabi {
-          pname = "wabi-runtime";
+        buildApos {
+          pname = "apos-runtime";
           version = "0.1.0";
           src = pkgs.lib.fileset.toSource {
-            root = ../../wabi;
+            root = ../../apos;
             fileset = pkgs.lib.fileset.unions [
-              ../../wabi/Cargo.lock
-              ../../wabi/Cargo.toml
-              ../../wabi/notifications/helpers
-              ../../wabi/presets
-              ../../wabi/src
+              ../../apos/Cargo.lock
+              ../../apos/Cargo.toml
+              ../../apos/notifications/helpers
+              ../../apos/presets
+              ../../apos/src
             ];
           };
-          cargoLock.lockFile = ../../wabi/Cargo.lock;
+          cargoLock.lockFile = ../../apos/Cargo.lock;
           nativeBuildInputs = [
             pkgs.pkg-config
             pkgs.makeWrapper
@@ -301,117 +385,35 @@
           cargoTestFlags = [ "--lib" ];
           postInstall = ''
             mkdir -p "$out/libexec"
-            mv "$out/bin" "$out/libexec/wabi"
+            mv "$out/bin" "$out/libexec/apos"
           '';
           postFixup = ''
-            wrapProgram "$out/libexec/wabi/theme_switcher" \
+            wrapProgram "$out/libexec/apos/theme_switcher" \
               --prefix PATH : "${pkgs.lib.makeBinPath [ pkgs.glib.bin ]}" \
               --prefix XDG_DATA_DIRS : "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}" \
               --prefix GIO_EXTRA_MODULES : "${pkgs.dconf.lib}/lib/gio/modules"
           '';
         };
 
-      packages.wabi-webapp = buildWabi {
-        pname = "wabi-webapp";
+      packages.apos-webapp = buildApos {
+        pname = "apos-webapp";
         version = "0.1.0";
-        src = ../../wabi;
-        cargoLock.lockFile = ../../wabi/Cargo.lock;
+        src = ../../apos;
+        cargoLock.lockFile = ../../apos/Cargo.lock;
         cargoBuildFlags = [
           "--bin"
-          "wabi-webapp"
+          "apos-webapp"
         ];
         cargoTestFlags = [
           "--bin"
-          "wabi-webapp"
+          "apos-webapp"
         ];
         buildFeatures = [ "webapp-tray" ];
-        meta.mainProgram = "wabi-webapp";
-      };
-
-      packages.wabi-desktop = buildWabi {
-        pname = "wabi-desktop";
-        version = "0.1.0";
-        src = ../../wabi;
-        cargoLock.lockFile = ../../wabi/Cargo.lock;
-        cargoBuildFlags = [
-          "--bin"
-          "wabi-desktop"
-        ];
-        cargoTestFlags = [
-          "--bin"
-          "wabi-desktop"
-        ];
-        nativeBuildInputs = [
-          pkgs.pkg-config
-          pkgs.makeWrapper
-          pkgs.copyDesktopItems
-        ];
-        buildInputs = [ pkgs.sqlite ];
-        desktopItems = [
-          (pkgs.makeDesktopItem {
-            name = "wabi-transcode";
-            desktopName = "Convert media with Wabi";
-            exec = "wabi-desktop transcode %f";
-            icon = "video-x-generic";
-            mimeTypes = [
-              "image/jpeg"
-              "image/png"
-              "image/webp"
-              "image/gif"
-              "image/heic"
-              "image/avif"
-              "video/mp4"
-              "video/quicktime"
-              "video/webm"
-              "video/x-matroska"
-            ];
-          })
-        ];
-        postFixup = ''
-          wrapProgram "$out/bin/wabi-desktop" --prefix PATH : "$out/bin:${
-            pkgs.lib.makeBinPath (
-              with pkgs;
-              [
-                chafa
-                cliphist
-                coreutils
-                curl
-                fd
-                ffmpeg
-                ffmpegthumbnailer
-                file
-                fuzzel
-                fzf
-                gpu-screen-recorder
-                grim
-                hyprpicker
-                imagemagick
-                libnotify
-                mpv
-                pulseaudio
-                quickshell
-                slurp
-                swappy
-                systemd
-                tesseract
-                tmux
-                v4l-utils
-                wf-recorder
-                self.packages.${pkgs.stdenv.hostPlatform.system}.wabi-webapp
-                wl-clipboard
-                xdg-terminal-exec
-                xdg-utils
-                zbar
-                zenity
-              ]
-            )
-          }"
-        '';
-        meta.mainProgram = "wabi-desktop";
+        meta.mainProgram = "apos-webapp";
       };
 
       devShells.default = pkgs.mkShell {
-        name = "doty-dev";
+        name = "apos-dev";
 
         nativeBuildInputs = [
           forge
@@ -448,7 +450,7 @@
         ]);
 
         RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
-        DOTY_HOOKS_SHELL = "1";
+        APOS_HOOKS_SHELL = "1";
         QML_IMPORT_PATH = "${pkgs.quickshell}/${pkgs.qt6.qtbase.qtQmlPrefix}";
       };
     };

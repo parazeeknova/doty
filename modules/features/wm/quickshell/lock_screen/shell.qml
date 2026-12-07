@@ -17,8 +17,8 @@ ShellRoot {
     property real entrance: 0
     property real exitProgress: 0
     signal focusRequested
-    readonly property string captureDirectory: Quickshell.env("DOTY_LOCK_CAPTURE_DIR")
-    readonly property list<string> capturedOutputs: Quickshell.env("DOTY_LOCK_CAPTURE_OUTPUTS").split("\n")
+    readonly property string captureDirectory: Quickshell.env("APOS_LOCK_CAPTURE_DIR")
+    readonly property list<string> capturedOutputs: Quickshell.env("APOS_LOCK_CAPTURE_OUTPUTS").split("\n")
 
     function snapshotFor(output: string, level: string): url {
         const fileName = output + ".jpg";
@@ -67,7 +67,7 @@ ShellRoot {
 
     PamContext {
         id: pam
-        config: "doty-lock"
+        config: "apos-lock"
 
         onPamMessage: {
             if (!responseRequired)

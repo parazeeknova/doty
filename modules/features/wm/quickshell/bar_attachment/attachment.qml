@@ -13,7 +13,7 @@ FileView {
     readonly property string runtime: Quickshell.env("XDG_RUNTIME_DIR")
     readonly property string session: Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
 
-    path: runtime && session && screenName ? runtime + "/hypr/" + session + "/doty-bar-" + encodeURIComponent(screenName) : ""
+    path: runtime && session && screenName ? runtime + "/hypr/" + session + "/apos-bar-" + encodeURIComponent(screenName) : ""
     printErrors: false
     watchChanges: !publisher
     atomicWrites: true

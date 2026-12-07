@@ -9,9 +9,9 @@ import "bar_attachment" as Bar
 
 ShellRoot {
     id: root
-    readonly property string executable: Quickshell.env("DOTY_STASH_COMMAND") || decodeURIComponent(Qt.resolvedUrl("gallery_backend").toString().replace(/^file:\/\//, ""))
+    readonly property string executable: Quickshell.env("APOS_STASH_COMMAND") || decodeURIComponent(Qt.resolvedUrl("gallery_backend").toString().replace(/^file:\/\//, ""))
     readonly property string fontFamily: "FiraCode Nerd Font"
-    readonly property string stateDirectory: Quickshell.env("WALLPAPER_STASH_STATE") || (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/doty/wallpaper-stash"
+    readonly property string stateDirectory: Quickshell.env("WALLPAPER_STASH_STATE") || (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/apos/wallpaper-stash"
     property bool preferencesReady: false
     property string savedPreferences: ""
     property string screenName: Quickshell.env("QS_STASH_SCREEN")
@@ -129,7 +129,7 @@ ShellRoot {
 
     function openInViewer(record) {
         if (record.path) {
-            Quickshell.execDetached(["/run/current-system/sw/bin/wabi-desktop", "view", "image", record.path, String(record.width || 0), String(record.height || 0), galleryScreen?.name ?? ""]);
+            Quickshell.execDetached(["/run/current-system/sw/bin/apos", "view", "image", record.path, String(record.width || 0), String(record.height || 0), galleryScreen?.name ?? ""]);
             closeRequested();
         }
     }
@@ -353,7 +353,7 @@ ShellRoot {
             if (code !== 0) {
                 root.showMessage(actionErr.text.trim() || "Stash action failed", true);
             } else if (root.runningAction === "set" || root.runningAction === "copy") {
-                root.showMessage(root.runningAction === "set" ? "Wallpaper set" : "Copied to Doty", false);
+                root.showMessage(root.runningAction === "set" ? "Wallpaper set" : "Copied to Apostrophe", false);
                 root.refreshAssets();
             } else if (root.runningAction === "favorite" && root.board && !root.onlyFavorites) {
                 root.board.setFavorite(root.actionRecord.favorite_key, !root.actionRecord.favorite);
@@ -1100,7 +1100,7 @@ ShellRoot {
                     glyph: "󰸉"
                     hint: "Set wallpaper"
                     onImage: true
-                    enabled: tile.record.rating === "safe" && (tile.record.in_doty || tile.record.copyable) && !actionProcess.running
+                    enabled: tile.record.rating === "safe" && (tile.record.in_apos || tile.record.copyable) && !actionProcess.running
                     onClicked: root.act("set", tile.record)
                 }
                 IconButton {
@@ -1132,8 +1132,8 @@ ShellRoot {
                 }
                 IconButton {
                     glyph: "󰆏"
-                    visible: !tile.record.in_doty
-                    hint: tile.record.copyable ? "Copy to Doty" : "Copy requires a safe desktop wallpaper"
+                    visible: !tile.record.in_apos
+                    hint: tile.record.copyable ? "Copy to Apostrophe" : "Copy requires a safe desktop wallpaper"
                     onImage: true
                     enabled: tile.record.copyable && !actionProcess.running
                     onClicked: root.act("copy", tile.record)
@@ -1156,27 +1156,27 @@ ShellRoot {
             }
 
             Text {
-                id: dotyBadge
-                visible: tile.record.in_doty === true
+                id: aposBadge
+                visible: tile.record.in_apos === true
                 anchors {
                     top: parent.top
                     left: parent.left
                     margins: 5
                 }
-                text: "󰄬 Doty"
+                text: "󰄬 Apostrophe"
                 color: theme.fg
                 style: Text.Outline
                 styleColor: theme.bg_dark
                 font.family: root.fontFamily
                 font.pixelSize: 10
-                Accessible.name: "Already in Doty"
+                Accessible.name: "Already in Apostrophe"
 
                 HoverHandler {
                     id: badgePointer
                 }
                 Controls.ToolTip.visible: badgePointer.hovered
                 Controls.ToolTip.delay: 450
-                Controls.ToolTip.text: "Already in Doty"
+                Controls.ToolTip.text: "Already in Apostrophe"
             }
 
             Text {

@@ -1,14 +1,14 @@
 # shellcheck shell=bash
 export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/ssh-agent.socket"
 
-state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/doty/github-ssh"
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/apos/github-ssh"
 keys=(github_signing_key github_auth_key)
 
 add_key() {
     local key="$1" credential="$2"
     # A wrong saved passphrase should fail once instead of starting a prompt loop.
-    DOTY_GITHUB_CREDENTIAL_NAME="$key" DOTY_GITHUB_CREDENTIAL="$credential" \
-        LC_ALL=C SSH_ASKPASS="$DOTY_GITHUB_ASKPASS" SSH_ASKPASS_REQUIRE=force \
+    APOS_GITHUB_CREDENTIAL_NAME="$key" APOS_GITHUB_CREDENTIAL="$credential" \
+        LC_ALL=C SSH_ASKPASS="$APOS_GITHUB_ASKPASS" SSH_ASKPASS_REQUIRE=force \
         ssh-add -q -t 12h "$HOME/.ssh/$key" </dev/null
 }
 
@@ -27,7 +27,7 @@ enroll_key() (
     if [[ -t 0 ]]; then
         prompt=(systemd-ask-password --timeout=0 "$message")
     else
-        prompt=("$DOTY_GITHUB_GUI_PROMPT" "$message")
+        prompt=("$APOS_GITHUB_GUI_PROMPT" "$message")
     fi
     # Only the encrypted credential goes on disk. The prompt's output goes
     # directly into systemd-creds and never becomes a shell argument.
@@ -46,7 +46,7 @@ enroll_key() (
 case "${1:-unlock}" in
 unlock | enroll) mode="${1:-unlock}" ;;
 *)
-    echo 'Usage: doty-github-keys [unlock|enroll]' >&2
+    echo 'Usage: apos-github-keys [unlock|enroll]' >&2
     exit 2
     ;;
 esac
@@ -61,7 +61,7 @@ for key in "${keys[@]}"; do
         SSH_ASKPASS_REQUIRE=never ssh-add -q -t 12h "$HOME/.ssh/$key" </dev/null 2>/dev/null || true
     else
         if ! add_key "$key" "$credential"; then
-            echo "Could not load $key; run doty-github-keys enroll to refresh its credential." >&2
+            echo "Could not load $key; run apos-github-keys enroll to refresh its credential." >&2
             result=1
         fi
     fi

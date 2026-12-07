@@ -96,13 +96,13 @@
         {
           config,
           osConfig,
-          dotyMcp,
+          aposMcp,
           ...
         }:
         let
           piMcp = builtins.fromJSON (builtins.readFile ./mcp.json);
           hermesMcp = lib.concatStringsSep "\n" (
-            lib.mapAttrsToList (name: server: "  ${name}: ${builtins.toJSON server}") dotyMcp
+            lib.mapAttrsToList (name: server: "  ${name}: ${builtins.toJSON server}") aposMcp
           );
           # Keep the existing YAML comments and settings while extending its MCP map.
           hermesConfig =
@@ -115,7 +115,7 @@
               (builtins.readFile file);
         in
         {
-          _module.args.dotyMcp = {
+          _module.args.aposMcp = {
             openobserve = {
               url = "https://o11y.asocialmedia.cc/agent-mcp";
               headers.Authorization = config.sops.placeholder.openobserve-authorization;
@@ -143,7 +143,7 @@
           };
 
           sops.templates = {
-            "pi-mcp.json".content = builtins.toJSON (piMcp // { mcpServers = piMcp.mcpServers // dotyMcp; });
+            "pi-mcp.json".content = builtins.toJSON (piMcp // { mcpServers = piMcp.mcpServers // aposMcp; });
             "hermes-config.yaml".content = hermesConfig ./hermes-config.yaml;
             "hermes-dev-config.yaml".content = hermesConfig ./profiles/dev/config.yaml;
             "hermes-job-config.yaml".content = hermesConfig ./profiles/job/config.yaml;
@@ -162,31 +162,31 @@
           };
 
           home.file.".pi/agent/models.json".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/models.json";
+            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/models.json";
 
           home.file.".pi/agent/settings.json".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/settings.json";
+            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/settings.json";
 
           home.file.".pi/agent/mcp.json".source =
             config.lib.file.mkOutOfStoreSymlink
               config.sops.templates."pi-mcp.json".path;
 
           home.file.".pi/agent/themes/matugen.json".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/themes/matugen.json";
+            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/themes/matugen.json";
 
           home.file.".pi/agent/extensions/minimal-header.ts".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/extensions/minimal_header.ts";
+            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/extensions/minimal_header.ts";
 
           home.file.".hermes/config.yaml".source =
             config.lib.file.mkOutOfStoreSymlink
               config.sops.templates."hermes-config.yaml".path;
 
           home.file.".hermes/SOUL.md".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/hermes-SOUL.md";
+            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/hermes-SOUL.md";
 
           # -- Hermes Root Declarative Files --
           home.file.".hermes/profile.yaml" = {
-            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/hermes-profile.yaml";
+            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/hermes-profile.yaml";
             force = true;
           };
 
@@ -196,11 +196,11 @@
             force = true;
           };
           home.file.".hermes/profiles/dev/SOUL.md" = {
-            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/profiles/dev/SOUL.md";
+            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/profiles/dev/SOUL.md";
             force = true;
           };
           home.file.".hermes/profiles/dev/profile.yaml" = {
-            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/profiles/dev/profile.yaml";
+            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/profiles/dev/profile.yaml";
             force = true;
           };
           home.file.".hermes/profiles/dev/.env" = lib.mkIf osConfig.apostrophe.secrets.enable {
@@ -214,11 +214,11 @@
             force = true;
           };
           home.file.".hermes/profiles/job/SOUL.md" = {
-            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/profiles/job/SOUL.md";
+            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/profiles/job/SOUL.md";
             force = true;
           };
           home.file.".hermes/profiles/job/profile.yaml" = {
-            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/profiles/job/profile.yaml";
+            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/profiles/job/profile.yaml";
             force = true;
           };
           home.file.".hermes/profiles/job/.env" = lib.mkIf osConfig.apostrophe.secrets.enable {
@@ -232,11 +232,11 @@
             force = true;
           };
           home.file.".hermes/profiles/uni/SOUL.md" = {
-            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/profiles/uni/SOUL.md";
+            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/profiles/uni/SOUL.md";
             force = true;
           };
           home.file.".hermes/profiles/uni/profile.yaml" = {
-            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/profiles/uni/profile.yaml";
+            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/profiles/uni/profile.yaml";
             force = true;
           };
           home.file.".hermes/profiles/uni/.env" = lib.mkIf osConfig.apostrophe.secrets.enable {

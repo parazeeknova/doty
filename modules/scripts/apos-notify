@@ -1,0 +1,265 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+headline=""
+description=""
+glyph=""
+urgency="normal"
+app_name="apos-notify"
+app_icon=""
+image=""
+expire_timeout=-1
+replaces_id=0
+print_id=0
+transient=0
+sticky=0
+progress=""
+exec_args=()
+exec_present=0
+action_labels=()
+action_words=()
+with_args=()
+parsed_option_args=0
+
+usage() {
+  cat >&2 <<'EOF'
+Usage: apos-notify [options] <headline> [description] [--exec <prog> [args...] | --action <label> <prog> [words...]... [--with <args...>]]
+Options:
+  --app-name <name>       Sender name (default: apos-notify)
+  -g, --glyph <glyph>     Nerd Font glyph for card icon slot
+  -u, --urgency <level>   low | normal | critical (default: normal)
+  -i, --icon <name>       Themed icon name
+  --image <path-or-uri>   Image path or file:// URI
+  --progress <0-100>      Render a progress bar (value hint)
+  -t, --expire-time <ms>  Timeout in ms (-1 default, 0 persistent)
+  -r, --replace-id <id>   Replace existing notification ID
+  -p, --print-id          Print notification ID to stdout
+  --transient             Do not save to history or persistence
+  --sticky                Keep notification open until clicked/dismissed
+  --exec <prog> [args...] Run argv when notification card is clicked
+  --action <lbl> <cmd...> Add clickable action button (up to 4)
+  --with <args...>        Trailing args appended to every --action argv
+EOF
+}
+
+parse_option() {
+  local opt val nargs
+  if [[ $1 == --?*=* ]]; then
+    opt=${1%%=*}
+    val=${1#*=}
+    nargs=1
+  else
+    opt=$1
+    val=${2-}
+    nargs=2
+  fi
+
+  case $1 in
+  -p | --print-id)
+    print_id=1
+    parsed_option_args=1
+    return 0
+    ;;
+  --transient)
+    transient=1
+    parsed_option_args=1
+    return 0
+    ;;
+  --sticky)
+    sticky=1
+    parsed_option_args=1
+    return 0
+    ;;
+  esac
+
+  case $opt in
+  -g | --glyph | -u | --urgency | --app-name | -i | --icon | --image | --progress | -r | --replace-id | -t | --expire-time) ;;
+  *) return 1 ;;
+  esac
+
+  if ((nargs == 2)) && (($# < 2)); then
+    echo "Missing value for $opt" >&2
+    exit 1
+  fi
+
+  case $opt in
+  -g | --glyph) glyph=$val ;;
+  -u | --urgency) urgency=$val ;;
+  --app-name) app_name=$val ;;
+  -i | --icon) app_icon=$val ;;
+  --image) image=$val ;;
+  --progress)
+    [[ $val =~ ^[0-9]+$ ]] && ((val <= 100)) || {
+      echo "Invalid $opt value (0..100 integer expected): $val" >&2
+      exit 1
+    }
+    progress=$val
+    ;;
+  -r | --replace-id)
+    [[ $val =~ ^[0-9]+$ ]] || {
+      echo "Invalid $opt value (numeric id expected): $val" >&2
+      exit 1
+    }
+    replaces_id=$val
+    ;;
+  -t | --expire-time)
+    [[ $val =~ ^-?[0-9]+$ ]] || {
+      echo "Invalid $opt value (milliseconds expected): $val" >&2
+      exit 1
+    }
+    expire_timeout=$val
+    ;;
+  esac
+
+  parsed_option_args=$nargs
+  return 0
+}
+
+while (($# > 0)); do
+  if [[ $1 == "-h" || $1 == "--help" ]]; then
+    usage
+    exit 0
+  elif parse_option "$@"; then
+    shift "$parsed_option_args"
+  else
+    break
+  fi
+done
+
+if (($# < 1)); then
+  usage
+  exit 1
+fi
+
+headline=$1
+shift
+
+known_flag() {
+  case $1 in
+  -g | --glyph | -u | --urgency | --app-name | -i | --icon | -t | --expire-time | --image | --progress | -r | --replace-id | -p | --print-id | --transient | --sticky | --exec | --action) return 0 ;;
+  --glyph=* | --urgency=* | --app-name=* | --icon=* | --expire-time=* | --image=* | --progress=* | --replace-id=*) return 0 ;;
+  esac
+  return 1
+}
+
+if (($# > 0)) && ! known_flag "$1"; then
+  description=$1
+  shift
+fi
+
+while (($# > 0)); do
+  if [[ $1 == "--exec" ]]; then
+    shift
+    exec_args=("$@")
+    exec_present=1
+    break
+  elif [[ $1 == "--action" ]]; then
+    shift
+    if (($# < 2)) || [[ -z $1 || -z $2 ]]; then
+      echo "--action needs a label and a command: --action <label> <program> [words...]" >&2
+      exit 1
+    fi
+    label=$1
+    shift
+    words=()
+    while (($# > 0)) && [[ $1 != "--action" && $1 != "--with" && $1 != "--exec" ]]; do
+      words+=("$1")
+      shift
+    done
+    if ((${#words[@]} == 1)) && [[ ${words[0]} == *[[:space:]]* ]]; then
+      echo "--action takes separate argv words, not one quoted string." >&2
+      exit 1
+    fi
+    action_labels+=("$label")
+    action_words+=("$(printf '%s\0' "${words[@]}" | jq -Rsc 'split("\u0000")[:-1]')")
+  elif [[ $1 == "--with" ]]; then
+    shift
+    with_args=("$@")
+    break
+  elif parse_option "$@"; then
+    shift "$parsed_option_args"
+  else
+    echo "Unknown option: $1" >&2
+    usage
+    exit 1
+  fi
+done
+
+case $urgency in
+low) urgency_byte=0 ;;
+normal) urgency_byte=1 ;;
+critical) urgency_byte=2 ;;
+*)
+  echo "Unknown urgency: $urgency (use low, normal, or critical)" >&2
+  exit 1
+  ;;
+esac
+
+hints=(urgency y "$urgency_byte")
+[[ -n $glyph ]] && hints+=(apos-glyph s "$glyph")
+((${#image} > 0)) && hints+=(image-path s "$image")
+[[ -n $progress ]] && hints+=(value i "$progress")
+((transient)) && hints+=(transient b true)
+((sticky)) && hints+=(apos-sticky b true)
+
+if ((exec_present)); then
+  if ((${#exec_args[@]} == 0)) || [[ -z ${exec_args[0]} ]]; then
+    echo "--exec needs a command" >&2
+    exit 1
+  fi
+  if ((${#exec_args[@]} == 1)) && [[ ${exec_args[0]} == *[[:space:]]* ]]; then
+    echo "--exec takes separate argv words, not one quoted string." >&2
+    exit 1
+  fi
+  exec_argv_json=$(printf '%s\0' "${exec_args[@]}" | jq -Rsc 'split("\u0000")[:-1]')
+  hints+=(apos-exec-argv s "$exec_argv_json")
+fi
+
+if ((${#action_labels[@]} > 0)); then
+  if ((exec_present)); then
+    echo "--exec and --action cannot be combined." >&2
+    exit 1
+  fi
+  if ((${#action_labels[@]} > 4)); then
+    echo "A notification takes at most 4 actions." >&2
+    exit 1
+  fi
+  if ((${#with_args[@]} > 0)); then
+    with_json=$(printf '%s\0' "${with_args[@]}" | jq -Rsc 'split("\u0000")[:-1]')
+  else
+    with_json='[]'
+  fi
+  actions_json=$(for i in "${!action_labels[@]}"; do
+    jq -nc --arg label "${action_labels[i]}" --argjson words "${action_words[i]}" --argjson with "$with_json" \
+      '{label: $label, argv: ($words + $with)}'
+  done | jq -sc '.')
+  hints+=(apos-actions s "$actions_json")
+  hints+=(apos-exec-argv s "$(jq -c '.[0].argv' <<<"$actions_json")")
+elif ((${#with_args[@]} > 0)); then
+  echo "--with needs at least one --action before it." >&2
+  exit 1
+fi
+
+hint_count=$((${#hints[@]} / 3))
+
+if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} && -S ${XDG_RUNTIME_DIR:-/run/user/$UID}/bus ]]; then
+  unset DBUS_SESSION_BUS_ADDRESS
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}"
+fi
+
+notify_cmd=(
+  busctl --user -- call
+  org.freedesktop.Notifications /org/freedesktop/Notifications
+  org.freedesktop.Notifications Notify susssasa{sv}i
+  "$app_name" "$replaces_id" "$app_icon" "$headline" "$description"
+  0
+  "$hint_count" "${hints[@]}"
+  "$expire_timeout"
+)
+
+if ((print_id)); then
+  out=$("${notify_cmd[@]}")
+  printf '%s\n' "${out##* }"
+else
+  "${notify_cmd[@]}" >/dev/null
+fi

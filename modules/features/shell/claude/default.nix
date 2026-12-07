@@ -1,7 +1,7 @@
 { self, inputs, ... }:
 
 let
-  repo = "/home/parazeeknova/doty";
+  repo = "/home/parazeeknova/apostrophe";
   claudeDir = "${repo}/modules/features/shell/claude";
   defaultPermissionMode = "bypassPermissions";
 in
@@ -18,7 +18,7 @@ in
         {
           config,
           osConfig,
-          dotyMcp,
+          aposMcp,
           pkgs,
           ...
         }:
@@ -115,7 +115,7 @@ in
                         "args": [
                           "-y",
                           "@modelcontextprotocol/server-filesystem",
-                          "/home/parazeeknova/doty",
+                          "/home/parazeeknova/apostrophe",
                           "/home/parazeeknova/Repository",
                           "/home/parazeeknova/Projects",
                           "/home/parazeeknova"
@@ -164,13 +164,13 @@ in
             in
             builtins.toJSON {
               mcpServers = (existing.mcpServers or { }) // {
-                openobserve = dotyMcp.openobserve // {
+                openobserve = aposMcp.openobserve // {
                   type = "http";
                 };
-                dokploy-primary = dotyMcp.dokploy-primary // {
+                dokploy-primary = aposMcp.dokploy-primary // {
                   type = "stdio";
                 };
-                podman = dotyMcp.podman // {
+                podman = aposMcp.podman // {
                   type = "stdio";
                 };
               };

@@ -1,7 +1,7 @@
 { self, inputs, ... }:
 
 let
-  repo = "/home/parazeeknova/doty";
+  repo = "/home/parazeeknova/apostrophe";
   zenDir = "${repo}/modules/features/applications/zen";
 in
 {
@@ -14,7 +14,7 @@ in
       ...
     }:
     let
-      stashEnabled = config.doty.wallpaperStash.enable or false;
+      stashEnabled = config.apos.wallpaperStash.enable or false;
     in
     {
       home-manager.users.parazeeknova =

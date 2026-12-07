@@ -11,7 +11,7 @@ local preset_hosts = {
 
 for host in pairs(preset_hosts) do
 	hl.window_rule({
-		name = "doty-webapp-floating-min-size-" .. host,
+		name = "apos-webapp-floating-min-size-" .. host,
 		match = { initial_class = "^chrome-" .. host:gsub("%.", "[.]") .. "__-.+$", float = true },
 		min_size = { minimum_width, minimum_height },
 	})

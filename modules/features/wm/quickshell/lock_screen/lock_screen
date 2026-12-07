@@ -8,22 +8,22 @@ if [ "${1:-}" = wake ]; then
     exit 0
 fi
 
-if [ ! -r /etc/pam.d/doty-lock ]; then
+if [ ! -r /etc/pam.d/apos-lock ]; then
     pidof hyprlock >/dev/null || exec hyprlock
     exit 0
 fi
 
 export QS_DISABLE_FILE_WATCHER=1
-unset DOTY_LOCK_CAPTURE_DIR DOTY_LOCK_CAPTURE_OUTPUTS
+unset APOS_LOCK_CAPTURE_DIR APOS_LOCK_CAPTURE_OUTPUTS
 if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
     exec quickshell --no-duplicate --path "$config"
 fi
 
 umask 077
-exec 9>"$XDG_RUNTIME_DIR/doty-lock.lock"
+exec 9>"$XDG_RUNTIME_DIR/apos-lock.lock"
 flock -n 9 || exit 0
 
-if ! capture_dir=$(mktemp -d "$XDG_RUNTIME_DIR/doty-lock.XXXXXX"); then
+if ! capture_dir=$(mktemp -d "$XDG_RUNTIME_DIR/apos-lock.XXXXXX"); then
     exec quickshell --no-duplicate --path "$config"
 fi
 
@@ -63,12 +63,12 @@ $outputs
 EOF
 wait
 
-DOTY_LOCK_CAPTURE_DIR=$capture_dir
-DOTY_LOCK_CAPTURE_OUTPUTS=$(for frame in "$capture_dir"/*.jpg; do
+APOS_LOCK_CAPTURE_DIR=$capture_dir
+APOS_LOCK_CAPTURE_OUTPUTS=$(for frame in "$capture_dir"/*.jpg; do
     file=${frame##*/}
     if [ -s "$frame" ] && [ -s "$capture_dir/soft/$file" ] && [ -s "$capture_dir/blur/$file" ]; then
         printf '%s\n' "$file"
     fi
 done)
-export DOTY_LOCK_CAPTURE_DIR DOTY_LOCK_CAPTURE_OUTPUTS
+export APOS_LOCK_CAPTURE_DIR APOS_LOCK_CAPTURE_OUTPUTS
 quickshell --no-duplicate --path "$config"

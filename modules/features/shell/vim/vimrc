@@ -1,6 +1,6 @@
-" Load the wabi config
+" Load the apos config
 let s:VIM_DIR = fnamemodify($MYVIMRC, ':h')
-execute 'source ' . s:VIM_DIR . '/wabi.vim'
+execute 'source ' . s:VIM_DIR . '/apos.vim'
 
 " Adding your custom colorschem
 "colorscheme zaibatsu "the only nice built-in colorscheme 

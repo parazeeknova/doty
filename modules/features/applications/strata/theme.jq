@@ -1,10 +1,10 @@
 def color:
   if type == "string" and test("^#[0-9A-Fa-f]{6}$") then .
-  else error("Invalid Doty palette color")
+  else error("Invalid Apostrophe palette color")
   end;
 
 {
-  name: "Doty",
+  name: "Apostrophe",
   background: (.bg | color),
   surface: (.bg_dark | color),
   text: (.fg | color),

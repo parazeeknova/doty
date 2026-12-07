@@ -4,26 +4,26 @@
 local utils = require("common-utils")
 local linking = require("linking-utils")
 
-local config = Conf.get_section_as_json("doty.audio.config", Json.Object({})):parse()
-local surround_graphs = Conf.get_section_as_json("doty.audio.surround", Json.Object({})):parse(1)
+local config = Conf.get_section_as_json("apos.audio.config", Json.Object({})):parse()
+local surround_graphs = Conf.get_section_as_json("apos.audio.surround", Json.Object({})):parse(1)
 
 local function load_graphs(section)
 	return Conf.get_section_as_json(section, Json.Object({})):parse()
 end
 
-local speaker_graphs = load_graphs("doty.audio.speaker")
-local headphone_graphs = load_graphs("doty.audio.headphone")
-local enhancer_graphs = load_graphs("doty.audio.enhancers")
-local mic_graphs = load_graphs("doty.audio.mic")
+local speaker_graphs = load_graphs("apos.audio.speaker")
+local headphone_graphs = load_graphs("apos.audio.headphone")
+local enhancer_graphs = load_graphs("apos.audio.enhancers")
+local mic_graphs = load_graphs("apos.audio.mic")
 local route_graphs = {
 	speaker = speaker_graphs,
 	aux = headphone_graphs,
 	usb = headphone_graphs,
 }
 
-local state = State("doty-audio-profiles")
+local state = State("apos-audio-profiles")
 local saved = state:load()
-local metadata = ImplMetadata("doty-audio")
+local metadata = ImplMetadata("apos-audio")
 local applied = {}
 local surround = {}
 local loudness_mods = {}
@@ -43,7 +43,7 @@ local jack_route
 local jack_override
 local onboard_sink_name
 local startup_ready = false
-local log = Log.open_topic("doty-audio")
+local log = Log.open_topic("apos-audio")
 local first_slot = 64
 local clear_slots = 10
 
@@ -65,7 +65,7 @@ local loudness_om = ObjectManager({
 	Interest({
 		type = "node",
 		Constraint({ "media.class", "=", "Audio/Sink", type = "pw" }),
-		Constraint({ "node.name", "#", "doty.loudness.*", type = "pw" }),
+		Constraint({ "node.name", "#", "apos.loudness.*", type = "pw" }),
 	}),
 })
 
@@ -141,7 +141,7 @@ local function is_external_sink(node)
 	if not name or name == "" then
 		return false
 	end
-	if name == onboard_sink_name or name:match("^doty%.") then
+	if name == onboard_sink_name or name:match("^apos%.") then
 		return false
 	end
 	if props["node.virtual"] == "true" then
@@ -228,7 +228,7 @@ local function classify_stream(props, is_input)
 	end
 	local nname = (props["node.name"] or ""):lower()
 	local mname = (props["media.name"] or ""):lower()
-	if nname:match("^doty%.") or nname:match("^effect_") or mname == "pulsesink probe" then
+	if nname:match("^apos%.") or nname:match("^effect_") or mname == "pulsesink probe" then
 		return nil, false
 	end
 	local role = (props["media.role"] or ""):lower()
@@ -254,9 +254,9 @@ local function classify_stream(props, is_input)
 	return nil, false
 end
 
--- Bypass doty.surround.* for mono/stereo streams unless Always/Upmix surround is enabled.
+-- Bypass apos.surround.* for mono/stereo streams unless Always/Upmix surround is enabled.
 SimpleEventHook({
-	name = "linking/doty-stereo-bypass",
+	name = "linking/apos-stereo-bypass",
 	after = "linking/get-filter-from-target",
 	before = "linking/prepare-link",
 	interests = { EventInterest({ Constraint({ "event.type", "=", "select-target" }) }) },
@@ -266,7 +266,7 @@ SimpleEventHook({
 			return
 		end
 		local filter = target:get_associated_proxy("node")
-		local name = filter and filter.properties["doty.surround.target"]
+		local name = filter and filter.properties["apos.surround.target"]
 		if not name or not applied[name] then
 			return
 		end
@@ -303,7 +303,7 @@ SimpleEventHook({
 local function endpoint(node)
 	local props = node.properties
 	local nname = props["node.name"] or ""
-	if nname:match("^doty%.") then
+	if nname:match("^apos%.") then
 		return
 	end
 	if nname:match("^bluez_output%.") then
@@ -446,7 +446,7 @@ local function sync_loudness_level(sink_node)
 	if not name then
 		return
 	end
-	local filter_name = "doty.loudness." .. name
+	local filter_name = "apos.loudness." .. name
 	local loud_node = loudness_nodes[name]
 		or loudness_om:lookup({ Constraint({ "node.name", "=", filter_name, type = "pw" }) })
 		or nodes:lookup({ Constraint({ "node.name", "=", filter_name, type = "pw" }) })
@@ -522,7 +522,7 @@ local function configure_loudness(sink_node, name, mode)
 		sync_loudness_level(sink_node)
 		return
 	end
-	local filter_name = "doty.loudness." .. name
+	local filter_name = "apos.loudness." .. name
 	local arguments = Json.Object({
 		["node.description"] = "Dynamic Loudness EQ",
 		["filter.graph"] = Json.Raw(enhancer_graphs["loudness_contour"]),
@@ -532,7 +532,7 @@ local function configure_loudness(sink_node, name, mode)
 			["audio.position"] = Json.Array({ "FL", "FR" }),
 			["filter.smart"] = true,
 			["filter.smart.name"] = filter_name,
-			["filter.smart.after"] = Json.Array({ "doty.surround." .. name }),
+			["filter.smart.after"] = Json.Array({ "apos.surround." .. name }),
 			["filter.smart.target"] = Json.Object({ ["node.name"] = name }),
 		}),
 		["playback.props"] = Json.Object({
@@ -582,14 +582,14 @@ local function configure_surround(name, route, profile, mode, stage)
 	end
 	unload_surround(name)
 
-	local filter_name = "doty.surround." .. name
+	local filter_name = "apos.surround." .. name
 	local arguments = Json.Object({
 		["node.description"] = "Surround playback",
 		["filter.graph"] = Json.Raw(surround_graphs[graph_key]),
 		["capture.props"] = Json.Object({
 			["node.name"] = filter_name,
 			["media.class"] = "Audio/Sink",
-			["doty.surround.target"] = name,
+			["apos.surround.target"] = name,
 			["audio.position"] = Json.Array(config.surroundChannels),
 			["channelmix.upmix"] = upmix,
 			["filter.smart"] = true,
@@ -598,7 +598,7 @@ local function configure_surround(name, route, profile, mode, stage)
 		}),
 		["playback.props"] = Json.Object({
 			["node.name"] = filter_name .. ".playback",
-			["doty.surround.target"] = name,
+			["apos.surround.target"] = name,
 			["audio.position"] = Json.Array({ "FL", "FR" }),
 			["node.passive"] = true,
 			["node.dont-fallback"] = true,
@@ -661,11 +661,11 @@ local function apply_mic_sidetone()
 		["audio.channels"] = 1,
 		["audio.position"] = Json.Array({ "MONO" }),
 		["capture.props"] = Json.Object({
-			["node.name"] = "doty.mic.sidetone.in",
+			["node.name"] = "apos.mic.sidetone.in",
 			["node.passive"] = true,
 		}),
 		["playback.props"] = Json.Object({
-			["node.name"] = "doty.mic.sidetone.out",
+			["node.name"] = "apos.mic.sidetone.out",
 			["node.description"] = "Mic Sidetone",
 			["target.object"] = safe_sink,
 			["node.passive"] = true,
@@ -896,18 +896,18 @@ local function apply_mic_dsp()
 				["webrtc.mobile_mode"] = false,
 			}),
 			["source.props"] = Json.Object({
-				["node.name"] = "doty.mic.aec",
+				["node.name"] = "apos.mic.aec",
 				["node.description"] = "Echo Cancelled Microphone",
 				["node.passive"] = true,
 				["filter.smart"] = true,
-				["filter.smart.name"] = "doty-aec-mic",
+				["filter.smart.name"] = "apos-aec-mic",
 			}),
 			["sink.props"] = Json.Object({
-				["node.name"] = "doty.aec.sink",
+				["node.name"] = "apos.aec.sink",
 				["node.description"] = "Echo Reference",
 				["node.passive"] = true,
 				["filter.smart"] = true,
-				["filter.smart.name"] = "doty-aec-ref",
+				["filter.smart.name"] = "apos-aec-ref",
 			}),
 			["capture.props"] = Json.Object({
 				["node.passive"] = true,
@@ -928,14 +928,14 @@ local function apply_mic_dsp()
 	local active_studio_key
 	if studio_key and mic_graphs[studio_key] then
 		local playback_props = {
-			["node.name"] = "doty.mic.studio",
+			["node.name"] = "apos.mic.studio",
 			["node.description"] = "Studio Microphone",
 			["media.class"] = "Audio/Source",
 			["filter.smart"] = true,
-			["filter.smart.name"] = "doty-studio-mic",
+			["filter.smart.name"] = "apos-studio-mic",
 		}
 		if active_aec then
-			playback_props["filter.smart.after"] = Json.Array({ "doty-aec-mic" })
+			playback_props["filter.smart.after"] = Json.Array({ "apos-aec-mic" })
 		end
 		local studio_args = Json.Object({
 			["node.description"] = "Studio Microphone",
@@ -944,7 +944,7 @@ local function apply_mic_dsp()
 			["audio.channels"] = 1,
 			["audio.position"] = Json.Array({ "MONO" }),
 			["capture.props"] = Json.Object({
-				["node.name"] = "doty.mic.studio.capture",
+				["node.name"] = "apos.mic.studio.capture",
 				["node.passive"] = true,
 			}),
 			["playback.props"] = Json.Object(playback_props),
@@ -1158,7 +1158,7 @@ end)
 
 loudness_om:connect("object-added", function(_, lnode)
 	local lname = lnode.properties["node.name"] or ""
-	local target_name = lname:match("^doty%.loudness%.(.+)$")
+	local target_name = lname:match("^apos%.loudness%.(.+)$")
 	if not target_name or target_name:match("%.playback$") then
 		return
 	end
@@ -1171,7 +1171,7 @@ end)
 
 loudness_om:connect("object-removed", function(_, lnode)
 	local lname = lnode.properties["node.name"] or ""
-	local target_name = lname:match("^doty%.loudness%.(.+)$")
+	local target_name = lname:match("^apos%.loudness%.(.+)$")
 	if target_name and loudness_nodes[target_name] == lnode then
 		loudness_nodes[target_name] = nil
 		loudness_ref_db[target_name] = nil
@@ -1179,7 +1179,7 @@ loudness_om:connect("object-removed", function(_, lnode)
 end)
 
 SimpleEventHook({
-	name = "doty/sync-loudness-volume",
+	name = "apos/sync-loudness-volume",
 	interests = {
 		EventInterest({
 			Constraint({ "event.type", "=", "node-params-changed" }),

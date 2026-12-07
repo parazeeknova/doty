@@ -6,13 +6,13 @@ import Quickshell.Io
 import Quickshell.Services.Notifications
 import Quickshell.Wayland
 
-import Wabi.Notifications
+import Apos.Notifications
 
 Scope {
     id: service
 
     readonly property string homeDir: Quickshell.env("HOME")
-    readonly property string stateDir: homeDir + "/.local/state/doty/notifications"
+    readonly property string stateDir: homeDir + "/.local/state/apos/notifications"
     readonly property string livePath: stateDir + "/live.json"
     readonly property string historyPath: stateDir + "/history.json"
     readonly property string quietPath: stateDir + "/quiet.json"
@@ -191,7 +191,7 @@ Scope {
         onTriggered: service.hyprRevision++
     }
 
-    // Persistence & Rust store bridge (wabi notif_store handles locking, OTP redaction, 4h/24h retention)
+    // Persistence & Rust store bridge (apos notif_store handles locking, OTP redaction, 4h/24h retention)
     property bool pendingSaveLive: false
     property bool pendingSaveHistory: false
     property bool pendingSaveQuiet: false
@@ -447,72 +447,72 @@ Scope {
         var presets = {
             "web.whatsapp.com": {
                 name: "WhatsApp",
-                icon: "wabi-webapp-whatsapp",
+                icon: "apos-webapp-whatsapp",
                 host: "web.whatsapp.com"
             },
             "whatsapp.com": {
                 name: "WhatsApp",
-                icon: "wabi-webapp-whatsapp",
+                icon: "apos-webapp-whatsapp",
                 host: "web.whatsapp.com"
             },
             "com.whatsapp": {
                 name: "WhatsApp",
-                icon: "wabi-webapp-whatsapp",
+                icon: "apos-webapp-whatsapp",
                 host: "web.whatsapp.com"
             },
             "whatsapp": {
                 name: "WhatsApp",
-                icon: "wabi-webapp-whatsapp",
+                icon: "apos-webapp-whatsapp",
                 host: "web.whatsapp.com"
             },
             "gemini.google.com": {
                 name: "Gemini",
-                icon: "wabi-webapp-gemini",
+                icon: "apos-webapp-gemini",
                 host: "gemini.google.com"
             },
             "gemini": {
                 name: "Gemini",
-                icon: "wabi-webapp-gemini",
+                icon: "apos-webapp-gemini",
                 host: "gemini.google.com"
             },
             "chatgpt.com": {
                 name: "ChatGPT",
-                icon: "wabi-webapp-chatgpt",
+                icon: "apos-webapp-chatgpt",
                 host: "chatgpt.com"
             },
             "chat.openai.com": {
                 name: "ChatGPT",
-                icon: "wabi-webapp-chatgpt",
+                icon: "apos-webapp-chatgpt",
                 host: "chatgpt.com"
             },
             "chatgpt": {
                 name: "ChatGPT",
-                icon: "wabi-webapp-chatgpt",
+                icon: "apos-webapp-chatgpt",
                 host: "chatgpt.com"
             },
             "music.youtube.com": {
                 name: "YouTube Music",
-                icon: "wabi-webapp-youtube-music",
+                icon: "apos-webapp-youtube-music",
                 host: "music.youtube.com"
             },
             "youtube music": {
                 name: "YouTube Music",
-                icon: "wabi-webapp-youtube-music",
+                icon: "apos-webapp-youtube-music",
                 host: "music.youtube.com"
             },
             "youtube-music": {
                 name: "YouTube Music",
-                icon: "wabi-webapp-youtube-music",
+                icon: "apos-webapp-youtube-music",
                 host: "music.youtube.com"
             },
             "x.com": {
                 name: "X",
-                icon: "wabi-webapp-x",
+                icon: "apos-webapp-x",
                 host: "x.com"
             },
             "twitter.com": {
                 name: "X",
-                icon: "wabi-webapp-x",
+                icon: "apos-webapp-x",
                 host: "x.com"
             }
         };
@@ -521,7 +521,7 @@ Scope {
         if (host === "x" && (appLower === "helium" || appLower === "chromium" || appLower === "google chrome"))
             return {
                 name: "X",
-                icon: "wabi-webapp-x",
+                icon: "apos-webapp-x",
                 host: "x.com"
             };
 
@@ -610,10 +610,10 @@ Scope {
         var id = NotificationHelpers.invoke("identify", [raw.app, raw.summary, raw.body]);
         var found = NotificationHelpers.invoke("scan", [id.summary, id.body]);
 
-        var argv = NotificationHelpers.invoke("execArgv", [hints["doty-exec-argv"] !== undefined ? hints["doty-exec-argv"] : hints["omarchy-exec-argv"]]);
-        var execActions = NotificationHelpers.invoke("execActions", [hints["doty-actions"] !== undefined ? hints["doty-actions"] : hints["omarchy-actions"]]);
-        var glyph = hints["doty-glyph"] !== undefined ? hints["doty-glyph"] : hints["omarchy-glyph"];
-        var sticky = hints["doty-sticky"] === true || hints["doty-sticky"] === 1 || hints["omarchy-sticky"] === true || hints["omarchy-sticky"] === 1;
+        var argv = NotificationHelpers.invoke("execArgv", [hints["apos-exec-argv"] !== undefined ? hints["apos-exec-argv"] : hints["omarchy-exec-argv"]]);
+        var execActions = NotificationHelpers.invoke("execActions", [hints["apos-actions"] !== undefined ? hints["apos-actions"] : hints["omarchy-actions"]]);
+        var glyph = hints["apos-glyph"] !== undefined ? hints["apos-glyph"] : hints["omarchy-glyph"];
+        var sticky = hints["apos-sticky"] === true || hints["apos-sticky"] === 1 || hints["omarchy-sticky"] === true || hints["omarchy-sticky"] === 1;
         var rawProg = hints["value"] !== undefined ? hints["value"] : hints["progress"];
         var prog = (rawProg === undefined || rawProg === null || rawProg === "" || !isFinite(Number(rawProg))) ? -1 : Math.max(0, Math.min(100, Math.round(Number(rawProg))));
 
@@ -958,7 +958,7 @@ Scope {
             var row = normaliseRow({
                 key: key,
                 originalId: service.nextFallbackId++,
-                app: "doty-notify",
+                app: "apos-notify",
                 summary: "No recent notifications",
                 glyph: "󰂜",
                 urgency: 0,
@@ -1281,7 +1281,7 @@ Scope {
         onNotification: notification => service.handleNotification(notification)
     }
 
-    // IPC API for keybinds, bar, notif_popup, and doty-notify-ctl
+    // IPC API for keybinds, bar, notif_popup, and apos-notify-ctl
     IpcHandler {
         target: "notifications"
 

@@ -1,7 +1,7 @@
 { self, inputs, ... }:
 
 let
-  repo = "/home/parazeeknova/doty";
+  repo = "/home/parazeeknova/apostrophe";
   scriptsDir = "${repo}/modules/scripts";
 in
 {
@@ -28,20 +28,20 @@ in
             exec ${scriptsDir}/sd_gen "$@"
           '';
 
-          doty-notify-bin = pkgs.writeShellScriptBin "doty-notify" ''
-            exec ${scriptsDir}/doty-notify "$@"
+          apos-notify-bin = pkgs.writeShellScriptBin "apos-notify" ''
+            exec ${scriptsDir}/apos-notify "$@"
           '';
 
-          doty-notify-ctl-bin = pkgs.writeShellScriptBin "doty-notify-ctl" ''
-            exec ${scriptsDir}/doty-notify-ctl "$@"
+          apos-notify-ctl-bin = pkgs.writeShellScriptBin "apos-notify-ctl" ''
+            exec ${scriptsDir}/apos-notify-ctl "$@"
           '';
         in
         {
           home.packages = [
             sd-gen-bin
             sd-gen-dash-bin
-            doty-notify-bin
-            doty-notify-ctl-bin
+            apos-notify-bin
+            apos-notify-ctl-bin
           ];
 
           home.file = {
@@ -54,8 +54,8 @@ in
             "scripts/tmux-sessionizer".source = mkOutOfStoreSymlink "${scriptsDir}/tmux-sessionizer";
             "scripts/toggle_wallpaper_pause".source =
               mkOutOfStoreSymlink "${scriptsDir}/toggle_wallpaper_pause";
-            "scripts/doty-notify".source = mkOutOfStoreSymlink "${scriptsDir}/doty-notify";
-            "scripts/doty-notify-ctl".source = mkOutOfStoreSymlink "${scriptsDir}/doty-notify-ctl";
+            "scripts/apos-notify".source = mkOutOfStoreSymlink "${scriptsDir}/apos-notify";
+            "scripts/apos-notify-ctl".source = mkOutOfStoreSymlink "${scriptsDir}/apos-notify-ctl";
             "scripts/layout_mode_switch".source = mkOutOfStoreSymlink "${scriptsDir}/layout_mode_switch";
             "scripts/load_secrets".source = mkOutOfStoreSymlink "${scriptsDir}/load_secrets";
           };

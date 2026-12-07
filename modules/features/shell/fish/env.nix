@@ -42,11 +42,10 @@
           fish_add_path /home/parazeeknova/.cache/.bun/bin
           fish_add_path /home/parazeeknova/.strix/bin
 
-          # -- Wabi Theme System --
-          set -Ux WABI_DOTFILES_DIR "$HOME/doty"
-          set -Ux WABI_VM_SCAN_ROOT "$HOME/secondary/virtuals"
-          set -Ux WABI_GITHUB_USER "parazeeknova"
-          set -Ux WABI_PRESETS_DIR "$HOME/doty/wabi/presets"
+          # -- Apos Theme System --
+          set -Ux APOS_DOTFILES_DIR "$HOME/apostrophe"
+          set -Ux APOS_VM_SCAN_ROOT "$HOME/secondary/virtuals"
+          set -Ux APOS_PRESETS_DIR "$HOME/apostrophe/apos/presets"
 
           # -- Strix Configuration --
 

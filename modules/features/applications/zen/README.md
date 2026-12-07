@@ -12,7 +12,7 @@ the same problem. Either way: sorry, this took a while.
 
 ## The goal
 
-I have a Hyprland setup driven by [wabi](https://github.com/), a Rust
+I have a Hyprland setup driven by [apos](https://github.com/), a Rust
 theme switcher. It already produces a matugen palette and a colors.json
 under `~/.cache/quickshell/`. I wanted that same palette to drive Zen:
 
@@ -33,8 +33,8 @@ Last bullet is the one that killed the obvious approach.
 - [fx-autoconfig](https://github.com/MrOtherGuy/fx-autoconfig) for arbitrary
   userChrome.js / userChrome.css / userContent.css injection.
 - A Quickshell bar that runs my Rust `theme_switcher` on wallpaper change
-  (`Quickshell.execDetached([homeDir + "/doty/scripts/theme_switcher", "wallpaper", path])`).
-- wabi builds me a matugen palette already — I just need to get it into
+  (`Quickshell.execDetached([homeDir + "/apostrophe/modules/scripts/theme_switcher", "wallpaper", path])`).
+- apos builds me a matugen palette already — I just need to get it into
   Firefox.
 
 ---
@@ -222,7 +222,7 @@ current theme lazily. I tested this and it works.
 
 About 2 hours into Phase 7, I was convinced the actor registration was
 silently failing. I started wondering if my Rust binary at
-`~/doty/scripts/theme_switcher` was even the new one. It was not. It was
+`~/apostrophe/modules/scripts/theme_switcher` was even the new one. It was not. It was
 from June 5. The new one (June 6, with the JSON-writing code) had never
 made it into the deployed location.
 
@@ -301,7 +301,7 @@ Logs are readable now.
 
 ```
 ┌─────────────────────┐  writes           ┌────────────────────────────┐
-│ wabi theme_switcher │ ────────────────► │ chrome/matugen-vars.json   │
+│ apos theme_switcher │ ────────────────► │ chrome/matugen-vars.json   │
 │ (Rust binary)       │  8-color JSON     │  {bg, bg_dark, bg_light,   │
 └─────────────────────┘                   │   fg, fg_light, accent,    │
         ▲                                │   secondary, tertiary}     │
@@ -351,8 +351,8 @@ triggers the whole chain.
 | `.config/zen/fx-autoconfig/profile/chrome/JS/matugen-bridge.uc.js` | same path in profile | The bridge. Polls JSON, sets prefs, applies chrome vars, broadcasts to actors, registers the JSWindowActor. |
 | `.config/zen/fx-autoconfig/profile/chrome/JS/Matugen/MatugenParent.sys.mjs` | same path in profile | Parent actor. No-op; required by `ChromeUtils.registerWindowActor`. |
 | `.config/zen/fx-autoconfig/profile/chrome/JS/Matugen/MatugenChild.sys.mjs` | same path in profile | Child actor. Sets `var(--matugen-*)` on content `documentElement`. |
-| `scripts/theme_switcher` (built) | `~/doty/scripts/theme_switcher` | The deployed Rust binary. wabi/Quickshell runs this on wallpaper change. |
-| `.config/hypr/wabi/src/bin/theme/switcher.rs` | builds `target/release/theme_switcher` | Source. Renders templates, copies bridge + actors, writes `matugen-vars.json`, removes legacy files. |
+| `scripts/theme_switcher` (built) | `~/apostrophe/modules/scripts/theme_switcher` | The deployed Rust binary. apos/Quickshell runs this on wallpaper change. |
+| `apos/src/bin/theme/switcher.rs` | builds `target/release/theme_switcher` | Source. Renders templates, copies bridge + actors, writes `matugen-vars.json`, removes legacy files. |
 
 Generated at runtime (not in source):
 - `~/.config/zen/<profile>/chrome/matugen-vars.json` — the 8-color JSON.
@@ -366,7 +366,7 @@ Generated at runtime (not in source):
 ### Manual theme switch
 
 ```bash
-cd /home/parazeeknova/doty/.config/hypr/wabi
+cd /home/parazeeknova/apostrophe/apos
 cargo run --bin theme_switcher -- preset gruvbox
 ```
 
@@ -382,7 +382,7 @@ The bridge picks up the mtime change on its next 1s tick and applies.
 ### Wallpaper change (the real path)
 
 Quickshell detects wallpaper change → runs
-`~/doty/scripts/theme_switcher wallpaper <path>`. The switcher calls
+`~/apostrophe/modules/scripts/theme_switcher wallpaper <path>`. The switcher calls
 `matugen` against the new wallpaper, gets a fresh palette, runs the
 same template/copy/JSON flow.
 
@@ -420,7 +420,7 @@ alongside the file log.
 ## Known gotchas (so I don't re-learn them)
 
 1. **`make sync` can fail silently** if any of the deployed binaries
-   is busy. Always check `ls -la ~/doty/scripts/theme_switcher` and
+   is busy. Always check `ls -la ~/apostrophe/modules/scripts/theme_switcher` and
    compare to the source `target/release/theme_switcher`. The
    timestamp and size should match.
 
@@ -478,7 +478,7 @@ alongside the file log.
   with a file watcher (`nsIFileWatcher`) if it ever shows up in
   profiles. Not worth optimizing yet.
 
-- **No de-duplication of color writes.** If wabi writes the exact
+- **No de-duplication of color writes.** If apos writes the exact
   same JSON twice in a row, the bridge still re-applies. The
   `setStringPref` is a no-op for unchanged values (no observer
   fires), so the only wasted work is the mtime check. Fine.

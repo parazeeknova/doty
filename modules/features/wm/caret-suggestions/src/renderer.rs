@@ -66,18 +66,18 @@ impl Renderer {
     pub fn start(config: &Path, imports: Option<&Path>) -> Result<Self> {
         let runtime = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is missing")?;
         let directory = tempfile::Builder::new()
-            .prefix("doty-caret-")
+            .prefix("apos-caret-")
             .tempdir_in(runtime)?;
         let socket = directory.path().join("render.sock");
         let listener = UnixListener::bind(&socket)?;
         listener.set_nonblocking(true)?;
         let mut command = Command::new(
-            std::env::var_os("DOTY_CARET_QUICKSHELL").unwrap_or_else(|| "quickshell".into()),
+            std::env::var_os("APOS_CARET_QUICKSHELL").unwrap_or_else(|| "quickshell".into()),
         );
         command
             .args(["--path"])
             .arg(config)
-            .env("DOTY_CARET_RENDER_SOCKET", socket)
+            .env("APOS_CARET_RENDER_SOCKET", socket)
             .env("QT_QUICK_BACKEND", "software")
             .env("QT_QPA_PLATFORM", "wayland");
         if let Some(imports) = imports {

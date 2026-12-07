@@ -21,7 +21,7 @@
       "args": [
         "-y",
         "@modelcontextprotocol/server-filesystem",
-        "/home/parazeeknova/doty",
+        "/home/parazeeknova/apostrophe",
         "/home/parazeeknova/Repository",
         "/home/parazeeknova/Projects",
         "/home/parazeeknova"

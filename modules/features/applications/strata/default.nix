@@ -3,9 +3,9 @@
   perSystem =
     { pkgs, system, ... }:
     let
-      fallback = (builtins.fromTOML (builtins.readFile ../../../../wabi/presets/gruvbox.toml)).colors;
-      fallbackTheme = (pkgs.formats.toml { }).generate "doty-strata-fallback.toml" {
-        name = "Doty";
+      fallback = (builtins.fromTOML (builtins.readFile ../../../../apos/presets/gruvbox.toml)).colors;
+      fallbackTheme = (pkgs.formats.toml { }).generate "apos-strata-fallback.toml" {
+        name = "Apostrophe";
         background = fallback.surface;
         surface = fallback.surface_container;
         text = fallback.on_surface;
@@ -20,7 +20,7 @@
     {
       packages.strata = inputs.strata.packages.${system}.strata;
       packages.strata-theme = pkgs.writeShellApplication {
-        name = "doty-strata-theme";
+        name = "apos-strata-theme";
         runtimeInputs = with pkgs; [
           coreutils
           diffutils
@@ -29,11 +29,11 @@
         text = ''
           config_dir="''${XDG_CONFIG_HOME:-$HOME/.config}/strata"
           palette="$HOME/.cache/quickshell/colors.json"
-          theme="$config_dir/themes/doty.toml"
+          theme="$config_dir/themes/apos.toml"
 
           mkdir -p "$config_dir/themes"
           if [[ ! -e "$theme" || -r "$palette" ]]; then
-            temporary=$(mktemp "$config_dir/themes/.doty.XXXXXX")
+            temporary=$(mktemp "$config_dir/themes/.apos.XXXXXX")
             trap 'rm -f "$temporary"' EXIT
             if [[ -r "$palette" ]]; then
               jq -er -f ${./theme.jq} "$palette" > "$temporary"
@@ -47,7 +47,7 @@
 
           settings="$config_dir/settings.toml"
           if [[ ! -e "$settings" && ! -L "$settings" ]]; then
-            (set -o noclobber; printf '%s\n' 'theme = "doty"' 'mode = "theme"' > "$settings") || [[ -e "$settings" ]]
+            (set -o noclobber; printf '%s\n' 'theme = "apos"' 'mode = "theme"' > "$settings") || [[ -e "$settings" ]]
           fi
         '';
       };
@@ -70,7 +70,7 @@
 
         systemd.user = {
           services.strata-theme = {
-            Unit.Description = "Apply the Doty palette to Strata";
+            Unit.Description = "Apply the Apostrophe palette to Strata";
             Service = {
               Type = "oneshot";
               ExecStart = updateTheme;
@@ -78,7 +78,7 @@
             Install.WantedBy = [ "default.target" ];
           };
           paths.strata-theme = {
-            Unit.Description = "Watch for Doty palette changes";
+            Unit.Description = "Watch for Apostrophe palette changes";
             Path.PathChanged = "%h/.cache/quickshell/colors.json";
             Install.WantedBy = [ "default.target" ];
           };

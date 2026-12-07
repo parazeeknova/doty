@@ -9,8 +9,8 @@
     }:
     let
       cmediaUdevRules = pkgs.writeTextFile {
-        name = "doty-cmedia-jack-udev";
-        destination = "/etc/udev/rules.d/65-doty-cmedia-jack.rules";
+        name = "apos-cmedia-jack-udev";
+        destination = "/etc/udev/rules.d/65-apos-cmedia-jack.rules";
         text = ''
           SUBSYSTEM=="hidraw", SUBSYSTEMS=="usb", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="6205", TAG+="uaccess", GROUP="users", MODE="0640", SYMLINK+="cmedia-jack-hidraw"
         '';
@@ -25,23 +25,23 @@
       # Software volume alone leaves the USB PCM control at its old gain.
       # Use a separate playback path to put PCM at unity and expose volume
       # and mute in software, while reusing the stock capture and HDMI paths.
-      cmediaMixer = pkgs.runCommand "doty-fx707zm-acp" { } ''
+      cmediaMixer = pkgs.runCommand "apos-fx707zm-acp" { } ''
         mkdir -p "$out/paths"
         ln -s ${acp}/paths/* "$out/paths/"
 
         sed -e '/^\[General\]$/a description = Analog Output' \
-            -e 's/^\.include analog-output.conf.common$/.include doty-cmedia-output.conf.common/' \
-            ${acp}/paths/analog-output.conf > "$out/paths/doty-cmedia-output.conf"
+            -e 's/^\.include analog-output.conf.common$/.include apos-cmedia-output.conf.common/' \
+            ${acp}/paths/analog-output.conf > "$out/paths/apos-cmedia-output.conf"
 
         sed '/^\[Element PCM\]$/,/^\[/ {
           s/^switch = mute$/switch = on/
           s/^volume = merge$/volume = zero/
-        }' ${acp}/paths/analog-output.conf.common > "$out/paths/doty-cmedia-output.conf.common"
+        }' ${acp}/paths/analog-output.conf.common > "$out/paths/apos-cmedia-output.conf.common"
 
         sed '/^\[Mapping analog-stereo\]$/,/^\[/ {
-          s/^paths-output = analog-output /paths-output = doty-cmedia-output /
+          s/^paths-output = analog-output /paths-output = apos-cmedia-output /
         }' ${acp}/profile-sets/default.conf > "$out/profile.conf"
-        grep -q '^paths-output = doty-cmedia-output ' "$out/profile.conf"
+        grep -q '^paths-output = apos-cmedia-output ' "$out/profile.conf"
       '';
 
       audio = config.apostrophe.audio;
@@ -53,7 +53,7 @@
           kernelModuleMakeFlags,
         }:
         stdenv.mkDerivation {
-          pname = "doty-cmedia-jack";
+          pname = "apos-cmedia-jack";
           version = "0.1";
           dontUnpack = true;
           nativeBuildInputs = kernel.moduleBuildDependencies;
@@ -78,7 +78,7 @@
       ) { };
 
       jackRouteBridge =
-        pkgs.runCommand "doty-cmedia-jack-route"
+        pkgs.runCommand "apos-cmedia-jack-route"
           {
             nativeBuildInputs = [
               pkgs.rustc
@@ -87,7 +87,7 @@
           }
           ''
             mkdir -p "$out/bin"
-            rustc --edition 2024 -D warnings -O ${./cmedia/cmedia_jack_route.rs} -o "$out/bin/doty-cmedia-jack-route"
+            rustc --edition 2024 -D warnings -O ${./cmedia/cmedia_jack_route.rs} -o "$out/bin/apos-cmedia-jack-route"
           '';
 
       speakerTuningRepo = pkgs.fetchFromGitHub {
@@ -103,7 +103,7 @@
       ]);
 
       dolbyGraphsBuilder =
-        pkgs.runCommand "doty-dolby-graphs"
+        pkgs.runCommand "apos-dolby-graphs"
           {
             nativeBuildInputs = [
               pkgs.rustc
@@ -118,7 +118,7 @@
       autoEqArg = if audio.autoEqFile != null then toString audio.autoEqFile else "none";
 
       dolbyGraphs =
-        pkgs.runCommand "doty-fx707zm-dolby-graphs"
+        pkgs.runCommand "apos-fx707zm-dolby-graphs"
           {
             nativeBuildInputs = [
               dolbyGraphsBuilder
@@ -150,7 +150,7 @@
             openjoc
           ];
         in
-        pkgs.writeShellScriptBin "doty-atmos-play" ''
+        pkgs.writeShellScriptBin "apos-atmos-play" ''
           export GST_PLUGIN_PATH_1_0=${lib.escapeShellArg plugins}''${GST_PLUGIN_PATH_1_0:+:$GST_PLUGIN_PATH_1_0}
           # pulsesink preserves the height channel map through PipeWire-Pulse.
           exec ${gst.gst-plugins-base}/bin/gst-play-1.0 --audiosink=pulsesink "$@"
@@ -573,7 +573,7 @@
         services.udev.packages = lib.optional cmediaJackEnabled cmediaUdevRules;
 
         # Trigger hidraw after systemd-udevd reloads so rule edits apply live.
-        systemd.services.doty-cmedia-jack-udev = lib.mkIf cmediaJackEnabled {
+        systemd.services.apos-cmedia-jack-udev = lib.mkIf cmediaJackEnabled {
           description = "Refresh C-Media HID jack permissions";
           wantedBy = [ "multi-user.target" ];
           after = [ "systemd-udevd.service" ];
@@ -585,13 +585,13 @@
           };
         };
 
-        systemd.user.services.doty-cmedia-jack-route = lib.mkIf cmediaJackEnabled {
+        systemd.user.services.apos-cmedia-jack-route = lib.mkIf cmediaJackEnabled {
           description = "Report the FX707ZM headphone jack state to WirePlumber";
           after = [ "wireplumber.service" ];
           partOf = [ "wireplumber.service" ];
           wantedBy = [ "wireplumber.service" ];
           path = [ config.services.pipewire.package ];
-          serviceConfig.ExecStart = "${jackRouteBridge}/bin/doty-cmedia-jack-route";
+          serviceConfig.ExecStart = "${jackRouteBridge}/bin/apos-cmedia-jack-route";
         };
 
         environment.systemPackages = lib.optionals (audio.speakerTuning && audio.surroundPlayback) [
@@ -629,9 +629,9 @@
           ];
 
           extraConfig = {
-            client."50-doty-rtkit" = directRtkit;
-            jack."50-doty-rtkit" = directRtkit;
-            pipewire."55-doty-audio-quality" = {
+            client."50-apos-rtkit" = directRtkit;
+            jack."50-apos-rtkit" = directRtkit;
+            pipewire."55-apos-audio-quality" = {
               "context.properties" = {
                 "default.clock.rate" = 48000;
                 "default.clock.allowed-rates" = [
@@ -661,11 +661,11 @@
               pkgs.rnnoise-plugin.ladspa
             ];
             configPackages = lib.optional audio.speakerTuning dolbyGraphs;
-            extraScripts."doty-audio-profiles.lua" = lib.mkIf audio.speakerTuning (
+            extraScripts."apos-audio-profiles.lua" = lib.mkIf audio.speakerTuning (
               builtins.readFile ./wireplumber/fx707zm_profiles.lua
             );
             extraConfig = {
-              "50-doty-audio" = {
+              "50-apos-audio" = {
                 "monitor.alsa.rules" = [
                   {
                     matches = [ cmediaUsb ];
@@ -714,16 +714,16 @@
                   "bluetooth.autoswitch-to-headset-profile" = false;
                 };
               };
-              "60-doty-fx707zm-speakers" = lib.mkIf audio.speakerTuning {
+              "60-apos-fx707zm-speakers" = lib.mkIf audio.speakerTuning {
                 "wireplumber.components" = [
                   {
-                    name = "doty-audio-profiles.lua";
+                    name = "apos-audio-profiles.lua";
                     type = "script/lua";
-                    provides = "custom.doty-audio-profiles";
+                    provides = "custom.apos-audio-profiles";
                   }
                 ];
-                "wireplumber.profiles".main."custom.doty-audio-profiles" = "required";
-                "doty.audio.config" = {
+                "wireplumber.profiles".main."custom.apos-audio-profiles" = "required";
+                "apos.audio.config" = {
                   inherit cmediaJackEnabled;
                   onboardUsb = cmediaUsb;
                   fallback = audio.analogFallback;
@@ -733,7 +733,7 @@
                   hasCustomAutoEq = audio.autoEqFile != null;
                   hasHesuvi = audio.hrirWav != null;
                 };
-                "doty.audio.surround" = lib.optionalAttrs audio.surroundPlayback (
+                "apos.audio.surround" = lib.optionalAttrs audio.surroundPlayback (
                   {
                     speaker = surroundGraph { headphones = false; };
                     headphone = surroundGraph {

@@ -22,7 +22,7 @@ Rectangle {
     readonly property bool sticky: !!(itemData && itemData.sticky)
     readonly property string appName: String((itemData && itemData.app_name) || "")
     readonly property string sourceName: String((itemData && (itemData.source || itemData.app_name)) || "")
-    readonly property bool anonymous: appName === "doty-notify" || appName === "omarchy-action" || appName === "notify-send"
+    readonly property bool anonymous: appName === "apos-notify" || appName === "omarchy-action" || appName === "notify-send"
     readonly property string rawIcon: String((itemData && itemData.app_icon) || "")
     readonly property string glyphText: String((itemData && itemData.glyph) || "")
     readonly property string resolvedIconSource: {

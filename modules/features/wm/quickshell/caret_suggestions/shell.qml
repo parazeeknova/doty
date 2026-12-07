@@ -1,7 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import Doty.Caret
+import Apos.Caret
 
 ShellRoot {
     id: root

@@ -4,27 +4,27 @@
     {
       pkgs,
       lib,
-      buildWabi,
+      buildApos,
       ...
     }:
     {
-      packages.doty-windows-vm = buildWabi {
-        pname = "doty-windows-vm";
+      packages.apos-windows-vm = buildApos {
+        pname = "apos-windows-vm";
         version = "0.1.0";
-        src = ../../../../wabi;
-        cargoLock.lockFile = ../../../../wabi/Cargo.lock;
+        src = ../../../../apos;
+        cargoLock.lockFile = ../../../../apos/Cargo.lock;
         cargoBuildFlags = [
           "--bin"
-          "doty-windows-vm"
+          "apos-windows-vm"
         ];
         cargoTestFlags = [
           "--bin"
-          "doty-windows-vm"
+          "apos-windows-vm"
         ];
         nativeBuildInputs = [ pkgs.makeWrapper ];
         postFixup = ''
-          wrapProgram "$out/bin/doty-windows-vm" \
-            --set DOTY_WINDOWS_VM_START_HOOK ${./start.sh} \
+          wrapProgram "$out/bin/apos-windows-vm" \
+            --set APOS_WINDOWS_VM_START_HOOK ${./start.sh} \
             --prefix PATH : ${
               lib.makeBinPath [
                 pkgs.podman
@@ -36,11 +36,11 @@
               ]
             }
         '';
-        meta.mainProgram = "doty-windows-vm";
+        meta.mainProgram = "apos-windows-vm";
       };
     };
 
-  flake.nixosModules.dotyWindowsVm =
+  flake.nixosModules.aposWindowsVm =
     {
       config,
       lib,
@@ -48,16 +48,16 @@
       ...
     }:
     let
-      cfg = config.doty.windowsVm;
-      package = self.packages.${pkgs.stdenv.hostPlatform.system}.doty-windows-vm;
+      cfg = config.apos.windowsVm;
+      package = self.packages.${pkgs.stdenv.hostPlatform.system}.apos-windows-vm;
       exe = lib.getExe package;
       format = pkgs.formats.toml { };
-      policy = pkgs.writeText "doty-windows-profile.json" (
+      policy = pkgs.writeText "apos-windows-profile.json" (
         builtins.toJSON {
           inherit (cfg) trimGuest disableWindowsUpdate;
         }
       );
-      guestProfile = pkgs.runCommandLocal "doty-windows-guest-profile" { } ''
+      guestProfile = pkgs.runCommandLocal "apos-windows-guest-profile" { } ''
         mkdir -p "$out"
         sed 's/$/\r/' ${./guest/install.bat} > "$out/install.bat"
         cp ${./guest/apply.ps1} "$out/apply.ps1"
@@ -65,8 +65,8 @@
       '';
     in
     {
-      options.doty.windowsVm = {
-        enable = lib.mkEnableOption "the on-demand Doty Windows desktop";
+      options.apos.windowsVm = {
+        enable = lib.mkEnableOption "the on-demand Apostrophe Windows desktop";
         ramGiB = lib.mkOption {
           type = lib.types.ints.between 4 128;
           default = 8;
@@ -110,16 +110,16 @@
         assertions = [
           {
             assertion = pkgs.stdenv.hostPlatform.isx86_64;
-            message = "doty.windowsVm requires an x86-64 KVM host.";
+            message = "apos.windowsVm requires an x86-64 KVM host.";
           }
           {
             assertion = cfg.rdpPort != cfg.consolePort;
-            message = "doty.windowsVm needs distinct RDP and console ports.";
+            message = "apos.windowsVm needs distinct RDP and console ports.";
           }
         ];
 
         virtualisation.podman.enable = true;
-        environment.etc."doty/windows-vm.toml".source = format.generate "doty-windows-vm.toml" (
+        environment.etc."apos/windows-vm.toml".source = format.generate "apos-windows-vm.toml" (
           {
             ram_gib = cfg.ramGiB;
             vcpus = cfg.vcpus;
@@ -137,7 +137,7 @@
         environment.systemPackages = [
           package
           (pkgs.makeDesktopItem {
-            name = "doty-windows-vm";
+            name = "apos-windows-vm";
             desktopName = "Windows 11 VM";
             comment = "Open the Windows desktop";
             exec = "${exe} launch";
@@ -149,15 +149,15 @@
           })
         ];
 
-        systemd.user.services.doty-windows-vm = {
-          description = "Doty Windows 11 VM";
-          # Launched by Wabi. An upgrade takes effect at the next VM start.
+        systemd.user.services.apos-windows-vm = {
+          description = "Apostrophe Windows 11 VM";
+          # Launched by Apos. An upgrade takes effect at the next VM start.
           restartIfChanged = false;
           serviceConfig = {
             Type = "notify";
             NotifyAccess = "all";
             ExecStart = "${exe} serve";
-            ExecStop = "${lib.getExe pkgs.podman} --remote=false stop --ignore --time 120 doty-windows-vm";
+            ExecStop = "${lib.getExe pkgs.podman} --remote=false stop --ignore --time 120 apos-windows-vm";
             # Podman propagates Dockur's 128 + SIGTERM after an ACPI shutdown.
             SuccessExitStatus = "143";
             TimeoutStartSec = "10min";

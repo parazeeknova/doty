@@ -1,13 +1,13 @@
 [CmdletBinding()]
 param(
-    [string] $ReportPath = "$env:ProgramData\Doty\windows-vm-profile.json"
+    [string] $ReportPath = "$env:ProgramData\Apostrophe\windows-vm-profile.json"
 )
 
 $ErrorActionPreference = 'Stop'
 $identifier = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identifier)
 if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'Run the Doty Windows VM profile as an administrator.'
+    throw 'Run the Apostrophe Windows VM profile as an administrator.'
 }
 
 $profileSettings = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'profile.json') -Raw | ConvertFrom-Json

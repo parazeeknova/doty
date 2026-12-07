@@ -1,7 +1,7 @@
 { self, inputs, ... }:
 
 let
-  repo = "/home/parazeeknova/doty";
+  repo = "/home/parazeeknova/apostrophe";
   vimDir = "${repo}/modules/features/shell/vim";
 in
 {
@@ -23,7 +23,7 @@ in
         {
           xdg.configFile = {
             "vim/vimrc".source = mkOutOfStoreSymlink "${vimDir}/vimrc";
-            "vim/wabi.vim".source = mkOutOfStoreSymlink "${vimDir}/wabi.vim";
+            "vim/apos.vim".source = mkOutOfStoreSymlink "${vimDir}/apos.vim";
             "vim/colors".source = mkOutOfStoreSymlink "${vimDir}/colors";
           };
         };

@@ -10,7 +10,7 @@
     let
       privateOverlay = inputs ? lennette-private;
       lennette = inputs.lennette.packages.${pkgs.stdenv.hostPlatform.system}.lennette;
-      notificationQml = self.packages.${pkgs.stdenv.hostPlatform.system}.wabi-notification-qml;
+      notificationQml = self.packages.${pkgs.stdenv.hostPlatform.system}.apos-notification-qml;
     in
     {
       imports = lib.optional privateOverlay inputs.lennette-private.nixosModules.default;
@@ -23,13 +23,13 @@
         withUWSM = true;
       };
 
-      security.pam.services.doty-lock = { };
+      security.pam.services.apos-lock = { };
 
       # -- Dconf GTK Settings --
       programs.dconf.profiles.user.databases = [
         {
           settings."org/gnome/desktop/interface" = {
-            gtk-theme = "wabi";
+            gtk-theme = "apos";
             icon-theme = "Papirus-Dark";
             cursor-theme = "capitaine-cursors";
             cursor-size = lib.gvariant.mkInt32 24;
@@ -64,7 +64,7 @@
             configType = "lua";
 
             extraConfig = ''
-              ${lib.optionalString (osConfig.boot.plymouth.enable && osConfig.boot.plymouth.theme == "doty") ''
+              ${lib.optionalString (osConfig.boot.plymouth.enable && osConfig.boot.plymouth.theme == "apos") ''
                 hl.config({ misc = { background_color = "rgb(${builtins.head osConfig.console.colors})", disable_splash_rendering = true } })
               ''}
               -- Load main hyprland configuration modules
@@ -101,21 +101,21 @@
           xdg.configFile = {
             "hypr/hypridle.conf".source = ./hypr/hypridle.conf;
             "hypr/hyprlock.conf".source =
-              config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/wm/hyprland/hypr/hyprlock.conf";
+              config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/wm/hyprland/hypr/hyprlock.conf";
             "hypr/hyprlock.conf.template".source =
-              config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/wm/hyprland/hypr/hyprlock.conf.template";
+              config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/wm/hyprland/hypr/hyprlock.conf.template";
             "hypr/hyprsunset.conf".source = ./hypr/hyprsunset.conf;
             "hypr/modules".source =
-              config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/wm/hyprland/hypr/modules";
+              config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/wm/hyprland/hypr/modules";
             "hypr/sunset.state".source =
-              config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/wm/hyprland/hypr/sunset.state";
+              config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/wm/hyprland/hypr/sunset.state";
             "hypr/xdph.conf".source = ./hypr/xdph.conf;
             "uwsm/env-hyprland".text = ''
               export QML_IMPORT_PATH="${notificationQml}/${pkgs.qt6.qtbase.qtQmlPrefix}''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
-              if [ -c /dev/dri/doty-nvidia ]; then
-                export AQ_DRM_DEVICES=/dev/dri/doty-nvidia
-                if [ -c /dev/dri/doty-intel ]; then
-                  export AQ_DRM_DEVICES="$AQ_DRM_DEVICES:/dev/dri/doty-intel"
+              if [ -c /dev/dri/apos-nvidia ]; then
+                export AQ_DRM_DEVICES=/dev/dri/apos-nvidia
+                if [ -c /dev/dri/apos-intel ]; then
+                  export AQ_DRM_DEVICES="$AQ_DRM_DEVICES:/dev/dri/apos-intel"
                 fi
               fi
             '';
@@ -125,14 +125,14 @@
               export __GLX_VENDOR_LIBRARY_NAME=nvidia
               export LIBVA_DRIVER_NAME=nvidia
               ${lib.optionalString osConfig.apostrophe.secrets.enable ''
-                eval "$(/home/parazeeknova/doty/modules/scripts/load_secrets 2>/dev/null || true)"
+                eval "$(/home/parazeeknova/apostrophe/modules/scripts/load_secrets 2>/dev/null || true)"
               ''}
             '';
           };
 
           # -- Quickshell Config --
           xdg.configFile."quickshell".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/wm/quickshell";
+            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/wm/quickshell";
         }
         // lib.optionalAttrs privateOverlay {
           programs.lennettePrivateOverlay = {

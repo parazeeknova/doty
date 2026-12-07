@@ -1,12 +1,12 @@
 --- /dev/null
-+++ b/src/helpers/DotyStartup.hpp
++++ b/src/helpers/AposStartup.hpp
 @@ -0,0 +1,9 @@
 +#pragma once
 +
 +#include <memory>
 +#include <hyprgraphics/resource/resources/ImageResource.hpp>
 +
-+namespace DotyStartup {
++namespace AposStartup {
 +    // Decode before handing over DRM. The renderer consumes this when its GL context is ready.
 +    inline std::unique_ptr<Hyprgraphics::CImageResource> wallpaper;
 +}
@@ -15,7 +15,7 @@
 @@ -1,5 +1,6 @@
 
  #include "Compositor.hpp"
-+#include "helpers/DotyStartup.hpp"
++#include "helpers/AposStartup.hpp"
  #include "helpers/MiscFunctions.hpp"
  #include "render/decorations/DecorationPositioner.hpp"
  #include "config/supplementary/executor/Executor.hpp"
@@ -32,7 +32,7 @@
      option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_FALLBACK;
      implementations.emplace_back(option);
 +
-+    constexpr const char* FALLBACK_WALLPAPER = "/etc/doty/startup-wallpaper.png";
++    constexpr const char* FALLBACK_WALLPAPER = "/etc/apos/startup-wallpaper.png";
 +    std::error_code startupError;
 +    if (std::filesystem::is_regular_file(FALLBACK_WALLPAPER, startupError)) {
 +        std::string savedWallpaper;
@@ -53,14 +53,14 @@
 +            return image;
 +        };
 +
-+        DotyStartup::wallpaper = loadWallpaper(savedWallpaper);
-+        if (!DotyStartup::wallpaper)
-+            DotyStartup::wallpaper = loadWallpaper(FALLBACK_WALLPAPER);
++        AposStartup::wallpaper = loadWallpaper(savedWallpaper);
++        if (!AposStartup::wallpaper)
++            AposStartup::wallpaper = loadWallpaper(FALLBACK_WALLPAPER);
 +    }
 +
 +    // CBackend::create opens the DRM devices through the seat backend.
-+    if (std::filesystem::exists("/run/plymouth/pid", startupError) && std::filesystem::exists("/etc/doty/plymouth-handoff", startupError)) {
-+        Hyprutils::OS::CProcess handoff("/etc/doty/plymouth-handoff", {});
++    if (std::filesystem::exists("/run/plymouth/pid", startupError) && std::filesystem::exists("/etc/apos/plymouth-handoff", startupError)) {
++        Hyprutils::OS::CProcess handoff("/etc/apos/plymouth-handoff", {});
 +        if (!handoff.runSync() || handoff.exitCode() != 0)
 +            LOG(Log::WARN, "Plymouth handoff failed: {}", handoff.stdErr());
 +    }
@@ -81,7 +81,7 @@
 +++ b/src/render/Renderer.cpp
 @@ -1,4 +1,5 @@
  #include "Renderer.hpp"
-+#include "../helpers/DotyStartup.hpp"
++#include "../helpers/AposStartup.hpp"
  #include "../Compositor.hpp"
  #include "../helpers/math/Math.hpp"
  #include <algorithm>
@@ -93,8 +93,8 @@
 -        static auto PBACKGROUNDCOLOR = CConfigValue<Config::INTEGER>("misc:background_color");
 -
 -        if (!pMonitor->m_background)
-+    if (DotyStartup::wallpaper) {
-+        auto image = std::move(DotyStartup::wallpaper);
++    if (AposStartup::wallpaper) {
++        auto image = std::move(AposStartup::wallpaper);
 +        auto texture = createTexture(image->m_asset.cairoSurface->cairo());
 +        if (texture && texture->ok()) {
 +            m_startupWallpaper = std::move(texture);

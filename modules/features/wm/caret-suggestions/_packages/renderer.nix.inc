@@ -5,7 +5,7 @@
   qtdeclarative,
 }:
 stdenv.mkDerivation {
-  pname = "doty-caret-renderer";
+  pname = "apos-caret-renderer";
   version = "0.1.0";
   src = ../renderer;
   nativeBuildInputs = [ cmake ];

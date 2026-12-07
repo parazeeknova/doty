@@ -17,9 +17,9 @@
 
         xdg.configFile = {
           "starship.toml".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/shell/starship/starship.toml";
+            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/shell/starship/starship.toml";
           "starship.toml.template".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/shell/starship/starship.toml.template";
+            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/shell/starship/starship.toml.template";
         };
       };
     };

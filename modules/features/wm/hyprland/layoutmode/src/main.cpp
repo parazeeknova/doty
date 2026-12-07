@@ -104,7 +104,7 @@ void hideTrayWebapp(STrayWebapp &app, PHLWINDOW window) {
 
     const State::Workspace::STarget tray{
         .id = Workspace::SWorkspaceSpecialID{},
-        .address = std::format("special:doty-webapp-tray-{}", monitor->m_id),
+        .address = std::format("special:apos-webapp-tray-{}", monitor->m_id),
         .displayName = "Web app tray",
         .type = Workspace::eWorkspaceType::SPECIAL,
     };
@@ -144,7 +144,7 @@ void hideTrayWebapp(STrayWebapp &app, PHLWINDOW window) {
         focus->fullWindowFocus(next ? next->window() : nullptr,
                                Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
     IPC::Socket2::sock()->postEvent(
-        {.event = "dotywebappvisibility", .data = std::format("{:x}", window)});
+        {.event = "aposwebappvisibility", .data = std::format("{:x}", window)});
 }
 
 void showTrayWebapp(STrayWebapp &app, PHLWINDOW window) {
@@ -178,7 +178,7 @@ void showTrayWebapp(STrayWebapp &app, PHLWINDOW window) {
     workspace->updateWindows();
     target->damageEntire();
     IPC::Socket2::sock()->postEvent(
-        {.event = "dotywebappvisibility", .data = std::format("{:x}", window)});
+        {.event = "aposwebappvisibility", .data = std::format("{:x}", window)});
 }
 
 int closeOrHideTrayWebapp(lua_State *) {
@@ -199,7 +199,7 @@ hyprctlTrayWebapp(const IPC::Socket1::SRequest &request) {
     std::istringstream arguments(request.command);
     std::string action, id;
     arguments >> action;
-    if (action == "dotywebapp")
+    if (action == "aposwebapp")
         arguments >> action;
     arguments >> id;
     if (action == "ping")
@@ -616,7 +616,7 @@ void toFloating() {
 
     // Asynchronously switch Waybar variant, update mako dock, and notify user
     const std::string switchCmd =
-        homeDir() + "/doty/modules/scripts/layout_mode_switch floating";
+        homeDir() + "/apostrophe/modules/scripts/layout_mode_switch floating";
     asyncExec(switchCmd);
 }
 
@@ -726,7 +726,7 @@ void toTiling() {
 
     // Asynchronously switch Waybar variant, update mako dock, and notify user
     const std::string switchCmd =
-        homeDir() + "/doty/modules/scripts/layout_mode_switch tiling";
+        homeDir() + "/apostrophe/modules/scripts/layout_mode_switch tiling";
     asyncExec(switchCmd);
 }
 
@@ -836,7 +836,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
                                 closeOrHideTrayWebapp);
     g_webappCommand = HyprlandAPI::registerHyprCtlCommand(
         g_handle, IPC::Socket1::SCommand{
-                      .name = "dotywebapp",
+                      .name = "aposwebapp",
                       .match = IPC::Socket1::COMMAND_MATCH_PREFIX,
                       .handler = hyprctlTrayWebapp,
                   });

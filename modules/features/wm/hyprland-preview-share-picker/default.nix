@@ -1,7 +1,7 @@
 { self, inputs, ... }:
 
 let
-  repo = "/home/parazeeknova/doty";
+  repo = "/home/parazeeknova/apostrophe";
   pickerDir = "${repo}/modules/features/wm/hyprland-preview-share-picker";
 in
 {

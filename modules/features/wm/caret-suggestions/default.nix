@@ -3,8 +3,8 @@
   perSystem =
     { pkgs, ... }:
     {
-      packages.doty-caret = pkgs.callPackage ./_packages/default.nix.inc { };
-      packages.doty-caret-model = pkgs.callPackage ./_packages/model.nix.inc { };
+      packages.apos-caret = pkgs.callPackage ./_packages/default.nix.inc { };
+      packages.apos-caret-model = pkgs.callPackage ./_packages/model.nix.inc { };
     };
 
   flake.nixosModules.parazeeknovaCaretSuggestions =
@@ -15,21 +15,21 @@
       ...
     }:
     let
-      cfg = config.doty.caretSuggestions;
+      cfg = config.apos.caretSuggestions;
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
       args =
         lib.optionals cfg.neural [
           "--model"
-          packages.doty-caret-model
+          packages.apos-caret-model
         ]
         ++ lib.optionals cfg.personalization [
           "--learn"
-          "%S/doty-caret/words.db"
+          "%S/apos-caret/words.db"
         ]
         ++ lib.optional cfg.tabCenter "--tab-center";
     in
     {
-      options.doty.caretSuggestions = {
+      options.apos.caretSuggestions = {
         enable = lib.mkEnableOption "the native Wayland caret suggestions input method";
         neural = lib.mkEnableOption "local SmolLM2 reranking";
         personalization = lib.mkEnableOption "the local user dictionary and word-pair learning";
@@ -47,18 +47,18 @@
           })
         ];
         home-manager.users.parazeeknova = {
-          home.packages = [ packages.doty-caret ];
-          home.file.".pi/agent/extensions/doty_caret.ts".source = ./pi/doty_caret.ts;
+          home.packages = [ packages.apos-caret ];
+          home.file.".pi/agent/extensions/apos_caret.ts".source = ./pi/apos_caret.ts;
           programs.fish.shellAliases =
             lib.genAttrs [ "codex-compose" "claude-compose" "pi-compose" "opencode-compose" ]
               (
-                name: "env EDITOR=doty-prompt-editor VISUAL=doty-prompt-editor ${lib.removeSuffix "-compose" name}"
+                name: "env EDITOR=apos-prompt-editor VISUAL=apos-prompt-editor ${lib.removeSuffix "-compose" name}"
               );
           wayland.windowManager.hyprland.extraConfig = lib.mkAfter ''
             hl.config({ decoration = { blur = { input_methods = true } } })
             hl.window_rule({
-              name = "doty-prompt-composer",
-              match = { initial_title = "^Doty Prompt Composer$" },
+              name = "apos-prompt-composer",
+              match = { initial_title = "^Apostrophe Prompt Composer$" },
               float = true,
               center = true
             })
@@ -71,7 +71,7 @@
               } })
             end
           '';
-          systemd.user.services.doty-caret = {
+          systemd.user.services.apos-caret = {
             Unit = {
               Description = "Local caret suggestions";
               PartOf = [ "graphical-session.target" ];
@@ -80,13 +80,13 @@
               ConditionEnvironment = "WAYLAND_DISPLAY";
             };
             Service = {
-              ExecStart = lib.escapeShellArgs ([ (lib.getExe packages.doty-caret) ] ++ args);
+              ExecStart = lib.escapeShellArgs ([ (lib.getExe packages.apos-caret) ] ++ args);
               Restart = "on-failure";
               RestartSec = 3;
               UMask = "0077";
             }
             // lib.optionalAttrs cfg.personalization {
-              StateDirectory = "doty-caret";
+              StateDirectory = "apos-caret";
               StateDirectoryMode = "0700";
             };
             Install.WantedBy = [ "graphical-session.target" ];

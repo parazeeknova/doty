@@ -6,7 +6,7 @@ local webapps = require("modules.webapps")
 local mainMod = "SUPER"
 local terminal = "uwsm app -- kitty"
 local fileManager = "uwsm app -- flea --gui"
-local dotfiles = os.getenv("WABI_DOTFILES_DIR") or (os.getenv("HOME") .. "/doty")
+local dotfiles = os.getenv("APOS_DOTFILES_DIR") or (os.getenv("HOME") .. "/apostrophe")
 local osdctl = os.getenv("HOME") .. "/.config/quickshell/osd/bin/osdctl"
 
 ---------------------
@@ -22,23 +22,23 @@ hl.bind(mainMod .. " + ALT + M", hl.dsp.exec_cmd("uwsm app -- monologue")) -- Op
 hl.bind(mainMod .. " + ALT + K", hl.dsp.exec_cmd("uwsm app -- omacalc")) -- Open Omacalc
 hl.bind(
 	mainMod .. " + SHIFT + ALT + C",
-	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset chatgpt')
+	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" apos webapp preset chatgpt')
 ) -- Open ChatGPT
 hl.bind(
 	mainMod .. " + SHIFT + ALT + G",
-	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset whatsapp')
+	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" apos webapp preset whatsapp')
 ) -- Open WhatsApp
 hl.bind(
 	mainMod .. " + SHIFT + ALT + E",
-	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset gemini')
+	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" apos webapp preset gemini')
 ) -- Open Gemini
 hl.bind(
 	mainMod .. " + SHIFT + ALT + X",
-	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset x')
+	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" apos webapp preset x')
 ) -- Open X
 hl.bind(
 	mainMod .. " + SHIFT + ALT + Y",
-	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" wabi-desktop webapp preset youtube-music')
+	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" apos webapp preset youtube-music')
 ) -- Open YouTube Music
 
 -- Browsers
@@ -83,8 +83,8 @@ hl.bind(
 
 hl.bind(mainMod .. " + SHIFT + Q", function()
 	local window = hl.get_active_window()
-	if window and window.class == "kitty.doty-update" then
-		hl.dispatch(hl.dsp.exec_cmd("pypr hide doty_update"))
+	if window and window.class == "kitty.apos-update" then
+		hl.dispatch(hl.dsp.exec_cmd("pypr hide apos_update"))
 	else
 		webapps.dismiss()
 	end
@@ -347,15 +347,15 @@ hl.bind(mainMod .. " + H", hl.dsp.exec_cmd("pypr toggle herdr"))
 if desktop.universal then
 	hl.bind(
 		mainMod .. " + CTRL + V",
-		hl.dsp.exec_cmd("wabi-desktop clipboard history"),
+		hl.dsp.exec_cmd("apos clipboard history"),
 		{ description = "Clipboard history" }
 	)
 else
-	hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("wabi-desktop clipboard history"), { description = "Clipboard history" })
+	hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("apos clipboard history"), { description = "Clipboard history" })
 end
 hl.bind(
 	mainMod .. " + CTRL + SPACE",
-	hl.dsp.exec_cmd("wabi-desktop menu popup media_popup"),
+	hl.dsp.exec_cmd("apos menu popup media_popup"),
 	{ description = "Media & OCR" }
 )
 hl.bind(
@@ -407,7 +407,7 @@ hl.bind(
 		"quickshell -c notif_popup ipc call notif_popup toggleKeyboard || env QS_KEYBOARD=1 QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --no-duplicate --config notif_popup"
 	)
 )
-hl.bind(mainMod .. " + SHIFT + O", hl.dsp.exec_cmd("$HOME/doty/modules/scripts/theme_switcher --toggle-glass"))
+hl.bind(mainMod .. " + SHIFT + O", hl.dsp.exec_cmd("$HOME/apostrophe/modules/scripts/theme_switcher --toggle-glass"))
 hl.bind(
 	mainMod .. " + O",
 	hl.dsp.window.set_prop({
@@ -422,14 +422,14 @@ hl.bind(
 		"pgrep -f '[q]uickshell --config podman_popup' >/dev/null && quickshell -c podman_popup ipc call podman_popup close || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config podman_popup"
 	)
 )
-hl.bind(mainMod .. " + G", hl.dsp.exec_cmd("wabi-desktop menu popup media_popup"), { description = "Media & OCR" })
+hl.bind(mainMod .. " + G", hl.dsp.exec_cmd("apos menu popup media_popup"), { description = "Media & OCR" })
 hl.bind(
 	mainMod .. " + SHIFT + W",
 	hl.dsp.exec_cmd(
 		"pgrep -f '[q]uickshell --config wallpaper_switcher' >/dev/null && quickshell -c wallpaper_switcher ipc call wallpaper_switcher close || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --config wallpaper_switcher"
 	)
 )
-hl.bind(mainMod .. " + CTRL + W", hl.dsp.exec_cmd("$HOME/doty/modules/scripts/toggle_wallpaper_pause"))
+hl.bind(mainMod .. " + CTRL + W", hl.dsp.exec_cmd("$HOME/apostrophe/modules/scripts/toggle_wallpaper_pause"))
 hl.bind(
 	mainMod .. " + ALT + C",
 	hl.dsp.exec_cmd(
@@ -485,30 +485,30 @@ if hl.plugin.hyprcapture then
 	})
 end
 
-hl.bind("Print", hl.dsp.exec_cmd("wabi-desktop capture screen"), { locked = true, description = "Screenshot monitor" })
+hl.bind("Print", hl.dsp.exec_cmd("apos capture screen"), { locked = true, description = "Screenshot monitor" })
 hl.bind(mainMod .. " + SHIFT + S", function()
 	if hl.plugin.hyprcapture then
 		hl.plugin.hyprcapture.open_editor()
 	else
-		hl.dispatch(hl.dsp.exec_cmd("wabi-desktop capture region --edit"))
+		hl.dispatch(hl.dsp.exec_cmd("apos capture region --edit"))
 	end
 end, { description = "Annotate a screenshot" })
-hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd("wabi-desktop capture region"), { description = "Screenshot region" })
+hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd("apos capture region"), { description = "Screenshot region" })
 hl.bind(
 	mainMod .. " + SHIFT + X",
-	hl.dsp.exec_cmd("wabi-desktop capture ocr"),
+	hl.dsp.exec_cmd("apos capture ocr"),
 	{ description = "Extract text from screen" }
 )
-hl.bind(mainMod .. " + CTRL + Print", hl.dsp.exec_cmd("wabi-desktop capture qr"), { description = "Scan QR code" })
-hl.bind("ALT + Print", hl.dsp.exec_cmd("wabi-desktop record toggle"), { description = "Screen recording menu or stop" })
+hl.bind(mainMod .. " + CTRL + Print", hl.dsp.exec_cmd("apos capture qr"), { description = "Scan QR code" })
+hl.bind("ALT + Print", hl.dsp.exec_cmd("apos record toggle"), { description = "Screen recording menu or stop" })
 hl.bind(
 	mainMod .. " + ALT + bracketleft",
-	hl.dsp.exec_cmd("wabi-desktop record smaller"),
+	hl.dsp.exec_cmd("apos record smaller"),
 	{ description = "Shrink recording webcam" }
 )
 hl.bind(
 	mainMod .. " + ALT + bracketright",
-	hl.dsp.exec_cmd("wabi-desktop record larger"),
+	hl.dsp.exec_cmd("apos record larger"),
 	{ description = "Enlarge recording webcam" }
 )
 
@@ -534,7 +534,7 @@ hl.bind(
 )
 
 -- Color picker (also registers the color in the media popup history)
-hl.bind(mainMod .. " + SHIFT + C", hl.dsp.exec_cmd("wabi-desktop capture color"))
+hl.bind(mainMod .. " + SHIFT + C", hl.dsp.exec_cmd("apos capture color"))
 
 -- Power menu / Logout
 hl.bind(
@@ -603,7 +603,7 @@ hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), {
 for _, state in ipairs({ "on", "off" }) do
 	hl.bind(
 		"switch:" .. state .. ":Lid Switch",
-		hl.dsp.exec_cmd("~/.config/quickshell/power_popup/wabi_power lid-changed"),
+		hl.dsp.exec_cmd("~/.config/quickshell/power_popup/apos_power lid-changed"),
 		{ locked = true }
 	)
 end

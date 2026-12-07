@@ -195,7 +195,7 @@ Scope {
     Process {
         id: decodeScript
 
-        command: ["wabi-desktop", "clipboard", "previews"]
+        command: ["apos", "clipboard", "previews"]
         running: false
 
         stdout: StdioCollector {
@@ -206,7 +206,7 @@ Scope {
     Process {
         id: cliphistListProc
 
-        command: ["wabi-desktop", "clipboard", "list"]
+        command: ["apos", "clipboard", "list"]
         running: false
 
         stdout: StdioCollector {
@@ -232,7 +232,7 @@ Scope {
         property string entryText: ""
         property bool copyLocation: false
 
-        command: ["/run/current-system/sw/bin/wabi-desktop", "clipboard", copyLocation ? "copy-location" : "copy", entryText]
+        command: ["/run/current-system/sw/bin/apos", "clipboard", copyLocation ? "copy-location" : "copy", entryText]
         running: false
         onExited: function (code) {
             if (code === 0)
@@ -245,7 +245,7 @@ Scope {
 
         property string entryText: ""
 
-        command: ["wabi-desktop", "clipboard", "open", entryText]
+        command: ["apos", "clipboard", "open", entryText]
         running: false
         onExited: function (code) {
             if (code === 0)
@@ -258,7 +258,7 @@ Scope {
 
         property string entryText: ""
 
-        command: ["wabi-desktop", "clipboard", "delete", entryText]
+        command: ["apos", "clipboard", "delete", entryText]
         running: false
         onExited: root.refreshClipboard()
     }
@@ -266,7 +266,7 @@ Scope {
     Process {
         id: wipeProc
 
-        command: ["wabi-desktop", "clipboard", "wipe"]
+        command: ["apos", "clipboard", "wipe"]
         running: false
         onExited: root.refreshClipboard()
     }
@@ -276,7 +276,7 @@ Scope {
 
         property string entryText: ""
 
-        command: ["wabi-desktop", "clipboard", "decode", entryText]
+        command: ["apos", "clipboard", "decode", entryText]
         running: false
 
         stdout: StdioCollector {

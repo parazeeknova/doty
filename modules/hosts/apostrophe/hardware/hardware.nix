@@ -9,7 +9,7 @@
       ...
     }:
     let
-      freezeSampler = self.packages.${pkgs.stdenv.hostPlatform.system}.doty-freeze-sample;
+      freezeSampler = self.packages.${pkgs.stdenv.hostPlatform.system}.apos-freeze-sample;
     in
     {
       imports = [
@@ -64,17 +64,17 @@
         SyncIntervalSec = "15s";
       };
       environment.systemPackages = [ freezeSampler ];
-      systemd.services.doty-freeze-sample = {
+      systemd.services.apos-freeze-sample = {
         description = "Sample Linux resource pressure and freeze diagnostics";
         serviceConfig = {
           Type = "oneshot";
           DynamicUser = true;
           TimeoutStartSec = "5s";
-          SyslogIdentifier = "doty-freeze-sample";
+          SyslogIdentifier = "apos-freeze-sample";
           ExecStart = "${lib.getExe freezeSampler} sample";
         };
       };
-      systemd.timers.doty-freeze-sample = {
+      systemd.timers.apos-freeze-sample = {
         wantedBy = [ "timers.target" ];
         timerConfig = {
           OnBootSec = "15s";

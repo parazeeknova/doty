@@ -3,10 +3,10 @@
   flake.nixosModules.apostropheSecrets =
     { config, lib, ... }:
     let
-      stashEnabled = config.doty.wallpaperStash.enable or false;
+      stashEnabled = config.apos.wallpaperStash.enable or false;
     in
     {
-      options.apostrophe.secrets.enable = lib.mkEnableOption "Doty services and configuration backed by SOPS";
+      options.apostrophe.secrets.enable = lib.mkEnableOption "Apostrophe services and configuration backed by SOPS";
 
       config.sops = lib.mkMerge [
         (lib.mkIf (config.apostrophe.secrets.enable || stashEnabled) {

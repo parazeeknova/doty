@@ -25,7 +25,7 @@ Scope {
     Connections {
         target: Hyprland
         function onRawEvent(event) {
-            if (event.name === "dotywebappvisibility")
+            if (event.name === "aposwebappvisibility")
                 trayRefresh.restart();
         }
     }
@@ -81,7 +81,7 @@ Scope {
             focusable: false
             exclusionMode: PanelWindow.ExclusionMode.Ignore
             WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.namespace: "doty-stage-manager"
+            WlrLayershell.namespace: "apos-stage-manager"
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
             function showStages() {

@@ -1,11 +1,11 @@
 { self, ... }:
 {
   perSystem =
-    { pkgs, buildWabi, ... }:
+    { pkgs, buildApos, ... }:
     {
-      packages.wallpaper-stash = pkgs.callPackage ./_packages/package.nix { inherit buildWabi; };
+      packages.wallpaper-stash = pkgs.callPackage ./_packages/package.nix { inherit buildApos; };
       packages.wallpaper-stash-cuda = pkgs.callPackage ./_packages/package.nix {
-        inherit buildWabi;
+        inherit buildApos;
         cudaSupport = true;
       };
     };
@@ -18,7 +18,7 @@
       ...
     }:
     let
-      cfg = config.doty.wallpaperStash;
+      cfg = config.apos.wallpaperStash;
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
       stash = (if cfg.cuda then packages.wallpaper-stash-cuda else packages.wallpaper-stash).override {
         inherit (cfg) camie marqo;
@@ -26,7 +26,7 @@
       };
     in
     {
-      options.doty.wallpaperStash = {
+      options.apos.wallpaperStash = {
         enable = lib.mkEnableOption "the wallpaper download organizer" // {
           default = true;
         };

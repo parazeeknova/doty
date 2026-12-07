@@ -1,6 +1,6 @@
-" Name:         wabi
-" Description:  wabi colorscheme template
-" Author:       wabi
+" Name:         apos
+" Description:  apos colorscheme template
+" Author:       apos
 " License:      Same as Vim
 " Last Change:  June 2026
 
@@ -8,7 +8,7 @@ if exists('g:loaded_matugen') | finish | endif
 let g:loaded_matugen = 1
 
 
-" Set background based on wabi switcher
+" Set background based on apos switcher
 set background={{vim_background}}
 
 " hi clear

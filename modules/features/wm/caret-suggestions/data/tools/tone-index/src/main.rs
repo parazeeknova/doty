@@ -81,7 +81,7 @@ fn count_chats(path: &Path) -> Result<Counts, Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
     let [business_path, chat_path, output_path] = args.as_slice() else {
-        return Err("Usage: doty-tone-index BUSINESS.jsonl PHINC.csv OUTPUT.tsv".into());
+        return Err("Usage: apos-tone-index BUSINESS.jsonl PHINC.csv OUTPUT.tsv".into());
     };
     let formal = count_business(business_path)?;
     let casual = count_chats(chat_path)?;

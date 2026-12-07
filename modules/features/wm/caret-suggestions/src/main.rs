@@ -47,8 +47,8 @@ fn main() -> Result<()> {
         Some("--predict-stream") => return stream::run(),
         _ => {}
     }
-    let mut qml = std::env::var_os("DOTY_CARET_QML").map(PathBuf::from);
-    let mut imports = std::env::var_os("DOTY_CARET_QML_IMPORTS").map(PathBuf::from);
+    let mut qml = std::env::var_os("APOS_CARET_QML").map(PathBuf::from);
+    let mut imports = std::env::var_os("APOS_CARET_QML_IMPORTS").map(PathBuf::from);
     let mut model: Option<PathBuf> = None;
     let mut personal = None;
     let mut tab_center = false;
@@ -78,7 +78,7 @@ fn main() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "doty-caret [--qml FILE] [--qml-imports DIR] [--model DIR] [--learn DB] [--tab-center] [--no-keyboard-shortcuts] [--trace]\n          [--predict TEXT]\n          [--predict-stream]\n          [--compose FILE]\n          [--compose-tmux SOCKET PANE]"
+                    "apos-caret [--qml FILE] [--qml-imports DIR] [--model DIR] [--learn DB] [--tab-center] [--no-keyboard-shortcuts] [--trace]\n          [--predict TEXT]\n          [--predict-stream]\n          [--compose FILE]\n          [--compose-tmux SOCKET PANE]"
                 );
                 return Ok(());
             }
@@ -114,7 +114,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     wayland::run(Options {
-        qml: qml.context("--qml or DOTY_CARET_QML must point to the Quickshell component")?,
+        qml: qml.context("--qml or APOS_CARET_QML must point to the Quickshell component")?,
         imports,
         model,
         personal,

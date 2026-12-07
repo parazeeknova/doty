@@ -386,7 +386,7 @@ function findSdGenBin(): string {
   const home = os.homedir();
   const cands = [
     path.join(home, ".local", "bin", "sd_gen"),
-    path.join(home, "doty", "modules", "scripts", "sd_gen"),
+    path.join(home, "apostrophe", "modules", "scripts", "sd_gen"),
     "/run/current-system/sw/bin/sd_gen",
   ];
   for (const c of cands) {

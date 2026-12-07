@@ -1,7 +1,7 @@
 { self, inputs, ... }:
 
 let
-  repo = "/home/parazeeknova/doty";
+  repo = "/home/parazeeknova/apostrophe";
   gitDir = "${repo}/modules/home/programs/git";
 in
 {
@@ -26,19 +26,19 @@ in
               *) exit 1 ;;
             esac
             exec ${pkgs.systemd}/bin/systemd-creds --user --no-ask-password \
-              --name="$DOTY_GITHUB_CREDENTIAL_NAME" decrypt "$DOTY_GITHUB_CREDENTIAL" -
+              --name="$APOS_GITHUB_CREDENTIAL_NAME" decrypt "$APOS_GITHUB_CREDENTIAL" -
           '';
 
           githubKeys = pkgs.writeShellApplication {
-            name = "doty-github-keys";
+            name = "apos-github-keys";
             runtimeInputs = [
               pkgs.coreutils
               pkgs.openssh
               pkgs.systemd
             ];
             runtimeEnv = {
-              DOTY_GITHUB_ASKPASS = credentialAskpass;
-              DOTY_GITHUB_GUI_PROMPT = "${pkgs.seahorse}/libexec/seahorse/ssh-askpass";
+              APOS_GITHUB_ASKPASS = credentialAskpass;
+              APOS_GITHUB_GUI_PROMPT = "${pkgs.seahorse}/libexec/seahorse/ssh-askpass";
             };
             text = builtins.readFile ./git/github_keys.sh;
           };

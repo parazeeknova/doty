@@ -1,6 +1,6 @@
 def color:
   if type == "string" and test("^#[0-9A-Fa-f]{6}$") then .
-  else error("Invalid Doty palette color")
+  else error("Invalid Apostrophe palette color")
   end;
 
 {

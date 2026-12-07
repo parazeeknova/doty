@@ -173,14 +173,14 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("private").join("words.db");
         let (storage, _) = Storage::start(&path)?;
-        storage.record("welcome", "dotyword");
+        storage.record("welcome", "zemqword");
         drop(storage);
 
         let deadline = Instant::now() + Duration::from_secs(2);
         let db = Connection::open(&path)?;
         loop {
             let count: i64 = db.query_row(
-                "SELECT count(*) FROM learned WHERE word = 'dotyword'",
+                "SELECT count(*) FROM learned WHERE word = 'zemqword'",
                 [],
                 |row| row.get(0),
             )?;
@@ -194,14 +194,14 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         let (_storage, learned) = Storage::start(&path)?;
-        let text = "welcome doty";
+        let text = "welcome zemq";
         let snapshot = Surrounding {
             text: text.into(),
             cursor: text.len(),
             anchor: text.len(),
         };
         let slots = Predictor::new().predict(&Request::new(&snapshot).unwrap(), &learned);
-        assert_eq!(slots[1].as_ref().unwrap().label, "dotyword");
+        assert_eq!(slots[1].as_ref().unwrap().label, "zemqword");
         assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o600);
         Ok(())
     }

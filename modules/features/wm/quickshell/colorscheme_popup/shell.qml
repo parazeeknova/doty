@@ -28,7 +28,7 @@ Panel.Popup {
     property string presetsStatus: "Loading presets…"
     property string cursorTheme: "capitaine-cursors"
     property string cursorError: ""
-    readonly property string dotfilesDir: Quickshell.env("WABI_DOTFILES_DIR") || homeDir + "/doty"
+    readonly property string dotfilesDir: Quickshell.env("APOS_DOTFILES_DIR") || homeDir + "/apostrophe"
     readonly property string configDir: Quickshell.env("XDG_CONFIG_HOME") || homeDir + "/.config"
     holdWhileClosing: cursorSetter.running
 
@@ -163,7 +163,7 @@ Panel.Popup {
 
     FileView {
         id: cursorThemeState
-        path: "file://" + root.configDir + "/doty/cursor-theme"
+        path: "file://" + root.configDir + "/apos/cursor-theme"
         watchChanges: true
         printErrors: false
         onLoaded: root.cursorTheme = cursorThemeState.text().trim() || "capitaine-cursors"

@@ -1,7 +1,7 @@
 { ... }:
 
 let
-  repo = "/home/parazeeknova/doty";
+  repo = "/home/parazeeknova/apostrophe";
   opencodeDir = "${repo}/modules/features/shell/opencode";
 in
 {

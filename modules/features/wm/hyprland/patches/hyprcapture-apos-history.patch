@@ -1,0 +1,41 @@
+--- a/src/ui/capture_output.cpp
++++ b/src/ui/capture_output.cpp
+@@ -8,6 +8,7 @@
+ #include <QFile>
+ #include <QFileInfo>
+ #include <QImageWriter>
++#include <QProcess>
+ namespace hyprcapture::ui {
+
+ bool savePng(const QImage& image, const QString& path) {
+@@ -88,8 +89,19 @@
+     if (!outputPath.isEmpty()) {
+         const bool saved = hdr ? hyprcapture::ui::saveHdrHeic(hdrImage, outputPath, &result.saveError, image)
+                                : savePng(image, outputPath);
+-        if (saved) result.savedPath = outputPath;
+-        else {
++        if (saved) {
++            result.savedPath = outputPath;
++            const auto desktop = trustedSystemProgram(QStringLiteral("apos"));
++            if (!desktop.isEmpty()) {
++                QProcess history;
++                history.setProgram(desktop);
++                history.setArguments({QStringLiteral("media-status"), QStringLiteral("add-asset"),
++                                      QStringLiteral("screenshot"), result.savedPath});
++                history.setProcessEnvironment(trustedProcessEnvironment());
++                history.setStandardOutputFile(QProcess::nullDevice());
++                history.startDetached();
++            }
++        } else {
+             if (!result.sdrPath.isEmpty()) QFile::remove(result.sdrPath);
+             if (result.saveError.isEmpty())
+                 result.saveError = QStringLiteral("Could not save the image. Check the output directory and try again.");
+@@ -109,6 +121,8 @@
+             }
+         } else if (!hdr && !result.savedPath.isEmpty()) {
+             result.clipboardPath = result.savedPath;
++        } else if (hdr && !result.sdrPath.isEmpty()) {
++            result.clipboardPath = result.sdrPath;
+         } else {
+             const auto path = hyprcapture::ui::runtimeFile("clipboard-copy", ".png");
+             if (hyprcapture::ui::savePrivatePng(image, path)) {

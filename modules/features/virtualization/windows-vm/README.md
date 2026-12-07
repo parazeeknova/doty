@@ -5,21 +5,21 @@ in the Virtual Machines popup. The first launch uses the single Windows 11
 ISO in your XDG Downloads folder and opens the local setup console. It
 opens the native Wayland desktop full-screen on workspace 9 when
 Remote Desktop is ready. If
-the console asks for a login, run `doty-windows-vm credentials` in a
+the console asks for a login, run `apos-windows-vm credentials` in a
 terminal to show the generated Windows account and password. Windows
 activation uses your own license.
 
 Closing the Remote Desktop window requests a graceful guest shutdown.
 Shutting down from the Windows Start menu closes the Remote Desktop window.
-Use `doty-windows-vm launch --keep-alive` for a session that should keep
+Use `apos-windows-vm launch --keep-alive` for a session that should keep
 running after disconnection. The popup shows setup and power state and
 can stop the guest. The same actions are available with
-`doty-windows-vm status`, `stop`, `console`, and `logs`.
+`apos-windows-vm status`, `stop`, `console`, and `logs`.
 
 ## Host configuration
 
-Import `inputs.doty.nixosModules.dotyWindowsVm` in an x86-64 NixOS host
-and set `doty.windowsVm.enable = true;`. KVM must be accessible to the
+Import `inputs.apostrophe.nixosModules.aposWindowsVm` in an x86-64 NixOS host
+and set `apos.windowsVm.enable = true;`. KVM must be accessible to the
 desktop user. The module defaults to 8 GiB RAM, 4 vCPUs, and an 80 GiB
 sparse disk. Apostrophe sets 16 GiB, 10 vCPUs, and 120 GiB for the i7-12700H.
 Linux schedules the virtual CPUs across the hybrid cores. The guest
@@ -27,19 +27,19 @@ uses KVM, Hyper-V enlightenments, VirtIO storage, and software graphics.
 FreeRDP uses dynamic resolution, monitor scaling, text clipboard,
 speaker audio, and microphone redirection.
 
-Set `doty.windowsVm.isoPath` if the ISO lives elsewhere or Downloads has
+Set `apos.windowsVm.isoPath` if the ISO lives elsewhere or Downloads has
 multiple candidates. Paths may be absolute or relative to the user's
 home. Once Dockur boots from the installed disk, subsequent starts can
 omit the ISO. The disk and local credential live under `~/.windows`.
-Set `doty.windowsVm.storagePath` or point `~/.windows` at an existing
+Set `apos.windowsVm.storagePath` or point `~/.windows` at an existing
 0700 directory owned by your user to place the disk on another drive.
 
 The implementation follows Omarchy's on-demand KVM, local RDP, and
-shared-folder workflow. Doty uses an image digest and a rootless Podman
+shared-folder workflow. Apostrophe uses an image digest and a rootless Podman
 user service with just the KVM device. RDP listens on `127.0.0.1:13389`
 and the authenticated console on `127.0.0.1:8006` by default. The guest
 can exchange files through `~/Windows`, which appears as **Shared**.
-Doty disables Samba symlink traversal and excludes nested host mounts
+Apostrophe disables Samba symlink traversal and excludes nested host mounts
 from the share. Guest networking supports outbound access.
 
 [Omarchy Windows VM manual](https://omarchy.org/manual/windows-vm/) ·
@@ -49,8 +49,8 @@ from the share. Guest networking supports outbound access.
 
 ## Guest profile
 
-Apostrophe enables `doty.windowsVm.trimGuest` and
-`doty.windowsVm.disableWindowsUpdate`. Either option attaches a read-only
+Apostrophe enables `apos.windowsVm.trimGuest` and
+`apos.windowsVm.disableWindowsUpdate`. Either option attaches a read-only
 OEM payload during a new Windows install. Dockur runs it after setup.
 Other hosts can opt into either setting independently.
 
@@ -73,7 +73,7 @@ also installs the bundled, signed QEMU firmware configuration INF when
 Windows reports the firmware device needs it. This INF registers the ACPI
 device without starting a driver service. The profile inventories the
 present drivers and reports device problems in
-`C:\ProgramData\Doty\windows-vm-profile.json`.
+`C:\ProgramData\Apostrophe\windows-vm-profile.json`.
 
 To apply the profile to an existing guest, copy the directory named by
 `guest_profile_path` in the host's Windows VM settings to `~/Windows`.

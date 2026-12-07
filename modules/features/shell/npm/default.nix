@@ -22,7 +22,7 @@
 
       lockNpmPrefix = ''
         mkdir -p "$NPM_CONFIG_PREFIX"
-        exec 9>"$NPM_CONFIG_PREFIX/.doty-install.lock"
+        exec 9>"$NPM_CONFIG_PREFIX/.apos-install.lock"
         ${pkgs.util-linux}/bin/flock 9
       '';
 
@@ -119,7 +119,7 @@
         '';
 
         systemd.user.services.sync-npm-globals = {
-          Unit.Description = "Install missing Doty npm packages";
+          Unit.Description = "Install missing Apostrophe npm packages";
           Service = {
             Type = "oneshot";
             ExecStart = "${npmSyncGlobals}";
@@ -127,7 +127,7 @@
         };
 
         systemd.user.timers.sync-npm-globals = {
-          Unit.Description = "Install Doty npm packages after login";
+          Unit.Description = "Install Apostrophe npm packages after login";
           Timer.OnActiveSec = "30s";
           Install.WantedBy = [ "timers.target" ];
         };

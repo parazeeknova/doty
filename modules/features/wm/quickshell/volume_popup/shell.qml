@@ -49,6 +49,7 @@ Scope {
     }
     // Audio state properties
     property var defaultSink: null
+    property string audioMetadataName: "apos-audio"
     property var outputProfiles: ({})
     property var profileChoices: [
         {
@@ -304,7 +305,7 @@ Scope {
         if (!defaultSink || dspWrite.running)
             return false;
         root.audioActionStatus = "";
-        dspWrite.command = ["pw-metadata", "-n", "doty-audio", "0", "request-" + kind + "." + defaultSink.name, value, "Spa:String"];
+        dspWrite.command = ["pw-metadata", "-n", root.audioMetadataName, "0", "request-" + kind + "." + defaultSink.name, value, "Spa:String"];
         dspWrite.running = true;
         return true;
     }
@@ -317,7 +318,7 @@ Scope {
         if (dspWrite.running)
             return false;
         root.audioActionStatus = "";
-        dspWrite.command = ["pw-metadata", "-n", "doty-audio", "0", "request-mic.global", kind + ":" + value, "Spa:String"];
+        dspWrite.command = ["pw-metadata", "-n", root.audioMetadataName, "0", "request-mic.global", kind + ":" + value, "Spa:String"];
         dspWrite.running = true;
         return true;
     }
@@ -597,14 +598,19 @@ Scope {
 
     Process {
         id: dspRead
-        command: ["pw-metadata", "-n", "doty-audio"]
+        command: ["sh", "-c", "metadata=$(pw-metadata -n apos-audio); case \"$metadata\" in 'Found \"apos-audio\" metadata '*) printf '%s\\n' \"$metadata\" ;; *) exec pw-metadata -n doty-audio ;; esac"]
 
         stdout: StdioCollector {
             onStreamFinished: {
-                const currentMetadataId = this.text.match(/^Found "doty-audio" metadata (\d+)$/m)?.[1] || "";
+                const metadata = this.text.match(/^Found "(apos-audio|doty-audio)" metadata (\d+)$/m);
+                const currentMetadataId = metadata?.[2] || "";
                 // The monitor stays bound to the old object after a WirePlumber restart.
-                if (dspSubscribe.boundMetadataId !== "" && currentMetadataId !== dspSubscribe.boundMetadataId)
+                if (metadata && metadata[1] !== root.audioMetadataName) {
                     dspSubscribe.running = false;
+                    root.audioMetadataName = metadata[1];
+                } else if (dspSubscribe.boundMetadataId !== "" && currentMetadataId !== dspSubscribe.boundMetadataId) {
+                    dspSubscribe.running = false;
+                }
                 const profiles = {};
                 let choices = [];
                 let enhancers = null;
@@ -650,7 +656,7 @@ Scope {
     Process {
         id: dspSubscribe
         property string boundMetadataId: ""
-        command: ["pw-metadata", "-m", "-n", "doty-audio"]
+        command: ["pw-metadata", "-m", "-n", root.audioMetadataName]
         running: true
         onExited: {
             boundMetadataId = "";
@@ -660,7 +666,7 @@ Scope {
 
         stdout: SplitParser {
             onRead: line => {
-                const bound = line.match(/^Found "doty-audio" metadata (\d+)$/);
+                const bound = line.match(/^Found "(?:apos-audio|doty-audio)" metadata (\d+)$/);
                 if (bound)
                     dspSubscribe.boundMetadataId = bound[1];
                 if (/key:'(choices|enhancer-choices|mic|active\.[^']+)'/.test(line))

@@ -1,0 +1,22 @@
+apos [menu]                              Open the command palette
+apos capture region|window|screen [--edit|--copy-only]
+apos capture ocr [IMAGE] | qr | color
+apos record start region|window|screen [--desktop] [--mic] [--webcam[=/dev/videoN]]
+                   [--fps=N] [--codec=h264|hevc|vp9|av1] [--quality=low|med|high|lossless]
+                   [--preset=ultrafast|superfast|veryfast|fast|medium|slow]
+apos record toggle | stop | status | smaller | larger
+apos clipboard history | copy ENTRY | copy-location ENTRY | open [ENTRY] | delete ENTRY | wipe
+apos clipboard paste-text [--copy-only] [TEXT] | paste-file [--copy-only] [--as-link] [FILE]
+apos menu [GROUP] | select [PROMPT] | input [PROMPT] | file [DIRECTORY]
+apos menu images [DIRECTORY] | keys tmux|herdr [--print|--json]
+apos view image|recording FILE WIDTH HEIGHT MONITOR
+apos view file FILE MONITOR
+apos webapp launch URL | open DESKTOP_ID
+apos webapp install [NAME URL [--autostart]]
+apos webapp autostart [DESKTOP_ID on|off]
+apos webapp defaults | preset NAME
+apos transcode [FILE [jpg|png|mp4|gif [RESOLUTION]]]
+apos transcode ascii [IMAGE [OUTPUT|-]] [--width N] [--height N]
+                   [--mode ascii|braille|block] [--invert]
+apos launcher entries | status | run ID LAYOUT SCREEN
+apos files refresh | search QUERY

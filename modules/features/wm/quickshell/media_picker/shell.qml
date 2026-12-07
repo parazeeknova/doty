@@ -8,7 +8,7 @@ import Quickshell.Wayland
 ShellRoot {
     id: root
 
-    readonly property string directory: Quickshell.env("WABI_MEDIA_PICKER")
+    readonly property string directory: Quickshell.env("APOS_MEDIA_PICKER")
     property var tiles: []
     Theme {
         id: theme
@@ -48,7 +48,7 @@ ShellRoot {
         color: theme.bg_dark
         implicitWidth: Math.min(780, screen ? screen.width - 48 : 780)
         implicitHeight: Math.min(530, screen ? screen.height - 48 : 530)
-        WlrLayershell.namespace: "wabi-media-picker"
+        WlrLayershell.namespace: "apos-media-picker"
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
         focusable: true
@@ -147,7 +147,7 @@ ShellRoot {
 
                     Process {
                         id: thumbnail
-                        command: ["wabi-desktop", "menu", "thumbnail", tile.modelData.path, tile.thumb]
+                        command: ["apos", "menu", "thumbnail", tile.modelData.path, tile.thumb]
                         onExited: function (code) {
                             if (code === 0)
                                 image.source = "file://" + tile.thumb;

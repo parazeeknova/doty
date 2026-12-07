@@ -14,7 +14,7 @@ const GTK_THEME: &str = "modules/features/wm/theming";
 pub enum Rule {
     Rust,
     Rebuild,
-    Wabi,
+    Apos,
     Hook,
     Qml,
     Nix,
@@ -85,7 +85,7 @@ pub fn naming_error(path: &Path) -> Option<&'static str> {
     if (matches!(
         extension(path),
         "rs" | "nix" | "lua" | "py" | "sh" | "fish" | "js" | "mjs" | "ts" | "cpp" | "hpp"
-    ) || path.parent() == Some(Path::new("wabi/presets")))
+    ) || path.parent() == Some(Path::new("apos/presets")))
         && !path
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -144,11 +144,11 @@ pub fn rule_for(path: &Path, text: &str) -> Option<Rule> {
         ".tack/pins.lock.json"
             | "modules/features/shell/nvim/config/lazy-lock.json"
             | "modules/features/wm/quickshell/emoji_popup/emojis.json"
-            | "wabi/src/bin/time/world_clock/coastlines.json"
+            | "apos/src/bin/time/world_clock/coastlines.json"
     ) {
         return Some(Rule::Json);
     }
-    if matches!(path.to_str()?, ".tack/pins.toml" | "wabi/Cargo.lock") {
+    if matches!(path.to_str()?, ".tack/pins.toml" | "apos/Cargo.lock") {
         return Some(Rule::Toml);
     }
     Some(match extension(path) {
@@ -173,7 +173,7 @@ impl Rule {
         match self {
             Self::Rust => &["rustfmt"],
             Self::Rebuild | Self::Hook => &["rustc"],
-            Self::Wabi => &["cargo", "cargo-clippy"],
+            Self::Apos => &["cargo", "cargo-clippy"],
             Self::Qml => &["qmlformat", "qmllint"],
             Self::Nix => &["nixfmt", "nix-instantiate", "statix"],
             Self::Lua => &["stylua", "luacheck"],
@@ -363,7 +363,7 @@ fn run_rule(
             &["--edition", "2024", "--config", "skip_children=true"],
             paths,
         ),
-        Rule::Wabi => {
+        Rule::Apos => {
             let result = checked(
                 Command::new("cargo")
                     .current_dir(root)
@@ -374,7 +374,7 @@ fn run_rule(
                         "--all-targets",
                         "--quiet",
                         "--manifest-path",
-                        "wabi/Cargo.toml",
+                        "apos/Cargo.toml",
                         "--target-dir",
                     ])
                     .arg(target)
@@ -388,7 +388,7 @@ fn run_rule(
         }
         Rule::Rebuild | Rule::Hook => {
             let entry = if rule == Rule::Rebuild {
-                "wabi/rebuild.rs"
+                "apos/rebuild.rs"
             } else {
                 ".githooks/pre_commit.rs"
             };
@@ -411,7 +411,7 @@ fn run_rule(
             tool(root, "nixfmt", &[], paths)?;
             each(root, "nix-instantiate", &["--parse"], paths)?;
             let config = scratch.join("statix.toml");
-            // Doty uses dotted attributes and explicit module arguments throughout.
+            // Apostrophe uses dotted attributes and explicit module arguments throughout.
             fs::write(
                 &config,
                 r#"disabled = ["repeated_keys", "manual_inherit", "manual_inherit_from", "useless_parens", "empty_pattern"]"#,
@@ -439,7 +439,7 @@ fn run_rule(
                     "vim",
                     "hl",
                     "Snacks",
-                    "wabi_clipboard_paste",
+                    "apos_clipboard_paste",
                     "--only",
                     "0",
                     "111",
@@ -515,7 +515,7 @@ pub fn run_checks(
 ) -> Result<()> {
     let (compile, format): (Vec<_>, Vec<_>) = rules
         .iter()
-        .partition(|(rule, _)| matches!(rule, Rule::Wabi | Rule::Rebuild | Rule::Hook));
+        .partition(|(rule, _)| matches!(rule, Rule::Apos | Rule::Rebuild | Rule::Hook));
     for batch in [&format, &compile] {
         let mut errors = Vec::new();
         for chunk in batch.chunks(4) {

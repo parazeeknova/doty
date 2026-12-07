@@ -72,8 +72,8 @@ Scope {
     property var actionCatalog: []
     property bool recording: false
     property var actionStatus: ({})
-    readonly property string wabiPath: "PATH=" + homeDir + "/.local/bin:" + Quickshell.env("PATH")
-    readonly property var wabiDesktop: ["env", wabiPath, "wabi-desktop"]
+    readonly property string aposPath: "PATH=" + homeDir + "/.local/bin:" + Quickshell.env("PATH")
+    readonly property var aposDesktop: ["env", aposPath, "apos"]
     readonly property bool launcherMapped: launcherWindows.instances.some(window => window.backingWindowVisible)
     onLauncherMappedChanged: {
         if (launcherMapped) {
@@ -90,7 +90,7 @@ Scope {
 
         catalog: root.actionCatalog
         state: {
-            const webcam = ToplevelManager.toplevels.values.some(toplevel => toplevel.appId === "wabi-webcam");
+            const webcam = ToplevelManager.toplevels.values.some(toplevel => toplevel.appId === "apos-webcam");
             return Object.assign({}, root.actionStatus, {
                 recording: root.recording,
                 webcam
@@ -141,7 +141,7 @@ Scope {
             root.enterScope(action.scope);
             return;
         }
-        root.pendingCommand = action.id ? root.wabiDesktop.concat(["launcher", "run", action.id, theme.floatingMode ? "floating" : "tiling", Hyprland.focusedMonitor?.name || ""]) : action.command;
+        root.pendingCommand = action.id ? root.aposDesktop.concat(["launcher", "run", action.id, theme.floatingMode ? "floating" : "tiling", Hyprland.focusedMonitor?.name || ""]) : action.command;
         root.requestClose();
         root.launchPendingCommand();
     }
@@ -295,7 +295,7 @@ Scope {
         if (!path)
             return;
 
-        root.pendingCommand = ["env", root.wabiPath, root.homeDir + "/.config/quickshell/apps_popup/get_apps_list", "--open-file", path, screenName];
+        root.pendingCommand = ["env", root.aposPath, root.homeDir + "/.config/quickshell/apps_popup/get_apps_list", "--open-file", path, screenName];
         root.requestClose();
         root.launchPendingCommand();
     }
@@ -758,7 +758,7 @@ Scope {
     function launchApp(app) {
         Quickshell.execDetached([root.homeDir + "/.config/quickshell/apps_popup/get_apps_list", "--launch", app.name]);
         if (app.webapp_id)
-            root.pendingCommand = root.wabiDesktop.concat(["webapp", "open", app.webapp_id]);
+            root.pendingCommand = root.aposDesktop.concat(["webapp", "open", app.webapp_id]);
         else
             Quickshell.execDetached(["sh", "-c", app.exec + " &"]);
         root.requestClose();
@@ -948,7 +948,7 @@ Scope {
 
     Process {
         id: actionCatalogProc
-        command: root.wabiDesktop.concat(["launcher", "entries"])
+        command: root.aposDesktop.concat(["launcher", "entries"])
 
         stdout: StdioCollector {
             onStreamFinished: {
@@ -963,7 +963,7 @@ Scope {
 
     Process {
         id: recordingStatusProc
-        command: root.wabiDesktop.concat(["record", "status"])
+        command: root.aposDesktop.concat(["record", "status"])
 
         stdout: StdioCollector {
             onStreamFinished: {
@@ -985,7 +985,7 @@ Scope {
 
     Process {
         id: actionStatusProc
-        command: root.wabiDesktop.concat(["launcher", "status"])
+        command: root.aposDesktop.concat(["launcher", "status"])
 
         stdout: StdioCollector {
             onStreamFinished: {
@@ -1093,7 +1093,7 @@ Scope {
 
     Process {
         id: fileIndexProc
-        command: root.wabiDesktop.concat(["files", "refresh"])
+        command: root.aposDesktop.concat(["files", "refresh"])
 
         stdout: StdioCollector {
             onStreamFinished: {
@@ -1119,7 +1119,7 @@ Scope {
 
         property string pendingQuery: ""
         property bool refreshPending: false
-        command: root.wabiDesktop.concat(["files", "search", pendingQuery])
+        command: root.aposDesktop.concat(["files", "search", pendingQuery])
 
         stdout: StdioCollector {
             id: fileSearchOutput

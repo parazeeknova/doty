@@ -160,7 +160,7 @@ Item {
             if (indicator === "world")
                 return "World Clock";
             if (indicator === "update")
-                return "Doty · " + group.updateStatus.phase + " · " + group.updateStatus.percent + "%";
+                return "Apostrophe · " + group.updateStatus.phase + " · " + group.updateStatus.percent + "%";
             return group.caffeineActive ? "Caffeine: On · Allow idle lock" : "Caffeine: Off · Keep awake";
         }
         onDescriptionChanged: {

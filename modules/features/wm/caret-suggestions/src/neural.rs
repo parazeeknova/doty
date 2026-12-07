@@ -195,7 +195,7 @@ pub struct Model {
 
 impl Model {
     pub fn open(path: &Path) -> Result<Self> {
-        if let Some(library) = std::env::var_os("DOTY_CARET_ORT") {
+        if let Some(library) = std::env::var_os("APOS_CARET_ORT") {
             ort::init_from(Path::new(&library))?.commit();
         }
         let session = Session::builder()?

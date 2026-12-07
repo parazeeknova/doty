@@ -36,19 +36,13 @@
 
           programs.home-manager.enable = true;
 
-          home.activation.dotyWebApps = inputs.home-manager.lib.hm.dag.entryAfter [ "installPackages" ] ''
-            # Older Wabi installs linked the interactive launcher to a snapshot
-            # that could shadow the NixOS package after a system switch.
-            wabi_launcher="$HOME/.local/bin/wabi-desktop"
-            if [ "$(readlink "$wabi_launcher")" = "$HOME/.local/state/wabi/desktop-package/bin/wabi-desktop" ]; then
-              run ln -sfnT /run/current-system/sw/bin/wabi-desktop "$wabi_launcher"
-            fi
+          home.activation.aposWebApps = inputs.home-manager.lib.hm.dag.entryAfter [ "installPackages" ] ''
             run ${
-              self.packages.${pkgs.stdenv.hostPlatform.system}.wabi-desktop
-            }/bin/wabi-desktop webapp defaults
+              self.packages.${pkgs.stdenv.hostPlatform.system}.apos
+            }/bin/apos webapp defaults
           '';
 
-          home.activation.dotyMimeDefaults =
+          home.activation.aposMimeDefaults =
             inputs.home-manager.lib.hm.dag.entryAfter [ "installPackages" ]
               ''
                 apply_mime_defaults() {
@@ -62,7 +56,7 @@
                       "XDG_DATA_DIRS=$profile/share:/run/current-system/sw/share:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
                       "PATH=$profile/bin:/run/current-system/sw/bin:$PATH" \
                       ${pkgs.glib.bin}/bin/gio mime "$mime" "$desktop"; then
-                      warnEcho "Skipping remaining Doty MIME defaults for $desktop"
+                      warnEcho "Skipping remaining Apostrophe MIME defaults for $desktop"
                       break
                     fi
                   done
@@ -76,7 +70,10 @@
               '';
 
           # -- Systemd User Services --
-          systemd.user.sessionVariables.SSH_AUTH_SOCK = "$XDG_RUNTIME_DIR/ssh-agent.socket";
+          systemd.user.sessionVariables = {
+            SSH_AUTH_SOCK = "$XDG_RUNTIME_DIR/ssh-agent.socket";
+            APOS_GITHUB_USER = "parazeeknova";
+          };
 
           # The agent process starts before its socket is ready for clients.
           systemd.user.services.ssh-agent = {
@@ -103,7 +100,7 @@
             };
           };
 
-          systemd.user.services.doty-hypridle = {
+          systemd.user.services.apos-hypridle = {
             Unit = {
               Description = "Manage Hyprland idle and pre-sleep locking";
               PartOf = [ "graphical-session.target" ];
@@ -116,17 +113,17 @@
             Install.WantedBy = [ "graphical-session.target" ];
           };
 
-          systemd.user.services.doty-caffeine = {
+          systemd.user.services.apos-caffeine = {
             Unit = {
               Description = "Keep the graphical session awake";
               ConditionPathExists = "%h/.cache/caffeine-active";
               PartOf = [ "graphical-session.target" ];
             };
-            Service.ExecStart = "${pkgs.systemd}/bin/systemd-inhibit --what=idle:sleep --mode=block --who=Doty --why=Caffeine ${pkgs.coreutils}/bin/sleep infinity";
+            Service.ExecStart = "${pkgs.systemd}/bin/systemd-inhibit --what=idle:sleep --mode=block --who=Apostrophe --why=Caffeine ${pkgs.coreutils}/bin/sleep infinity";
             Install.WantedBy = [ "graphical-session.target" ];
           };
 
-          systemd.user.services.doty-screensaver-inhibit = {
+          systemd.user.services.apos-screensaver-inhibit = {
             Unit = {
               Description = "Bridge org.freedesktop.ScreenSaver inhibits to systemd idle locks";
               PartOf = [ "graphical-session.target" ];
@@ -140,7 +137,7 @@
             Install.WantedBy = [ "graphical-session.target" ];
           };
 
-          systemd.user.services.doty-battery-automation = {
+          systemd.user.services.apos-battery-automation = {
             Unit = {
               Description = "Manage ASUS charging and battery power presets";
               PartOf = [ "graphical-session.target" ];
@@ -149,7 +146,7 @@
               Type = "exec";
               ExecStart = "%h/.config/quickshell/battery_popup/battery_daemon";
               Environment = [
-                "DOTY_BATTERY_LOW_SOUND=${pkgs.sound-theme-freedesktop}/share/sounds/freedesktop/stereo/dialog-warning.oga"
+                "APOS_BATTERY_LOW_SOUND=${pkgs.sound-theme-freedesktop}/share/sounds/freedesktop/stereo/dialog-warning.oga"
               ];
               Restart = "on-failure";
               RestartSec = "3s";

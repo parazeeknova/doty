@@ -312,7 +312,7 @@ Scope {
                                 Layout.fillWidth: true
 
                                 Text {
-                                    text: "Podman Contianers"
+                                    text: "Podman Containers"
                                     color: theme.accent
                                     font.family: "FiraCode Nerd Font"
                                     font.pixelSize: 9
@@ -432,11 +432,14 @@ Scope {
 
                                                     Text {
                                                         visible: modelData.Ports && modelData.Ports.length > 0
-                                                        text: hoverArea.containsMouse ? "├── ports: " + (modelData.Ports ? modelData.Ports.map(p => {
-                                                                return p.hostPort + "->" + p.containerPort;
-                                                            }).join(", ") : "") : "└── ports: " + (modelData.Ports ? modelData.Ports.map(p => {
-                                                                return p.hostPort + "->" + p.containerPort;
-                                                            }).join(", ") : "")
+                                                        text: {
+                                                            const ports = (modelData.Ports ?? []).map(port => {
+                                                                const host = port.host_port ?? port.hostPort;
+                                                                const container = port.container_port ?? port.containerPort;
+                                                                return host ? host + "->" + container : String(container);
+                                                            });
+                                                            return (hoverArea.containsMouse ? "├── ports: " : "└── ports: ") + ports.join(", ");
+                                                        }
                                                         color: theme.accent
                                                         font.family: "FiraCode Nerd Font"
                                                         font.pixelSize: 8

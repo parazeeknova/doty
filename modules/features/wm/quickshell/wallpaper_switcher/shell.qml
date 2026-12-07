@@ -9,6 +9,7 @@ Scope {
     id: root
 
     property string homeDir: Quickshell.env("HOME")
+    readonly property string wallpaperHelper: root.homeDir + "/.config/quickshell/wallpaper_switcher/set_wallpaper"
     property var launchScreen: null
     readonly property var pickerList: panels.instances[0]?.wallpaperList ?? null
     property var wallpapers: []
@@ -167,7 +168,7 @@ Scope {
         if (path === "" || root.wallpaperCommitted)
             return;
         root.wallpaperCommitted = true;
-        Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/set_wallpaper", "--commit", path]);
+        Quickshell.execDetached([root.wallpaperHelper, "--commit", path]);
     }
 
     function confirmWallpaper(path) {
@@ -278,7 +279,7 @@ Scope {
         running: false
         onTriggered: {
             if (root.activeWallpaper !== "")
-                Quickshell.execDetached([root.homeDir + "/doty/modules/scripts/set_wallpaper", "--preview", root.activeWallpaper]);
+                Quickshell.execDetached([root.wallpaperHelper, "--preview", root.activeWallpaper]);
         }
     }
 

@@ -1,0 +1,2 @@
+module Apos.Notifications
+plugin apos_notification_qml

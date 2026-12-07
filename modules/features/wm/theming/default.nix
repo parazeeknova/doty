@@ -2,7 +2,7 @@
 
 let
   themeDir = ./.;
-  repo = "/home/parazeeknova/doty";
+  repo = "/home/parazeeknova/apostrophe";
   theming = "${repo}/modules/features/wm/theming";
 in
 {
@@ -45,10 +45,10 @@ in
           gtk = {
             enable = true;
             theme = {
-              name = "wabi";
-              package = pkgs.runCommand "wabi-gtk-theme" { } ''
-                mkdir -p $out/share/themes/wabi
-                cp -r ${themeDir}/.themes/wabi/* $out/share/themes/wabi/
+              name = "apos";
+              package = pkgs.runCommand "apos-gtk-theme" { } ''
+                mkdir -p $out/share/themes/apos
+                cp -r ${themeDir}/.themes/apos/* $out/share/themes/apos/
               '';
             };
             iconTheme = {
@@ -63,8 +63,8 @@ in
           };
 
           home.file = {
-            ".themes/wabi".source = mkOutOfStoreSymlink "${theming}/.themes/wabi";
-            ".local/share/themes/wabi".source = mkOutOfStoreSymlink "${theming}/.themes/wabi";
+            ".themes/apos".source = mkOutOfStoreSymlink "${theming}/.themes/apos";
+            ".local/share/themes/apos".source = mkOutOfStoreSymlink "${theming}/.themes/apos";
           };
 
           xdg.configFile = {
@@ -83,7 +83,7 @@ in
             # -- Kvantum (writable for theme_switcher) --
             "Kvantum/kvantum.kvconfig".source =
               mkOutOfStoreSymlink "${theming}/.config/Kvantum/kvantum.kvconfig";
-            "Kvantum/wabi".source = mkOutOfStoreSymlink "${theming}/.config/Kvantum/wabi";
+            "Kvantum/apos".source = mkOutOfStoreSymlink "${theming}/.config/Kvantum/apos";
 
             # -- Qt5ct (writable for theme_switcher) --
             "qt5ct/qt5ct.conf".source = mkOutOfStoreSymlink "${theming}/.config/qt5ct/qt5ct.conf";

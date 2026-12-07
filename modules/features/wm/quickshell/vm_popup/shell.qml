@@ -15,9 +15,12 @@ Scope {
     property var qemuVms: []
     property bool windowsSystemEnabled: false
     property bool windowsLocalEnabled: false
-    readonly property bool windowsEnabled: windowsSystemEnabled || windowsLocalEnabled
-    readonly property string windowsLocalState: (Quickshell.env("XDG_STATE_HOME") || homeDir + "/.local/state") + "/doty/windows-vm"
-    readonly property string windowsHelper: windowsSystemEnabled ? "doty-windows-vm" : windowsLocalState + "/ctl"
+    property bool legacyWindowsLocalEnabled: false
+    readonly property bool windowsEnabled: windowsSystemEnabled || windowsLocalEnabled || legacyWindowsLocalEnabled
+    readonly property string stateHome: Quickshell.env("XDG_STATE_HOME") || homeDir + "/.local/state"
+    readonly property string windowsLocalState: stateHome + "/apos/windows-vm"
+    readonly property string legacyWindowsLocalState: stateHome + "/doty/windows-vm"
+    readonly property string windowsHelper: windowsSystemEnabled ? "apos-windows-vm" : (windowsLocalEnabled ? windowsLocalState : legacyWindowsLocalState) + "/ctl"
     property var windowsVm: null
     readonly property string windowsState: windowsVm ? windowsVm.state : "unavailable"
     readonly property var windowsStateText: ({
@@ -178,7 +181,7 @@ Scope {
     }
 
     FileView {
-        path: "/etc/doty/windows-vm.toml"
+        path: "/etc/apos/windows-vm.toml"
         preload: true
         printErrors: false
         onLoaded: {
@@ -194,6 +197,17 @@ Scope {
         onLoaded: {
             root.windowsLocalEnabled = true;
             windowsStatusProc.running = true;
+        }
+    }
+
+    FileView {
+        path: root.legacyWindowsLocalState + "/settings"
+        preload: true
+        printErrors: false
+        onLoaded: {
+            root.legacyWindowsLocalEnabled = true;
+            if (!root.windowsSystemEnabled && !root.windowsLocalEnabled)
+                windowsStatusProc.running = true;
         }
     }
 

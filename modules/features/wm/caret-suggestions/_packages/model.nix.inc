@@ -10,7 +10,7 @@ let
   weights = fetch "onnx/model_q4.onnx_data" "89625d22026f0ccba8ba6007b18818647a28c4fc39c392101f0408f089e63c21";
   tokenizer = fetch "tokenizer.json" "139d2f4b4919b90953bdd3c0c40c94c9b23074799a766508dc3bf5eb8ab73351";
 in
-runCommand "doty-caret-smollm2-135m-q4" { } ''
+runCommand "apos-caret-smollm2-135m-q4" { } ''
   mkdir -p "$out"
   ln -s ${graph} "$out/model_q4.onnx"
   ln -s ${weights} "$out/model_q4.onnx_data"

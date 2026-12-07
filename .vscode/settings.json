@@ -1,6 +1,6 @@
 {
   "Lua.workspace.library": ["/usr/share/hypr/stubs"],
   "Lua.diagnostics.globals": ["vim", "hl"],
-  "cmake.sourceDirectory": "/home/parazeeknova/doty/wabi/notifications/qml",
+  "cmake.sourceDirectory": "/home/parazeeknova/apostrophe/apos/notifications/qml",
   "cmake.autoDetectSourceDirectory": false
 }

@@ -8,7 +8,7 @@
 }:
 let
   ttfx = callPackage ./ttfx.nix-inc { };
-  # The console palette is rendered by wabi from the same colors as the desktop.
+  # The console palette is rendered by apos from the same colors as the desktop.
   background = builtins.elemAt colors 0;
   accent = builtins.elemAt colors 2;
   foreground = builtins.elemAt colors 7;
@@ -23,7 +23,7 @@ let
         4
       ];
 in
-runCommandCC "doty-plymouth-theme"
+runCommandCC "apos-plymouth-theme"
   {
     nativeBuildInputs = [
       imagemagick
@@ -32,19 +32,19 @@ runCommandCC "doty-plymouth-theme"
     ];
   }
   ''
-    dest="$out/share/plymouth/themes/doty"
+    dest="$out/share/plymouth/themes/apos"
     assets="$out/assets"
     mkdir -p "$dest" "$assets"
 
-    cat > "$dest/doty.plymouth" <<EOF
+    cat > "$dest/apos.plymouth" <<EOF
     [Plymouth Theme]
-    Name=Doty
-    Description=Doty disk unlock and Apostrophe startup animation
+    Name=Apos
+    Description=Apostrophe disk unlock and startup animation
     ModuleName=script
 
     [script]
     ImageDir=$assets
-    ScriptFile=$dest/doty.script
+    ScriptFile=$dest/apos.script
     EOF
 
     rustc --edition=2021 -O ${./render_beams.rs} -o render-beams
@@ -58,7 +58,7 @@ runCommandCC "doty-plymouth-theme"
       magick "$frame" -define png:color-type=6 "$assets/''${frame%.pam}.png"
     done
 
-    substitute ${./doty.script} "$dest/doty.script" \
+    substitute ${./apos.script} "$dest/apos.script" \
       --replace-fail @background@ '${rgb background}' \
       --replace-fail @foreground@ '${rgb foreground}' \
       --replace-fail @lastFrame@ "$((frameCount - 1))"

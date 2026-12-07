@@ -16,9 +16,9 @@
 
         xdg.configFile = {
           "bat/config".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/shell/bat/config";
+            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/shell/bat/config";
           "bat/themes".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/shell/bat/themes";
+            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/shell/bat/themes";
         };
       };
     };

@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const SYSFS_DRIVER: &str = "/sys/bus/hid/drivers/doty-cmedia-jack";
+const SYSFS_DRIVER: &str = "/sys/bus/hid/drivers/apos-cmedia-jack";
 const HIDRAW_PATH: &str = "/dev/cmedia-jack-hidraw";
 
 fn parse_sysfs_route(raw: &str) -> Option<&'static str> {
@@ -68,7 +68,7 @@ fn spawn_hidraw_reader(tx: mpsc::Sender<&'static str>, hidraw_path: PathBuf) {
 
 fn publish_route(route: &str) -> bool {
     Command::new("pw-metadata")
-        .args(["-n", "doty-audio", "0", "jack-route", route, "Spa:String"])
+        .args(["-n", "apos-audio", "0", "jack-route", route, "Spa:String"])
         .output()
         .is_ok_and(|result| result.status.success() && !result.stdout.is_empty())
 }

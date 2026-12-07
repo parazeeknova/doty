@@ -260,7 +260,7 @@
       env.get("WALLPAPER_STASH_STATE") ||
       PathUtils.join(
         env.get("XDG_STATE_HOME") || PathUtils.join(home, ".local", "state"),
-        "doty",
+        "apos",
         "wallpaper-stash",
       );
     await IOUtils.makeDirectory(inbox, {
