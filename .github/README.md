@@ -113,7 +113,7 @@ Public Wallhaven downloads work without a usable API key. The NixOS Stash module
 ### Lock screen
 
 <div align="center">
-  <img src="assets/previews/lock-screen.png" alt="Apostrophe lock screen with a glass clock and media controls over a blurred wallpaper" width="90%">
+  <img src="assets/previews/lock-screen.gif" alt="The lock screen blurs the desktop, shows masked password input, and animates back to the desktop" width="90%">
 </div>
 
 ### Landscape previews
