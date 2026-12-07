@@ -52,7 +52,7 @@
         sbctl
         impala
         kexec-tools
-        nvtopPackages.full
+        nvtop
 
         # -- Network Utils --
         nmap

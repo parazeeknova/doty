@@ -897,6 +897,22 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
             window->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
         });
 
+    for (const auto &w : Desktop::windowState()->windows()) {
+        if (!w || !w->mapped())
+            continue;
+        const auto id = w->metadata().initialAppID();
+        if (!isTrayWebappClass(id))
+            continue;
+        auto &entry = g_trayWebapps[id];
+        entry.window = w;
+        if (w->isHidden() ||
+            (w->m_workspace && w->m_workspace->addressableName().starts_with(
+                                   "special:apos-webapp-tray-"))) {
+            entry.restoreWorkspace = defaultTrayWorkspace(id);
+            entry.restoreMonitor = w->m_monitor;
+        }
+    }
+
     static const auto openListener = Event::bus()->m_events.window.open.listen(
         [](PHLWINDOW w) { onWindowOpen(w); });
     (void)openListener;
@@ -973,10 +989,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
-    for (auto &[id, entry] : g_trayWebapps) {
-        if (const auto window = entry.window.lock(); window && window->mapped())
-            showTrayWebapp(entry, window);
-    }
     g_trayWebapps.clear();
     g_webappOpen.reset();
     g_webappOpenEarly.reset();
