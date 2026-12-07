@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -8,6 +9,15 @@ use apos::state_file::atomic_write;
 
 const REPOSITORY: &str = "0xtlt/forge";
 const DEVSHELL_NIX: &str = "modules/devshell/default.nix";
+const RUST_DIST: &str = "https://static.rust-lang.org/dist";
+const TARGET: &str = "x86_64-unknown-linux-gnu";
+const RUST_COMPONENTS: &[(&str, &str)] = &[
+    ("cargo", "cargo"),
+    ("clippy", "clippy-preview"),
+    ("rustc", "rustc"),
+    ("rust-std", "rust-std"),
+    ("rustfmt", "rustfmt-preview"),
+];
 
 #[derive(Deserialize)]
 struct GitHubRelease {
@@ -19,8 +29,25 @@ struct ForgeManifest {
     rustc_toolchain: String,
 }
 
+#[derive(Deserialize)]
+struct RustManifest {
+    date: String,
+    pkg: BTreeMap<String, RustComponent>,
+}
+
+#[derive(Deserialize)]
+struct RustComponent {
+    target: BTreeMap<String, RustTarget>,
+}
+
+#[derive(Deserialize)]
+struct RustTarget {
+    xz_url: Option<String>,
+    xz_hash: Option<String>,
+}
+
 fn asset_name(version: &str) -> String {
-    format!("forge-v{version}-x86_64-unknown-linux-gnu.tar.gz")
+    format!("forge-v{version}-{TARGET}.tar.gz")
 }
 
 fn version_parts(version: &str) -> Option<[u32; 3]> {
@@ -40,8 +67,7 @@ fn extract_field(block: &str, prefix: &str, suffix: &str) -> Option<String> {
     Some(block[start..start + end].to_owned())
 }
 
-fn latest_release() -> Option<String> {
-    let api = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
+fn fetch_text(url: &str) -> Option<String> {
     run_cmd(
         "curl",
         &[
@@ -54,38 +80,81 @@ fn latest_release() -> Option<String> {
             "10",
             "--max-time",
             "25",
-            &api,
+            url,
         ],
     )
-    .and_then(|json| serde_json::from_str::<GitHubRelease>(&json).ok())
-    .and_then(|release| {
-        let version = release.tag_name.strip_prefix('v')?;
-        version_parts(version)?;
-        Some(version.to_owned())
-    })
-    .or_else(|| github_release_asset(REPOSITORY, "v", "v[0-9]*", asset_name))
+}
+
+fn latest_release() -> Option<String> {
+    let api = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
+    fetch_text(&api)
+        .and_then(|json| serde_json::from_str::<GitHubRelease>(&json).ok())
+        .and_then(|release| {
+            let version = release.tag_name.strip_prefix('v')?;
+            version_parts(version)?;
+            Some(version.to_owned())
+        })
+        .or_else(|| github_release_asset(REPOSITORY, "v", "v[0-9]*", asset_name))
 }
 
 fn release_rustc_toolchain(version: &str) -> Option<String> {
     let url = format!("https://github.com/{REPOSITORY}/releases/download/v{version}/manifest.json");
-    let json = run_cmd(
-        "curl",
-        &[
-            "--fail",
-            "--silent",
-            "--location",
-            "--retry",
-            "2",
-            "--connect-timeout",
-            "10",
-            "--max-time",
-            "25",
-            &url,
-        ],
-    )?;
+    let json = fetch_text(&url)?;
     serde_json::from_str::<ForgeManifest>(&json)
         .ok()
         .map(|manifest| manifest.rustc_toolchain)
+}
+
+fn replace_field(block: &mut String, name: &str, value: &str) -> Result<(), String> {
+    let prefix = format!("{name} = \"");
+    let line = block
+        .lines()
+        .find(|line| line.trim_start().starts_with(&prefix))
+        .ok_or_else(|| format!("Could not parse Forge field {name}"))?;
+    let indent = &line[..line.len() - line.trim_start().len()];
+    *block = block.replacen(line, &format!("{indent}{prefix}{value}\";"), 1);
+    Ok(())
+}
+
+fn update_rust_dist(block: &mut String, version: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let url = format!("{RUST_DIST}/channel-rust-{version}.toml");
+    let content =
+        fetch_text(&url).ok_or_else(|| format!("Could not read Rust {version} manifest"))?;
+    let manifest: RustManifest = toml::from_str(&content)?;
+    for &(name, manifest_name) in RUST_COMPONENTS {
+        let package = manifest
+            .pkg
+            .get(manifest_name)
+            .and_then(|component| component.target.get(TARGET))
+            .ok_or_else(|| format!("Rust {version} has no {name} for {TARGET}"))?;
+        let url = format!(
+            "{RUST_DIST}/{}/{name}-{version}-{TARGET}.tar.xz",
+            manifest.date
+        );
+        let hash = package
+            .xz_hash
+            .as_deref()
+            .filter(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .filter(|_| package.xz_url.as_deref() == Some(&url))
+            .ok_or_else(|| format!("Rust {version} manifest has an invalid {name} archive"))?;
+        let sri = run_cmd(
+            "nix",
+            &[
+                "hash",
+                "convert",
+                "--hash-algo",
+                "sha256",
+                "--to",
+                "sri",
+                hash,
+            ],
+        )
+        .ok_or_else(|| format!("Could not convert Rust {name} checksum"))?;
+        replace_field(block, name, sri.trim())?;
+    }
+    replace_field(block, "rustDate", &manifest.date)?;
+    replace_field(block, "rustVersion", version)?;
+    Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -97,8 +166,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let block = &content[start..];
     let current_ver =
         extract_field(block, "version = \"", "\";").ok_or("Could not parse Forge version")?;
-    let current_hash =
-        extract_field(block, "hash = \"", "\";").ok_or("Could not parse Forge hash")?;
     let current_parts = version_parts(&current_ver).ok_or("Invalid pinned Forge version")?;
 
     let Some(latest_ver) = latest_release() else {
@@ -111,13 +178,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    if let Some(required_rustc) = release_rustc_toolchain(&latest_ver)
-        && !block.contains(&format!("-{required_rustc}-x86_64-unknown-linux-gnu"))
-    {
+    let Some(required_rustc) = release_rustc_toolchain(&latest_ver) else {
         eprintln!(
-            "Forge {latest_ver} requires rustc {required_rustc}; keeping {current_ver} until rustDist is updated."
+            "Could not verify the Rust version required by Forge {latest_ver}. Keeping {current_ver}."
         );
         return Ok(());
+    };
+    if version_parts(&required_rustc).is_none() {
+        eprintln!(
+            "Forge {latest_ver} requires {required_rustc}. Keeping {current_ver} on the stable toolchain."
+        );
+        return Ok(());
+    }
+    let current_rustc = extract_field(block, "rustVersion = \"", "\";")
+        .ok_or("Could not parse Forge Rust version")?;
+    let mut updated_tail = block.to_owned();
+    if current_rustc != required_rustc {
+        update_rust_dist(&mut updated_tail, &required_rustc)?;
     }
 
     let asset = asset_name(&latest_ver);
@@ -138,22 +215,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let Prefetch { hash: new_hash } = serde_json::from_slice(&output.stdout)?;
 
-    let updated_tail = block
-        .replacen(
-            &format!("version = \"{current_ver}\";"),
-            &format!("version = \"{latest_ver}\";"),
-            1,
-        )
-        .replacen(
-            &format!("hash = \"{current_hash}\";"),
-            &format!("hash = \"{new_hash}\";"),
-            1,
-        );
-    if updated_tail == block {
-        return Err("Failed to update forge block in devshell/default.nix".into());
-    }
+    replace_field(&mut updated_tail, "version", &latest_ver)?;
+    replace_field(&mut updated_tail, "hash", &new_hash)?;
     let updated = format!("{}{}", &content[..start], updated_tail);
     atomic_write(path, updated.as_bytes())?;
-    println!("Updated Forge from {current_ver} to {latest_ver}");
+    println!("Updated Forge from {current_ver} to {latest_ver} (Rust {required_rustc})");
     Ok(())
 }

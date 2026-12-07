@@ -4,6 +4,20 @@
     let
       inherit (pkgs) lib;
       aposVersion = lib.trim (builtins.readFile ../../VERSION);
+      # Nixpkgs can ship a newer stable toolchain alongside its default.
+      rustPackages =
+        lib.foldl'
+          (
+            latest: name:
+            let
+              candidate = pkgs.${name}.packages.stable;
+            in
+            if lib.versionOlder latest.rustc.version candidate.rustc.version then candidate else latest
+          )
+          pkgs.rustPackages
+          (
+            builtins.filter (name: builtins.match "rust_[0-9]+_[0-9]+" name != null) (builtins.attrNames pkgs)
+          );
       forge = pkgs.stdenv.mkDerivation (finalAttrs: {
         pname = "forge";
         version = "0.1.6";
@@ -12,12 +26,14 @@
           hash = "sha256-QaPyddqAyaWod1Upn6etVwPicBfEOEo0TPyhA3UKz0s=";
         };
         # Forge's backend links to the exact rustc driver shipped by rust-lang.
+        rustVersion = "1.100.1";
+        rustDate = "2026-11-27";
         rustDist =
           lib.mapAttrsToList
             (
               name: hash:
               pkgs.fetchurl {
-                url = "https://static.rust-lang.org/dist/2026-11-27/${name}-1.100.1-x86_64-unknown-linux-gnu.tar.xz";
+                url = "https://static.rust-lang.org/dist/${finalAttrs.rustDate}/${name}-${finalAttrs.rustVersion}-x86_64-unknown-linux-gnu.tar.xz";
                 inherit hash;
               }
             )
@@ -77,7 +93,7 @@
 
       buildApos =
         args:
-        pkgs.rustPlatform.buildRustPackage (
+        rustPackages.rustPlatform.buildRustPackage (
           args
           // {
             preBuild = ''
@@ -98,6 +114,7 @@
     in
     {
       _module.args.buildApos = buildApos;
+      _module.args.aposRustPlatform = rustPackages.rustPlatform;
       packages.forge = forge;
       packages.apos-log = buildApos {
         pname = "apos-log";
@@ -219,7 +236,7 @@
         pkgs.runCommandCC "apos"
           {
             nativeBuildInputs = [
-              pkgs.rustc
+              rustPackages.rustc
               pkgs.makeWrapper
             ];
           }
@@ -419,11 +436,13 @@
         nativeBuildInputs = [
           forge
         ]
-        ++ (with pkgs; [
+        ++ (with rustPackages; [
           rustc
           cargo
           clippy
           rustfmt
+        ])
+        ++ (with pkgs; [
           pkg-config
           openssl
           nixfmt
@@ -450,7 +469,7 @@
           age
         ]);
 
-        RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
+        RUST_SRC_PATH = "${rustPackages.rustPlatform.rustLibSrc}";
         APOS_HOOKS_SHELL = "1";
         QML_IMPORT_PATH = "${pkgs.quickshell}/${pkgs.qt6.qtbase.qtQmlPrefix}";
       };

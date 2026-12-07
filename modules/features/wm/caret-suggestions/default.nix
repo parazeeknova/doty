@@ -1,9 +1,11 @@
 { self, ... }:
 {
   perSystem =
-    { pkgs, ... }:
+    { pkgs, aposRustPlatform, ... }:
     {
-      packages.apos-caret = pkgs.callPackage ./_packages/default.nix.inc { };
+      packages.apos-caret = pkgs.callPackage ./_packages/default.nix.inc {
+        rustPlatform = aposRustPlatform;
+      };
       packages.apos-caret-model = pkgs.callPackage ./_packages/model.nix.inc { };
     };
 

@@ -1,24 +1,24 @@
 [package]
 name = "apos-caret"
-version = "0.0.7"
+version = "0.0.8"
 edition = "2024"
 license = "MIT"
 
 [dependencies]
 anyhow = "1"
 libc = "0.2"
-ort = { version = "=2.0.0-rc.12", default-features = false, features = [
+ort = { version = "=2.0.0-rc.15", default-features = false, features = [
   "std",
   "load-dynamic",
   "api-24",
 ] }
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 strsim = "0.11"
 symspell = "0.5.2"
 tempfile = "3"
-tokenizers = { version = "0.22", default-features = false, features = [
+tokenizers = { version = "0.23", default-features = false, features = [
   "fancy-regex",
 ] }
 wayland-client = "0.31"

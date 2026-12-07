@@ -195,10 +195,12 @@ pub struct Model {
 
 impl Model {
     pub fn open(path: &Path) -> Result<Self> {
-        if let Some(library) = std::env::var_os("APOS_CARET_ORT") {
-            ort::init_from(Path::new(&library))?.commit();
+        let environment = match std::env::var_os("APOS_CARET_ORT") {
+            Some(library) => ort::init_from(Path::new(&library))?,
+            None => ort::init(),
         }
-        let session = Session::builder()?
+        .build()?;
+        let session = Session::builder(&environment)?
             .with_intra_threads(2)
             .map_err(|err| anyhow!("{err}"))?
             .with_intra_op_spinning(false)

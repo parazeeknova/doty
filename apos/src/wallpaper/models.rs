@@ -16,7 +16,12 @@ pub fn lock_install(dir: &Path) -> io::Result<File> {
 
 pub fn notify_model(title: &str, body: &str) -> bool {
     Command::new("notify-send")
-        .args(["--app-name=Apostrophe", "--icon=image-x-generic", title, body])
+        .args([
+            "--app-name=Apostrophe",
+            "--icon=image-x-generic",
+            title,
+            body,
+        ])
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
@@ -26,8 +31,25 @@ pub fn notify_model(title: &str, body: &str) -> bool {
 pub fn sha256(source: &mut impl io::Read) -> io::Result<String> {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
-    io::copy(source, &mut hash)?;
-    Ok(format!("{:x}", hash.finalize()))
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        match source.read(&mut buffer) {
+            Ok(0) => return Ok(sha256_hex(hash.finalize().into())),
+            Ok(count) => hash.update(&buffer[..count]),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+#[cfg(feature = "wallpaper-stash")]
+pub fn sha256_hex(digest: [u8; 32]) -> String {
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        write!(hex, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    hex
 }
 
 #[cfg(feature = "wallpaper-stash")]

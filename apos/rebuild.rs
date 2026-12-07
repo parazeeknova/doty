@@ -59,11 +59,23 @@ const APP_UPDATERS: &[(&str, &[&str])] = &[
         ],
     ),
 ];
+const CARGO_WORKSPACES: &[(&str, &str, &[&str])] = &[
+    (
+        "Apostrophe",
+        "apos/Cargo.lock",
+        &["apos/Cargo.toml", "apos/notifications/helpers/Cargo.toml"],
+    ),
+    (
+        "Caret",
+        "modules/features/wm/caret-suggestions/Cargo.lock",
+        &["modules/features/wm/caret-suggestions/Cargo.toml"],
+    ),
+];
 const HELP: &str = "Apostrophe · apos
 
 System maintenance:
   apos                     Sync helpers, update the system, apps, and npm, then clean up
-  apos update [PIN ...]    Run full maintenance update (or refresh specific Tack pins)
+  apos update [PIN ...]    Update system, apps, and Cargo dependencies (or specific Tack pins)
   apos check [PIN ...]     Preview upstream changes with Tack
   apos build               Build the current checkout
   apos boot                Build and stage for the next reboot
@@ -89,7 +101,7 @@ Desktop & utilities:
 Update options:
   --build-only             Build without activating
   --boot                   Stage the validated update for the next reboot
-  --no-commit              Leave the validated pin changes for review
+  --no-commit              Leave validated dependency changes for review
 
 Build options:
   --pure                   Use pure Nix evaluation (default is impure)
@@ -809,6 +821,7 @@ fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
         .ok_or("The Tack lockfile has local changes. Use apos build to validate them")?;
     let mut files = vec![pins];
     let mut app_updaters = Vec::new();
+    let mut cargo_workspaces = Vec::new();
     if matches!(options.action, Action::Maintain | Action::Update) && options.pins.is_empty() {
         for &(path, updaters) in APP_UPDATERS {
             if let Some(file) = UpdateFile::open(path, true)? {
@@ -820,24 +833,40 @@ fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
                 ));
             }
         }
+        for &(name, lockfile, manifests) in CARGO_WORKSPACES {
+            let mut paths = vec!["status", "--porcelain=v1", "--"];
+            paths.extend_from_slice(manifests);
+            if git(&paths)?.is_empty()
+                && let Some(file) = UpdateFile::open(lockfile, false)?
+            {
+                files.push(file);
+                cargo_workspaces.push((name, manifests[0]));
+            } else {
+                step(&format!(
+                    "Kept local Cargo changes for {name}, skipping its dependency update"
+                ));
+            }
+        }
     }
 
     if !app_updaters.is_empty() {
         progress::phase(35, "Refreshing standalone apps");
     }
-    let refreshed = update_apps(&app_updaters).and_then(|()| {
-        progress::phase(52, "Refreshing flake and Hyprland pins");
-        tack("update", &options.pins, options.action == Action::Maintain).and_then(|ready| {
-            if !ready {
-                let pins = &mut files[0];
-                pins.candidate = read_update_file(LOCKFILE)?;
-                if pins.changed() {
-                    pins.restore()?;
+    let refreshed = update_apps(&app_updaters)
+        .and_then(|()| {
+            progress::phase(52, "Refreshing flake and Hyprland pins");
+            tack("update", &options.pins, options.action == Action::Maintain).and_then(|ready| {
+                if !ready {
+                    let pins = &mut files[0];
+                    pins.candidate = read_update_file(LOCKFILE)?;
+                    if pins.changed() {
+                        pins.restore()?;
+                    }
                 }
-            }
-            Ok(())
+                Ok(())
+            })
         })
-    });
+        .and_then(|()| update_cargo(&cargo_workspaces, options.impure));
     for file in &mut files {
         file.candidate = read_update_file(file.path)?;
     }
@@ -893,6 +922,25 @@ fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
     Ok(system)
 }
 
+fn update_cargo(workspaces: &[(&str, &str)], impure: bool) -> Result {
+    if workspaces.is_empty() {
+        return Ok(());
+    }
+    progress::phase(54, "Refreshing Cargo dependencies");
+    for &(name, manifest) in workspaces {
+        let title = format!("Refreshing {name} Cargo dependencies");
+        step(&title);
+        let mut command = Command::new("nix");
+        command.args(["develop", "--no-write-lock-file", "--no-update-lock-file"]);
+        if impure {
+            command.arg("--impure");
+        }
+        command.args(["--command", "cargo", "update", "--manifest-path", manifest]);
+        run(&mut command, &title)?;
+    }
+    Ok(())
+}
+
 fn metadata_time(path: &Path) -> io::Result<std::time::SystemTime> {
     fs::metadata(path)?.modified()
 }
@@ -937,6 +985,7 @@ fn update_apps(updaters: &[&str]) -> Result {
             "--command",
             "cargo",
             "build",
+            "--locked",
             "--release",
             "--manifest-path",
             "apos/Cargo.toml",

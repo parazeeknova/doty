@@ -155,7 +155,8 @@ impl Image {
             hash.update(modified.as_nanos().to_le_bytes());
             hash.update(meta.len().to_le_bytes());
         }
-        Some(cache.join(format!("{:x}.jpg", hash.finalize())))
+        let hash = apos::wallpaper::models::sha256_hex(hash.finalize().into());
+        Some(cache.join(format!("{hash}.jpg")))
     }
 }
 
@@ -867,7 +868,10 @@ fn resolve(settings: &Settings, db: &Connection, key: &str) -> Result<Image> {
         );
         let root = apos_root().canonicalize()?;
         let path = root.join(name);
-        ensure!(apos_format(&path), "unsupported Apostrophe wallpaper format");
+        ensure!(
+            apos_format(&path),
+            "unsupported Apostrophe wallpaper format"
+        );
         let hash = cached_digest(db, &path)?;
         return Image::apos(&root, path, hash).context("invalid Apostrophe wallpaper");
     }

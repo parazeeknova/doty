@@ -271,6 +271,11 @@ toolbarbutton.bookmark-item,
   fill: var(--matugen-accent) !important;
 }
 
+/* Keep the right-side setting working until Twilight ships the upstream fix. */
+#navigator-toolbox[zen-right-side="true"] {
+  order: 10 !important;
+}
+
 /* Keep open footer menus anchored when the pointer leaves the sidebar. */
 :root:not([customizing]) #navigator-toolbox:not(:hover) #zen-sidebar-foot-buttons:not(
   [zen-library-stack-open],

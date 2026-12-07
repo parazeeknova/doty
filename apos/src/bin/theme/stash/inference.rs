@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use image::{Rgb, RgbImage, imageops};
+use ort::environment::Environment;
 use ort::ep::{ArenaExtendStrategy, CUDA, cuda::ConvAlgorithmSearch};
 use ort::session::Session;
 use ort::value::Tensor;
@@ -14,21 +16,34 @@ use crate::models;
 use crate::policy::{ATTRIBUTES, Anime, CATEGORIES, DETAILS, General, SEMANTICS, Scores};
 
 fn open_session(path: &Path, cuda: bool) -> Result<Session> {
-    let library = if cuda {
-        "STASH_ORT_CUDA"
-    } else {
-        "STASH_ORT_CPU"
+    static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
+    let environment = {
+        let mut shared = ENVIRONMENT
+            .lock()
+            .map_err(|_| anyhow!("ONNX Runtime initialization was interrupted"))?;
+        if let Some(environment) = shared.as_ref() {
+            environment.clone()
+        } else {
+            let library = if cuda {
+                "STASH_ORT_CUDA"
+            } else {
+                "STASH_ORT_CPU"
+            };
+            let builder = if let Some(path) = std::env::var_os(library) {
+                let path = Path::new(&path);
+                ensure!(
+                    !path.is_absolute() || path.is_file(),
+                    "ONNX Runtime library is missing at {}",
+                    path.display()
+                );
+                ort::init_from(path)?
+            } else {
+                ort::init()
+            };
+            shared.insert(builder.build()?).clone()
+        }
     };
-    if let Some(path) = std::env::var_os(library) {
-        let path = Path::new(&path);
-        ensure!(
-            !path.is_absolute() || path.is_file(),
-            "ONNX Runtime library is missing at {}",
-            path.display()
-        );
-        ort::init_from(path)?.commit();
-    }
-    let mut builder = Session::builder()?
+    let mut builder = Session::builder(&environment)?
         .with_intra_threads(2)
         .map_err(|err| anyhow!("{err}"))?;
     if cuda {
