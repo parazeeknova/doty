@@ -8,7 +8,7 @@
 
 Apostrophe is my NixOS desktop, built around Hyprland, Quickshell, and the `apos` CLI. The flake describes the machine and user environment, while Rust helpers handle desktop actions, maintenance, and local indexing. The banner uses the same [ttfx Beams](https://github.com/omacom/ttfx) frames and palette as the Plymouth boot animation.
 
-[Desktop](#desktop) · [Quickshell architecture](#quickshell-architecture) · [Wallpaper Stash](#wallpaper-stash) · [Setup](#setup) · [CLI](#cli) · [Demo index](#demo-index)
+[Desktop](#desktop) · [Quickshell architecture](#quickshell-architecture) · [Caret suggestions](#caret-suggestions) · [Wallpaper Stash](#wallpaper-stash) · [Setup](#setup) · [CLI](#cli) · [Demo index](#demo-index)
 
 ## Desktop
 
@@ -51,6 +51,19 @@ flowchart LR
 ```
 
 The [Quickshell source](../modules/features/wm/quickshell) contains the QML panels and their IPC entry points. The [Rust workspace](../apos) contains the CLI and status helpers.
+
+## Caret suggestions
+
+The [Apostrophe caret input method](../modules/features/wm/caret-suggestions) offers word completions, spelling corrections, and next-word suggestions near the cursor in supported Wayland text fields. A Rust predictor ranks candidates from local language data. Optional SmolLM2 reranking and a local user dictionary adapt the ranking to context and usage. Quickshell renders the suggestions, and the input method inserts a candidate when you select it. This host enables Tab acceptance for the center suggestion. Fields that Wayland marks as hidden or sensitive bypass suggestions.
+
+```mermaid
+flowchart LR
+    T["Wayland text input"] --> P["Local completion and spelling predictor"]
+    L["Optional neural reranking and learned words"] --> P
+    P --> Q["Quickshell caret popup"]
+    Q --> S["Selected suggestion"]
+    S -->|Commit to the focused field| T
+```
 
 ## Wallpaper Stash
 
