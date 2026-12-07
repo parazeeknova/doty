@@ -4,36 +4,115 @@
   </a>
 </div>
 
-# Apostrophe
+<br />
 
-Apostrophe is my NixOS desktop, built around Hyprland, Quickshell, and the `apos` CLI. The flake describes the machine and user environment, while Rust helpers handle desktop actions, maintenance, and local indexing. The banner uses the same [ttfx Beams](https://github.com/omacom/ttfx) frames and palette as the Plymouth boot animation.
+<a id="what"></a>
 
-[Desktop](#desktop) · [Quickshell architecture](#quickshell-architecture) · [Caret suggestions](#caret-suggestions) · [Wallpaper Stash](#wallpaper-stash) · [Setup](#setup) · [CLI](#cli) · [Demo index](#demo-index)
+[![WHAT?](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=WHAT%3F)](#what)
 
-## Desktop
+**Apostrophe** is my opinionated NixOS desktop, built with Hyprland, Quickshell, and the `apos` CLI. NixOS and Home Manager describe the system and user environment. QML drives the desktop, and Rust handles the launcher, status helpers, maintenance, and local indexing.
 
-| Launcher | Control Center |
-| :---: | :---: |
-| <img src="assets/app-launcher.gif" alt="Apostrophe launcher" width="440"> | <img src="assets/control-center.gif" alt="Control Center with screen time, calendar and quick controls" width="230"> |
-| Search apps, windows, files, GitHub repositories, and desktop commands. | Check screen time, notifications, calendar, Pomodoro, and system controls from one panel. |
-| **Stage Manager** | **Wallpaper Switcher** |
-| <img src="assets/stage-manager.gif" alt="Stage Manager switches between live window previews" width="440"> | <img src="assets/wallpaper-switcher.gif" alt="The wallpaper switcher previews three backgrounds in sequence" width="440"> |
-| Open live window previews on the edge of the screen and select one to focus it. | Preview multiple backgrounds on the desktop before committing a selection. |
+- **NixOS** uses the [main branch](https://github.com/parazeeknova/apostrophe/tree/main).
+- **Arch Linux** uses the historical [arch-dots branch](https://github.com/parazeeknova/apostrophe/tree/arch-dots).
 
-The bar follows the Hyprland layout and workspace. It shrinks to a clock pill on an empty workspace and expands on hover. The wallpaper picker previews images immediately, and Matugen applies the chosen wallpaper palette to the bar, widgets, terminal, and configured apps when you commit. Prepared subject outlines animate into the new background. A separate reveal handles images without a usable subject outline.
+[Features](#features) · [Installation](#installation) · [Updates](#updates) · [Secrets](#secrets) · [Previews](#preview) · [Themes](#themes) · [How it works](#architecture)
 
-Apostrophe also includes a notification center with history, a route-aware PipeWire audio panel, clipboard and emoji pickers, screenshot and recording tools, and status panels for Podman, VMs, networking, and system resources. Helium web apps use desktop names and icons in the launcher and notifications.
+<br />
 
-| Action | Default shortcut |
+<a id="features"></a>
+
+[![FEATURES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=FEATURES)](#features)
+
+- `[Core]` **Declarative setup.** NixOS, Home Manager, and pinned Tack inputs describe the system and applications.
+- `[Desktop]` **Quickshell widgets.** An app and file launcher, Control Center, notification history, clipboard, emoji, and system panels.
+- `[Layout]` **Hyprland workspaces and Stage Manager.** Scroll through your tiling layout or pick a live window preview. The bar expands on hover and collapses on empty workspaces.
+- `[Theme]` **Dynamic desktop colors.** Matugen applies wallpaper palettes to the bar, widgets, Starship, and configured apps. The wallpaper switcher supports live previews and subject-outline transitions.
+- `[Local AI]` **Caret suggestions and image sorting.** Get completions and spelling suggestions while typing, and organize your wallpaper library with local models.
+- `[Audio]` **PipeWire controls.** Per-app volume, input effects, output profiles, loudness, crossfeed, surround, and AutoEQ.
+- `[Tools]` **Capture and media.** Screenshots, OCR, screen recording, media controls, and a color picker.
+- `[Virtualization]` **Containers and VMs.** Desktop panels for Podman, VMware, and KVM/QEMU, plus Windows VM and Waydroid integrations.
+- `[Boot]` **Plymouth.** The animated wordmark in the banner uses the boot theme’s [ttfx Beams effect](https://github.com/omacom/ttfx).
+
+<br />
+
+<a id="installation"></a>
+
+[![INSTALLATION](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=INSTALLATION)](#installation)
+
+This flake targets my x86-64 NixOS laptop and its `parazeeknova` user. Before building it on another machine, review the [host modules](../modules/hosts/apostrophe) for disks and mounts, boot, GPU, audio, networking, user paths, and secrets. The optional [Arch Linux configuration](https://github.com/parazeeknova/apostrophe/tree/arch-dots) is maintained as a historical branch.
+
+```sh
+git clone https://github.com/parazeeknova/apostrophe.git "$HOME/apostrophe"
+cd "$HOME/apostrophe"
+export NIX_CONFIG='extra-experimental-features = nix-command flakes'
+nixos-rebuild build --flake .#apostrophe
+```
+
+Once the build succeeds and you have reviewed the host configuration, stage it for the next boot with `sudo nixos-rebuild boot --flake .#apostrophe`. Use `make hooks-install` to install the repository hooks and `nix develop` for the pinned development tools.
+
+<br />
+
+<a id="updates"></a>
+
+[![UPDATES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=UPDATES)](#updates)
+
+[Tack](https://docs.manic.systems/tack/) pins inputs in [`.tack/pins.toml`](../.tack/pins.toml) and [`.tack/pins.lock.json`](../.tack/pins.lock.json). Run `apos` for the routine update and maintenance flow. The CLI finds the enclosing checkout or `~/apostrophe`. Set `APOS_ROOT` to select a different checkout.
+
+| Command | What it does |
 | --- | --- |
-| Open the launcher | <kbd>Super</kbd> + <kbd>Q</kbd> |
-| Open the workspace picker | <kbd>Super</kbd> + <kbd>Space</kbd> |
-| Toggle Stage Manager | <kbd>Super</kbd> + <kbd>Tab</kbd> |
-| Open the wallpaper switcher | <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>W</kbd> |
-| Open Wallpaper Stash | <kbd>Super</kbd> + <kbd>L</kbd> |
-| Show shortcuts | <kbd>Super</kbd> + <kbd>K</kbd> |
+| `apos check [PIN ...]` | Preview upstream changes. |
+| `apos update [PIN ...]` | Refresh the selected pins, validate the build, and activate it. |
+| `apos update --build-only --no-commit` | Verify an update and leave its pin changes for review. |
+| `apos build` / `apos boot` / `apos switch` | Build the current checkout, stage it for reboot, or activate it. |
+| `apos doctor` / `apos status` | Check services and desktop readiness, or follow update progress. |
+| `apos capture` / `apos record` / `apos view` | Work with screenshots, recordings, OCR, and local media. |
+| `apos launcher` / `apos menu` / `apos webapp` | Use the desktop action catalog and manage web apps. |
 
-## Quickshell architecture
+<br />
+
+<a id="secrets"></a>
+
+[![SECRETS & SOPS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=SECRETS%20%26%20SOPS)](#secrets)
+
+SOPS and age keep encrypted configuration in [`secrets/secrets.yaml`](../secrets/secrets.yaml). For your own deployment, generate an age key at `~/.config/sops/age/keys.txt`, set its public recipient in [`.sops.yaml`](../.sops.yaml), and encrypt your own YAML for the `secrets/secrets.yaml` path. Keep the private key and plaintext outside the checkout. The [secrets module](../modules/hosts/apostrophe/system/secrets.nix) lists the keys and enables integrations with `apostrophe.secrets.enable`. See the [Wallpaper Stash guide](../modules/features/wm/wallpaper-stash/README.md) for its optional Wallhaven key.
+
+<br />
+
+<a id="preview"></a>
+
+[![PREVIEW](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=PREVIEW)](#preview)
+
+Click any tile for its full-size GIF.
+
+| | | |
+| :---: | :---: | :---: |
+| **App Launcher**<br><a href="assets/app-launcher.gif"><img src="assets/previews/app-launcher.gif" alt="App Launcher" width="250" height="175"></a> | **Stage Manager**<br><a href="assets/stage-manager.gif"><img src="assets/previews/stage-manager.gif" alt="Stage Manager" width="250" height="175"></a> | **Typing Suggestions**<br><a href="assets/caret-suggestions.gif"><img src="assets/previews/caret-suggestions.gif" alt="Typing Suggestions" width="250" height="175"></a> |
+| **Control Center**<br><a href="assets/control-center.gif"><img src="assets/previews/control-center.gif" alt="Control Center" width="250" height="175"></a> | **Notifications**<br><a href="assets/notifications.gif"><img src="assets/previews/notifications.gif" alt="Notifications" width="250" height="175"></a> | **Clipboard**<br><a href="assets/clipboard.gif"><img src="assets/previews/clipboard.gif" alt="Clipboard" width="250" height="175"></a> |
+| **Workspace Picker**<br><a href="assets/workspaces.gif"><img src="assets/previews/workspaces.gif" alt="Workspace Picker" width="250" height="175"></a> | **Workspace Overview**<br><a href="assets/workspace-overview.gif"><img src="assets/previews/workspace-overview.gif" alt="Workspace Overview" width="250" height="175"></a> | **Bar Expansion**<br><a href="assets/bar-collapse.gif"><img src="assets/previews/bar-collapse.gif" alt="Bar Expansion" width="250" height="175"></a> |
+| **Wallpaper Switcher**<br><a href="assets/wallpaper-switcher.gif"><img src="assets/previews/wallpaper-switcher.gif" alt="Wallpaper Switcher" width="250" height="175"></a> | **Subject Outline**<br><a href="assets/wallpaper-transition.gif"><img src="assets/previews/wallpaper-transition.gif" alt="Subject Outline" width="250" height="175"></a> | **Wallpaper Stash**<br><a href="assets/stash-gallery.gif"><img src="assets/previews/stash-gallery.gif" alt="Wallpaper Stash" width="250" height="175"></a> |
+| **Volume & Audio FX**<br><a href="assets/volume.gif"><img src="assets/previews/volume.gif" alt="Volume & Audio FX" width="250" height="175"></a> | **Volume OSD**<br><a href="assets/volume-osd.gif"><img src="assets/previews/volume-osd.gif" alt="Volume OSD" width="250" height="175"></a> | **Media Controls**<br><a href="assets/media.gif"><img src="assets/previews/media.gif" alt="Media Controls" width="250" height="175"></a> |
+| **Battery**<br><a href="assets/battery.gif"><img src="assets/previews/battery.gif" alt="Battery" width="250" height="175"></a> | **Brightness**<br><a href="assets/brightness.gif"><img src="assets/previews/brightness.gif" alt="Brightness" width="250" height="175"></a> | **Power Profiles**<br><a href="assets/power-profile.gif"><img src="assets/previews/power-profile.gif" alt="Power Profiles" width="250" height="175"></a> |
+| **Wi-Fi**<br><a href="assets/wifi.gif"><img src="assets/previews/wifi.gif" alt="Wi-Fi" width="250" height="175"></a> | **Bluetooth**<br><a href="assets/bluetooth.gif"><img src="assets/previews/bluetooth.gif" alt="Bluetooth" width="250" height="175"></a> | **Tailscale**<br><a href="assets/tailscale.gif"><img src="assets/previews/tailscale.gif" alt="Tailscale" width="250" height="175"></a> |
+| **Podman**<br><a href="assets/podman.gif"><img src="assets/previews/podman.gif" alt="Podman" width="250" height="175"></a> | **Virtual Machines**<br><a href="assets/virtual.gif"><img src="assets/previews/virtual.gif" alt="Virtual Machines" width="250" height="175"></a> | **Ports**<br><a href="assets/ports.gif"><img src="assets/previews/ports.gif" alt="Ports" width="250" height="175"></a> |
+| **GitHub Activity**<br><a href="assets/github.gif"><img src="assets/previews/github.gif" alt="GitHub Activity" width="250" height="175"></a> | **System Monitor**<br><a href="assets/system.gif"><img src="assets/previews/system.gif" alt="System Monitor" width="250" height="175"></a> | **System Tray**<br><a href="assets/system-tray.gif"><img src="assets/previews/system-tray.gif" alt="System Tray" width="250" height="175"></a> |
+| **Emoji Picker**<br><a href="assets/emoji.gif"><img src="assets/previews/emoji.gif" alt="Emoji Picker" width="250" height="175"></a> | **Shortcuts**<br><a href="assets/shortcuts.gif"><img src="assets/previews/shortcuts.gif" alt="Shortcuts" width="250" height="175"></a> | **World Clock**<br><a href="assets/world-clock.gif"><img src="assets/previews/world-clock.gif" alt="World Clock" width="250" height="175"></a> |
+| **Power Menu**<br><a href="assets/power.gif"><img src="assets/previews/power.gif" alt="Power Menu" width="250" height="175"></a> | **Night Light**<br><a href="assets/night-light.gif"><img src="assets/previews/night-light.gif" alt="Night Light" width="250" height="175"></a> | **Color Schemes**<br><a href="assets/color-scheme.gif"><img src="assets/previews/color-scheme.gif" alt="Color Schemes" width="250" height="175"></a> |
+
+<br />
+
+<a id="themes"></a>
+
+[![THEMES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=THEMES)](#themes)
+
+The wallpaper picker previews backgrounds immediately. Committing a selection applies the matching palette across the desktop, including prompts such as Starship. Use **Super+Shift+W** for wallpapers, **Super+Alt+C** for color schemes, and **Super+L** for the Stash gallery.
+
+<br />
+
+<a id="architecture"></a>
+
+[![HOW IT WORKS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=HOW%20IT%20WORKS)](#architecture)
+
+### Quickshell architecture
 
 Quickshell combines compositor, desktop-service, and local state to keep its panels in sync. Hyprland supplies the focused output, workspace, window list, and live previews. The bar uses those signals to pick its layout and decide when to collapse. The launcher can focus an existing window, run a command, or open a popup. Long-lived panels such as the launcher and Control Center expose IPC methods so a keybind can reopen them quickly. Rust helpers provide structured status for panels that query local tools or indexes.
 
@@ -52,7 +131,7 @@ flowchart LR
 
 The [Quickshell source](../modules/features/wm/quickshell) contains the QML panels and their IPC entry points. The [Rust workspace](../apos) contains the CLI and status helpers.
 
-## Caret suggestions
+### Caret suggestions
 
 The [Apostrophe caret input method](../modules/features/wm/caret-suggestions) offers word completions, spelling corrections, and next-word suggestions near the cursor in supported Wayland text fields. A Rust predictor ranks candidates from local language data. Optional SmolLM2 reranking and a local user dictionary adapt the ranking to context and usage. Quickshell renders the suggestions, and the input method inserts a candidate when you select it. This host enables Tab acceptance for the center suggestion. Fields that Wayland marks as hidden or sensitive bypass suggestions.
 
@@ -65,7 +144,7 @@ flowchart LR
     S -->|Commit to the focused field| T
 ```
 
-## Wallpaper Stash
+### Wallpaper Stash
 
 [Wallpaper Stash](../modules/features/wm/wallpaper-stash/README.md) sorts images locally. Drop files into `~/Downloads/Input` or use **Add to Stash** in Zen. The watcher waits for downloads to settle and processes them on AC power. An import classifies a preview and preserves the original file bytes. The SQLite index tracks paths, tags, ratings, embeddings, and file operations.
 
@@ -88,49 +167,10 @@ flowchart TD
 
 The gallery supports typo-tolerant metadata search and semantic search through local SigLIP embeddings. Models download on first use. Network access is also needed to fetch source images, while the classification and index run locally.
 
-<img src="assets/stash-gallery.gif" alt="Wallpaper Stash gallery browsing and search" width="760">
+<br />
 
-## Setup
+<a id="credits"></a>
 
-This flake targets my x86-64 NixOS laptop and its `parazeeknova` user. Before building it on another machine, review the [host modules](../modules/hosts/apostrophe) for disks and mounts, boot, GPU, audio, networking, user paths, and secrets. The optional [Arch Linux configuration](https://github.com/parazeeknova/apostrophe/tree/arch-dots) is maintained as a historical branch.
-
-```sh
-git clone https://github.com/parazeeknova/apostrophe.git "$HOME/apostrophe"
-cd "$HOME/apostrophe"
-export NIX_CONFIG='extra-experimental-features = nix-command flakes'
-nixos-rebuild build --flake .#apostrophe
-```
-
-Once the build succeeds and you have reviewed the host configuration, stage it for the next boot with `sudo nixos-rebuild boot --flake .#apostrophe`. Use `make hooks-install` to install the repository hooks and `nix develop` for the pinned development tools.
-
-### Secrets
-
-SOPS and age keep encrypted configuration in [`secrets/secrets.yaml`](../secrets/secrets.yaml). For your own deployment, generate an age key at `~/.config/sops/age/keys.txt`, set its public recipient in [`.sops.yaml`](../.sops.yaml), and encrypt your own YAML for the `secrets/secrets.yaml` path. Keep the private key and plaintext outside the checkout. The [secrets module](../modules/hosts/apostrophe/system/secrets.nix) lists the keys and enables integrations with `apostrophe.secrets.enable`. See the [Wallpaper Stash guide](../modules/features/wm/wallpaper-stash/README.md) for its optional Wallhaven key.
-
-## CLI
-
-[Tack](https://docs.manic.systems/tack/) pins inputs in [`.tack/pins.toml`](../.tack/pins.toml) and [`.tack/pins.lock.json`](../.tack/pins.lock.json). Run `apos` for the routine update and maintenance flow. The CLI finds the enclosing checkout or `~/apostrophe`. Set `APOS_ROOT` to select a different checkout.
-
-| Command | What it does |
-| --- | --- |
-| `apos check [PIN ...]` | Preview upstream changes. |
-| `apos update [PIN ...]` | Refresh the selected pins, validate the build, and activate it. |
-| `apos update --build-only --no-commit` | Verify an update and leave its pin changes for review. |
-| `apos build` / `apos boot` / `apos switch` | Build the current checkout, stage it for reboot, or activate it. |
-| `apos doctor` / `apos status` | Check services and desktop readiness, or follow update progress. |
-| `apos capture` / `apos record` / `apos view` | Work with screenshots, recordings, OCR, and local media. |
-| `apos launcher` / `apos menu` / `apos webapp` | Use the desktop action catalog and manage web apps. |
-
-## Demo index
-
-| Area | Recordings |
-| --- | --- |
-| Boot and appearance | [Boot banner](assets/banner.gif) · [Color schemes](assets/color-scheme.gif) · [Wallpaper switcher](assets/wallpaper-switcher.gif) · [Subject outline reveal](assets/wallpaper-transition.gif) · [Night Light](assets/night-light.gif) |
-| Windows and navigation | [Launcher](assets/app-launcher.gif) · [Stage Manager](assets/stage-manager.gif) · [Workspace picker](assets/workspaces.gif) · [Workspace overview](assets/workspace-overview.gif) · [Bar expansion](assets/bar-collapse.gif) · [Shortcuts](assets/shortcuts.gif) |
-| Daily tools | [Control Center](assets/control-center.gif) · [Notifications](assets/notifications.gif) · [Clipboard](assets/clipboard.gif) · [Emoji](assets/emoji.gif) · [Media controls](assets/media.gif) · [Wallpaper Stash](assets/stash-gallery.gif) · [World clock](assets/world-clock.gif) |
-| Audio and power | [Volume and Audio FX](assets/volume.gif) · [Volume OSD](assets/volume-osd.gif) · [Brightness](assets/brightness.gif) · [Battery](assets/battery.gif) · [Power profiles](assets/power-profile.gif) · [Power menu](assets/power.gif) |
-| System and connectivity | [System monitor](assets/system.gif) · [System tray](assets/system-tray.gif) · [Wi-Fi](assets/wifi.gif) · [Bluetooth](assets/bluetooth.gif) · [Tailscale](assets/tailscale.gif) · [Ports](assets/ports.gif) · [Podman](assets/podman.gif) · [Virtual machines](assets/virtual.gif) · [GitHub activity](assets/github.gif) |
-
-## Credits
+[![CREDITS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=CREDITS)](#credits)
 
 Built with [NixOS](https://nixos.org/), [Home Manager](https://github.com/nix-community/home-manager), [Hyprland](https://hypr.land/), [Quickshell](https://quickshell.org/), [Matugen](https://github.com/InioX/matugen), and [ttfx](https://github.com/omacom/ttfx). The boot artwork attribution is in [`apostrophe.LICENSE`](../modules/features/wm/theming/plymouth/apostrophe.LICENSE). The repository is licensed under the [MIT License](../LICENSE).
