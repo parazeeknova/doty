@@ -1,4 +1,33 @@
 {
+  "$declared": {
+    "antigravity-nix": "github:jacopone/antigravity-nix",
+    "codex-desktop-linux": "github:ilysenko/codex-desktop-linux",
+    "flake-parts": "github:hercules-ci/flake-parts",
+    "helium": "github:schembriaiden/helium-browser-nix-flake",
+    "hermes-agent": "github:NousResearch/hermes-agent",
+    "home-manager": "github:nix-community/home-manager/master",
+    "hymission": "github:gfhdhytghd/hymission",
+    "hypr-dynamic-cursors": "github:VirtCode/hypr-dynamic-cursors",
+    "hypr-edgehover": "github:gfhdhytghd/hypr-edgehover",
+    "hyprcapture": "github:gfhdhytghd/HyprCapture/master",
+    "hyprglass": "github:hyprnux/hyprglass/hyprland-0.57",
+    "hyprland-plugins": "github:hyprwm/hyprland-plugins/2e03a09a92ba8b0adcd2840a69d84ffc2174b886",
+    "hyprland-preview-share-picker": "git+https://github.com/WhySoBad/hyprland-preview-share-picker",
+    "hyprland-scroll-overview": "github:yayuuu/hyprland-scroll-overview",
+    "import-tree": "github:vic/import-tree",
+    "lennette": "https://releases.itssingularity.com/nix/releases/v0.18.28-build.55.024fcc1/lennette-flake.tar.gz",
+    "nix-cachyos-kernel": "github:xddxdd/nix-cachyos-kernel/master",
+    "nixpkgs": "github:nixos/nixpkgs/nixos-unstable",
+    "omarchy-monologue": "github:omacom/monologue",
+    "omarchy-omacalc": "github:omacom/omacalc",
+    "omarchy-omacut": "github:omacom/omacut",
+    "omarchy-omawrite": "github:omacom/omawrite",
+    "omarchy-plain": "github:omacom/plain",
+    "sops-nix": "github:mic92/sops-nix",
+    "strata": "github:lgse/strata",
+    "vscode-insiders": "github:auguwu/vscode-insiders-nix",
+    "zen-browser": "github:0xc000022070/zen-browser-flake"
+  },
   "antigravity-nix": {
     "type": "github",
     "owner": "jacopone",
@@ -11,9 +40,10 @@
     "type": "github",
     "owner": "ilysenko",
     "repo": "codex-desktop-linux",
-    "rev": "528e045f7a8b4aaab060b14411e0d949f074ee3c",
-    "narHash": "sha256-OWtVtHJ06QT7ILkpB7xSncAVseOQpHHH0hir7/f1dfk=",
-    "lastModified": 1796409568
+    "rev": "2af0cb7995a80304814c9cfade6e48540ae9271a",
+    "narHash": "sha256-3l3+OAcygEFqChSqeT8C6rN+3Z8nzibSzko7wRMP+jA=",
+    "lastModified": 1796471349,
+    "public": true
   },
   "flake-parts": {
     "type": "github",
@@ -27,17 +57,19 @@
     "type": "github",
     "owner": "schembriaiden",
     "repo": "helium-browser-nix-flake",
-    "rev": "449c7ce94f72f551faa9ed7f6ccb350a8f4d1487",
-    "narHash": "sha256-8OFGhv2FutUkm6BW6wRx2fhWtjWC+lJg+8kcTXGXJwk=",
-    "lastModified": 1795765376
+    "rev": "77fc1936850b4cf2f10275bbbbe237b445e32d55",
+    "narHash": "sha256-LoAUS+cHY3js9oXsEUY6C105Ky+uSOu+XAWAL8lo+Hc=",
+    "lastModified": 1796469794,
+    "public": true
   },
   "hermes-agent": {
     "type": "github",
     "owner": "NousResearch",
     "repo": "hermes-agent",
-    "rev": "8fe6f1e1cd963952a94e407e081bb9e084b34775",
-    "narHash": "sha256-8+JpJ5LotZhUITjR+vfv6kRqNfYK6NIAvSq4Sx7F4zo=",
-    "lastModified": 1796419366
+    "rev": "e04a4ab4bfee575d5913795132c4c6c849997efc",
+    "narHash": "sha256-eLHhgSC0ASp/bCCRYO6H8eQ7+oqQVklBjeG+aXZSTyA=",
+    "lastModified": 1796669439,
+    "public": true
   },
   "home-manager": {
     "type": "github",
@@ -99,9 +131,9 @@
     "type": "git",
     "url": "https://github.com/WhySoBad/hyprland-preview-share-picker",
     "ref": "HEAD",
-    "rev": "90ee200c6876174e434fefa124a9ce9a721e01b1",
-    "narHash": "sha256-C9GCiIYatCWHA1qwGir4o9bOJngQ4UWV8w52kOVhdWY=",
-    "lastModified": 1794849706,
+    "rev": "4ef72293a751f59c365876532278fd2e2bb8be4f",
+    "narHash": "sha256-yQAH8sXM5ZWN8b1jitcqn9wh4qKV6PPFnrEOtsfLufY=",
+    "lastModified": 1796574826,
     "submodules": true
   },
   "hyprland-scroll-overview": {
@@ -129,9 +161,10 @@
     "type": "github",
     "owner": "xddxdd",
     "repo": "nix-cachyos-kernel",
-    "rev": "c456a529bb2c3af6540257dbb1e56228dd5bdaeb",
-    "narHash": "sha256-RSruHcAbQRgHemTtvEZA18XRn2sk4aFa7SwTJaT0C/c=",
-    "lastModified": 1796222259
+    "rev": "f1f1afcb06e6b9bb4cbda17dc00450a29f74af2f",
+    "narHash": "sha256-9gLehG6zDSVmPszX+BZCTvOIrLkd9htHNTCQiqBMgPs=",
+    "lastModified": 1796626300,
+    "public": true
   },
   "nixpkgs": {
     "type": "github",
@@ -185,32 +218,36 @@
     "type": "github",
     "owner": "mic92",
     "repo": "sops-nix",
-    "rev": "d5abe5e53200ad48254e8e6bd95e6cef94e66577",
-    "narHash": "sha256-2p8/wnENYHU2Z79Ir/rpq+V1sMI9mSD6xGAlvlbVBUY=",
-    "lastModified": 1795471345
+    "rev": "c60841d57ffe90c58b845298e873b63cca15afdd",
+    "narHash": "sha256-FvrkC+tXHYwaAMUzBfKDwbQIvxBHfwhRmUEOt8Tr8gc=",
+    "lastModified": 1796436265,
+    "public": true
   },
   "strata": {
     "type": "github",
     "owner": "lgse",
     "repo": "strata",
-    "rev": "53fbf4034631a59da34fa904a63e5d319ac5734d",
-    "narHash": "sha256-e7XQV477gxZYU7Tgg6XZPQxp2/9/812WP9fe0FfWznc=",
-    "lastModified": 1795801668
+    "rev": "7809a3e95207aa275d216f9e9dff24eb2bc43bd6",
+    "narHash": "sha256-HxgMwGiIn9i6K8vd/O6UPRMdnpGB3Yz3hgcGwIE1ixc=",
+    "lastModified": 1796622802,
+    "public": true
   },
   "vscode-insiders": {
     "type": "github",
     "owner": "auguwu",
     "repo": "vscode-insiders-nix",
-    "rev": "6d46fd032005b20cd6db7a3076ca4f810b89c4f9",
-    "narHash": "sha256-bMFB4zJXdD4rUTdCkl5kVdaRG4AxwfLmfGSvi6DDWPg=",
-    "lastModified": 1796199573
+    "rev": "86e6cad864b6f8322291d973ea3b9b132e00a55a",
+    "narHash": "sha256-7NnTIenE4Qqyr18KNN2vLYegXOQXrB3XFJzEHAuGJvk=",
+    "lastModified": 1796458472,
+    "public": true
   },
   "zen-browser": {
     "type": "github",
     "owner": "0xc000022070",
     "repo": "zen-browser-flake",
-    "rev": "97727b732476f0eb8a4b92a40f95beea8089ccfc",
-    "narHash": "sha256-OF7BsE/6FoxHY0GVDVgCIhHHDH3UR7Bs45/Etg4HG4I=",
-    "lastModified": 1796184121
+    "rev": "10dbd3781f1b91e97444e0483947843763ca8e39",
+    "narHash": "sha256-QhWB7NEePvmSVMjOca6+cJ2uPwyeornal205URIovYI=",
+    "lastModified": 1796646410,
+    "public": true
   }
 }
