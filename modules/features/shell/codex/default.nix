@@ -17,13 +17,65 @@
     in
     {
       home-manager.users.parazeeknova =
-        { config, osConfig, ... }:
+        {
+          config,
+          osConfig,
+          dotyMcp,
+          ...
+        }:
+        let
+          mcpConfig = ''
+            [mcp_servers.openobserve]
+            url = "${dotyMcp.openobserve.url}"
+            startup_timeout_sec = 30
+
+            [mcp_servers.openobserve.http_headers]
+            Authorization = "${dotyMcp.openobserve.headers.Authorization}"
+
+            [mcp_servers.dokploy-primary]
+            command = "${dotyMcp.dokploy-primary.command}"
+            args = ${builtins.toJSON dotyMcp.dokploy-primary.args}
+            startup_timeout_sec = 60
+
+            [mcp_servers.dokploy-primary.env]
+            DOKPLOY_URL = "${dotyMcp.dokploy-primary.env.DOKPLOY_URL}"
+            DOKPLOY_API_KEY = "${dotyMcp.dokploy-primary.env.DOKPLOY_API_KEY}"
+            DOKPLOY_REDACT_ENV = "${dotyMcp.dokploy-primary.env.DOKPLOY_REDACT_ENV}"
+
+            [mcp_servers.podman]
+            command = "${dotyMcp.podman.command}"
+          '';
+          python = pkgs.python3.withPackages (ps: [ ps.tomlkit ]);
+          configPath = "${config.home.homeDirectory}/.codex/config.toml";
+          syncMcp = pkgs.writeShellScript "sync-codex-mcp" ''
+            exec ${lib.getExe python} - \
+              ${lib.escapeShellArg configPath} \
+              ${lib.escapeShellArg config.sops.templates."codex-mcp".path} <<'PY'
+            import sys
+            import tomlkit
+            from pathlib import Path
+            from tempfile import NamedTemporaryFile
+
+            path = Path(sys.argv[1]).resolve()
+            original = path.read_text() if path.exists() else ""
+            settings = tomlkit.parse(original)
+            managed = tomlkit.parse(Path(sys.argv[2]).read_text())["mcp_servers"]
+            settings.setdefault("mcp_servers", tomlkit.table()).update(managed)
+            updated = tomlkit.dumps(settings)
+            if updated != original:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+                    output.write(updated)
+                Path(output.name).replace(path)
+            PY
+          '';
+        in
         {
           # Codex also writes preferences to this file, so merge the managed keys.
           home.activation.setCodexAccess = lib.mkIf (!osConfig.apostrophe.secrets.enable) (
-            inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-              run ${pkgs.python3.withPackages (ps: [ ps.tomlkit ])}/bin/python3 - \
-                ${lib.escapeShellArg "${config.home.homeDirectory}/.codex/config.toml"} \
+            inputs.home-manager.lib.hm.dag.entryBetween [ "reloadSystemd" "sops-nix" ] [ "writeBoundary" ] ''
+              run ${lib.getExe python} - \
+                ${lib.escapeShellArg configPath} \
                 ${lib.escapeShellArg (builtins.toJSON access)} <<'PY'
               import json
               import sys
@@ -48,13 +100,16 @@
             ''
           );
 
-          sops = lib.mkIf osConfig.apostrophe.secrets.enable {
-            secrets.openrouter-api-key = { };
-            secrets.context7-api-key = { };
-            secrets.github-token = { };
-            secrets.tinyfish-api-key = { };
+          systemd.user.services.sops-nix.Service.ExecStartPost = lib.mkIf (
+            !osConfig.apostrophe.secrets.enable
+          ) [ "${syncMcp}" ];
 
-            templates."codex-config" = {
+          sops.templates = {
+            "codex-mcp" = lib.mkIf (!osConfig.apostrophe.secrets.enable) {
+              content = mcpConfig;
+            };
+
+            "codex-config" = lib.mkIf osConfig.apostrophe.secrets.enable {
               content = ''
                 approval_policy = "${access.approval_policy}"
                 sandbox_mode = "${access.sandbox_mode}"
@@ -195,6 +250,8 @@
                 startup_timeout_sec = 30
                 tool_timeout_sec = 450
 
+                ${mcpConfig}
+
                 [hooks.state."/home/parazeeknova/.codex/hooks.json:session_start:0:0"]
                 trusted_hash = "sha256:65c200b17729361a95bcd97e8460bcb29e6995c0b58aa60e8f7301a63a52898e"
 
@@ -267,8 +324,15 @@
                 GITHUB_PERSONAL_ACCESS_TOKEN = "${config.sops.placeholder.github-token}"
                 TINYFISH_API_KEY = "${config.sops.placeholder.tinyfish-api-key}"
               '';
-              path = "${config.home.homeDirectory}/.codex/config.toml";
+              path = configPath;
             };
+          };
+
+          sops.secrets = lib.mkIf osConfig.apostrophe.secrets.enable {
+            openrouter-api-key = { };
+            context7-api-key = { };
+            github-token = { };
+            tinyfish-api-key = { };
           };
         };
     };

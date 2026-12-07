@@ -18,6 +18,7 @@ in
         {
           config,
           osConfig,
+          dotyMcp,
           pkgs,
           ...
         }:
@@ -25,112 +26,155 @@ in
           inherit (config.lib.file) mkOutOfStoreSymlink;
           ageKeyFile = "${config.home.homeDirectory}/.config/sops/age/keys.txt";
           apiKeyHelper = "SOPS_AGE_KEY_FILE=${lib.escapeShellArg ageKeyFile} ${lib.getExe pkgs.sops} decrypt --extract '[\"anthropic-api-key\"]' ${repo}/secrets/secrets.yaml";
+          syncMcp = pkgs.writeShellScript "sync-claude-mcp" ''
+            exec ${lib.getExe pkgs.python3} - \
+              ${lib.escapeShellArg "${config.home.homeDirectory}/.claude.json"} \
+              ${lib.escapeShellArg config.sops.templates."claude-mcp".path} \
+              ${if osConfig.apostrophe.secrets.enable then "replace" else "merge"} <<'PY'
+            import json
+            import sys
+            from pathlib import Path
+            from tempfile import NamedTemporaryFile
+
+            path = Path(sys.argv[1]).resolve()
+            original = path.read_text() if path.exists() else "{}"
+            settings = json.loads(original)
+            managed = json.loads(Path(sys.argv[2]).read_text())["mcpServers"]
+            if sys.argv[3] == "replace":
+                settings["mcpServers"] = managed
+            else:
+                settings.setdefault("mcpServers", {}).update(managed)
+            updated = json.dumps(settings, indent=2) + "\n"
+            if updated != original:
+                with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+                    output.write(updated)
+                Path(output.name).replace(path)
+            PY
+          '';
         in
         {
-          sops = lib.mkIf osConfig.apostrophe.secrets.enable {
-            secrets.anthropic-api-key = { };
-            secrets.context7-api-key = { };
-            secrets.github-token = { };
-            secrets.tinyfish-api-key = { };
+          systemd.user.services.sops-nix.Service.ExecStartPost = [ "${syncMcp}" ];
 
-            templates."claude-settings" = {
-              content = ''
-                {
-                  "theme": "matugen",
-                  "permissions": {
-                    "defaultMode": "${defaultPermissionMode}"
-                  },
-                  "enabledPlugins": {
-                    "typescript-lsp@claude-plugins-official": true
-                  },
-                  "env": {
-                    "ENABLE_LSP_TOOL": "1",
-                    "CLAUDE_CODE_EFFORT_LEVEL": "high",
-                    "ANTHROPIC_API_KEY": "${config.sops.placeholder.anthropic-api-key}",
-                    "CONTEXT7_API_KEY": "${config.sops.placeholder.context7-api-key}",
-                    "GITHUB_PERSONAL_ACCESS_TOKEN": "${config.sops.placeholder.github-token}"
-                  }
+          sops.secrets = lib.mkIf osConfig.apostrophe.secrets.enable {
+            anthropic-api-key = { };
+            context7-api-key = { };
+            github-token = { };
+            tinyfish-api-key = { };
+          };
+
+          sops.templates."claude-settings" = lib.mkIf osConfig.apostrophe.secrets.enable {
+            content = ''
+              {
+                "theme": "matugen",
+                "permissions": {
+                  "defaultMode": "${defaultPermissionMode}"
+                },
+                "enabledPlugins": {
+                  "typescript-lsp@claude-plugins-official": true
+                },
+                "env": {
+                  "ENABLE_LSP_TOOL": "1",
+                  "CLAUDE_CODE_EFFORT_LEVEL": "high",
+                  "ANTHROPIC_API_KEY": "${config.sops.placeholder.anthropic-api-key}",
+                  "CONTEXT7_API_KEY": "${config.sops.placeholder.context7-api-key}",
+                  "GITHUB_PERSONAL_ACCESS_TOKEN": "${config.sops.placeholder.github-token}"
                 }
-              '';
-              path = "${config.home.homeDirectory}/.claude/settings.json";
-            };
+              }
+            '';
+            path = "${config.home.homeDirectory}/.claude/settings.json";
+          };
 
-            templates."claude-mcp" = {
-              content = ''
-                {
-                  "mcpServers": {
-                    "context7": {
-                      "type": "http",
-                      "url": "https://mcp.context7.com/mcp",
-                      "headers": {
-                        "CONTEXT7_API_KEY": "${config.sops.placeholder.context7-api-key}"
-                      }
-                    },
-                    "github": {
-                      "type": "stdio",
-                      "command": "npx",
-                      "args": [
-                        "-y",
-                        "@modelcontextprotocol/server-github"
-                      ],
-                      "env": {
-                    "GITHUB_PERSONAL_ACCESS_TOKEN": "${config.sops.placeholder.github-token}",
-                    "TINYFISH_API_KEY": "${config.sops.placeholder.tinyfish-api-key}"
-                      }
-                    },
-                    "filesystem": {
-                      "type": "stdio",
-                      "command": "npx",
-                      "args": [
-                        "-y",
-                        "@modelcontextprotocol/server-filesystem",
-                        "/home/parazeeknova/doty",
-                        "/home/parazeeknova/Repository",
-                        "/home/parazeeknova/Projects",
-                        "/home/parazeeknova"
-                      ]
-                    },
-                    "playwright": {
-                      "type": "stdio",
-                      "command": "npx",
-                      "args": [
-                        "-y",
-                        "@playwright/mcp"
-                      ]
-                    },
-                    "chrome-devtools": {
-                      "type": "stdio",
-                      "command": "npx",
-                      "args": [
-                        "-y",
-                        "chrome-devtools-mcp@latest",
-                        "--autoConnect"
-                      ]
-                    },
-                    "tinyfish": {
-                      "type": "http",
-                      "url": "https://agent.tinyfish.ai/mcp",
-                      "headers": {
-                        "Authorization": "Bearer ${config.sops.placeholder.tinyfish-api-key}"
-                      }
-                    },
-                    "rea": {
-                      "type": "stdio",
-                      "command": "npx",
-                      "args": [
-                        "-y",
-                        "rea-agents@6.7.0",
-                        "mcp"
-                      ],
-                      "env": {
-                        "REA_MCP_INPUT_SCHEMA_PROFILE": "compact"
+          sops.templates."claude-mcp".content =
+            let
+              existing = lib.optionalAttrs osConfig.apostrophe.secrets.enable (
+                builtins.fromJSON ''
+                  {
+                    "mcpServers": {
+                      "context7": {
+                        "type": "http",
+                        "url": "https://mcp.context7.com/mcp",
+                        "headers": {
+                          "CONTEXT7_API_KEY": "${config.sops.placeholder.context7-api-key}"
+                        }
+                      },
+                      "github": {
+                        "type": "stdio",
+                        "command": "npx",
+                        "args": [
+                          "-y",
+                          "@modelcontextprotocol/server-github"
+                        ],
+                        "env": {
+                      "GITHUB_PERSONAL_ACCESS_TOKEN": "${config.sops.placeholder.github-token}",
+                      "TINYFISH_API_KEY": "${config.sops.placeholder.tinyfish-api-key}"
+                        }
+                      },
+                      "filesystem": {
+                        "type": "stdio",
+                        "command": "npx",
+                        "args": [
+                          "-y",
+                          "@modelcontextprotocol/server-filesystem",
+                          "/home/parazeeknova/doty",
+                          "/home/parazeeknova/Repository",
+                          "/home/parazeeknova/Projects",
+                          "/home/parazeeknova"
+                        ]
+                      },
+                      "playwright": {
+                        "type": "stdio",
+                        "command": "npx",
+                        "args": [
+                          "-y",
+                          "@playwright/mcp"
+                        ]
+                      },
+                      "chrome-devtools": {
+                        "type": "stdio",
+                        "command": "npx",
+                        "args": [
+                          "-y",
+                          "chrome-devtools-mcp@latest",
+                          "--autoConnect"
+                        ]
+                      },
+                      "tinyfish": {
+                        "type": "http",
+                        "url": "https://agent.tinyfish.ai/mcp",
+                        "headers": {
+                          "Authorization": "Bearer ${config.sops.placeholder.tinyfish-api-key}"
+                        }
+                      },
+                      "rea": {
+                        "type": "stdio",
+                        "command": "npx",
+                        "args": [
+                          "-y",
+                          "rea-agents@6.7.0",
+                          "mcp"
+                        ],
+                        "env": {
+                          "REA_MCP_INPUT_SCHEMA_PROFILE": "compact"
+                        }
                       }
                     }
                   }
-                }
-              '';
+                ''
+              );
+            in
+            builtins.toJSON {
+              mcpServers = (existing.mcpServers or { }) // {
+                openobserve = dotyMcp.openobserve // {
+                  type = "http";
+                };
+                dokploy-primary = dotyMcp.dokploy-primary // {
+                  type = "stdio";
+                };
+                podman = dotyMcp.podman // {
+                  type = "stdio";
+                };
+              };
             };
-          };
 
           home = {
             file = {
@@ -172,34 +216,6 @@ in
               ''
             );
 
-            activation.syncClaudeMcp = lib.mkIf osConfig.apostrophe.secrets.enable (
-              inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-                if [ -f "${config.sops.templates."claude-mcp".path}" ]; then
-                  ${pkgs.python3}/bin/python3 - << 'EOF'
-                import json, os
-
-                claude_json_path = os.path.expanduser("~/.claude.json")
-                mcp_template_path = "${config.sops.templates."claude-mcp".path}"
-
-                try:
-                    with open(mcp_template_path, "r") as f:
-                        template_data = json.load(f)
-
-                    claude_data = {}
-                    if os.path.exists(claude_json_path):
-                        with open(claude_json_path, "r") as f:
-                            claude_data = json.load(f)
-
-                    claude_data["mcpServers"] = template_data.get("mcpServers", {})
-
-                    with open(claude_json_path, "w") as f:
-                        json.dump(claude_data, f, indent=2)
-                except Exception as e:
-                    print(f"Failed to sync claude MCP servers: {e}")
-                EOF
-                fi
-              ''
-            );
           };
         };
     };

@@ -277,6 +277,7 @@
         inputs.antigravity-nix.packages.${pkgs.stdenv.hostPlatform.system}.google-antigravity-cli
 
         # -- Dev Tools --
+        mise
         ghidra-bin
         hopper
         jadx

@@ -1,21 +1,23 @@
 .PHONY: all update lint format build install notification-plugin
 
+FORGE ?= forge
+
 all: install
 
 update:
-	cargo update
+	$(FORGE) update
 
 lint:
-	cargo clippy --all-targets -- -D warnings
+	$(FORGE) clippy --all-targets -- -D warnings
 
 format:
-	cargo fmt --all
+	$(FORGE) fmt --all
 
 build:
-	cargo build --release
+	$(FORGE) build --release
 
 notification-plugin:
-	cargo build --release --locked -p wabi_notification_helpers
+	$(FORGE) build --release --locked -p wabi_notification_helpers
 	cmake -S notifications/qml -B target/notifications/qml \
 		-DCMAKE_BUILD_TYPE=Release -DWABI_STATIC_LIB="$(CURDIR)/target/release/libwabi_notification_helpers.a"
 	cmake --build target/notifications/qml

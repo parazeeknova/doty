@@ -1,6 +1,6 @@
 {
   lib,
-  rustPlatform,
+  buildWabi,
   makeWrapper,
   pkg-config,
   sqlite,
@@ -20,7 +20,7 @@
 let
   ortCuda = callPackage ./ort_cuda.nix { };
 in
-rustPlatform.buildRustPackage {
+buildWabi {
   pname = "wallpaper-stash";
   version = "0.1.0";
   src = lib.cleanSource ../../../../../wabi;

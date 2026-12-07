@@ -1,7 +1,103 @@
 { self, inputs, ... }: {
   perSystem =
     { pkgs, ... }:
+    let
+      inherit (pkgs) lib;
+      forge = pkgs.stdenv.mkDerivation (finalAttrs: {
+        pname = "forge";
+        version = "0.1.5";
+        src = pkgs.fetchurl {
+          url = "https://github.com/0xtlt/forge/releases/download/v${finalAttrs.version}/forge-v${finalAttrs.version}-x86_64-unknown-linux-gnu.tar.gz";
+          hash = "sha256-2LnPa6yKYV5ztkF6LuAoKOrZVijtWbjUju+Ty1rXgl0=";
+        };
+        # Forge's backend links to the exact rustc driver shipped by rust-lang.
+        rustDist =
+          lib.mapAttrsToList
+            (
+              name: hash:
+              pkgs.fetchurl {
+                url = "https://static.rust-lang.org/dist/2026-11-27/${name}-1.100.1-x86_64-unknown-linux-gnu.tar.xz";
+                inherit hash;
+              }
+            )
+            {
+              cargo = "sha256-8KgffqLjI46F+ts7n1vAMRHtNoaXoE3TUFZ/btg21jg=";
+              clippy = "sha256-tStemc794SpG+GHDnzNaT8RB5cVr3fH0iEU26/Kab9c=";
+              rustc = "sha256-6Ojwp52iOnUmrqNPLaWeluqPUeTvXlo4MfcfQeY6SV4=";
+              rust-std = "sha256-J8b/jOfWqWjcmMdODCFKkqHnth18KwJxiQQLxkmkvcE=";
+              rustfmt = "sha256-Jsltv5JTyb6cNAIz2Ryp44UJUzX9ipeiaYNz4YhiBGE=";
+            };
+        sourceRoot = ".";
+        nativeBuildInputs = [
+          pkgs.autoPatchelfHook
+          pkgs.makeWrapper
+        ];
+        buildInputs = [
+          pkgs.stdenv.cc.cc.lib
+          pkgs.zlib
+        ];
+        dontBuild = true;
+        installPhase = ''
+          runHook preInstall
+          install -Dm755 bin/forge "$out/bin/forge"
+          install -Dm644 backend/librustc_codegen_forge.so "$out/lib/forge/librustc_codegen_forge.so"
+
+          rust="$out/libexec/forge-rust"
+          for archive in $rustDist; do
+            unpack=$(mktemp -d)
+            tar -xf "$archive" -C "$unpack" --strip-components=1
+            bash "$unpack/install.sh" --prefix="$rust" --disable-ldconfig
+          done
+
+          wrapProgram "$out/bin/forge" \
+            --prefix PATH : "$rust/bin" \
+            --set FORGE_CARGO "$rust/bin/cargo" \
+            --set FORGE_RUSTC "$rust/bin/rustc" \
+            --set FORGE_BACKEND "$out/lib/forge/librustc_codegen_forge.so"
+          runHook postInstall
+        '';
+        preFixup = ''
+          addAutoPatchelfSearchPath "$out/libexec/forge-rust/lib"
+        '';
+        meta = {
+          mainProgram = "forge";
+          homepage = "https://github.com/0xtlt/forge";
+          license = with lib.licenses; [
+            asl20
+            mit
+          ];
+          platforms = [ "x86_64-linux" ];
+        };
+      });
+
+      forgeCargo = pkgs.writeShellScriptBin "cargo" ''
+        exec ${lib.getExe forge} "$@"
+      '';
+
+      buildWabi =
+        args:
+        pkgs.rustPlatform.buildRustPackage (
+          args
+          // {
+            preBuild = ''
+              # Keep Nixpkgs' Cargo hooks for vendoring, target flags, and installation.
+              export FORGE_HOME="$TMPDIR/forge"
+              export FORGE_OFFLINE=1
+              # The sandbox root is owned by nobody. Forge's backend is pinned in the read-only store.
+              export FORGE_ALLOW_UNTRUSTED_BACKEND=1
+              export PATH="${lib.makeBinPath [ forgeCargo ]}:$PATH"
+            ''
+            + lib.optionalString (builtins.elem pkgs.sqlite (args.buildInputs or [ ])) ''
+              # Keep system SQLite discoverable in Forge-linked binaries and test executables.
+              export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-Wl,-rpath,${lib.getLib pkgs.sqlite}/lib"
+            ''
+            + (args.preBuild or "");
+          }
+        );
+    in
     {
+      _module.args.buildWabi = buildWabi;
+      packages.forge = forge;
       packages.doty =
         let
           src = pkgs.lib.fileset.toSource {
@@ -37,7 +133,7 @@
             }
           '';
 
-      packages.doty-freeze-sample = pkgs.rustPlatform.buildRustPackage {
+      packages.doty-freeze-sample = buildWabi {
         pname = "doty-freeze-sample";
         version = "0.1.0";
         src = ../../wabi;
@@ -57,7 +153,7 @@
         meta.mainProgram = "doty-freeze-sample";
       };
 
-      packages.doty-sleep = pkgs.rustPlatform.buildRustPackage {
+      packages.doty-sleep = buildWabi {
         pname = "doty-sleep";
         version = "0.1.0";
         src = ../../wabi;
@@ -75,7 +171,7 @@
         meta.mainProgram = "doty-sleep";
       };
 
-      packages.wabi-notification-qml = pkgs.rustPlatform.buildRustPackage {
+      packages.wabi-notification-qml = buildWabi {
         pname = "wabi-notification-qml";
         version = "0.1.0";
         src = ../../wabi;
@@ -153,7 +249,7 @@
             "world_clock"
           ];
         in
-        pkgs.rustPlatform.buildRustPackage {
+        buildWabi {
           pname = "wabi-runtime";
           version = "0.1.0";
           src = pkgs.lib.fileset.toSource {
@@ -189,7 +285,7 @@
           '';
         };
 
-      packages.wabi-webapp = pkgs.rustPlatform.buildRustPackage {
+      packages.wabi-webapp = buildWabi {
         pname = "wabi-webapp";
         version = "0.1.0";
         src = ../../wabi;
@@ -206,7 +302,7 @@
         meta.mainProgram = "wabi-webapp";
       };
 
-      packages.wabi-desktop = pkgs.rustPlatform.buildRustPackage {
+      packages.wabi-desktop = buildWabi {
         pname = "wabi-desktop";
         version = "0.1.0";
         src = ../../wabi;
@@ -291,7 +387,10 @@
       devShells.default = pkgs.mkShell {
         name = "doty-dev";
 
-        nativeBuildInputs = with pkgs; [
+        nativeBuildInputs = [
+          forge
+        ]
+        ++ (with pkgs; [
           rustc
           cargo
           clippy
@@ -320,7 +419,7 @@
           tack
           sops
           age
-        ];
+        ]);
 
         RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
         DOTY_HOOKS_SHELL = "1";

@@ -14,14 +14,28 @@ in
     }:
     {
       home-manager.users.parazeeknova =
-        { config, pkgs, ... }:
+        { config, dotyMcp, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
+          existingMcp = builtins.fromJSON (builtins.readFile ./mcp_config.json);
         in
         {
+          sops.templates."antigravity-mcp.json".content = builtins.toJSON (
+            existingMcp
+            // {
+              mcpServers = existingMcp.mcpServers // {
+                openobserve = {
+                  serverUrl = dotyMcp.openobserve.url;
+                  inherit (dotyMcp.openobserve) headers;
+                };
+                inherit (dotyMcp) dokploy-primary podman;
+              };
+            }
+          );
+
           home.file = {
             ".gemini/config/mcp_config.json" = {
-              source = mkOutOfStoreSymlink "${antigravityDir}/mcp_config.json";
+              source = mkOutOfStoreSymlink config.sops.templates."antigravity-mcp.json".path;
               force = true;
             };
             ".gemini/antigravity-cli/settings.json" = {

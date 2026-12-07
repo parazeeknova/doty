@@ -1,9 +1,14 @@
 { self, ... }:
 {
   perSystem =
-    { pkgs, lib, ... }:
     {
-      packages.doty-windows-vm = pkgs.rustPlatform.buildRustPackage {
+      pkgs,
+      lib,
+      buildWabi,
+      ...
+    }:
+    {
+      packages.doty-windows-vm = buildWabi {
         pname = "doty-windows-vm";
         version = "0.1.0";
         src = ../../../../wabi;

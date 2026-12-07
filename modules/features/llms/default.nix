@@ -1,5 +1,30 @@
 { self, inputs, ... }:
 {
+  perSystem =
+    { pkgs, ... }:
+    {
+      packages.podman-mcp-server = pkgs.stdenvNoCC.mkDerivation {
+        pname = "podman-mcp-server";
+        version = "0.0.15";
+        src = pkgs.fetchurl {
+          url = "https://github.com/manusa/podman-mcp-server/releases/download/v0.0.15/podman-mcp-server-linux-amd64";
+          hash = "sha256-pw4Q9FhP0xOIWStjNI0jDUqWo+Eu+tYLVQIFJ4O7jTg=";
+        };
+        dontUnpack = true;
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+        installPhase = ''
+          runHook preInstall
+          install -Dm755 "$src" "$out/bin/podman-mcp-server"
+          wrapProgram "$out/bin/podman-mcp-server" \
+            --prefix PATH : "${pkgs.lib.makeBinPath [ pkgs.podman ]}" \
+            --unset CONTAINER_HOST --unset CONTAINER_CONNECTION \
+            --add-flags --podman-impl=cli
+          runHook postInstall
+        '';
+        meta.mainProgram = "podman-mcp-server";
+      };
+    };
+
   flake.nixosModules.parazeeknovaLlms =
     {
       pkgs,
@@ -43,6 +68,7 @@
             --replace-fail "Name=ChatGPT Community" "Name=Codex Desktop"
         '';
       };
+      podmanMcp = self.packages.${pkgs.stdenv.hostPlatform.system}.podman-mcp-server;
     in
     {
       environment.systemPackages = with pkgs; [
@@ -67,8 +93,68 @@
       };
 
       home-manager.users.parazeeknova =
-        { config, osConfig, ... }:
         {
+          config,
+          osConfig,
+          dotyMcp,
+          ...
+        }:
+        let
+          piMcp = builtins.fromJSON (builtins.readFile ./mcp.json);
+          hermesMcp = lib.concatStringsSep "\n" (
+            lib.mapAttrsToList (name: server: "  ${name}: ${builtins.toJSON server}") dotyMcp
+          );
+          # Keep the existing YAML comments and settings while extending its MCP map.
+          hermesConfig =
+            file:
+            builtins.replaceStrings
+              [ "\nmcp_servers:\n" ]
+              [
+                "\nmcp_servers:\n${hermesMcp}\n"
+              ]
+              (builtins.readFile file);
+        in
+        {
+          _module.args.dotyMcp = {
+            openobserve = {
+              url = "https://o11y.asocialmedia.cc/agent-mcp";
+              headers.Authorization = config.sops.placeholder.openobserve-authorization;
+            };
+            dokploy-primary = {
+              command = lib.getExe' pkgs.nodejs "npx";
+              args = [
+                "--yes"
+                "@dokploy/mcp@0.30.7"
+              ];
+              env = {
+                DOKPLOY_URL = "https://dash.przknv.cc";
+                DOKPLOY_API_KEY = config.sops.placeholder.dokploy-api-key;
+                DOKPLOY_REDACT_ENV = "true";
+              };
+            };
+            podman.command = lib.getExe podmanMcp;
+          };
+
+          home.packages = [ podmanMcp ];
+
+          sops.secrets = {
+            openobserve-authorization = { };
+            dokploy-api-key = { };
+          };
+
+          sops.templates = {
+            "pi-mcp.json".content = builtins.toJSON (piMcp // { mcpServers = piMcp.mcpServers // dotyMcp; });
+            "hermes-config.yaml".content = hermesConfig ./hermes-config.yaml;
+            "hermes-dev-config.yaml".content = hermesConfig ./profiles/dev/config.yaml;
+            "hermes-job-config.yaml".content = hermesConfig ./profiles/job/config.yaml;
+            "hermes-uni-config.yaml".content = hermesConfig ./profiles/uni/config.yaml;
+          };
+
+          # Restart SOPS after Home Manager has loaded the MCP sync hooks.
+          home.activation.orderMcpSecrets =
+            inputs.home-manager.lib.hm.dag.entryBetween [ "sops-nix" ] [ "reloadSystemd" ]
+              "";
+
           # agent-browser downloads its own Chrome (which breaks on NixOS -
           # missing libglib etc). Point it at the system Chrome instead.
           home.sessionVariables = {
@@ -82,7 +168,8 @@
             config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/settings.json";
 
           home.file.".pi/agent/mcp.json".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/mcp.json";
+            config.lib.file.mkOutOfStoreSymlink
+              config.sops.templates."pi-mcp.json".path;
 
           home.file.".pi/agent/themes/matugen.json".source =
             config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/themes/matugen.json";
@@ -91,7 +178,8 @@
             config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/extensions/minimal_header.ts";
 
           home.file.".hermes/config.yaml".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/hermes-config.yaml";
+            config.lib.file.mkOutOfStoreSymlink
+              config.sops.templates."hermes-config.yaml".path;
 
           home.file.".hermes/SOUL.md".source =
             config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/hermes-SOUL.md";
@@ -104,7 +192,7 @@
 
           # -- Hermes dev profile --
           home.file.".hermes/profiles/dev/config.yaml" = {
-            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/profiles/dev/config.yaml";
+            source = config.lib.file.mkOutOfStoreSymlink config.sops.templates."hermes-dev-config.yaml".path;
             force = true;
           };
           home.file.".hermes/profiles/dev/SOUL.md" = {
@@ -122,7 +210,7 @@
 
           # -- Hermes job profile --
           home.file.".hermes/profiles/job/config.yaml" = {
-            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/profiles/job/config.yaml";
+            source = config.lib.file.mkOutOfStoreSymlink config.sops.templates."hermes-job-config.yaml".path;
             force = true;
           };
           home.file.".hermes/profiles/job/SOUL.md" = {
@@ -140,7 +228,7 @@
 
           # -- Hermes uni profile --
           home.file.".hermes/profiles/uni/config.yaml" = {
-            source = config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/doty/modules/features/llms/profiles/uni/config.yaml";
+            source = config.lib.file.mkOutOfStoreSymlink config.sops.templates."hermes-uni-config.yaml".path;
             force = true;
           };
           home.file.".hermes/profiles/uni/SOUL.md" = {
@@ -183,8 +271,14 @@
           systemd.user.services.hermes-gateway = lib.mkIf osConfig.apostrophe.secrets.enable {
             Unit = {
               Description = "Hermes Agent Gateway - Messaging Platform Integration";
-              After = [ "network-online.target" ];
-              Wants = [ "network-online.target" ];
+              After = [
+                "network-online.target"
+                "sops-nix.service"
+              ];
+              Wants = [
+                "network-online.target"
+                "sops-nix.service"
+              ];
               StartLimitIntervalSec = 0;
             };
 

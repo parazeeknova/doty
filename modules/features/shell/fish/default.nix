@@ -16,6 +16,15 @@
 
       programs.fish.enable = true;
 
+      home-manager.users.parazeeknova.home.packages = [
+        self.packages.${pkgs.stdenv.hostPlatform.system}.forge
+      ];
+      home-manager.users.parazeeknova.xdg.configFile."fish/completions/forge.fish".text = ''
+        complete --command forge --wraps cargo
+        complete --command forge --no-files --condition '__fish_use_subcommand' \
+          --arguments 'doctor watch store timings du'
+      '';
+
       # Shadow the legacy vendor script on systems still running an older generation.
       home-manager.users.parazeeknova.xdg.configFile."fish/conf.d/fzf.fish".text = ''
         set -g fzf_preview_dir_cmd eza --all --color=always

@@ -1,10 +1,13 @@
 { self, ... }:
 {
   perSystem =
-    { pkgs, ... }:
+    { pkgs, buildWabi, ... }:
     {
-      packages.wallpaper-stash = pkgs.callPackage ./_packages/package.nix { };
-      packages.wallpaper-stash-cuda = pkgs.callPackage ./_packages/package.nix { cudaSupport = true; };
+      packages.wallpaper-stash = pkgs.callPackage ./_packages/package.nix { inherit buildWabi; };
+      packages.wallpaper-stash-cuda = pkgs.callPackage ./_packages/package.nix {
+        inherit buildWabi;
+        cudaSupport = true;
+      };
     };
 
   flake.nixosModules.parazeeknovaWallpaperStash =

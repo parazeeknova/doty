@@ -184,5 +184,6 @@
   "accessibility.verbosity.newSessionWelcome": false,
   "go.showWelcome": false,
   "material-icon-theme.showWelcomeMessage": false,
-  "editor.roundedSelection": false
+  "editor.roundedSelection": false,
+  "react-native-tools.showUserTips": false
 }
