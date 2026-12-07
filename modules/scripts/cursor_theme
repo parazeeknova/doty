@@ -3,7 +3,7 @@ set -eu
 
 state_dir=${XDG_CONFIG_HOME:-"$HOME/.config"}/doty
 state_file=$state_dir/cursor-theme
-size=28
+size=24
 mkdir -p "$state_dir"
 exec 9>"$state_dir/cursor-theme.lock"
 flock 9
