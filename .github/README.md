@@ -1,7 +1,7 @@
 <div align="center">
 
   <a href="https://github.com/parazeeknova/doty">
-    <img src="https://cdn.przknv.cc/doty/doty-banner.png" alt="homescreen" width="99%">
+    <img src="assets/banner.gif" alt="Apostrophe wordmark animated with the ttfx Beams effect" width="99%">
   </a>
 
 </div>
@@ -178,10 +178,26 @@ sudo nixos-rebuild switch --flake .#apostrophe
 
 | | | | |
 | :---: | :---: | :---: | :---: |
-| **App Launcher**<br><img src="https://cdn.przknv.cc/doty/app-launcher.png" width="250"> | **Battery**<br><img src="https://cdn.przknv.cc/doty/battery.png" width="250"> | **Brightness**<br><img src="https://cdn.przknv.cc/doty/brightness.png" width="250"> | **Emoji**<br><img src="https://cdn.przknv.cc/doty/emoji.png" width="250"> |
-| **GitHub**<br><img src="https://cdn.przknv.cc/doty/github.png" width="250"> | **Media**<br><img src="https://cdn.przknv.cc/doty/media.png" width="250"> | **Podman**<br><img src="https://cdn.przknv.cc/doty/podman.png" width="250"> | **Clipboard**<br><img src="https://cdn.przknv.cc/doty/clipboard.png" width="250"> |
-| **System Info**<br><img src="https://cdn.przknv.cc/doty/system.png" width="250"> | **Virtualization**<br><img src="https://cdn.przknv.cc/doty/virtual.png" width="250"> | **Wi-Fi**<br><img src="https://cdn.przknv.cc/doty/wifi.png" width="250"> | **Waydroid**<br><img src="https://cdn.przknv.cc/doty/waydroid.png" width="250"> |
-| **Wallpaper Switcher**<br><img src="https://cdn.przknv.cc/doty/wallpaper-switcher.png" width="250"> | **Control Center**<br><img src="https://cdn.przknv.cc/doty/control-center.png" width="250"> | **Color Schemes**<br><img src="https://cdn.przknv.cc/doty/color-scheme.png" width="250"> | **Screen Capture**<br><img src="https://cdn.przknv.cc/doty/screencapture.png" width="250"> |
+| **App Launcher**<br><img src="assets/app-launcher.gif" width="250"> | **Battery**<br><img src="assets/battery.gif" width="250"> | **Brightness**<br><img src="assets/brightness.gif" width="250"> | **Emoji**<br><img src="assets/emoji.gif" width="250"> |
+| **GitHub**<br><img src="assets/github.gif" width="250"> | **Media**<br><img src="assets/media.gif" width="250"> | **Podman**<br><img src="assets/podman.gif" width="250"> | **Clipboard**<br><img src="assets/clipboard.gif" width="250"> |
+| **System Info**<br><img src="assets/system.gif" width="250"> | **Virtual Machines**<br><img src="assets/virtual.gif" width="250"> | **Wi-Fi**<br><img src="assets/wifi.gif" width="250"> | **Waydroid**<br><img src="https://cdn.przknv.cc/doty/waydroid.png" width="250"> |
+| **Wallpaper Switcher**<br><img src="assets/wallpaper-switcher.gif" width="250"> | **Control Center**<br><img src="assets/control-center.gif" width="250"> | **Color Schemes**<br><img src="assets/color-scheme.gif" width="250"> | **Screen Capture**<br><img src="https://cdn.przknv.cc/doty/screencapture.png" width="250"> |
+
+| | | | |
+| :---: | :---: | :---: | :---: |
+| **Volume and Audio FX**<br><img src="assets/volume.gif" width="250"> | **Notifications**<br><img src="assets/notifications.gif" width="250" alt="A WhatsApp toast appears and then moves into the notification center"> | **Bar Expansion and Collapse**<br><img src="assets/bar-collapse.gif" width="60"> | **Night Light**<br><img src="assets/night-light.gif" width="120"> |
+
+More recordings are available for the [system tray](assets/system-tray.gif), [power profile](assets/power-profile.gif), [workspace popup](assets/workspaces.gif), [media picker](assets/media-picker.gif), and [volume OSD](assets/volume-osd.gif).
+
+[Bluetooth](assets/bluetooth.gif) · [Ports](assets/ports.gif) · [Power](assets/power.gif) · [Shortcuts](assets/shortcuts.gif) · [Tailscale](assets/tailscale.gif) · [Wallpaper Stash](assets/stash-gallery.gif) · [Workspace Overview](assets/workspace-overview.gif) · [World Clock](assets/world-clock.gif)
+
+**Stage Manager**
+
+![The Stage Manager rail slides in and selecting a live window preview switches workspaces](assets/stage-manager.gif)
+
+**Wallpaper outline transition**
+
+![A cat's outline traces across the previous wallpaper before the new wallpaper appears](assets/wallpaper-transition.gif)
 
 <br />
 
