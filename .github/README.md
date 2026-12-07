@@ -8,7 +8,7 @@
 
 <a id="what"></a>
 
-**Apostrophe** is my opinionated nix flake, built with Hyprland, Quickshell, and the `apos` CLI. NixOS and Home Manager describe the system and user environment. QML drives the desktop, and Rust handles the launcher, status helpers, maintenance, and local indexing.
+**Apostrophe** is a custom nix flake built from the ground up with NixOS, hyprland, quickshell and Rust. NixOS and Home Manager wire the system together declaratively, qml powers the live desktop shell and overlays, and the `apos` rust suite runs everything underneath from system rebuilds and launchers to local AI and hardware telemetry & more.
 
 [![Features](https://img.shields.io/badge/Features-D9C76F?style=flat-square)](#features)
 [![Installation](https://img.shields.io/badge/Installation-D9C76F?style=flat-square)](#installation)
@@ -19,6 +19,7 @@
 [![Wallpaper outline](https://img.shields.io/badge/Wallpaper%20outline-D9C76F?style=flat-square)](#wallpaper-outline-transition)
 [![Typing suggestions](https://img.shields.io/badge/Typing%20suggestions-D9C76F?style=flat-square)](#typing-suggestions)
 [![How it works](https://img.shields.io/badge/How%20it%20works-D9C76F?style=flat-square)](#architecture)
+[![Audio](https://img.shields.io/badge/Audio-D9C76F?style=flat-square)](#audio)
 [![Web apps](https://img.shields.io/badge/Web%20apps-D9C76F?style=flat-square)](#web-apps)
 [![Hyprland plugins](https://img.shields.io/badge/Hyprland%20plugins-D9C76F?style=flat-square)](#plugins)
 [![Credits](https://img.shields.io/badge/Credits-D9C76F?style=flat-square)](#credits)
@@ -39,7 +40,7 @@
 - `[Browser]` **Custom Zen Browser.** Custom CSS styles the browser chrome and selected sites, while wallpaper-derived Zen Boosts tint other pages. Right-click a web image and choose **Add to Stash** to queue it for local sorting. [Zen customization](../modules/features/applications/zen/README.md) · [Wallpaper Stash](../modules/features/wm/wallpaper-stash/README.md)
 - `[Apps]` **Custom web apps.** Launch ChatGPT, Gemini, WhatsApp, X, and YouTube Music as desktop windows with app icons and readable notification names. Install your own sites with `apos webapp install`. [Web apps](#web-apps)
 - `[Local AI]` **Caret suggestions and image sorting.** Get completions and spelling suggestions while typing, and organize your wallpaper library with local models.
-- `[Audio]` **PipeWire controls.** Per-app volume, input effects, output profiles, loudness, crossfeed, surround, and AutoEQ.
+- `[Audio]` **PipeWire controls.** Per-app volume, input effects, output profiles, loudness, crossfeed, surround, and AutoEQ, backed by a custom C-Media and Dolby Atmos port for the ASUS FX707ZM. [Audio](#audio)
 - `[Tools]` **Capture and media.** Screenshots, OCR, screen recording, media controls, and a color picker.
 - `[Virtualization]` **Containers and VMs.** Desktop panels for Podman, VMware, and KVM/QEMU, plus Windows VM.
 - `[Boot]` **Plymouth.** The README banner uses the boot theme’s ttfx Beams animation.
@@ -89,18 +90,18 @@ SOPS and age keep encrypted configuration in [`secrets/secrets.yaml`](../secrets
 
 The full Apostrophe configuration declares these ten keys. Home Manager declares the OpenCode, Pi, and Hermes MCP credentials independently of the `apostrophe.secrets.enable` flag.
 
-| YAML key | Used by | Declared when |
-| --- | --- | --- |
-| `github-token` | GitHub integrations in Claude and Codex | `apostrophe.secrets.enable` |
-| `context7-api-key` | Context7 documentation lookups in Claude and Codex | `apostrophe.secrets.enable` |
-| `openrouter-api-key` | OpenRouter access for OpenCode and Codex | OpenCode, also declared by `apostrophe.secrets.enable` |
-| `anthropic-api-key` | Claude access to the Anthropic API | `apostrophe.secrets.enable` |
-| `tinyfish-api-key` | TinyFish integration for OpenCode, Claude, Codex, and Hermes | OpenCode, also declared by `apostrophe.secrets.enable` |
-| `wallhaven-api-key` | Wallpaper Stash requests for restricted Wallhaven images | `apos.wallpaperStash.enable` |
-| `hive-api-key` | Hive requests from OpenCode | OpenCode |
-| `meta-api-key` | Meta API access from OpenCode | OpenCode |
-| `openobserve-authorization` | Authorization header for the OpenObserve MCP server | Pi and Hermes MCP configuration |
-| `dokploy-api-key` | API key for the Dokploy MCP server | Pi and Hermes MCP configuration |
+| YAML key                    | Used by                                                      | Declared when                                          |
+| --------------------------- | ------------------------------------------------------------ | ------------------------------------------------------ |
+| `github-token`              | GitHub integrations in Claude and Codex                      | `apostrophe.secrets.enable`                            |
+| `context7-api-key`          | Context7 documentation lookups in Claude and Codex           | `apostrophe.secrets.enable`                            |
+| `openrouter-api-key`        | OpenRouter access for OpenCode and Codex                     | OpenCode, also declared by `apostrophe.secrets.enable` |
+| `anthropic-api-key`         | Claude access to the Anthropic API                           | `apostrophe.secrets.enable`                            |
+| `tinyfish-api-key`          | TinyFish integration for OpenCode, Claude, Codex, and Hermes | OpenCode, also declared by `apostrophe.secrets.enable` |
+| `wallhaven-api-key`         | Wallpaper Stash requests for restricted Wallhaven images     | `apos.wallpaperStash.enable`                           |
+| `hive-api-key`              | Hive requests from OpenCode                                  | OpenCode                                               |
+| `meta-api-key`              | Meta API access from OpenCode                                | OpenCode                                               |
+| `openobserve-authorization` | Authorization header for the OpenObserve MCP server          | Pi and Hermes MCP configuration                        |
+| `dokploy-api-key`           | API key for the Dokploy MCP server                           | Pi and Hermes MCP configuration                        |
 
 Public Wallhaven downloads work without a usable API key. The NixOS Stash module still declares the SOPS entry when enabled. [System secrets module](../modules/hosts/apostrophe/system/secrets.nix) · [OpenCode module](../modules/features/shell/opencode/default.nix) · [Pi and Hermes module](../modules/features/llms/default.nix) · [Wallpaper Stash setup](../modules/features/wm/wallpaper-stash/README.md)
 
@@ -118,23 +119,23 @@ Public Wallhaven downloads work without a usable API key. The NixOS Stash module
 
 ### Landscape previews
 
-| | | |
-| :---: | :---: | :---: |
+|                                                                                                                 |                                                                                                                                |                                                                                                                                                                            |
+| :-------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
 | **Notifications**<br><img src="assets/previews/notifications.gif" alt="Notifications" width="250" height="175"> | **Workspace Overview**<br><img src="assets/previews/workspace-overview.gif" alt="Workspace Overview" width="250" height="175"> | **Tiled and Floating Bar**<br><img src="assets/previews/terminal-bar.gif" alt="The bar expands with a tiled terminal and shrinks when it floats" width="250" height="175"> |
-| **Volume OSD**<br><img src="assets/previews/volume-osd.gif" alt="Volume OSD" width="250" height="175"> | **Brightness**<br><img src="assets/previews/brightness.gif" alt="Brightness" width="250" height="175"> | **Wi-Fi**<br><img src="assets/previews/wifi.gif" alt="Wi-Fi" width="250" height="175"> |
-| **Bluetooth**<br><img src="assets/previews/bluetooth.gif" alt="Bluetooth" width="250" height="175"> | **Tailscale**<br><img src="assets/previews/tailscale.gif" alt="Tailscale" width="250" height="175"> | **Virtual Machines**<br><img src="assets/previews/virtual.gif" alt="Virtual Machines" width="250" height="175"> |
-| **GitHub Activity**<br><img src="assets/previews/github.gif" alt="GitHub Activity" width="250" height="175"> | **System Monitor**<br><img src="assets/previews/system.gif" alt="System Monitor" width="250" height="175"> | **System Tray**<br><img src="assets/previews/system-tray.gif" alt="System Tray" width="250" height="175"> |
+|     **Volume OSD**<br><img src="assets/previews/volume-osd.gif" alt="Volume OSD" width="250" height="175">      |             **Brightness**<br><img src="assets/previews/brightness.gif" alt="Brightness" width="250" height="175">             |                                           **Wi-Fi**<br><img src="assets/previews/wifi.gif" alt="Wi-Fi" width="250" height="175">                                           |
+|       **Bluetooth**<br><img src="assets/previews/bluetooth.gif" alt="Bluetooth" width="250" height="175">       |              **Tailscale**<br><img src="assets/previews/tailscale.gif" alt="Tailscale" width="250" height="175">               |                              **Virtual Machines**<br><img src="assets/previews/virtual.gif" alt="Virtual Machines" width="250" height="175">                               |
+|  **GitHub Activity**<br><img src="assets/previews/github.gif" alt="GitHub Activity" width="250" height="175">   |           **System Monitor**<br><img src="assets/previews/system.gif" alt="System Monitor" width="250" height="175">           |                                 **System Tray**<br><img src="assets/previews/system-tray.gif" alt="System Tray" width="250" height="175">                                  |
 
 ### Portrait previews
 
-| | | |
-| :---: | :---: | :---: |
-| **App Launcher**<br><img src="assets/previews/app-launcher.gif" alt="App Launcher" width="250"> | **Stage Manager**<br><img src="assets/previews/stage-manager.gif" alt="Stage Manager" width="250"> | **Control Center**<br><img src="assets/previews/control-center.gif" alt="Control Center" width="250"> |
-| **Clipboard**<br><img src="assets/previews/clipboard.gif" alt="Clipboard" width="250"> | **Workspace Picker**<br><img src="assets/previews/workspaces.gif" alt="Workspace Picker" width="250"> | **Wallpaper Stash**<br><img src="assets/previews/stash-gallery.gif" alt="Wallpaper Stash" width="250"> |
-| **Volume & Audio FX**<br><img src="assets/previews/volume.gif" alt="Volume & Audio FX" width="250"> | **Media Controls**<br><img src="assets/previews/media.gif" alt="Media Controls" width="250"> | **Battery**<br><img src="assets/previews/battery.gif" alt="Battery" width="250"> |
-| **Power Profiles**<br><img src="assets/previews/power-profile.gif" alt="Power Profiles" width="250"> | **Podman**<br><img src="assets/previews/podman.gif" alt="Podman" width="250"> | **Ports**<br><img src="assets/previews/ports.gif" alt="Ports" width="250"> |
-| **Emoji Picker**<br><img src="assets/previews/emoji.gif" alt="Emoji Picker" width="250"> | **Shortcuts**<br><img src="assets/previews/shortcuts.gif" alt="Shortcuts" width="250"> | **World Clock**<br><img src="assets/previews/world-clock.gif" alt="World Clock" width="250"> |
-| **Power Menu**<br><img src="assets/previews/power.gif" alt="Power Menu" width="250"> | **Night Light**<br><img src="assets/previews/night-light.gif" alt="Night Light" width="250"> | **Color Schemes**<br><img src="assets/previews/color-scheme.gif" alt="Color Schemes" width="250"> |
+|                                                                                                      |                                                                                                       |                                                                                                        |
+| :--------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------: |
+|   **App Launcher**<br><img src="assets/previews/app-launcher.gif" alt="App Launcher" width="250">    |  **Stage Manager**<br><img src="assets/previews/stage-manager.gif" alt="Stage Manager" width="250">   | **Control Center**<br><img src="assets/previews/control-center.gif" alt="Control Center" width="250">  |
+|        **Clipboard**<br><img src="assets/previews/clipboard.gif" alt="Clipboard" width="250">        | **Workspace Picker**<br><img src="assets/previews/workspaces.gif" alt="Workspace Picker" width="250"> | **Wallpaper Stash**<br><img src="assets/previews/stash-gallery.gif" alt="Wallpaper Stash" width="250"> |
+| **Volume & Audio FX**<br><img src="assets/previews/volume.gif" alt="Volume & Audio FX" width="250">  |     **Media Controls**<br><img src="assets/previews/media.gif" alt="Media Controls" width="250">      |            **Battery**<br><img src="assets/previews/battery.gif" alt="Battery" width="250">            |
+| **Power Profiles**<br><img src="assets/previews/power-profile.gif" alt="Power Profiles" width="250"> |             **Podman**<br><img src="assets/previews/podman.gif" alt="Podman" width="250">             |               **Ports**<br><img src="assets/previews/ports.gif" alt="Ports" width="250">               |
+|       **Emoji Picker**<br><img src="assets/previews/emoji.gif" alt="Emoji Picker" width="250">       |        **Shortcuts**<br><img src="assets/previews/shortcuts.gif" alt="Shortcuts" width="250">         |      **World Clock**<br><img src="assets/previews/world-clock.gif" alt="World Clock" width="250">      |
+|         **Power Menu**<br><img src="assets/previews/power.gif" alt="Power Menu" width="250">         |     **Night Light**<br><img src="assets/previews/night-light.gif" alt="Night Light" width="250">      |   **Color Schemes**<br><img src="assets/previews/color-scheme.gif" alt="Color Schemes" width="250">    |
 
 <br />
 
@@ -148,8 +149,8 @@ The wallpaper picker previews backgrounds immediately. Committing a selection ap
 
 ## Wallpaper outline transition
 
-| Wallpaper Switcher | Subject Outline |
-| :---: | :---: |
+|                                                                           Wallpaper Switcher                                                                           |                                                                                             Subject Outline                                                                                              |
+| :--------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
 | <a href="assets/wallpaper-switcher.gif"><img src="assets/wallpaper-switcher.gif" alt="The wallpaper picker previews multiple backgrounds in sequence" width="380"></a> | <a href="assets/wallpaper-transition.gif"><img src="assets/wallpaper-transition.gif" alt="A cat’s outline traces across the old wallpaper, then fills in before the background appears" width="380"></a> |
 
 1. The wallpaper watcher prepares a thumbnail and runs BiRefNet General Lite locally through rembg to get a foreground mask. It keeps the model under `~/.local/share/apos/wallpaper-outline`. [BiRefNet Lite model card](https://huggingface.co/ZhengPeng7/BiRefNet_lite) · [rembg model list](https://github.com/danielgatis/rembg#models)
@@ -222,6 +223,30 @@ The gallery supports typo-tolerant metadata search and semantic search through l
 
 <br />
 
+<a id="audio"></a>
+
+[![AUDIO](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=AUDIO)](#audio)
+
+Apostrophe includes a custom Linux audio port for the **ASUS FX707ZM**, replacing Windows-only Realtek/C-Media routing and Dolby DAX3 processing with an in-tree kernel, PipeWire, and WirePlumber stack.
+
+- **C-Media USB (`0b05:6205`) jack detection and mixer fix.** On the FX707ZM, the onboard speakers and 3.5mm jack share a single C-Media USB codec that reports plug state over vendor HID report `0xf0`. An out-of-tree HID driver (`apos-cmedia-jack`) and udev rule (`/dev/cmedia-jack-hidraw`) decode plug insertion and impedance-sense transitions, while `apos-cmedia-jack-route` publishes `jack-route` (`speaker` or `aux`) into `apos-audio` PipeWire metadata. A custom ALSA Card Profile (`apos-fx707zm-acp`) pins the USB PCM control to unity gain and delegates volume and mute to software so DSP stages behave predictably. [Audio configuration](../modules/hosts/apostrophe/audio/audio.nix) · [C-Media HID driver](../modules/hosts/apostrophe/audio/cmedia/cmedia_jack.c) · [Jack route bridge](../modules/hosts/apostrophe/audio/cmedia/cmedia_jack_route.rs)
+- **Dolby DAX3 tuning in PipeWire.** A Rust build tool compiles the laptop's speaker and headphone Dolby XML profiles into PipeWire `filter-chain` DSP graphs across five modes (**Dynamic**, **Movies**, **Music**, **Gaming**, and **Voice**), adding virtual bass, dialog boost, autogain, 7-band limiting, and optional AutoEQ. [Dolby graph builder](../modules/hosts/apostrophe/audio/atmos/tuning/dolby_graphs.rs) · [Speaker XML](../modules/hosts/apostrophe/audio/atmos/tuning/USB_VID_0B05_PID_6205.xml) · [Headphone XML](../modules/hosts/apostrophe/audio/atmos/tuning/Headphone_Default_Generic_Default_Atmos3.5.xml)
+- **Dynamic WirePlumber routing and 7.1.4 surround.** Custom WirePlumber hooks listen to `apos-audio` metadata to switch speaker vs. headphone DSP graphs automatically on jack changes, manage loudness and microphone AEC/studio chains, and expose a 12-channel (`7.1.4` bed + height) surround sink that spatializes audio over headphones using MIT KEMAR SOFA HRTF measurements. [WirePlumber profile manager](../modules/hosts/apostrophe/audio/wireplumber/fx707zm_profiles.lua)
+- **7.1.4 Atmos and TrueHD playback.** Bundled spatial players (`apos-atmos-play` via `gst-plugin-openjoc`, `mpv` patched with `libopenjoc`, and `apos-truehd-play` built on SpatialAudioBridge) preserve the full `7.1.4` channel map directly into PipeWire's per-output renderer. [OpenJOC integration](../modules/hosts/apostrophe/audio/atmos/playback/_openjoc.nix) · [mpv Atmos build](../modules/hosts/apostrophe/audio/atmos/playback/_mpv_atmos.nix) · [TrueHD Atmos renderer](../modules/hosts/apostrophe/audio/atmos/playback/_truehd_atmos.nix)
+
+```mermaid
+flowchart LR
+    H["C-Media HID 0xf0<br/>(apos-cmedia-jack)"] --> B["apos-cmedia-jack-route"]
+    B -->|jack-route| M["apos-audio metadata"]
+    X["Dolby DAX3 XML + SOFA HRTF"] --> G["dolby_graphs.rs<br/>PipeWire filter-chains"]
+    M --> W["WirePlumber<br/>(fx707zm_profiles.lua)"]
+    G --> W
+    P["7.1.4 Atmos / TrueHD<br/>or desktop audio"] --> W
+    W --> O["Speaker or Headphone<br/>DSP + Hardware PCM"]
+```
+
+<br />
+
 <a id="web-apps"></a>
 
 [![WEB APPS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=WEB%20APPS)](#web-apps)
@@ -244,16 +269,16 @@ apos webapp autostart
 
 Apostrophe builds its Hyprland plugins from pinned sources and applies local patches for the desktop layout, theme, and capture workflows. [Plugin configuration](../modules/features/wm/hyprland/plugins.nix) · [Pinned upstream revisions](../.tack/pins.toml)
 
-| Plugin | What it does in Apostrophe |
-| --- | --- |
-| [Layout Mode](../modules/features/wm/hyprland/layoutmode) | Apostrophe’s in-tree plugin switches between the tiling and floating desktop layouts and keeps the bar and overviews in sync. |
-| [Scroll Overview](https://github.com/yayuuu/hyprland-scroll-overview) | Shows the scrolling workspace layout for **Alt+Tab**. |
-| [hymission](https://github.com/gfhdhytghd/hymission) | Provides a Mission Control-style overview of workspaces and windows. |
-| [Hyprglass](https://github.com/hyprnux/hyprglass) | Adds the compositor’s glass effects for windows and layers. |
-| [Dynamic Cursors](https://github.com/VirtCode/hypr-dynamic-cursors) | Animates the cursor and makes it easier to find by shaking it. |
-| [hypr-edgehover](https://github.com/gfhdhytghd/hypr-edgehover) | Forwards pointer movement across gaps at window edges. |
-| [Hyprbars](https://github.com/hyprwm/hyprland-plugins/tree/main/hyprbars) | Adds title bars to floating windows in this setup. |
-| [HyprCapture](https://github.com/gfhdhytghd/HyprCapture) | Provides the capture overlay. Local patches integrate Matugen colors, screenshot history, notifications, and thumbnail viewing. |
+| Plugin                                                                    | What it does in Apostrophe                                                                                                      |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| [Layout Mode](../modules/features/wm/hyprland/layoutmode)                 | Apostrophe’s in-tree plugin switches between the tiling and floating desktop layouts and keeps the bar and overviews in sync.   |
+| [Scroll Overview](https://github.com/yayuuu/hyprland-scroll-overview)     | Shows the scrolling workspace layout for **Alt+Tab**.                                                                           |
+| [hymission](https://github.com/gfhdhytghd/hymission)                      | Provides a Mission Control-style overview of workspaces and windows.                                                            |
+| [Hyprglass](https://github.com/hyprnux/hyprglass)                         | Adds the compositor’s glass effects for windows and layers.                                                                     |
+| [Dynamic Cursors](https://github.com/VirtCode/hypr-dynamic-cursors)       | Animates the cursor and makes it easier to find by shaking it.                                                                  |
+| [hypr-edgehover](https://github.com/gfhdhytghd/hypr-edgehover)            | Forwards pointer movement across gaps at window edges.                                                                          |
+| [Hyprbars](https://github.com/hyprwm/hyprland-plugins/tree/main/hyprbars) | Adds title bars to floating windows in this setup.                                                                              |
+| [HyprCapture](https://github.com/gfhdhytghd/HyprCapture)                  | Provides the capture overlay. Local patches integrate Matugen colors, screenshot history, notifications, and thumbnail viewing. |
 
 <br />
 

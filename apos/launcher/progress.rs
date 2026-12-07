@@ -1,16 +1,18 @@
-use super::{Result, git, step};
+use super::{Result, git, sibling_program, step};
 use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 const LOG_LIMIT: u64 = 4 * 1024 * 1024;
 static CURRENT: Mutex<Option<Update>> = Mutex::new(None);
+static ERROR_RENDERED: AtomicBool = AtomicBool::new(false);
 
 fn directory() -> Result<PathBuf> {
     env::var_os("XDG_STATE_HOME")
@@ -38,6 +40,55 @@ fn boot_id() -> String {
         .into()
 }
 
+struct Formatter {
+    child: Child,
+    stdin: Option<ChildStdin>,
+}
+
+impl Formatter {
+    fn start(action: &str) -> Option<Self> {
+        if env::var_os("APOS_GUI_UPDATE").is_some()
+            || env::var_os("DOTY_GUI_UPDATE").is_some()
+            || !io::stdout().is_terminal()
+            || env::var_os("NO_COLOR").is_some()
+            || env::var("TERM").as_deref() == Ok("dumb")
+        {
+            return None;
+        }
+        let title = match action {
+            "switch" => "Rebuild and switch",
+            "update" | "maintenance" => "Update system",
+            "apps" => "Update standalone apps",
+            _ => "System maintenance",
+        };
+        let mut child = Command::new(sibling_program("apos-log"))
+            .arg(title)
+            .stdin(Stdio::piped())
+            .spawn()
+            .ok()?;
+        let stdin = child.stdin.take();
+        Some(Self { child, stdin })
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let Some(stdin) = self.stdin.as_mut() else {
+            return;
+        };
+        if stdin.write_all(bytes).is_err() || stdin.flush().is_err() {
+            self.stdin = None;
+        }
+    }
+
+    fn finish(mut self) -> bool {
+        let Some(stdin) = self.stdin.take() else {
+            let _ = self.child.wait();
+            return false;
+        };
+        drop(stdin);
+        self.child.wait().is_ok_and(|status| status.success())
+    }
+}
+
 struct Update {
     dir: PathBuf,
     _lock: File,
@@ -45,6 +96,7 @@ struct Update {
     log: File,
     log_size: u64,
     log_error: bool,
+    formatter: Option<Formatter>,
 }
 
 fn private_file(path: &Path) -> io::Result<File> {
@@ -138,6 +190,7 @@ pub fn start(action: &str, checkout: &Path) -> Result {
         if let Ok(launch) = env::var("APOS_GUI_UPDATE") {
             fields.insert("launch", launch);
         }
+        ERROR_RENDERED.store(false, Ordering::Relaxed);
         let update = Update {
             dir,
             _lock: lock,
@@ -145,6 +198,7 @@ pub fn start(action: &str, checkout: &Path) -> Result {
             log,
             log_size: 0,
             log_error: false,
+            formatter: Formatter::start(action),
         };
         update.save()?;
         *CURRENT.lock().unwrap() = Some(update);
@@ -210,13 +264,29 @@ pub fn active() -> bool {
     CURRENT.lock().unwrap().is_some()
 }
 
+pub fn formatting() -> bool {
+    CURRENT
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|update| update.formatter.is_some())
+}
+
+pub fn error_rendered() -> bool {
+    ERROR_RENDERED.load(Ordering::Relaxed)
+}
+
 pub fn log(bytes: &[u8]) {
-    if let Some(update) = CURRENT.lock().unwrap().as_mut()
-        && !update.log_error
-        && let Err(err) = update.write_log(bytes)
-    {
-        update.log_error = true;
-        eprintln!("apos  Could not write update transcript ({err})");
+    if let Some(update) = CURRENT.lock().unwrap().as_mut() {
+        if !update.log_error
+            && let Err(err) = update.write_log(bytes)
+        {
+            update.log_error = true;
+            eprintln!("apos  Could not write update transcript ({err})");
+        }
+        if let Some(formatter) = update.formatter.as_mut() {
+            formatter.write(bytes);
+        }
     }
 }
 
@@ -227,13 +297,27 @@ fn read_stream(
 ) -> io::Result<Vec<u8>> {
     let mut buffer = [0; 8192];
     let mut output = Vec::new();
+    let mut pending = Vec::new();
     loop {
         let count = stream.read(&mut buffer)?;
         if count == 0 {
+            if !pending.is_empty() {
+                if !pending.ends_with(b"\n") {
+                    pending.push(b'\n');
+                }
+                log(&pending);
+            }
             return Ok(output);
         }
         let bytes = &buffer[..count];
-        log(bytes);
+        pending.extend_from_slice(bytes);
+        if let Some(pos) = pending.iter().rposition(|&b| b == b'\n') {
+            log(&pending[..=pos]);
+            pending.drain(..=pos);
+        } else if pending.len() >= 65536 {
+            log(&pending);
+            pending.clear();
+        }
         if let Some(terminal) = terminal.as_mut() {
             let _ = terminal.write_all(bytes).and_then(|()| terminal.flush());
         }
@@ -250,12 +334,13 @@ fn subprocess(command: &mut Command, capture: bool) -> io::Result<Output> {
         .spawn()?;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
+    let show_raw = !capture && !formatting();
     std::thread::scope(|scope| {
         let out = scope.spawn(|| {
             let mut terminal = io::stdout();
             read_stream(
                 stdout,
-                (!capture).then_some(&mut terminal as &mut dyn Write),
+                show_raw.then_some(&mut terminal as &mut dyn Write),
                 capture,
             )
         });
@@ -263,7 +348,7 @@ fn subprocess(command: &mut Command, capture: bool) -> io::Result<Output> {
             let mut terminal = io::stderr();
             read_stream(
                 stderr,
-                (!capture).then_some(&mut terminal as &mut dyn Write),
+                show_raw.then_some(&mut terminal as &mut dyn Write),
                 capture,
             )
         });
@@ -305,7 +390,14 @@ pub fn notify(title: &str, body: &str) {
         return;
     }
     let _ = Command::new("timeout")
-        .args(["3s", "notify-send", "--app-name=Apostrophe", "--", title, body])
+        .args([
+            "3s",
+            "notify-send",
+            "--app-name=Apostrophe",
+            "--",
+            title,
+            body,
+        ])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
@@ -332,7 +424,13 @@ pub fn finish(result: &Result) {
             fields.insert("detail", error.clone());
         }
     });
-    let update = CURRENT.lock().unwrap().take();
+    let mut update = CURRENT.lock().unwrap().take();
+    if let Some(formatter) = update.as_mut().and_then(|update| update.formatter.take())
+        && formatter.finish()
+        && result.is_err()
+    {
+        ERROR_RENDERED.store(true, Ordering::Relaxed);
+    }
     if let Some(update) = update.filter(|_| !cancelled) {
         let reboot = update
             .fields

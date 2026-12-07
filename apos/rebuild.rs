@@ -195,6 +195,9 @@ impl Options {
 
 fn step(message: &str) {
     progress::log(format!("apos  {message}\n").as_bytes());
+    if progress::formatting() {
+        return;
+    }
     if io::stdout().is_terminal()
         && env::var_os("NO_COLOR").is_none()
         && env::var("TERM").as_deref() != Ok("dumb")
@@ -202,6 +205,22 @@ fn step(message: &str) {
         println!("\x1b[1;36m◆\x1b[0m {message}");
     } else {
         println!("apos  {message}");
+    }
+}
+
+fn detail(message: &str) {
+    if progress::formatting() {
+        progress::log(format!("{message}\n").as_bytes());
+    } else {
+        println!("      {message}");
+    }
+}
+
+fn detail_error(message: &str) {
+    if progress::formatting() {
+        progress::log(format!("{message}\n").as_bytes());
+    } else {
+        eprintln!("      {message}");
     }
 }
 
@@ -231,7 +250,8 @@ fn command_text(command: &mut Command, label: &str) -> Result<String> {
 
 fn update_output(command: Command, label: &str) -> Result<Output> {
     let start = Instant::now();
-    let interactive = io::stdout().is_terminal()
+    let interactive = !progress::formatting()
+        && io::stdout().is_terminal()
         && env::var_os("NO_COLOR").is_none()
         && env::var("TERM").as_deref() != Ok("dumb");
     let mut displayed = false;
@@ -316,11 +336,12 @@ impl SudoSession {
         let directory = Path::new(directory.trim_end());
         let socket = directory.join("password");
         let result = (|| {
-            let listener = UnixListener::bind(&socket)
-                .map_err(|err| format!("Could not create the Apostrophe password socket ({err})"))?;
-            listener
-                .set_nonblocking(true)
-                .map_err(|err| format!("Could not configure the Apostrophe password socket ({err})"))?;
+            let listener = UnixListener::bind(&socket).map_err(|err| {
+                format!("Could not create the Apostrophe password socket ({err})")
+            })?;
+            listener.set_nonblocking(true).map_err(|err| {
+                format!("Could not configure the Apostrophe password socket ({err})")
+            })?;
 
             let mode = if action == Action::Switch {
                 "switch"
@@ -357,13 +378,17 @@ impl SudoSession {
                         std::thread::sleep(Duration::from_millis(25));
                     }
                     Err(err) => {
-                        return Err(format!("The Apostrophe password prompt did not connect ({err})"));
+                        return Err(format!(
+                            "The Apostrophe password prompt did not connect ({err})"
+                        ));
                     }
                 }
             };
             stream
                 .set_read_timeout(Some(Duration::from_secs(120)))
-                .map_err(|err| format!("Could not configure the Apostrophe password prompt ({err})"))?;
+                .map_err(|err| {
+                    format!("Could not configure the Apostrophe password prompt ({err})")
+                })?;
             // Escape and focus loss disconnect without sending a submission marker.
             let mut marker = [0];
             match stream.read_exact(&mut marker) {
@@ -571,15 +596,19 @@ fn tack(action: &str, pins: &[String], allow_api_fallback: bool) -> Result<bool>
             step("GitHub API denied Tack requests. Keeping the existing pins for this run");
             return Ok(false);
         }
-        eprint!("{stdout}{stderr}");
+        if !progress::formatting() {
+            eprint!("{stdout}{stderr}");
+        }
         return Err(format!("Tack {action} failed ({})", output.status));
     }
 
-    for line in stdout.lines().filter(|line| !line.ends_with(": unchanged")) {
-        println!("      {line}");
-    }
-    for line in stderr.lines() {
-        eprintln!("      {line}");
+    if !progress::formatting() {
+        for line in stdout.lines().filter(|line| !line.ends_with(": unchanged")) {
+            println!("      {line}");
+        }
+        for line in stderr.lines() {
+            eprintln!("      {line}");
+        }
     }
     Ok(true)
 }
@@ -933,17 +962,20 @@ fn update_apps(updaters: &[&str]) -> Result {
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         if !output.status.success() {
-            eprint!("{stdout}{stderr}");
+            if !progress::formatting() {
+                eprint!("{stdout}{stderr}");
+            }
             return Err(format!("{name} update failed ({})", output.status));
         }
-        for line in stdout
-            .lines()
-            .filter(|line| line.starts_with("Successfully updated") || line.starts_with("Updated "))
-        {
-            println!("      {line}");
-        }
-        for line in stderr.lines() {
-            eprintln!("      {line}");
+        if !progress::formatting() {
+            for line in stdout.lines().filter(|line| {
+                line.starts_with("Successfully updated") || line.starts_with("Updated ")
+            }) {
+                println!("      {line}");
+            }
+            for line in stderr.lines() {
+                eprintln!("      {line}");
+            }
         }
     }
     Ok(())
@@ -960,15 +992,15 @@ fn diagnose() -> Result {
         let failures = String::from_utf8_lossy(&output.stdout);
         if !output.status.success() {
             let error = String::from_utf8_lossy(&output.stderr);
-            eprintln!("      {label} health check failed ({})", error.trim());
+            detail_error(&format!("{label} health check failed ({})", error.trim()));
             healthy = false;
         } else if !failures.trim().is_empty() {
-            eprintln!("      {label} failed units:");
+            detail_error(&format!("{label} failed units:"));
             for line in failures.lines() {
-                eprintln!("        {line}");
+                detail_error(&format!("  {line}"));
                 if let Some(unit) = line.split_whitespace().next() {
                     let user = if scope == "--user" { " --user" } else { "" };
-                    eprintln!("          journalctl{user} -b -u {unit}");
+                    detail_error(&format!("    journalctl{user} -b -u {unit}"));
                 }
             }
             healthy = false;
@@ -1087,7 +1119,7 @@ fn maintain(options: &Options, git_dir: &Path) -> Result {
     activation.and(npm).and(health).and(desktop)?;
     progress::phase(96, "Cleaning up old generations");
     clean_up(&system)?;
-    println!("      {}", system.display());
+    detail(&system.display().to_string());
     Ok(())
 }
 
@@ -1199,15 +1231,15 @@ fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
             if action == Action::Update && deploy == Action::Switch {
                 update_npm(&system)?;
             }
-            println!("      {}", system.display());
+            detail(&system.display().to_string());
         }
     }
     step(&format!("Done in {:.1}s", start.elapsed().as_secs_f64()));
     Ok(())
 }
 
-fn exec_sibling(program: &str, args: &[String]) -> ExitCode {
-    let resolved = env::current_exe()
+fn sibling_program(program: &str) -> PathBuf {
+    env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join(program)))
         .filter(|path| {
@@ -1216,7 +1248,11 @@ fn exec_sibling(program: &str, args: &[String]) -> ExitCode {
                     .map(|meta| meta.permissions().mode() & 0o111 != 0)
                     .unwrap_or(false)
         })
-        .unwrap_or_else(|| PathBuf::from(program));
+        .unwrap_or_else(|| PathBuf::from(program))
+}
+
+fn exec_sibling(program: &str, args: &[String]) -> ExitCode {
+    let resolved = sibling_program(program);
     let err = Command::new(&resolved).args(args).exec();
     eprintln!("apos  could not start {}: {err}", resolved.display());
     ExitCode::FAILURE
@@ -1259,7 +1295,9 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) if err == AUTH_CANCELLED => ExitCode::from(130),
         Err(err) => {
-            eprintln!("apos  {err}");
+            if !progress::error_rendered() {
+                eprintln!("apos  {err}");
+            }
             ExitCode::FAILURE
         }
     }

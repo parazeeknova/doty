@@ -132,8 +132,10 @@ fn run() -> io::Result<()> {
     let columns = usize::from(Term::stdout().size().1);
     let mut out = io::stdout().lock();
     header(&mut out, &wordmark, &title.to_string_lossy(), columns)?;
+    out.flush()?;
     for line in io::stdin().lock().split(b'\n') {
         render_line(&mut out, &String::from_utf8_lossy(&line?))?;
+        out.flush()?;
     }
     Ok(())
 }
