@@ -36,6 +36,7 @@
 - `[Layout]` **Hyprland workspaces and Stage Manager.** Scroll through your tiling layout or pick a live window preview. The bar expands on hover and collapses on empty workspaces.
 - `[Theme]` **Dynamic desktop colors.** Matugen applies wallpaper palettes to the bar, widgets, Starship, and configured apps. The wallpaper switcher supports live previews and subject-outline transitions.
 - `[Theme]` **Glass mode.** Press **Super+Shift+O** to toggle translucent Quickshell panels and Hyprland blur and glass effects. The setting is restored on login.
+- `[Browser]` **Custom Zen Browser.** Custom CSS styles the browser chrome and selected sites, while wallpaper-derived Zen Boosts tint other pages. Right-click a web image and choose **Add to Stash** to queue it for local sorting. [Zen customization](../modules/features/applications/zen/README.md) · [Wallpaper Stash](../modules/features/wm/wallpaper-stash/README.md)
 - `[Apps]` **Custom web apps.** Launch ChatGPT, Gemini, WhatsApp, X, and YouTube Music as desktop windows with app icons and readable notification names. Install your own sites with `apos webapp install`. [Web apps](#web-apps)
 - `[Local AI]` **Caret suggestions and image sorting.** Get completions and spelling suggestions while typing, and organize your wallpaper library with local models.
 - `[Audio]` **PipeWire controls.** Per-app volume, input effects, output profiles, loudness, crossfeed, surround, and AutoEQ.
@@ -108,6 +109,12 @@ Public Wallhaven downloads work without a usable API key. The NixOS Stash module
 <a id="preview"></a>
 
 [![PREVIEW](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=PREVIEW)](#preview)
+
+### Lock screen
+
+<div align="center">
+  <img src="assets/previews/lock-screen.png" alt="Apostrophe lock screen with a glass clock and media controls over a blurred wallpaper" width="90%">
+</div>
 
 ### Landscape previews
 
