@@ -153,7 +153,7 @@ Item {
 
         readonly property color ink: hit.containsMouse ? group.hoverColor : group.accent
 
-        readonly property string hint: indicator === "update" ? "Open live log" : indicator === "layout" ? "SUPER+D" : ""
+        readonly property string hint: indicator === "update" ? "Toggle live log" : indicator === "layout" ? "SUPER+D" : ""
         readonly property string description: {
             if (indicator === "layout")
                 return group.floatingMode ? "Floating Layout" : "Tiling Layout";
@@ -208,7 +208,7 @@ Item {
             onClicked: {
                 group.tooltip.clearNow();
                 if (button.indicator === "update")
-                    group.updateStatus.openTranscript();
+                    group.updateStatus.toggleTranscript();
                 else
                     group.activated(button.indicator, button);
             }

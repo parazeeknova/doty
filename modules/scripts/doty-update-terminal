@@ -43,12 +43,49 @@ prepare_scratchpad() {
 
 scratch_address() {
     hyprctl -j clients |
-        jq -r --arg class "$terminal_class" 'first(.[] | select(.class == $class) | .address) // empty'
+        jq -r --arg class "$terminal_class" --argjson visible "${1:-false}" \
+            'first(.[] | select(.class == $class and (($visible | not) or (.visible and .mapped))) | .address) // empty'
+}
+
+close_terminal() {
+    local address=$1 runtime=$2
+    [[ $address =~ ^0x[[:xdigit:]]+$ ]] || return 1
+    hyprctl dispatch "hl.dsp.window.close({ window = \"address:$address\" })" >/dev/null || return 1
+    for _ in {1..40}; do
+        if [[ -z $(scratch_address) ]] && flock -n "$runtime/doty-update-runner.lock" true; then
+            return 0
+        fi
+        sleep 0.1
+    done
+    notify_error 'The previous Doty log window could not be closed.'
+    return 1
 }
 
 state_home=${XDG_STATE_HOME:-}
 [[ $state_home = /* ]] || state_home="$HOME/.local/state"
 state_directory="$state_home/doty/update"
+
+show_when_started() {
+    local launch=$1 updater=$2 record started=false
+    while kill -0 "$updater" 2>/dev/null; do
+        if record=$(cat -- "$state_directory/status" 2>/dev/null) &&
+            grep -Fxq -- "launch=$launch" <<<"$record"; then
+            started=true
+            if grep -Eq '^phase=(Preparing|Authorizing system changes)$' <<<"$record" &&
+                grep -Fxq 'result=running' <<<"$record"; then
+                sleep 0.1
+                continue
+            fi
+            if grep -Eq '^result=(running|success)$' <<<"$record"; then
+                show_terminal
+            fi
+            return
+        elif [[ $started = true ]]; then
+            return
+        fi
+        sleep 0.1
+    done
+}
 
 start_update() {
     local mode=$1 checkout=$2
@@ -79,6 +116,8 @@ start_update() {
                 nix build --no-write-lock-file --no-update-lock-file .#doty --out-link build/doty-launcher
             fi
         fi
+        updater_pid=$BASHPID
+        show_when_started "${log##*/}" "$updater_pid" </dev/null >/dev/null 2>&1 &
         DOTY_GUI_UPDATE="${log##*/}" exec "$launcher" "${args[@]}"
     ) </dev/null 8>&- 2>&1 | tail -c 1048576 >"$log" || status=$?
 
@@ -96,7 +135,7 @@ start_update() {
 }
 
 show_terminal() {
-    local startup_log=${1:-}
+    local startup_log=${1:-} toggle=${2:-false}
     if [[ -z ${XDG_RUNTIME_DIR:-} || -z ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
         notify_error 'Open the Doty terminal from the Hyprland session.'
         return 1
@@ -105,12 +144,20 @@ show_terminal() {
     local runtime="$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE"
     exec 9>"$runtime/doty-update-terminal.lock"
     flock -w 8 9 || return 1
+    local address
+    if [[ $toggle = true ]]; then
+        address=$(scratch_address true)
+        if [[ -n $address ]]; then
+            close_terminal "$address" "$runtime"
+            return
+        fi
+    fi
     if ! prepare_scratchpad; then
         notify_error 'Pyprland could not load the Doty update scratchpad.'
         return 1
     fi
 
-    local address view_key launcher=
+    local view_key launcher=
     local view_file="$runtime/doty-update-view"
     if [[ -n $startup_log ]]; then
         view_key="startup:$(stat -c '%i' -- "$startup_log")"
@@ -120,26 +167,16 @@ show_terminal() {
 
     address=$(scratch_address)
     if [[ -n $address && $(cat -- "$view_file" 2>/dev/null) != "$view_key" ]]; then
-        [[ $address =~ ^0x[[:xdigit:]]+$ ]] || return 1
-        hyprctl dispatch "hl.dsp.window.close({ window = \"address:$address\" })" >/dev/null || return 1
-        for _ in {1..40}; do
-            address=$(scratch_address)
-            if [[ -z $address ]] && flock -n "$runtime/doty-update-runner.lock" true; then
-                break
-            fi
-            sleep 0.1
-        done
-        if [[ -n $address ]]; then
-            notify_error 'The previous Doty log window could not be closed.'
-            return 1
-        fi
+        close_terminal "$address" "$runtime" || return 1
+        address=
     fi
     if [[ -z $address ]]; then
         # Keep a reservation until Kitty exits, including slow window startup.
         if flock -n "$runtime/doty-update-runner.lock" true; then
             printf '%s\n' "$view_key" >"$view_file"
             flock -n "$runtime/doty-update-runner.lock" uwsm app -- kitty \
-                --session=none --class="$terminal_class" --title 'Doty updater' "$0" run logs "$startup_log" 9>&- &
+                --session=none --class="$terminal_class" --title 'Apostrophe · System maintenance' \
+                -o window_padding_width=10 -o scrollback_lines=12000 "$0" run logs "$startup_log" 9>&- &
             launcher=$!
         fi
         for _ in {1..40}; do
@@ -190,27 +227,61 @@ follow_transcript() {
     [[ $recorded_pid = "$pid" && ($result = success || $result = cancelled) ]]
 }
 
-run_terminal() {
-    local startup_log=${1:-} status=0
+stream_log() {
+    local startup_log=$1
     if [[ -z $startup_log ]]; then
-        follow_transcript || status=$?
+        follow_transcript
     else
         cat -- "$startup_log"
-        status=1
+        return 1
     fi
+}
+
+run_terminal() {
+    local startup_log=${1:-} status=0 title formatter repo output action
+    if [[ -n $startup_log ]]; then
+        title='Startup log'
+    else
+        action=$(sed -n 's/^action=//p' "$state_directory/status" 2>/dev/null || true)
+        case "$action" in
+        switch) title='Rebuild and switch' ;;
+        update | maintenance) title='Update system' ;;
+        *) title='System maintenance' ;;
+        esac
+    fi
+    formatter=$(command -v doty-log || true)
+    if [[ -z $formatter ]]; then
+        repo=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+        formatter="$repo/build/doty-launcher/bin/doty-log"
+        if [[ ! -x $formatter ]]; then
+            printf 'Preparing the Apostrophe log viewer…\n'
+            output=$(nix build --no-link --no-write-lock-file --no-update-lock-file \
+                --print-out-paths "$repo#doty-log") || output=
+            formatter="$output/bin/doty-log"
+        fi
+    fi
+    if [[ -x $formatter ]]; then
+        stream_log "$startup_log" | "$formatter" "$title" || status=$?
+    else
+        stream_log "$startup_log" || status=$?
+    fi
+
+    [[ -t 0 ]] || return "$status"
     if ((status != 0)); then
-        printf '\nDoty did not finish successfully. Press Enter to close. '
-        read -r _ || true
+        printf '\n  Doty did not finish successfully.\n'
     fi
+    printf '\n  Press Enter to close. '
+    read -r _ || true
     return "$status"
 }
 
 case "${1:-}:${2:-}" in
 start:update | start:switch) start_update "$2" "${3:-}" ;;
 open:logs) show_terminal ;;
+toggle:logs) show_terminal '' true ;;
 run:logs) run_terminal "${3:-}" ;;
 *)
-    printf 'Usage: %s start {update|switch} checkout | open logs\n' "$0" >&2
+    printf 'Usage: %s start {update|switch} checkout | {open|toggle} logs\n' "$0" >&2
     exit 2
     ;;
 esac

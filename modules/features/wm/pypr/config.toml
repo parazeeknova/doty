@@ -22,7 +22,7 @@ lazy = true
 command = ""
 class = "kitty.doty-update"
 # Leave room for the 24px left bar and the 20px top bar.
-size = "25% 95%"
+size = "34% 95%"
 position = "32px 28px"
 animation = "fromLeft"
 lazy = true

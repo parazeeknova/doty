@@ -31,9 +31,9 @@ Scope {
             processFile.reload();
     }
 
-    function openTranscript(): void {
+    function toggleTranscript(): void {
         const repo = Quickshell.env("WABI_DOTFILES_DIR") || Quickshell.env("HOME") + "/doty";
-        Quickshell.execDetached([repo + "/modules/scripts/doty-update-terminal", "open", "logs"]);
+        Quickshell.execDetached([repo + "/modules/scripts/doty-update-terminal", "toggle", "logs"]);
     }
 
     FileView {

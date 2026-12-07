@@ -98,6 +98,31 @@
     {
       _module.args.buildWabi = buildWabi;
       packages.forge = forge;
+      packages.doty-log = buildWabi {
+        pname = "doty-log";
+        version = "0.1.0";
+        src = ../../wabi;
+        cargoLock.lockFile = ../../wabi/Cargo.lock;
+        buildFeatures = [ "update-log" ];
+        cargoBuildFlags = [
+          "--bin"
+          "doty-log"
+        ];
+        cargoTestFlags = [
+          "--bin"
+          "doty-log"
+        ];
+        nativeBuildInputs = [
+          pkgs.makeWrapper
+          pkgs.pkg-config
+        ];
+        buildInputs = [ pkgs.sqlite ];
+        postFixup = ''
+          wrapProgram "$out/bin/doty-log" \
+            --add-flags ${../features/wm/theming/plymouth/apostrophe.txt}
+        '';
+        meta.mainProgram = "doty-log";
+      };
       packages.doty =
         let
           src = pkgs.lib.fileset.toSource {
@@ -118,6 +143,7 @@
           ''
             mkdir -p "$out/bin"
             rustc --edition=2024 -C opt-level=2 ${src}/rebuild.rs -o "$out/bin/doty"
+            ln -s ${self.packages.${pkgs.stdenv.hostPlatform.system}.doty-log}/bin/doty-log "$out/bin/doty-log"
             wrapProgram "$out/bin/doty" --prefix PATH : ${
               pkgs.lib.makeBinPath [
                 pkgs.git

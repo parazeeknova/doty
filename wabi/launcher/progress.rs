@@ -316,7 +316,8 @@ pub fn finish(result: &Result) {
         .as_ref()
         .is_err_and(|error| error == super::AUTH_CANCELLED);
     if let Err(error) = result {
-        log(format!("doty  {error}\n").as_bytes());
+        let level = if cancelled { "" } else { "error: " };
+        log(format!("doty  {level}{error}\n").as_bytes());
     }
     change(|fields| match result {
         Ok(()) => {

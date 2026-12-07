@@ -8,6 +8,7 @@ members = ["notifications/helpers"]
 resolver = "3"
 
 [features]
+update-log = ["dep:console"]
 cursor-converter = ["dep:image", "image/ico"]
 webapp-tray = ["dep:ksni"]
 wallpaper-stash = [
@@ -20,6 +21,7 @@ wallpaper-stash = [
 ]
 
 [dependencies]
+console = { version = "0.16.6", optional = true }
 ksni = { version = "0.3.8", default-features = false, features = [
   "async-io",
   "blocking",
@@ -50,6 +52,11 @@ url = "2.5"
 [lib]
 name = "wabi"
 path = "src/lib.rs"
+
+[[bin]]
+name = "doty-log"
+path = "launcher/log.rs"
+required-features = ["update-log"]
 
 [[bin]]
 name = "get_apps_list"
