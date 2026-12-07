@@ -175,8 +175,7 @@ fn activate(id: &str, layout: &str, screen: &str) -> Result {
     }
     let catalog = catalog()?;
     let item = find(&catalog.items, id).ok_or("Unknown launcher action")?;
-    let repo =
-        std::env::var_os("APOS_DOTFILES_DIR").map_or_else(|| home().join("apos"), PathBuf::from);
+    let repo = apos::dotfiles_dir();
     let checkout = std::env::var_os("APOS_ROOT").map_or_else(|| repo.clone(), PathBuf::from);
     let config = config_home();
     let expand = |value: &str| {

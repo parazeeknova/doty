@@ -89,7 +89,15 @@ pub fn naming_error(path: &Path) -> Option<&'static str> {
         && !path
             .file_stem()
             .and_then(|stem| stem.to_str())
-            .is_some_and(snake_case)
+            .is_some_and(|stem| {
+                // A leading underscore keeps a private Nix module out of import-tree.
+                let stem = if extension(path) == "nix" {
+                    stem.strip_prefix('_').unwrap_or(stem)
+                } else {
+                    stem
+                };
+                snake_case(stem)
+            })
     {
         return Some("source filenames must use snake_case");
     }

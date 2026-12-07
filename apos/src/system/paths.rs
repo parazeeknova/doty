@@ -23,8 +23,9 @@ pub fn cache_dir() -> PathBuf {
 
 pub fn dotfiles_dir() -> PathBuf {
     env::var_os("APOS_DOTFILES_DIR")
+        .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| home_dir().join("apos"))
+        .unwrap_or_else(|| home_dir().join("apostrophe"))
 }
 
 pub fn presets_dir() -> PathBuf {
