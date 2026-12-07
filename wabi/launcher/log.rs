@@ -106,8 +106,10 @@ fn render_line(out: &mut impl Write, line: &str) -> io::Result<()> {
     } else {
         &clean
     };
-    let level = message
-        .trim_start()
+    let summary = message.trim_start();
+    let level = summary
+        .strip_prefix("evaluation ")
+        .unwrap_or(summary)
         .split([':', '['])
         .next()
         .unwrap_or_default();

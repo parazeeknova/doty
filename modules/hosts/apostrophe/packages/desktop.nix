@@ -8,14 +8,62 @@
       ...
     }:
     let
-      blenderBin = inputs.blender-bin.lib.mkBlender rec {
+      blenderBin = pkgs.stdenv.mkDerivation (finalAttrs: {
         pname = "blender-bin";
         version = "5.2.3";
         src = pkgs.fetchurl {
-          url = "https://download.blender.org/release/Blender${lib.versions.majorMinor version}/blender-${version}-linux-x64.tar.xz";
+          url = "https://download.blender.org/release/Blender${lib.versions.majorMinor finalAttrs.version}/blender-${finalAttrs.version}-linux-x64.tar.xz";
           sha256 = "78486c018b4443efe5e75ab54c290ed8c15abafd249b862c2c9ce2530a918eec";
         };
-      };
+        nativeBuildInputs = with pkgs; [
+          makeWrapper
+          patchelf
+        ];
+        installPhase = ''
+          runHook preInstall
+          mkdir -p "$out/libexec/blender" "$out/share/applications" "$out/share/icons/hicolor/scalable/apps"
+          mv blender.desktop "$out/share/applications/"
+          mv blender.svg "$out/share/icons/hicolor/scalable/apps/"
+          cp -a . "$out/libexec/blender"
+
+          blender="$out/libexec/blender"
+          interpreter=$(cat "$NIX_CC/nix-support/dynamic-linker")
+          patchelf --set-interpreter "$interpreter" "$blender/blender"
+          patchelf --set-interpreter "$interpreter" "$blender"/*/python/bin/python3*
+          makeWrapper "$blender/blender" "$out/bin/blender" \
+            --prefix LD_LIBRARY_PATH : "/run/opengl-driver/lib:${
+              lib.makeLibraryPath (
+                with pkgs;
+                [
+                  wayland
+                  libdecor
+                  libx11
+                  libxi
+                  libxxf86vm
+                  libxfixes
+                  libxrender
+                  libxkbcommon
+                  libGLU
+                  libglvnd
+                  numactl
+                  SDL2
+                  libdrm
+                  ocl-icd
+                  stdenv.cc.cc.lib
+                  openal
+                  alsa-lib
+                  pulseaudio
+                  libsm
+                  libice
+                  zlib
+                  vulkan-loader
+                ]
+              )
+            }"
+          runHook postInstall
+        '';
+        meta.mainProgram = "blender";
+      });
       whatsappSlim =
         pkgs.runCommand "doty-whatsapp-slim"
           {

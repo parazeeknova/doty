@@ -65,28 +65,6 @@ state_home=${XDG_STATE_HOME:-}
 [[ $state_home = /* ]] || state_home="$HOME/.local/state"
 state_directory="$state_home/doty/update"
 
-show_when_started() {
-    local launch=$1 updater=$2 record started=false
-    while kill -0 "$updater" 2>/dev/null; do
-        if record=$(cat -- "$state_directory/status" 2>/dev/null) &&
-            grep -Fxq -- "launch=$launch" <<<"$record"; then
-            started=true
-            if grep -Eq '^phase=(Preparing|Authorizing system changes)$' <<<"$record" &&
-                grep -Fxq 'result=running' <<<"$record"; then
-                sleep 0.1
-                continue
-            fi
-            if grep -Eq '^result=(running|success)$' <<<"$record"; then
-                show_terminal
-            fi
-            return
-        elif [[ $started = true ]]; then
-            return
-        fi
-        sleep 0.1
-    done
-}
-
 start_update() {
     local mode=$1 checkout=$2
     if [[ -z ${XDG_RUNTIME_DIR:-} || -z ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
@@ -116,8 +94,6 @@ start_update() {
                 nix build --no-write-lock-file --no-update-lock-file .#doty --out-link build/doty-launcher
             fi
         fi
-        updater_pid=$BASHPID
-        show_when_started "${log##*/}" "$updater_pid" </dev/null >/dev/null 2>&1 &
         DOTY_GUI_UPDATE="${log##*/}" exec "$launcher" "${args[@]}"
     ) </dev/null 8>&- 2>&1 | tail -c 1048576 >"$log" || status=$?
 
@@ -125,17 +101,15 @@ start_update() {
         return 0
     fi
 
-    if [[ $(sed -n 's/^launch=//p' "$state_directory/status" 2>/dev/null) = "${log##*/}" ]]; then
-        show_terminal 8>&-
-    else
-        local startup_log="$runtime/doty-update-startup.log"
-        mv -f -- "$log" "$startup_log"
-        show_terminal "$startup_log" 8>&-
+    if [[ $(sed -n 's/^launch=//p' "$state_directory/status" 2>/dev/null) != "${log##*/}" ]]; then
+        mv -f -- "$log" "$runtime/doty-update-startup.log"
+        notify-send --app-name=Doty 'Doty could not start' 'Select Open update log in the launcher for details.' || true
     fi
+    return "$status"
 }
 
 show_terminal() {
-    local startup_log=${1:-} toggle=${2:-false}
+    local toggle=${1:-false}
     if [[ -z ${XDG_RUNTIME_DIR:-} || -z ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
         notify_error 'Open the Doty terminal from the Hyprland session.'
         return 1
@@ -157,9 +131,11 @@ show_terminal() {
         return 1
     fi
 
-    local view_key launcher=
+    local view_key launcher='' startup_log=''
     local view_file="$runtime/doty-update-view"
-    if [[ -n $startup_log ]]; then
+    local startup_candidate="$runtime/doty-update-startup.log"
+    if [[ $toggle = false && -r $startup_candidate && $startup_candidate -nt $state_directory/status ]]; then
+        startup_log=$startup_candidate
         view_key="startup:$(stat -c '%i' -- "$startup_log")"
     else
         view_key=$(sed -n '/^\(boot\|pid\|start\)=/p' "$state_directory/status" 2>/dev/null) || return 1
@@ -277,11 +253,12 @@ run_terminal() {
 
 case "${1:-}:${2:-}" in
 start:update | start:switch) start_update "$2" "${3:-}" ;;
-open:logs) show_terminal ;;
-toggle:logs) show_terminal '' true ;;
+show:logs) show_terminal ;;
+# Already-running bars can still send the old "open logs" action.
+open:logs | toggle:logs) show_terminal true ;;
 run:logs) run_terminal "${3:-}" ;;
 *)
-    printf 'Usage: %s start {update|switch} checkout | {open|toggle} logs\n' "$0" >&2
+    printf 'Usage: %s start {update|switch} checkout | {show|toggle} logs\n' "$0" >&2
     exit 2
     ;;
 esac

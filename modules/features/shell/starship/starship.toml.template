@@ -9,9 +9,9 @@ $directory\
 ${custom.giturl}\
 $git_branch\
 $git_state\
-${custom.git_wrapper}\
+$git_status\
 $line_break\
-➜ \
+[ 󰅂](bold sapphire) \
 """
 
 right_format = """$all${custom.gcex}"""
@@ -75,7 +75,7 @@ RedHatEnterprise = "󱄛"
 
 [directory]
 style = "sapphire"
-format = "[ $path ]($style)"
+format = "[ 󰉖 $path ]($style)"
 #truncation_length = 4
 #truncation_symbol = "…/"
 
@@ -95,10 +95,10 @@ description = "Display symbol for remote Git server and username"
 command = """
 bash -c '
 rem=$(git config --get remote.origin.url 2> /dev/null)
-sym=""
-if echo "$rem" | grep -q "github"; then sym="";
-elif echo "$rem" | grep -q "gitlab"; then sym="";
-elif echo "$rem" | grep -q "bitbucket"; then sym="";
+sym="󰊤"
+if echo "$rem" | grep -q "github"; then sym="󰊤";
+elif echo "$rem" | grep -q "gitlab"; then sym="󰮠";
+elif echo "$rem" | grep -q "bitbucket"; then sym="󰂨";
 elif echo "$rem" | grep -q "git"; then sym="󰊢"; fi
 
 usr=$(awk "/user:/ {print \\$2; exit}" ~/.config/gh/hosts.yml 2>/dev/null)
@@ -119,48 +119,27 @@ fi
 '
 """
 when = 'git rev-parse --is-inside-work-tree 2> /dev/null'
-format = "at $output "
+format = "at [$output](subtext1) "
 
 [git_branch]
-symbol = "[](base) "
+symbol = "[](base)󰘬 "
 # format =  ' [$symbol$branch(:$remote_branch)]($style)[]'
 style = "fg:lavender bg:base"
 format = 'on [$symbol$branch]($style)[](base)'
 
 [git_status]
-disabled = true
-
-[custom.git_wrapper]
-description = "Show git status with unstaged count"
-command = """
-bash -c '
-# Get ahead/behind
-ab=$(git rev-list --left-right --count HEAD...@{upstream} 2>/dev/null)
-ahead=$(echo "$ab" | cut -f1)
-behind=$(echo "$ab" | cut -f2)
-[ -n "$ahead" ] && [ "$ahead" -gt 0 ] && ab_str="⇡${ahead}"
-[ -n "$behind" ] && [ "$behind" -gt 0 ] && ab_str="${ab_str}⇣${behind}"
-
-# Get unstaged count
-c=$(git status --porcelain 2>/dev/null | grep -cE "^(.[^ ]|\\?\\?)")
-s=""
-[ "$c" -gt 0 ] && s="$c "
-
-# Get other statuses
-m=$(git status --porcelain 2>/dev/null | grep -q "^.M" && echo "!")
-u=$(git status --porcelain 2>/dev/null | grep -q "^\\?\\?" && echo "?")
-
-out=""
-[ -n "$ab_str" ] && out="$ab_str "
-if [ -n "$s" ] || [ -n "$m" ] || [ -n "$u" ]; then
-    out="${out}[$s$m$u]"
-fi
-echo "$out"
-'
-"""
-when = 'git rev-parse --is-inside-work-tree 2> /dev/null'
-format = ' [$output]($style)'
-style = "red bold"
+format = '([ $ahead_behind](sky))([$all_status]($style))'
+style = "peach"
+ahead = "󰁝 ${count}"
+behind = "󰁅 ${count}"
+diverged = "󰁝 ${ahead_count} 󰁅 ${behind_count}"
+conflicted = " 󰗖 ${count}"
+staged = " 󰸩 ${count}"
+modified = " 󰢪 ${count}"
+untracked = "  ${count}"
+renamed = " 󱀱 ${count}"
+deleted = " 󱀷 ${count}"
+stashed = " 󱈎 ${count}"
 
 [nodejs]
 symbol = ""
@@ -170,9 +149,15 @@ format = '[ $symbol( $version) ]($style)'
 symbol = " "
 format = '[ $symbol( $version) ]($style)'
 
+[package]
+symbol = "󰏗 "
+format = '([ $symbol$version ]($style))'
+style = "subtext1"
+
 [rust]
-symbol = ""
-format = '[ $symbol $version ]($style)'
+symbol = "󱘗 "
+format = '([ $symbol$version ]($style))'
+style = "peach"
 
 [golang]
 symbol = ""
@@ -209,18 +194,23 @@ format = '[ $symbol( $context) ]($style)'
 disabled = true
 time_format = "%R"
 style = "bg:peach"
-format = '[[  $time ](fg:mantle bg:foam)]($style)'
+format = '[[  $time ](fg:mantle bg:teal)]($style)'
 
 [line_break]
 disabled = true
 
+[cmd_duration]
+min_time = 1000
+format = " [󱎫 took $duration]($style) "
+style = "subtext1"
+
 [character]
 disabled = false
-success_symbol = '[𝘹](bold fg:green)'
-error_symbol = '[𝘹](bold fg:red)'
-vimcmd_symbol = '[](bold fg:creen)'
-vimcmd_replace_one_symbol = '[](bold fg:purple)'
-vimcmd_replace_symbol = '[](bold fg:purple)'
+success_symbol = '[󰄬](bold fg:green)'
+error_symbol = '[󰅖](bold fg:red)'
+vimcmd_symbol = '[](bold fg:green)'
+vimcmd_replace_one_symbol = '[](bold fg:mauve)'
+vimcmd_replace_symbol = '[](bold fg:mauve)'
 vimcmd_visual_symbol = '[](bold fg:lavender)'
 
 [gcloud]
@@ -233,7 +223,15 @@ format = '[ $output ]($style)'
 style = "yellow"
 ignore_timeout = true
 
+[nix_shell]
+symbol = " "
+style = "sky"
+format = "[ $symbol$state ]($style)"
+impure_msg = "dev shell"
+pure_msg = "pure shell"
+unknown_msg = "shell"
+
 [bun]
-symbol = " "
+symbol = " "
 style = "peach"
 format = '[ $symbol($version) ]($style)'

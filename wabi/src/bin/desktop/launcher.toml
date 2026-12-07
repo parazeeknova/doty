@@ -752,7 +752,7 @@ id = "open-update-log"
 label = "Open update log"
 icon = "󰈙"
 keywords = "doty update progress transcript terminal"
-exec = ["${repo}/modules/scripts/doty-update-terminal", "open", "logs"]
+exec = ["${repo}/modules/scripts/doty-update-terminal", "show", "logs"]
 when = ["updateLog"]
 
 [[items.items]]

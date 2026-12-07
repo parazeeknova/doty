@@ -111,7 +111,20 @@ fn launcher_status() -> serde_json::Value {
     let power = config_home().join("quickshell/power_popup/wabi_power");
     let cache = cache_home();
     let state = std::env::var_os("XDG_STATE_HOME")
-        .map_or_else(|| home().join(".local/state"), PathBuf::from);
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home().join(".local/state"));
+    let startup_log = std::env::var_os("XDG_RUNTIME_DIR")
+        .zip(std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE"))
+        .is_some_and(|(runtime, instance)| {
+            File::open(
+                PathBuf::from(runtime)
+                    .join("hypr")
+                    .join(instance)
+                    .join("doty-update-startup.log"),
+            )
+            .is_ok()
+        });
     let battery = fs::read_dir("/sys/class/power_supply").is_ok_and(|entries| {
         entries.flatten().any(|entry| {
             fs::read_to_string(entry.path().join("type")).is_ok_and(|kind| kind.trim() == "Battery")
@@ -147,7 +160,7 @@ fn launcher_status() -> serde_json::Value {
         "camera": camera,
         "hibernate": hibernate.is_ok_and(|value| value == "true"),
         "asus": asus,
-        "updateLog": File::open(state.join("doty/update/status")).is_ok(),
+        "updateLog": startup_log || File::open(state.join("doty/update/status")).is_ok(),
         "awake": cache.join("caffeine-active").is_file(),
         "dnd": dnd.is_ok_and(|value| value == "on"),
         "glass": !fs::read_to_string("/tmp/quickshell_glass_state").is_ok_and(|value| value.trim() == "false"),
