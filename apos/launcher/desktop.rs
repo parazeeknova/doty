@@ -13,13 +13,42 @@ fn query(program: &str, args: &[&str]) -> Result<String> {
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).trim().into())
     } else {
-        let error = String::from_utf8_lossy(&output.stderr);
-        Err(format!(
-            "{program} failed ({}) {}",
-            output.status,
-            error.trim()
-        ))
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let message = if stderr.trim().is_empty() {
+            stdout.trim()
+        } else {
+            stderr.trim()
+        };
+        if message.is_empty() {
+            Err(format!("{program} failed ({})", output.status))
+        } else {
+            Err(format!("{program} failed ({}): {message}", output.status))
+        }
     }
+}
+
+fn session_ready() -> Result {
+    let signature = env::var("HYPRLAND_INSTANCE_SIGNATURE")
+        .map_err(|_| "Hyprland session is missing from this terminal's environment")?;
+    let instances = query("hyprctl", &["instances"])?;
+    let header = format!("instance {signature}:");
+    let instance = instances
+        .split("\n\n")
+        .find(|instance| instance.trim_start().starts_with(&header))
+        .ok_or("This terminal's Hyprland instance is gone. Log out and back in to start a fresh desktop session")?;
+    let pid = instance
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("pid: "))
+        .and_then(|pid| pid.parse::<u32>().ok())
+        .ok_or("Could not read the Hyprland instance's process ID")?;
+    if fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|args| {
+        args.split(|byte| *byte == 0)
+            .any(|arg| arg == b"--safe-mode")
+    }) {
+        return Err("Hyprland is running in safe mode. Log out and back in to load the desktop configuration and plugins".into());
+    }
+    compositor()
 }
 
 fn compositor() -> Result {
@@ -104,7 +133,8 @@ pub fn diagnose() -> Result {
         step("Skipping desktop probes outside the Wayland session");
         return Ok(());
     }
-    let compositor = compositor().map(|()| "Hyprland compositor is responding");
+    session_ready().map_err(|err| format!("Compositor: {err}"))?;
+    step("Hyprland compositor is responding");
     let config = query("hyprctl", &["configerrors"]).and_then(|errors| {
         if errors.is_empty() {
             Ok("Hyprland reports no configuration errors")
@@ -120,7 +150,6 @@ pub fn diagnose() -> Result {
     let notifications = notifications_ready().map(|()| "Notification server is responding");
     let mut healthy = true;
     for (name, check) in [
-        ("Compositor", compositor),
         ("Hyprland configuration", config),
         ("Bar", bar),
         ("Notifications", notifications),

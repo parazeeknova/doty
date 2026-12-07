@@ -1136,7 +1136,10 @@ fn maintain(options: &Options, git_dir: &Path) -> Result {
     }
     let health = diagnose();
     let desktop = desktop::diagnose();
-    activation.and(npm).and(health).and(desktop)?;
+    activation.and(npm).and(health)?;
+    desktop.map_err(|err| {
+        format!("The new system is active. Generation cleanup was skipped because the desktop is not ready. {err}")
+    })?;
     progress::phase(96, "Cleaning up old generations");
     clean_up(&system)?;
     detail(&system.display().to_string());
