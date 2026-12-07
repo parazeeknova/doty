@@ -23,7 +23,7 @@ impl Keyboard {
         }
     }
 
-    pub fn from_keymap(fd: BorrowedFd<'_>, size: u32) -> Result<Self> {
+    pub fn read_keymap(fd: BorrowedFd<'_>, size: u32) -> Result<Vec<u8>> {
         ensure!(
             size > 1 && size <= 4 * 1024 * 1024,
             "Invalid Wayland keymap size"
@@ -34,6 +34,14 @@ impl Keyboard {
             .read_to_end(&mut raw)?;
         ensure!(
             raw.len() == size as usize && raw.last() == Some(&0),
+            "Invalid Wayland keymap contents"
+        );
+        Ok(raw)
+    }
+
+    pub fn from_keymap_bytes(raw: &[u8]) -> Result<Self> {
+        ensure!(
+            raw.len() > 1 && raw.len() <= 4 * 1024 * 1024 && raw.last() == Some(&0),
             "Invalid Wayland keymap contents"
         );
         let api = xkbcommon_dl::xkbcommon_option().context("libxkbcommon is unavailable")?;

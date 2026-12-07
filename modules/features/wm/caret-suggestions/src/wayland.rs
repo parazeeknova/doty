@@ -71,6 +71,78 @@ struct ExpectedEdit {
     tone: Tone,
 }
 
+#[derive(Default)]
+struct GrabForwarding {
+    keymap_ready: bool,
+    vk_keymap_ready: bool,
+    keymap_bytes: Vec<u8>,
+    mods_depressed: u32,
+    forwarded: HashSet<u32>,
+    consumed: HashSet<u32>,
+}
+
+impl GrabForwarding {
+    fn on_keymap(&mut self, raw: Vec<u8>) -> bool {
+        let changed = !self.vk_keymap_ready || self.keymap_bytes != raw;
+        if changed {
+            self.keymap_bytes = raw;
+        }
+        self.vk_keymap_ready = true;
+        self.keymap_ready = true;
+        changed
+    }
+
+    fn on_keymap_fallback(&mut self) -> bool {
+        let send = !self.vk_keymap_ready;
+        self.vk_keymap_ready = true;
+        self.keymap_ready = true;
+        send
+    }
+
+    fn on_modifiers(&mut self, depressed: u32) -> bool {
+        self.mods_depressed = depressed;
+        self.vk_keymap_ready
+    }
+
+    fn can_handle_press(&self) -> bool {
+        self.vk_keymap_ready && self.keymap_ready
+    }
+
+    fn is_consumed(&self, key: u32) -> bool {
+        self.consumed.contains(&key)
+    }
+
+    fn mark_consumed(&mut self, key: u32) {
+        self.consumed.insert(key);
+    }
+
+    fn mark_forwarded(&mut self, key: u32) -> bool {
+        self.forwarded.insert(key)
+    }
+
+    fn on_key_release(&mut self, key: u32) -> bool {
+        if !self.vk_keymap_ready || self.consumed.remove(&key) {
+            return false;
+        }
+        // Forward releases even for keys pressed before the grab started
+        // (for example Ctrl+T opening a focused URL bar or Ctrl+` opening a terminal).
+        self.forwarded.remove(&key);
+        true
+    }
+
+    fn should_release_grab(&self, allowed: bool) -> bool {
+        !allowed
+            && self.forwarded.is_empty()
+            && self.consumed.is_empty()
+            && self.mods_depressed == 0
+    }
+
+    fn on_grab_released(&mut self) {
+        self.keymap_ready = false;
+        self.mods_depressed = 0;
+    }
+}
+
 struct State {
     predictor: Predictor,
     personal: PersonalWords,
@@ -85,10 +157,8 @@ struct State {
     method: ime::ZwpInputMethodV2,
     keyboard_grab: Option<grab::ZwpInputMethodKeyboardGrabV2>,
     virtual_keyboard: vk::ZwpVirtualKeyboardV1,
-    keymap_ready: bool,
+    grab_state: GrabForwarding,
     keyboard: Option<Keyboard>,
-    forwarded: HashSet<u32>,
-    consumed: HashSet<u32>,
     pending: Pending,
     surrounding: Option<Surrounding>,
     expect_edit: Option<ExpectedEdit>,
@@ -446,11 +516,11 @@ impl State {
     }
 
     fn release_inactive_grab(&mut self) {
-        if !self.allowed && self.forwarded.is_empty() && self.consumed.is_empty() {
+        if self.grab_state.should_release_grab(self.allowed) {
             if let Some(grab) = self.keyboard_grab.take() {
                 grab.release();
             }
-            self.keymap_ready = false;
+            self.grab_state.on_grab_released();
             self.keyboard = None;
         }
     }
@@ -737,10 +807,8 @@ pub fn run(options: Options) -> Result<()> {
         method,
         keyboard_grab: None,
         virtual_keyboard,
+        grab_state: GrabForwarding::default(),
         keyboard: None,
-        keymap_ready: false,
-        forwarded: HashSet::new(),
-        consumed: HashSet::new(),
         pending: Pending::default(),
         surrounding: None,
         expect_edit: None,
@@ -921,17 +989,31 @@ impl Dispatch<grab::ZwpInputMethodKeyboardGrabV2, ()> for State {
                 format: WEnum::Value(wl_keyboard::KeymapFormat::XkbV1),
                 fd,
                 size,
-            } => {
-                state.virtual_keyboard.keymap(
-                    wl_keyboard::KeymapFormat::XkbV1 as u32,
-                    fd.as_fd(),
-                    size,
-                );
-                state.keymap_ready = true;
-                state.keyboard = Keyboard::from_keymap(fd.as_fd(), size)
-                    .map_err(|error| eprintln!("caret xkb: {error}"))
-                    .ok();
-            }
+            } => match Keyboard::read_keymap(fd.as_fd(), size) {
+                Ok(raw) => {
+                    state.keyboard = Keyboard::from_keymap_bytes(&raw)
+                        .map_err(|error| eprintln!("caret xkb: {error}"))
+                        .ok();
+                    if state.grab_state.on_keymap(raw) {
+                        state.virtual_keyboard.keymap(
+                            wl_keyboard::KeymapFormat::XkbV1 as u32,
+                            fd.as_fd(),
+                            size,
+                        );
+                    }
+                }
+                Err(error) => {
+                    eprintln!("caret xkb: {error}");
+                    state.keyboard = None;
+                    if state.grab_state.on_keymap_fallback() {
+                        state.virtual_keyboard.keymap(
+                            wl_keyboard::KeymapFormat::XkbV1 as u32,
+                            fd.as_fd(),
+                            size,
+                        );
+                    }
+                }
+            },
             grab::Event::Modifiers {
                 mods_depressed,
                 mods_latched,
@@ -942,7 +1024,7 @@ impl Dispatch<grab::ZwpInputMethodKeyboardGrabV2, ()> for State {
                 if let Some(keyboard) = &state.keyboard {
                     keyboard.modifiers(mods_depressed, mods_latched, mods_locked, group);
                 }
-                if state.keymap_ready {
+                if state.grab_state.on_modifiers(mods_depressed) {
                     state.virtual_keyboard.modifiers(
                         mods_depressed,
                         mods_latched,
@@ -950,16 +1032,17 @@ impl Dispatch<grab::ZwpInputMethodKeyboardGrabV2, ()> for State {
                         group,
                     );
                 }
+                state.release_inactive_grab();
             }
             grab::Event::Key {
                 time,
                 key,
                 state: WEnum::Value(key_state),
                 ..
-            } if state.keymap_ready => {
+            } => {
                 let pressed = key_state == wl_keyboard::KeyState::Pressed;
                 if pressed {
-                    if state.consumed.contains(&key) {
+                    if !state.grab_state.can_handle_press() || state.grab_state.is_consumed(key) {
                         return;
                     }
                     let action = state
@@ -967,13 +1050,13 @@ impl Dispatch<grab::ZwpInputMethodKeyboardGrabV2, ()> for State {
                         .as_ref()
                         .and_then(|keyboard| keyboard.action(key));
                     if action.is_some_and(|action| state.handle_action(action)) {
-                        state.consumed.insert(key);
+                        state.grab_state.mark_consumed(key);
                         return;
                     }
                     if state.selected.take().is_some() {
                         state.dirty = true;
                     }
-                    if state.forwarded.insert(key) {
+                    if state.grab_state.mark_forwarded(key) {
                         if state.allowed
                             && !state
                                 .keyboard
@@ -988,7 +1071,7 @@ impl Dispatch<grab::ZwpInputMethodKeyboardGrabV2, ()> for State {
                         }
                         state.virtual_keyboard.key(time, key, key_state as u32);
                     }
-                } else if !state.consumed.remove(&key) && state.forwarded.remove(&key) {
+                } else if state.grab_state.on_key_release(key) {
                     state.virtual_keyboard.key(time, key, key_state as u32);
                 }
                 state.release_inactive_grab();
@@ -1235,4 +1318,76 @@ impl Dispatch<data_device::ExtDataControlDeviceV1, ()> for State {
     wayland_client::event_created_child!(State, data_device::ExtDataControlDeviceV1, [
         data_device::EVT_DATA_OFFER_OPCODE => (data_offer::ExtDataControlOfferV1, OfferTypes::default())
     ]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GrabForwarding;
+
+    #[test]
+    fn release_for_key_pressed_before_grab_is_forwarded() {
+        let mut grab = GrabForwarding::default();
+        assert!(grab.on_keymap(b"xkb-keymap\0".to_vec()));
+        // Ctrl (29) and T (20) were already pressed before text_input activated.
+        assert!(grab.on_modifiers(4));
+
+        // Releasing T and Ctrl after the grab started must still forward releases.
+        assert!(grab.on_key_release(20));
+        assert!(grab.on_key_release(29));
+        assert!(grab.on_modifiers(0));
+        assert!(grab.should_release_grab(false));
+    }
+
+    #[test]
+    fn release_for_consumed_key_is_not_forwarded() {
+        let mut grab = GrabForwarding::default();
+        assert!(grab.on_keymap(b"xkb-keymap\0".to_vec()));
+        assert!(grab.can_handle_press());
+
+        grab.mark_consumed(15); // Tab
+        assert!(!grab.on_key_release(15));
+        assert!(grab.should_release_grab(false));
+    }
+
+    #[test]
+    fn inactive_grab_waits_for_modifier_release_before_releasing() {
+        let mut grab = GrabForwarding::default();
+        assert!(grab.on_keymap(b"xkb-keymap\0".to_vec()));
+        assert!(grab.mark_forwarded(29));
+        assert!(grab.on_modifiers(4));
+
+        // Focus leaves text input while Ctrl is still held.
+        assert!(!grab.should_release_grab(false));
+
+        // Key(Ctrl, Released) empties `forwarded`, but Modifiers(0) arrives right after.
+        assert!(grab.on_key_release(29));
+        assert!(!grab.should_release_grab(false));
+
+        // Modifiers(0) is still forwarded and then the grab is released cleanly.
+        assert!(grab.on_modifiers(0));
+        assert!(grab.should_release_grab(false));
+        grab.on_grab_released();
+        assert!(!grab.can_handle_press());
+    }
+
+    #[test]
+    fn identical_keymap_is_not_resent_across_grabs() {
+        let mut grab = GrabForwarding::default();
+        assert!(grab.on_keymap(b"us-keymap\0".to_vec()));
+        grab.on_grab_released();
+
+        assert!(!grab.on_keymap(b"us-keymap\0".to_vec()));
+        assert!(grab.can_handle_press());
+        assert!(grab.on_keymap(b"de-keymap\0".to_vec()));
+    }
+
+    #[test]
+    fn release_still_forwards_after_grab_reset_while_vk_has_keymap() {
+        let mut grab = GrabForwarding::default();
+        assert!(grab.on_keymap(b"us-keymap\0".to_vec()));
+        grab.on_grab_released();
+
+        assert!(!grab.can_handle_press());
+        assert!(grab.on_key_release(41)); // Backtick released mid-transition
+    }
 }
