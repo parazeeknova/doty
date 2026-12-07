@@ -1,231 +1,123 @@
 <div align="center">
-
-  <a href="https://github.com/parazeeknova/doty">
-    <img src="assets/banner.gif" alt="Apostrophe wordmark animated with the ttfx Beams effect" width="99%">
+  <a href="https://github.com/parazeeknova/apostrophe">
+    <img src="assets/banner.gif" alt="Apostrophe wordmark animated with the ttfx Beams boot effect" width="100%">
   </a>
-
 </div>
 
-<br />
+# Apostrophe
 
-<a id="what"></a>
-<img src="https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&vCenter=true&width=435&height=25&lines=WHAT?" width="450"/>
+Apostrophe is my NixOS desktop, built around Hyprland, Quickshell, and the `apos` CLI. The flake describes the machine and user environment, while Rust helpers handle desktop actions, maintenance, and local indexing. The banner uses the same [ttfx Beams](https://github.com/omacom/ttfx) frames and palette as the Plymouth boot animation.
 
-Doty is a highly opinionated, fully [declarative](https://nix.dev/manual/nix/2.28/), and reproducible [NixOS](https://nixos.org/manual/nixos/stable/#preface) - [Hyprland](https://wiki.hypr.land) configuration that provides a complete desktop environment with pre-configured applications, services, and workflows. It is designed to be easy to install and maintain, while also being flexible enough to allow for customization and extension. I use it on my personal machine and it is tailored to my workflow, but it can be adapted to suit other users' needs as well. It is a work in progress and I am constantly improving it.
+[Desktop](#desktop) · [Quickshell architecture](#quickshell-architecture) · [Wallpaper Stash](#wallpaper-stash) · [Setup](#setup) · [CLI](#cli) · [Demo index](#demo-index)
 
-It has custom daemons [wabi](https://github.com/parazeeknova/doty/tree/main/wabi), keys, [widgets](https://github.com/parazeeknova/doty/tree/main/modules/features/wm/quickshell), launchers and services out-of-the-box. It is designed to be efficient and lightweight, while also providing a modern and visually appealing desktop environment. It is also designed to be modular and extensible, allowing users to easily add or remove components as needed all done in qml & rust.
+## Desktop
 
-This repository supports two setups depending on the branch:
-- **[NixOS Setup (main branch)](https://github.com/parazeeknova/doty/tree/main)** (Current): A fully declarative system-level and user-level configuration powered by Nix flakes, NixOS modules, and Home Manager.
-This contains latest changes as i've moved to NixOS.
+| Launcher | Control Center |
+| :---: | :---: |
+| <img src="assets/app-launcher.gif" alt="Apostrophe launcher" width="440"> | <img src="assets/control-center.gif" alt="Control Center with screen time, calendar and quick controls" width="230"> |
+| Search apps, windows, files, GitHub repositories, and desktop commands. | Check screen time, notifications, calendar, Pomodoro, and system controls from one panel. |
+| **Stage Manager** | **Wallpaper Switcher** |
+| <img src="assets/stage-manager.gif" alt="Stage Manager switches between live window previews" width="440"> | <img src="assets/wallpaper-switcher.gif" alt="The wallpaper switcher previews three backgrounds in sequence" width="440"> |
+| Open live window previews on the edge of the screen and select one to focus it. | Preview multiple backgrounds on the desktop before committing a selection. |
 
-- **[Arch Linux Setup (arch-dots branch)](https://github.com/parazeeknova/doty/tree/arch-dots)** (Legacy): A GNU Stow-based, distro-agnostic configuration tailored for Arch-based distributions.
+The bar follows the Hyprland layout and workspace. It shrinks to a clock pill on an empty workspace and expands on hover. The wallpaper picker previews images immediately, and Matugen applies the chosen wallpaper palette to the bar, widgets, terminal, and configured apps when you commit. Prepared subject outlines animate into the new background. A separate reveal handles images without a usable subject outline.
 
-<br />
+Apostrophe also includes a notification center with history, a route-aware PipeWire audio panel, clipboard and emoji pickers, screenshot and recording tools, and status panels for Podman, VMs, networking, and system resources. Helium web apps use desktop names and icons in the launcher and notifications.
 
-<a id="features"></a>
-<img src="https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&vCenter=true&width=435&height=25&lines=FEATURES" width="450"/>
+| Action | Default shortcut |
+| --- | --- |
+| Open the launcher | <kbd>Super</kbd> + <kbd>Q</kbd> |
+| Open the workspace picker | <kbd>Super</kbd> + <kbd>Space</kbd> |
+| Toggle Stage Manager | <kbd>Super</kbd> + <kbd>Tab</kbd> |
+| Open the wallpaper switcher | <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>W</kbd> |
+| Open Wallpaper Stash | <kbd>Super</kbd> + <kbd>L</kbd> |
+| Show shortcuts | <kbd>Super</kbd> + <kbd>K</kbd> |
 
-- `[Core]` **Declarative & Reproducible**: Powered by Nix Flakes and Home Manager to ensure your environment is fully reproducible across installations.
-- `[Setup]` **Everything Configured**: Fully customized daemons, keys, widgets, popups, launchers and services out-of-the-box, nix magic. *Yo arch so fat, when she tried to clone this, AUR servers went straight into swap memory.*
-- `[AI]` **AI-Powered (Local) Workflows**: Out-of-the-box integrations for local OCR, Speech-to-Text (STT), and LLMs.
-- `[UI]` **Animated Wallpaper**: Automatically change your wallpaper based on time of day or system events or put an video.
-- `[Utils]` **Screen Time & Focus Mode**: Track your screen time and enable focus mode to block distractions.
-- `[Dev]` **Virtualization Maxx**: Waydroid, Droidbox(ubuntu, fedora, etc), VMware, Qemu/Libvirt all preconfigured for development.
-- `[Theme]` **Matugen Dynamic Theming**: Colors dynamically generated from your active wallpaper to keep your workspace fresh and cohesive.
-- `[Layout]` **Horizontal Scrolling Layout**: Slide through workspace layers in a smooth horizontal layout.
-- `[Design]` **Liquid Glass Aesthetics**: Modern, translucent, and blurred glassmorphism so clean you'll try to wipe your greasy fingerprints off the screen.
-- `[Opinion]` **Highly Opinionated**: Built with a curated layout and toolchain designed for efficiency for developers.
-- `[Widgets]` **Quickshell Popups**: Instant control panels, system sliders, and toggles right at your fingertips.
-- `[System]` **Under the Hood Nix Magic**: Lockfiles ensuring package version consistency across updates.
-- `[Perf]` **Resource Efficient**: Tailored to run light on system resources.
-- `[Modular]` **Modular & Extensible**: Easily add or remove components to suit your workflow.
-- `[Admin]` **Cockpit Integration**: Seamless integration with Cockpit for system management & instant logs.
-- And much more...
+## Quickshell architecture
 
-<br />
+Quickshell combines compositor, desktop-service, and local state to keep its panels in sync. Hyprland supplies the focused output, workspace, window list, and live previews. The bar uses those signals to pick its layout and decide when to collapse. The launcher can focus an existing window, run a command, or open a popup. Long-lived panels such as the launcher and Control Center expose IPC methods so a keybind can reopen them quickly. Rust helpers provide structured status for panels that query local tools or indexes.
 
-<a id="installation"></a>
-<img src="https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&vCenter=true&width=435&height=25&lines=INSTALLATION" width="450"/>
+```mermaid
+flowchart LR
+    H["Hyprland events and live previews"] --> Q["Quickshell bar, launcher, and panels"]
+    I["Keybinds and bar actions"] --> P["Quickshell IPC"]
+    P --> Q
+    D["PipeWire, NetworkManager, Podman, and local indexes"] --> R["Rust status helpers"]
+    R -->|JSON| Q
+    Q -->|Focus a window or run an action| H
+    Q -->|Commit wallpaper| A["apos wallpaper and theme helpers"]
+    A --> M["Matugen palette and desktop theme"]
+    M --> Q
+```
 
-The installation script is designed for a minimal [NixOS](https://nixos.org/manual/nixos/stable/#preface) install with a single user. It will automatically set up the system and user configurations, including all necessary packages, services, and settings, the old Arch Linux setup is still available in the [arch-dots branch](https://github.com/parazeeknova/doty/tree/arch-dots) but the support for it has been discontinued.
+The [Quickshell source](../modules/features/wm/quickshell) contains the QML panels and their IPC entry points. The [Rust workspace](../apos) contains the CLI and status helpers.
 
->[!IMPORTANT]
-> This is a highly opinionated setup, and it is recommended to use it on a fresh NixOS installation & is very big and will take a lot of time to install, so please be patient. It is not recommended to use this on a production machine or a machine with important data. Also before running make sure to check your device related configuration.
+## Wallpaper Stash
 
-To install, execute the following commands:
+[Wallpaper Stash](../modules/features/wm/wallpaper-stash/README.md) sorts images locally. Drop files into `~/Downloads/Input` or use **Add to Stash** in Zen. The watcher waits for downloads to settle and processes them on AC power. An import classifies a preview and preserves the original file bytes. The SQLite index tracks paths, tags, ratings, embeddings, and file operations.
 
-```shell
-git clone --depth 1 https://github.com/parazeeknova/doty
-cd ~/doty
+SigLIP scores general categories, scene details, and composition. PixAI supplies anime tags and ratings, with an optional Camie fallback for unresolved identities. Marqo adds a content-rating check. SHA-256 and perceptual fingerprints detect duplicates. Routing combines model scores and metadata to choose a readable filename and a destination under `~/Pictures/Stash`. Uncertain results and duplicate candidates go to Review. Safe, eligible images can be copied into the wallpaper library from the gallery.
+
+```mermaid
+flowchart TD
+    A["Local inbox or Zen Add to Stash"] --> B["Wait for a complete download and AC power"]
+    B --> C["Inspect image and compare fingerprints"]
+    C -->|Duplicate candidate| D["Review / Duplicates"]
+    C -->|New image| E["Run local models on a preview"]
+    E --> F["Combine scores, source metadata, and routing rules"]
+    F -->|Uncertain| G["Review"]
+    F -->|Classified| H["Named folder in Pictures / Stash"]
+    D --> I["SQLite gallery index"]
+    G --> I
+    H --> I
+    I --> J["Browse, search, bookmark, or copy eligible wallpapers"]
+```
+
+The gallery supports typo-tolerant metadata search and semantic search through local SigLIP embeddings. Models download on first use. Network access is also needed to fetch source images, while the classification and index run locally.
+
+<img src="assets/stash-gallery.gif" alt="Wallpaper Stash gallery browsing and search" width="760">
+
+## Setup
+
+This flake targets my x86-64 NixOS laptop and its `parazeeknova` user. Before building it on another machine, review the [host modules](../modules/hosts/apostrophe) for disks and mounts, boot, GPU, audio, networking, user paths, and secrets. The optional [Arch Linux configuration](https://github.com/parazeeknova/apostrophe/tree/arch-dots) is maintained as a historical branch.
+
+```sh
+git clone https://github.com/parazeeknova/apostrophe.git "$HOME/apostrophe"
+cd "$HOME/apostrophe"
 export NIX_CONFIG='extra-experimental-features = nix-command flakes'
 nixos-rebuild build --flake .#apostrophe
-nixos-rebuild boot --flake .#apostrophe --elevate sudo
 ```
 
-[Tack](https://docs.manic.systems/tack/) manages Doty's dependencies in
-`.tack/pins.toml` and `.tack/pins.lock.json`. Run `doty` for routine
-maintenance. It refreshes Tack and standalone apps, builds and switches to
-the validated generation, then updates the declared global npm packages and
-checks system and user services. After a healthy run it prunes older system
-generations, keeping the latest 12 and the booted generation. Nix collects
-unreferenced store paths after pruning and on its daily timer. The six
-Hyprland plugin sources stay on explicit revisions for compositor compatibility.
+Once the build succeeds and you have reviewed the host configuration, stage it for the next boot with `sudo nixos-rebuild boot --flake .#apostrophe`. Use `make hooks-install` to install the repository hooks and `nix develop` for the pinned development tools.
 
-| Command | Action |
+### Secrets
+
+SOPS and age keep encrypted configuration in [`secrets/secrets.yaml`](../secrets/secrets.yaml). For your own deployment, generate an age key at `~/.config/sops/age/keys.txt`, set its public recipient in [`.sops.yaml`](../.sops.yaml), and encrypt your own YAML for the `secrets/secrets.yaml` path. Keep the private key and plaintext outside the checkout. The [secrets module](../modules/hosts/apostrophe/system/secrets.nix) lists the keys and enables integrations with `apostrophe.secrets.enable`. See the [Wallpaper Stash guide](../modules/features/wm/wallpaper-stash/README.md) for its optional Wallhaven key.
+
+## CLI
+
+[Tack](https://docs.manic.systems/tack/) pins inputs in [`.tack/pins.toml`](../.tack/pins.toml) and [`.tack/pins.lock.json`](../.tack/pins.lock.json). Run `apos` for the routine update and maintenance flow. The CLI finds the enclosing checkout or `~/apostrophe`. Set `APOS_ROOT` to select a different checkout.
+
+| Command | What it does |
 | --- | --- |
-| `doty` | Run the full update and maintenance routine |
-| `doty check [pin ...]` | Preview upstream changes with Tack |
-| `doty update [pin ...]` | Refresh all pins or just the named pins, then build, switch, and update the managed npm packages |
-| `doty update --build-only --no-commit` | Build refreshed pins and leave them for review |
-| `doty build` | Build the current checkout with the existing lockfile |
-| `doty boot` | Build the current checkout and stage it for the next reboot |
-| `doty switch` | Build and activate the current checkout |
-| `doty apps` | Refresh the standalone application definitions |
-| `doty doctor` | Report failed system and user services |
+| `apos check [PIN ...]` | Preview upstream changes. |
+| `apos update [PIN ...]` | Refresh the selected pins, validate the build, and activate it. |
+| `apos update --build-only --no-commit` | Verify an update and leave its pin changes for review. |
+| `apos build` / `apos boot` / `apos switch` | Build the current checkout, stage it for reboot, or activate it. |
+| `apos doctor` / `apos status` | Check services and desktop readiness, or follow update progress. |
+| `apos capture` / `apos record` / `apos view` | Work with screenshots, recordings, OCR, and local media. |
+| `apos launcher` / `apos menu` / `apos webapp` | Use the desktop action catalog and manage web apps. |
 
-`doty` can run from another directory. It finds an enclosing Doty checkout
-or falls back to `~/doty`. Set `DOTY_ROOT` to select another checkout.
-If a Nix update or build fails, Doty restores the dependency files it changed.
-Existing local edits are kept for review. Use `doty build` to validate them.
-Use `make sync` for Wabi development and installation.
+## Demo index
 
-<br />
+| Area | Recordings |
+| --- | --- |
+| Boot and appearance | [Boot banner](assets/banner.gif) · [Color schemes](assets/color-scheme.gif) · [Wallpaper switcher](assets/wallpaper-switcher.gif) · [Subject outline reveal](assets/wallpaper-transition.gif) · [Night Light](assets/night-light.gif) |
+| Windows and navigation | [Launcher](assets/app-launcher.gif) · [Stage Manager](assets/stage-manager.gif) · [Workspace picker](assets/workspaces.gif) · [Workspace overview](assets/workspace-overview.gif) · [Bar expansion](assets/bar-collapse.gif) · [Shortcuts](assets/shortcuts.gif) |
+| Daily tools | [Control Center](assets/control-center.gif) · [Notifications](assets/notifications.gif) · [Clipboard](assets/clipboard.gif) · [Emoji](assets/emoji.gif) · [Media controls](assets/media.gif) · [Wallpaper Stash](assets/stash-gallery.gif) · [World clock](assets/world-clock.gif) |
+| Audio and power | [Volume and Audio FX](assets/volume.gif) · [Volume OSD](assets/volume-osd.gif) · [Brightness](assets/brightness.gif) · [Battery](assets/battery.gif) · [Power profiles](assets/power-profile.gif) · [Power menu](assets/power.gif) |
+| System and connectivity | [System monitor](assets/system.gif) · [System tray](assets/system-tray.gif) · [Wi-Fi](assets/wifi.gif) · [Bluetooth](assets/bluetooth.gif) · [Tailscale](assets/tailscale.gif) · [Ports](assets/ports.gif) · [Podman](assets/podman.gif) · [Virtual machines](assets/virtual.gif) · [GitHub activity](assets/github.gif) |
 
-<a id="updates"></a>
-<img src="https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&vCenter=true&width=435&height=25&lines=UPDATES" width="450"/>
+## Credits
 
-I frequently update the configuration with new features, bug fixes, and improvements. To update your installation, simply run the following command:
-
-```shell
-cd ~/doty
-git pull
-doty
-```
-
-<br />
-
-<a id="secrets"></a>
-<img src="https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&vCenter=true&width=435&height=25&lines=SECRETS%20%26%20SOPS" width="450"/>
-
-Doty manages personal system credentials and API tokens securely using [sops-nix](https://github.com/mic92/sops-nix) and [age](https://github.com/FiloSottile/age) encryption. Secrets are encrypted locally and committed safely to GitHub, so only your authorized machine can decrypt them.
-
-OpenCode uses the Home Manager SOPS secrets `hive-api-key`, `meta-api-key`, `openrouter-api-key`, and `tinyfish-api-key`. Wallpaper Stash uses the system SOPS secret `wallhaven-api-key` when enabled. Enabling `apostrophe.secrets.enable` also provisions the shared GitHub, Context7, OpenRouter, Anthropic, and TinyFish credentials.
-
-### Guide: How to configure secrets for your own setup
-
-If you are cloning this repository for your own machine, you will need to set up your own encrypted secrets:
-
-#### 1. Generate a new Age keypair
-First, generate a local private key on your machine. This key **must remain local** (never committed to Git):
-```shell
-umask 077
-mkdir -p ~/.config/sops/age
-nix shell nixpkgs#age -c age-keygen -o ~/.config/sops/age/keys.txt
-```
-Take note of the printed public key (starts with `age1...`).
-
-#### 2. Update `.sops.yaml`
-Set the public key in [`.sops.yaml`](../.sops.yaml) to the public key you generated.
-```yaml
-keys:
-  - &primary <your_public_key_here>
-creation_rules:
-  - path_regex: secrets/.*\.yaml$
-    key_groups:
-      - age:
-          - *primary
-```
-
-#### 3. Create your unencrypted YAML file
-Keep the editable file at `~/.config/sops/doty-secrets.yaml` with permissions `600`. Use this structure and replace the placeholders with your actual credentials.
-```yaml
-github-token: "replace-me-github"
-context7-api-key: "replace-me-context7"
-openrouter-api-key: "replace-me-openrouter"
-anthropic-api-key: "replace-me-anthropic"
-tinyfish-api-key: "replace-me-tinyfish"
-hive-api-key: "replace-me-hive"
-meta-api-key: "replace-me-meta"
-wallhaven-api-key: "replace-me-wallhaven"
-```
-
-#### 4. Encrypt it using SOPS
-From the repository root, run this after updating the editable file. The encrypted file is replaced only after encryption succeeds.
-```shell
-(
-  encrypted=$(mktemp secrets/.secrets.yaml.XXXXXX) || exit 1
-  trap 'rm -f -- "$encrypted"' EXIT
-  nix shell nixpkgs#sops -c sops --config .sops.yaml encrypt \
-    --filename-override secrets/secrets.yaml \
-    < "$HOME/.config/sops/doty-secrets.yaml" > "$encrypted" &&
-    mv -- "$encrypted" secrets/secrets.yaml
-)
-```
-
-#### 5. Enable secrets and rebuild
-Set `apostrophe.secrets.enable = true;` in the host configuration after adding the required keys, then rebuild:
-```shell
-sudo nixos-rebuild switch --flake .#apostrophe
-```
-
-<br />
-
-<a id="preview"></a>
-<img src="https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&vCenter=true&width=435&height=25&lines=PREVIEW" width="450"/>
-
-![Preview](https://cdn.przknv.cc/doty/anime.png)
-
-| | | | |
-| :---: | :---: | :---: | :---: |
-| **App Launcher**<br><img src="assets/app-launcher.gif" width="250"> | **Battery**<br><img src="assets/battery.gif" width="250"> | **Brightness**<br><img src="assets/brightness.gif" width="250"> | **Emoji**<br><img src="assets/emoji.gif" width="250"> |
-| **GitHub**<br><img src="assets/github.gif" width="250"> | **Media**<br><img src="assets/media.gif" width="250"> | **Podman**<br><img src="assets/podman.gif" width="250"> | **Clipboard**<br><img src="assets/clipboard.gif" width="250"> |
-| **System Info**<br><img src="assets/system.gif" width="250"> | **Virtual Machines**<br><img src="assets/virtual.gif" width="250"> | **Wi-Fi**<br><img src="assets/wifi.gif" width="250"> | **Waydroid**<br><img src="https://cdn.przknv.cc/doty/waydroid.png" width="250"> |
-| **Wallpaper Switcher**<br><img src="assets/wallpaper-switcher.gif" width="250"> | **Control Center**<br><img src="assets/control-center.gif" width="250"> | **Color Schemes**<br><img src="assets/color-scheme.gif" width="250"> | **Screen Capture**<br><img src="https://cdn.przknv.cc/doty/screencapture.png" width="250"> |
-
-| | | | |
-| :---: | :---: | :---: | :---: |
-| **Volume and Audio FX**<br><img src="assets/volume.gif" width="250"> | **Notifications**<br><img src="assets/notifications.gif" width="250" alt="A WhatsApp toast appears and then moves into the notification center"> | **Bar Expansion and Collapse**<br><img src="assets/bar-collapse.gif" width="60"> | **Night Light**<br><img src="assets/night-light.gif" width="120"> |
-
-More recordings are available for the [system tray](assets/system-tray.gif), [power profile](assets/power-profile.gif), [workspace popup](assets/workspaces.gif), [media picker](assets/media-picker.gif), and [volume OSD](assets/volume-osd.gif).
-
-[Bluetooth](assets/bluetooth.gif) · [Ports](assets/ports.gif) · [Power](assets/power.gif) · [Shortcuts](assets/shortcuts.gif) · [Tailscale](assets/tailscale.gif) · [Wallpaper Stash](assets/stash-gallery.gif) · [Workspace Overview](assets/workspace-overview.gif) · [World Clock](assets/world-clock.gif)
-
-**Stage Manager**
-
-![The Stage Manager rail slides in and selecting a live window preview switches workspaces](assets/stage-manager.gif)
-
-**Wallpaper outline transition**
-
-![A cat's outline traces across the previous wallpaper before the new wallpaper appears](assets/wallpaper-transition.gif)
-
-<br />
-
-<a id="themes"></a>
-<img src="https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&vCenter=true&width=435&height=25&lines=THEMES" width="450"/>
-
-| | | | |
-| :---: | :---: | :---: | :---: |
-| ![Preview 17](https://cdn.przknv.cc/doty/t1.png) | ![Preview 18](https://cdn.przknv.cc/doty/t2.png) | ![Preview 19](https://cdn.przknv.cc/doty/t3.png) | ![Preview 20](https://cdn.przknv.cc/doty/t4.png) |
-
-![Preview](https://cdn.przknv.cc/doty/wabi.png)
-
-All application adopt the color scheme based on the current wallpaper. Here are some previews of different wallpapers and their corresponding dynamic themes.
-
-<br />
-
-<a id="credits"></a>
-<img src="https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&vCenter=true&width=435&height=25&lines=CREDITS" width="450"/>
-
-- **[NixOS](https://nixos.org/) & [Nix](https://nixos.org/manual/nix/stable/)** - The foundation of this system, providing a purely functional, declarative package management system & nice docs for [cuda](https://wiki.nixos.org/wiki/CUDA), [nvidia](https://wiki.nixos.org/wiki/NVIDIA), [qemu](https://wiki.nixos.org/wiki/QEMU) & etc.
-- **[Hyprland](https://hyprland.org/)** - A highly customizable, dynamic tiling Wayland compositor with fluid animations.
-- **[Quickshell](https://github.com/outfoxxed/quickshell)** - Framework used to build the responsive, QML-based desktop shell widgets and popups.
-- **[Matugen](https://github.com/InioAsano/matugen)** - The color generation tool that dynamically extracts Material You themes from wallpapers.
-- **[Waydroid](https://github.com/pioner14/Waydroid_on_NixOS)** - Waydroid configuration for nixOS on Hyprland.
-- **[HyDE Project](https://github.com/hyde-project/hyde)** - Very good project for Hyprland configuration and scripts.
-- **[Zen-Wabi](https://github.com/parazeeknova/zen-wabi)** - Matugen-driven dynamic theme for Zen Browser wallpaper-aware, per-site, hot-reloadable themes.
-- And many other open-source projects and libraries that make this configuration like these possible.
-
-<br />
-
-This project is licensed under the MIT & Do whatever the fu* you want license.
+Built with [NixOS](https://nixos.org/), [Home Manager](https://github.com/nix-community/home-manager), [Hyprland](https://hypr.land/), [Quickshell](https://quickshell.org/), [Matugen](https://github.com/InioX/matugen), and [ttfx](https://github.com/omacom/ttfx). The boot artwork attribution is in [`apostrophe.LICENSE`](../modules/features/wm/theming/plymouth/apostrophe.LICENSE). The repository is licensed under the [MIT License](../LICENSE).
