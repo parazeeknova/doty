@@ -8,7 +8,7 @@
 
 <a id="what"></a>
 
-[![WHAT?](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=WHAT%3F)](#what)
+[![WHAT?](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=WHAT%3F)](#what)
 
 **Apostrophe** is my opinionated NixOS desktop, built with Hyprland, Quickshell, and the `apos` CLI. NixOS and Home Manager describe the system and user environment. QML drives the desktop, and Rust handles the launcher, status helpers, maintenance, and local indexing.
 
@@ -21,7 +21,7 @@
 
 <a id="features"></a>
 
-[![FEATURES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=FEATURES)](#features)
+[![FEATURES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=FEATURES)](#features)
 
 - `[Core]` **Declarative setup.** NixOS, Home Manager, and pinned Tack inputs describe the system and applications.
 - `[Desktop]` **Quickshell widgets.** An app and file launcher, Control Center, notification history, clipboard, emoji, and system panels.
@@ -37,7 +37,7 @@
 
 <a id="installation"></a>
 
-[![INSTALLATION](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=INSTALLATION)](#installation)
+[![INSTALLATION](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=INSTALLATION)](#installation)
 
 This flake targets my x86-64 NixOS laptop and its `parazeeknova` user. Before building it on another machine, review the [host modules](../modules/hosts/apostrophe) for disks and mounts, boot, GPU, audio, networking, user paths, and secrets. The optional [Arch Linux configuration](https://github.com/parazeeknova/apostrophe/tree/arch-dots) is maintained as a historical branch.
 
@@ -54,7 +54,7 @@ Once the build succeeds and you have reviewed the host configuration, stage it f
 
 <a id="updates"></a>
 
-[![UPDATES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=UPDATES)](#updates)
+[![UPDATES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=UPDATES)](#updates)
 
 [Tack](https://docs.manic.systems/tack/) pins inputs in [`.tack/pins.toml`](../.tack/pins.toml) and [`.tack/pins.lock.json`](../.tack/pins.lock.json). Run `apos` for the routine update and maintenance flow. The CLI finds the enclosing checkout or `~/apostrophe`. Set `APOS_ROOT` to select a different checkout.
 
@@ -72,7 +72,7 @@ Once the build succeeds and you have reviewed the host configuration, stage it f
 
 <a id="secrets"></a>
 
-[![SECRETS & SOPS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=SECRETS%20%26%20SOPS)](#secrets)
+[![SECRETS & SOPS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=SECRETS%20%26%20SOPS)](#secrets)
 
 SOPS and age keep encrypted configuration in [`secrets/secrets.yaml`](../secrets/secrets.yaml). For your own deployment, generate an age key at `~/.config/sops/age/keys.txt`, set its public recipient in [`.sops.yaml`](../.sops.yaml), and encrypt your own YAML for the `secrets/secrets.yaml` path. Keep the private key and plaintext outside the checkout. The [secrets module](../modules/hosts/apostrophe/system/secrets.nix) lists the keys and enables integrations with `apostrophe.secrets.enable`. See the [Wallpaper Stash guide](../modules/features/wm/wallpaper-stash/README.md) for its optional Wallhaven key.
 
@@ -80,7 +80,7 @@ SOPS and age keep encrypted configuration in [`secrets/secrets.yaml`](../secrets
 
 <a id="preview"></a>
 
-[![PREVIEW](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=PREVIEW)](#preview)
+[![PREVIEW](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=PREVIEW)](#preview)
 
 Click any tile for its full-size GIF.
 
@@ -109,7 +109,7 @@ Click any tile for its full-size GIF.
 
 <a id="themes"></a>
 
-[![THEMES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=THEMES)](#themes)
+[![THEMES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=THEMES)](#themes)
 
 The wallpaper picker previews backgrounds immediately. Committing a selection applies the matching palette across the desktop, including prompts such as Starship. Use **Super+Shift+W** for wallpapers, **Super+Alt+C** for color schemes, and **Super+L** for the Stash gallery.
 
@@ -144,7 +144,7 @@ flowchart LR
 
 <a id="architecture"></a>
 
-[![HOW IT WORKS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=HOW%20IT%20WORKS)](#architecture)
+[![HOW IT WORKS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=HOW%20IT%20WORKS)](#architecture)
 
 ### Quickshell architecture
 
@@ -192,6 +192,6 @@ The gallery supports typo-tolerant metadata search and semantic search through l
 
 <a id="credits"></a>
 
-[![CREDITS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=CREDITS)](#credits)
+[![CREDITS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=CREDITS)](#credits)
 
 Built with [NixOS](https://nixos.org/), [Home Manager](https://github.com/nix-community/home-manager), [Hyprland](https://hypr.land/), [Quickshell](https://quickshell.org/), [Matugen](https://github.com/InioX/matugen), and [ttfx](https://github.com/omacom/ttfx). The boot artwork attribution is in [`apostrophe.LICENSE`](../modules/features/wm/theming/plymouth/apostrophe.LICENSE). The repository is licensed under the [MIT License](../LICENSE).
