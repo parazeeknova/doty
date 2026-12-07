@@ -15,7 +15,7 @@
 - **NixOS** uses the [main branch](https://github.com/parazeeknova/apostrophe/tree/main).
 - **Arch Linux** uses the historical [arch-dots branch](https://github.com/parazeeknova/apostrophe/tree/arch-dots).
 
-[Features](#features) · [Installation](#installation) · [Updates](#updates) · [Secrets](#secrets) · [Previews](#preview) · [Themes](#themes) · [How it works](#architecture)
+[Features](#features) · [Installation](#installation) · [Updates](#updates) · [Secrets](#secrets) · [Previews](#preview) · [Themes](#themes) · [Wallpaper outline](#wallpaper-outline-transition) · [Typing suggestions](#typing-suggestions) · [How it works](#architecture)
 
 <br />
 
@@ -88,23 +88,22 @@ Click any tile for its full-size GIF.
 
 | | | |
 | :---: | :---: | :---: |
-| **Typing Suggestions**<br><a href="assets/caret-suggestions.gif"><img src="assets/previews/caret-suggestions.gif" alt="Typing Suggestions" width="250" height="175"></a> | **Notifications**<br><a href="assets/notifications.gif"><img src="assets/previews/notifications.gif" alt="Notifications" width="250" height="175"></a> | **Workspace Overview**<br><a href="assets/workspace-overview.gif"><img src="assets/previews/workspace-overview.gif" alt="Workspace Overview" width="250" height="175"></a> |
-| **Wallpaper Switcher**<br><a href="assets/wallpaper-switcher.gif"><img src="assets/previews/wallpaper-switcher.gif" alt="Wallpaper Switcher" width="250" height="175"></a> | **Subject Outline**<br><a href="assets/wallpaper-transition.gif"><img src="assets/previews/wallpaper-transition.gif" alt="Subject Outline" width="250" height="175"></a> | **Volume OSD**<br><a href="assets/volume-osd.gif"><img src="assets/previews/volume-osd.gif" alt="Volume OSD" width="250" height="175"></a> |
-| **Brightness**<br><a href="assets/brightness.gif"><img src="assets/previews/brightness.gif" alt="Brightness" width="250" height="175"></a> | **Wi-Fi**<br><a href="assets/wifi.gif"><img src="assets/previews/wifi.gif" alt="Wi-Fi" width="250" height="175"></a> | **Bluetooth**<br><a href="assets/bluetooth.gif"><img src="assets/previews/bluetooth.gif" alt="Bluetooth" width="250" height="175"></a> |
-| **Tailscale**<br><a href="assets/tailscale.gif"><img src="assets/previews/tailscale.gif" alt="Tailscale" width="250" height="175"></a> | **Virtual Machines**<br><a href="assets/virtual.gif"><img src="assets/previews/virtual.gif" alt="Virtual Machines" width="250" height="175"></a> | **GitHub Activity**<br><a href="assets/github.gif"><img src="assets/previews/github.gif" alt="GitHub Activity" width="250" height="175"></a> |
-| **System Monitor**<br><a href="assets/system.gif"><img src="assets/previews/system.gif" alt="System Monitor" width="250" height="175"></a> | **System Tray**<br><a href="assets/system-tray.gif"><img src="assets/previews/system-tray.gif" alt="System Tray" width="250" height="175"></a> |  |
+| **Notifications**<br><a href="assets/notifications.gif"><img src="assets/previews/notifications.gif" alt="Notifications" width="250" height="175"></a> | **Workspace Overview**<br><a href="assets/workspace-overview.gif"><img src="assets/previews/workspace-overview.gif" alt="Workspace Overview" width="250" height="175"></a> | **Tiled and Floating Bar**<br><a href="assets/terminal-bar.gif"><img src="assets/previews/terminal-bar.gif" alt="The bar expands with a tiled terminal and shrinks when it floats" width="250" height="175"></a> |
+| **Wallpaper Switcher**<br><a href="assets/wallpaper-switcher.gif"><img src="assets/previews/wallpaper-switcher.gif" alt="Wallpaper Switcher" width="250" height="175"></a> | **Volume OSD**<br><a href="assets/volume-osd.gif"><img src="assets/previews/volume-osd.gif" alt="Volume OSD" width="250" height="175"></a> | **Brightness**<br><a href="assets/brightness.gif"><img src="assets/previews/brightness.gif" alt="Brightness" width="250" height="175"></a> |
+| **Wi-Fi**<br><a href="assets/wifi.gif"><img src="assets/previews/wifi.gif" alt="Wi-Fi" width="250" height="175"></a> | **Bluetooth**<br><a href="assets/bluetooth.gif"><img src="assets/previews/bluetooth.gif" alt="Bluetooth" width="250" height="175"></a> | **Tailscale**<br><a href="assets/tailscale.gif"><img src="assets/previews/tailscale.gif" alt="Tailscale" width="250" height="175"></a> |
+| **Virtual Machines**<br><a href="assets/virtual.gif"><img src="assets/previews/virtual.gif" alt="Virtual Machines" width="250" height="175"></a> | **GitHub Activity**<br><a href="assets/github.gif"><img src="assets/previews/github.gif" alt="GitHub Activity" width="250" height="175"></a> | **System Monitor**<br><a href="assets/system.gif"><img src="assets/previews/system.gif" alt="System Monitor" width="250" height="175"></a> |
+| **System Tray**<br><a href="assets/system-tray.gif"><img src="assets/previews/system-tray.gif" alt="System Tray" width="250" height="175"></a> |  |  |
 
 ### Portrait previews
 
 | | | |
 | :---: | :---: | :---: |
 | **App Launcher**<br><a href="assets/app-launcher.gif"><img src="assets/previews/app-launcher.gif" alt="App Launcher" width="180" height="240"></a> | **Stage Manager**<br><a href="assets/stage-manager.gif"><img src="assets/previews/stage-manager.gif" alt="Stage Manager" width="180" height="240"></a> | **Control Center**<br><a href="assets/control-center.gif"><img src="assets/previews/control-center.gif" alt="Control Center" width="180" height="240"></a> |
-| **Clipboard**<br><a href="assets/clipboard.gif"><img src="assets/previews/clipboard.gif" alt="Clipboard" width="180" height="240"></a> | **Workspace Picker**<br><a href="assets/workspaces.gif"><img src="assets/previews/workspaces.gif" alt="Workspace Picker" width="180" height="240"></a> | **Bar Expansion**<br><a href="assets/bar-collapse.gif"><img src="assets/previews/bar-collapse.gif" alt="Bar Expansion" width="180" height="240"></a> |
-| **Wallpaper Stash**<br><a href="assets/stash-gallery.gif"><img src="assets/previews/stash-gallery.gif" alt="Wallpaper Stash" width="180" height="240"></a> | **Volume & Audio FX**<br><a href="assets/volume.gif"><img src="assets/previews/volume.gif" alt="Volume & Audio FX" width="180" height="240"></a> | **Media Controls**<br><a href="assets/media.gif"><img src="assets/previews/media.gif" alt="Media Controls" width="180" height="240"></a> |
-| **Battery**<br><a href="assets/battery.gif"><img src="assets/previews/battery.gif" alt="Battery" width="180" height="240"></a> | **Power Profiles**<br><a href="assets/power-profile.gif"><img src="assets/previews/power-profile.gif" alt="Power Profiles" width="180" height="240"></a> | **Podman**<br><a href="assets/podman.gif"><img src="assets/previews/podman.gif" alt="Podman" width="180" height="240"></a> |
-| **Ports**<br><a href="assets/ports.gif"><img src="assets/previews/ports.gif" alt="Ports" width="180" height="240"></a> | **Emoji Picker**<br><a href="assets/emoji.gif"><img src="assets/previews/emoji.gif" alt="Emoji Picker" width="180" height="240"></a> | **Shortcuts**<br><a href="assets/shortcuts.gif"><img src="assets/previews/shortcuts.gif" alt="Shortcuts" width="180" height="240"></a> |
-| **World Clock**<br><a href="assets/world-clock.gif"><img src="assets/previews/world-clock.gif" alt="World Clock" width="180" height="240"></a> | **Power Menu**<br><a href="assets/power.gif"><img src="assets/previews/power.gif" alt="Power Menu" width="180" height="240"></a> | **Night Light**<br><a href="assets/night-light.gif"><img src="assets/previews/night-light.gif" alt="Night Light" width="180" height="240"></a> |
-| **Color Schemes**<br><a href="assets/color-scheme.gif"><img src="assets/previews/color-scheme.gif" alt="Color Schemes" width="180" height="240"></a> |  |  |
+| **Clipboard**<br><a href="assets/clipboard.gif"><img src="assets/previews/clipboard.gif" alt="Clipboard" width="180" height="240"></a> | **Workspace Picker**<br><a href="assets/workspaces.gif"><img src="assets/previews/workspaces.gif" alt="Workspace Picker" width="180" height="240"></a> | **Wallpaper Stash**<br><a href="assets/stash-gallery.gif"><img src="assets/previews/stash-gallery.gif" alt="Wallpaper Stash" width="180" height="240"></a> |
+| **Volume & Audio FX**<br><a href="assets/volume.gif"><img src="assets/previews/volume.gif" alt="Volume & Audio FX" width="180" height="240"></a> | **Media Controls**<br><a href="assets/media.gif"><img src="assets/previews/media.gif" alt="Media Controls" width="180" height="240"></a> | **Battery**<br><a href="assets/battery.gif"><img src="assets/previews/battery.gif" alt="Battery" width="180" height="240"></a> |
+| **Power Profiles**<br><a href="assets/power-profile.gif"><img src="assets/previews/power-profile.gif" alt="Power Profiles" width="180" height="240"></a> | **Podman**<br><a href="assets/podman.gif"><img src="assets/previews/podman.gif" alt="Podman" width="180" height="240"></a> | **Ports**<br><a href="assets/ports.gif"><img src="assets/previews/ports.gif" alt="Ports" width="180" height="240"></a> |
+| **Emoji Picker**<br><a href="assets/emoji.gif"><img src="assets/previews/emoji.gif" alt="Emoji Picker" width="180" height="240"></a> | **Shortcuts**<br><a href="assets/shortcuts.gif"><img src="assets/previews/shortcuts.gif" alt="Shortcuts" width="180" height="240"></a> | **World Clock**<br><a href="assets/world-clock.gif"><img src="assets/previews/world-clock.gif" alt="World Clock" width="180" height="240"></a> |
+| **Power Menu**<br><a href="assets/power.gif"><img src="assets/previews/power.gif" alt="Power Menu" width="180" height="240"></a> | **Night Light**<br><a href="assets/night-light.gif"><img src="assets/previews/night-light.gif" alt="Night Light" width="180" height="240"></a> | **Color Schemes**<br><a href="assets/color-scheme.gif"><img src="assets/previews/color-scheme.gif" alt="Color Schemes" width="180" height="240"></a> |
 
 <br />
 
@@ -113,6 +112,33 @@ Click any tile for its full-size GIF.
 [![THEMES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=686c5b&width=435&height=40&lines=THEMES)](#themes)
 
 The wallpaper picker previews backgrounds immediately. Committing a selection applies the matching palette across the desktop, including prompts such as Starship. Use **Super+Shift+W** for wallpapers, **Super+Alt+C** for color schemes, and **Super+L** for the Stash gallery.
+
+<br />
+
+## Wallpaper outline transition
+
+<img src="assets/wallpaper-transition.gif" alt="A cat’s outline traces across the old wallpaper, then fills in before the background appears" width="760">
+
+1. The wallpaper watcher prepares a thumbnail and runs BiRefNet General Lite locally through rembg to get a foreground mask. It keeps the model under `~/.local/share/apos/wallpaper-outline`. [BiRefNet Lite model card](https://huggingface.co/ZhengPeng7/BiRefNet_lite) · [rembg model list](https://github.com/danielgatis/rembg#models)
+2. Rust validates the mask, traces the larger contours, and builds a map that tells the renderer when to reveal each pixel. The watcher caches the map next to the wallpaper thumbnails and rebuilds it when the source changes. [Outline generation](../apos/src/wallpaper/outline.rs)
+3. When the wallpaper changes, the Quickshell shader traces the contour, fills the subject inward, then reveals the surrounding scene outward. If the mask has no clear subject, or the wallpaper is on the outline exclusion list, a committed switch uses the pixel-colony reveal and the picker preview uses a short fade. [Quickshell transition](../modules/features/wm/quickshell/wallpaper_transition)
+
+## Typing suggestions
+
+<img src="assets/caret-suggestions.gif" alt="Typing a word prefix brings up three suggestions, and Tab inserts the center choice" width="610">
+
+1. The Wayland input method receives the text and caret position from a supported field. The Rust predictor uses bundled word frequencies, word pairs, and spelling data to propose completions, corrections, and next words. The optional local dictionary learns from use. [Caret source](../modules/features/wm/caret-suggestions) · [Language data sources](../modules/features/wm/caret-suggestions/data/SOURCES)
+2. When neural reranking is enabled, SmolLM2-135M scores candidates using the typing context. Nix pins the 4-bit ONNX graph, its weights, and the tokenizer. [SmolLM2-135M model card](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) · [Pinned ONNX export](https://huggingface.co/onnx-community/SmolLM2-135M-ONNX/tree/d0ae6834f1df45e0e95b5fdae95e536f9ca7cd3f)
+3. Quickshell draws the strip at the caret. With `apos.caretSuggestions.tabCenter` enabled, **Tab** accepts the center candidate in a supported text field. The input method checks that the suggestion still matches the current text before committing it. Inference runs locally, and fields marked as sensitive or hidden bypass suggestions. [Input handling](../modules/features/wm/caret-suggestions/src/wayland.rs) · [Quickshell popup](../modules/features/wm/quickshell/caret_suggestions/shell.qml)
+
+```mermaid
+flowchart LR
+    T["Wayland text input"] --> P["Local completion and spelling predictor"]
+    L["Optional neural reranking and learned words"] --> P
+    P --> Q["Quickshell caret popup"]
+    Q --> S["Selected suggestion"]
+    S -->|Commit to the focused field| T
+```
 
 <br />
 
@@ -138,19 +164,6 @@ flowchart LR
 ```
 
 The [Quickshell source](../modules/features/wm/quickshell) contains the QML panels and their IPC entry points. The [Rust workspace](../apos) contains the CLI and status helpers.
-
-### Caret suggestions
-
-The [Apostrophe caret input method](../modules/features/wm/caret-suggestions) offers word completions, spelling corrections, and next-word suggestions near the cursor in supported Wayland text fields. A Rust predictor ranks candidates from local language data. Optional SmolLM2 reranking and a local user dictionary adapt the ranking to context and usage. Quickshell renders the suggestions, and the input method inserts a candidate when you select it. This host enables Tab acceptance for the center suggestion. Fields that Wayland marks as hidden or sensitive bypass suggestions.
-
-```mermaid
-flowchart LR
-    T["Wayland text input"] --> P["Local completion and spelling predictor"]
-    L["Optional neural reranking and learned words"] --> P
-    P --> Q["Quickshell caret popup"]
-    Q --> S["Selected suggestion"]
-    S -->|Commit to the focused field| T
-```
 
 ### Wallpaper Stash
 
