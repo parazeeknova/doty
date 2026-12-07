@@ -19,6 +19,9 @@
 [![Wallpaper outline](https://img.shields.io/badge/Wallpaper%20outline-D9C76F?style=flat-square)](#wallpaper-outline-transition)
 [![Typing suggestions](https://img.shields.io/badge/Typing%20suggestions-D9C76F?style=flat-square)](#typing-suggestions)
 [![How it works](https://img.shields.io/badge/How%20it%20works-D9C76F?style=flat-square)](#architecture)
+[![Web apps](https://img.shields.io/badge/Web%20apps-D9C76F?style=flat-square)](#web-apps)
+[![Hyprland plugins](https://img.shields.io/badge/Hyprland%20plugins-D9C76F?style=flat-square)](#plugins)
+[![Credits](https://img.shields.io/badge/Credits-D9C76F?style=flat-square)](#credits)
 
 <div align="center">
   <img src="assets/previews/preview.png" alt="Apostrophe desktop preview" width="90%">
@@ -32,11 +35,13 @@
 
 - `[Layout]` **Hyprland workspaces and Stage Manager.** Scroll through your tiling layout or pick a live window preview. The bar expands on hover and collapses on empty workspaces.
 - `[Theme]` **Dynamic desktop colors.** Matugen applies wallpaper palettes to the bar, widgets, Starship, and configured apps. The wallpaper switcher supports live previews and subject-outline transitions.
+- `[Theme]` **Glass mode.** Press **Super+Shift+O** to toggle translucent Quickshell panels and Hyprland blur and glass effects. The setting is restored on login.
+- `[Apps]` **Custom web apps.** Launch ChatGPT, Gemini, WhatsApp, X, and YouTube Music as desktop windows with app icons and readable notification names. Install your own sites with `apos webapp install`. [Web apps](#web-apps)
 - `[Local AI]` **Caret suggestions and image sorting.** Get completions and spelling suggestions while typing, and organize your wallpaper library with local models.
 - `[Audio]` **PipeWire controls.** Per-app volume, input effects, output profiles, loudness, crossfeed, surround, and AutoEQ.
 - `[Tools]` **Capture and media.** Screenshots, OCR, screen recording, media controls, and a color picker.
 - `[Virtualization]` **Containers and VMs.** Desktop panels for Podman, VMware, and KVM/QEMU, plus Windows VM.
-- `[Boot]` **Plymouth.** The animated wordmark in the banner uses the boot theme’s.
+- `[Boot]` **Plymouth.** The README banner uses the boot theme’s ttfx Beams animation.
 
 <br />
 
@@ -194,8 +199,50 @@ The gallery supports typo-tolerant metadata search and semantic search through l
 
 <br />
 
+<a id="web-apps"></a>
+
+[![WEB APPS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=WEB%20APPS)](#web-apps)
+
+Apostrophe ships desktop entries for **ChatGPT**, **Gemini**, **WhatsApp**, **X**, and **YouTube Music**. They open in Helium app windows and appear by name in the **Super+Q** launcher. The presets use bundled icons, and Quickshell maps browser notification identifiers to the app’s display name. WhatsApp and YouTube Music can also be opened and hidden from the system tray. [Helium](https://github.com/imputnet/helium) · [Web app presets and installer](../apos/src/bin/desktop/webapp.rs)
+
+Run `apos webapp install` for the interactive installer, or provide a name and URL directly.
+
+```sh
+apos webapp install "Docs" https://example.org
+apos webapp preset youtube-music
+apos webapp autostart
+```
+
+<br />
+
+<a id="plugins"></a>
+
+[![HYPRLAND PLUGINS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=HYPRLAND%20PLUGINS)](#plugins)
+
+Apostrophe builds its Hyprland plugins from pinned sources and applies local patches for the desktop layout, theme, and capture workflows. [Plugin configuration](../modules/features/wm/hyprland/plugins.nix) · [Pinned upstream revisions](../.tack/pins.toml)
+
+| Plugin | What it does in Apostrophe |
+| --- | --- |
+| [Layout Mode](../modules/features/wm/hyprland/layoutmode) | Apostrophe’s in-tree plugin switches between the tiling and floating desktop layouts and keeps the bar and overviews in sync. |
+| [Scroll Overview](https://github.com/yayuuu/hyprland-scroll-overview) | Shows the scrolling workspace layout for **Alt+Tab**. |
+| [hymission](https://github.com/gfhdhytghd/hymission) | Provides a Mission Control-style overview of workspaces and windows. |
+| [Hyprglass](https://github.com/hyprnux/hyprglass) | Adds the compositor’s glass effects for windows and layers. |
+| [Dynamic Cursors](https://github.com/VirtCode/hypr-dynamic-cursors) | Animates the cursor and makes it easier to find by shaking it. |
+| [hypr-edgehover](https://github.com/gfhdhytghd/hypr-edgehover) | Forwards pointer movement across gaps at window edges. |
+| [Hyprbars](https://github.com/hyprwm/hyprland-plugins/tree/main/hyprbars) | Adds title bars to floating windows in this setup. |
+| [HyprCapture](https://github.com/gfhdhytghd/HyprCapture) | Provides the capture overlay. Local patches integrate Matugen colors, screenshot history, notifications, and thumbnail viewing. |
+
+<br />
+
 <a id="credits"></a>
 
 [![CREDITS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=CREDITS)](#credits)
 
-Built with [NixOS](https://nixos.org/), [Home Manager](https://github.com/nix-community/home-manager), [Hyprland](https://hypr.land/), [Quickshell](https://quickshell.org/), [Matugen](https://github.com/InioX/matugen), and [ttfx](https://github.com/omacom/ttfx). The boot artwork attribution is in [`apostrophe.LICENSE`](../modules/features/wm/theming/plymouth/apostrophe.LICENSE). The repository is licensed under the [MIT License](../LICENSE).
+- **NixOS and Home Manager** provide the declarative system and user configuration. [NixOS](https://nixos.org/) · [Home Manager](https://github.com/nix-community/home-manager)
+- **Hyprland and Quickshell** provide the Wayland compositor and the QML framework for the bar, widgets, and overlays. [Hyprland](https://hypr.land/) · [Quickshell](https://quickshell.org/)
+- **Matugen and Helium** provide wallpaper-derived color palettes and the browser behind the web apps. [Matugen](https://github.com/InioX/matugen) · [Helium](https://github.com/imputnet/helium)
+- **Omarchy and Omacom** provide inspiration for the desktop and several packaged apps. The boot wordmark adapts letters from Omarchy, and Omacom’s ttfx renders the Beams animation. [Omarchy](https://github.com/omacom/omarchy) · [Omacom](https://github.com/omacom) · [ttfx](https://github.com/omacom/ttfx) · [Boot artwork attribution](../modules/features/wm/theming/plymouth/apostrophe.LICENSE)
+- **ChrisBuilds** created TerminalTextEffects, the original project that ttfx ports to Rust. [TerminalTextEffects](https://github.com/ChrisBuilds/terminaltexteffects)
+- **Hyprland plugin authors** maintain the upstream projects listed in the [plugins section](#plugins).
+
+Apostrophe is released under the [MIT License](../LICENSE).
