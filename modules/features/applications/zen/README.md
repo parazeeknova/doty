@@ -1,4 +1,14 @@
-# Zen Browser + matugen dynamic theming
+<div align="center">
+  <a href="../../../../.github/README.md">
+    <img src="../../../../.github/assets/banner.gif" alt="Apostrophe wordmark animated with the ttfx Beams boot effect" width="100%">
+  </a>
+</div>
+
+<br />
+
+<a id="zen-browser--matugen-dynamic-theming"></a>
+
+[![Zen Browser + matugen dynamic theming](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=555&height=30&lines=ZEN%20BROWSER%20%2B%20MATUGEN%20DYNAMIC%20THEMING)](#zen-browser--matugen-dynamic-theming)
 
 A write-up of how I (finally) got my matugen palette to drive my Zen Browser
 theme live, in both chrome (sidebar, tabs, popups) **and** web content
@@ -10,7 +20,11 @@ the same problem. Either way: sorry, this took a while.
 
 ---
 
-## The goal
+<br />
+
+<a id="the-goal"></a>
+
+[![The goal](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=THE%20GOAL)](#the-goal)
 
 I have a Hyprland setup driven by [apos](https://github.com/), a Rust
 theme switcher. It already produces a matugen palette and a colors.json
@@ -26,7 +40,11 @@ Last bullet is the one that killed the obvious approach.
 
 ---
 
-## What I have to work with
+<br />
+
+<a id="what-i-have-to-work-with"></a>
+
+[![What I have to work with](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=WHAT%20I%20HAVE%20TO%20WORK%20WITH)](#what-i-have-to-work-with)
 
 - Zen Browser installed at `/opt/zen-browser-bin/` (root-owned package build).
 - Two profiles: `v1oocp83.Default (release)` and `oxw0c1nv.Default Profile`.
@@ -39,7 +57,11 @@ Last bullet is the one that killed the obvious approach.
 
 ---
 
-## The journey (the long part)
+<br />
+
+<a id="the-journey-the-long-part"></a>
+
+[![The journey (the long part)](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=THE%20JOURNEY%20%28THE%20LONG%20PART%29)](#the-journey-the-long-part)
 
 ### Phase 1: the "obvious" approach — just template-substitute the CSS
 
@@ -252,7 +274,11 @@ Logs are readable now.
 
 ---
 
-## What worked
+<br />
+
+<a id="what-worked"></a>
+
+[![What worked](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=WHAT%20WORKED)](#what-worked)
 
 - **fx-autoconfig** for injecting `userChrome.css`, `userContent.css`,
   and `*.uc.js` into Zen.
@@ -276,7 +302,11 @@ Logs are readable now.
   don't need to be touched. When the user switches to them, the
   actor child reads current prefs and applies the latest theme.
 
-## What didn't work
+<br />
+
+<a id="what-didnt-work"></a>
+
+[![What didn't work](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=WHAT%20DIDN%27T%20WORK)](#what-didnt-work)
 
 - **Data: URIs for actor `esModuleURI` or for sheet registration.**
   Hard crashes. Don't.
@@ -297,7 +327,11 @@ Logs are readable now.
 
 ---
 
-## Final architecture
+<br />
+
+<a id="final-architecture"></a>
+
+[![Final architecture](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=FINAL%20ARCHITECTURE)](#final-architecture)
 
 ```
 ┌─────────────────────┐  writes           ┌────────────────────────────┐
@@ -341,7 +375,11 @@ triggers the whole chain.
 
 ---
 
-## File map (source → deployed)
+<br />
+
+<a id="file-map-source--deployed"></a>
+
+[![File map (source → deployed)](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=FILE%20MAP%20%28SOURCE%20%E2%86%92%20DEPLOYED%29)](#file-map-source--deployed)
 
 | Source | Deployed at | Role |
 | --- | --- | --- |
@@ -361,7 +399,11 @@ Generated at runtime (not in source):
 
 ---
 
-## How to use it
+<br />
+
+<a id="how-to-use-it"></a>
+
+[![How to use it](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=HOW%20TO%20USE%20IT)](#how-to-use-it)
 
 ### Manual theme switch
 
@@ -417,7 +459,11 @@ alongside the file log.
 
 ---
 
-## Known gotchas (so I don't re-learn them)
+<br />
+
+<a id="known-gotchas-so-i-dont-re-learn-them"></a>
+
+[![Known gotchas (so I don't re-learn them)](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=600&height=30&lines=KNOWN%20GOTCHAS%20%28SO%20I%20DON%27T%20RE-LEARN%20THEM%29)](#known-gotchas-so-i-dont-re-learn-them)
 
 1. **`make sync` can fail silently** if any of the deployed binaries
    is busy. Always check `ls -la ~/apostrophe/modules/scripts/theme_switcher` and
@@ -466,7 +512,11 @@ alongside the file log.
 
 ---
 
-## What's still rough
+<br />
+
+<a id="whats-still-rough"></a>
+
+[![What's still rough](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=WHAT%27S%20STILL%20ROUGH)](#whats-still-rough)
 
 - **No form-control theming in userChrome.css.** I deliberately kept
   the `:root` color tokens off bare `button`, `image`, etc. selectors,
@@ -493,7 +543,11 @@ alongside the file log.
 
 ---
 
-## Lessons (in case it helps someone else)
+<br />
+
+<a id="lessons-in-case-it-helps-someone-else"></a>
+
+[![Lessons (in case it helps someone else)](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=585&height=30&lines=LESSONS%20%28IN%20CASE%20IT%20HELPS%20SOMEONE%20ELSE%29)](#lessons-in-case-it-helps-someone-else)
 
 1. **If you're fighting the platform, you're probably using the
    wrong mechanism.** The data: URI crash era was me trying to
@@ -520,7 +574,11 @@ alongside the file log.
 
 ---
 
-## TL;DR
+<br />
+
+<a id="tldr"></a>
+
+[![TL;DR](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=TL%3BDR)](#tldr)
 
 - Switcher writes `matugen-vars.json`.
 - `matugen-bridge.uc.js` polls it, sets `matugen.theme.*` prefs.

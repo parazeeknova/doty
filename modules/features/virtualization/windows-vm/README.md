@@ -1,4 +1,14 @@
-# Windows 11 VM
+<div align="center">
+  <a href="../../../../.github/README.md">
+    <img src="../../../../.github/assets/banner.gif" alt="Apostrophe wordmark animated with the ttfx Beams boot effect" width="100%">
+  </a>
+</div>
+
+<br />
+
+<a id="windows-11-vm"></a>
+
+[![Windows 11 VM](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=WINDOWS%2011%20VM)](#windows-11-vm)
 
 On apostrophe, open **Windows 11 VM** from **Meta+Q** or choose **install**
 in the Virtual Machines popup. The first launch uses the single Windows 11
@@ -16,7 +26,11 @@ running after disconnection. The popup shows setup and power state and
 can stop the guest. The same actions are available with
 `apos-windows-vm status`, `stop`, `console`, and `logs`.
 
-## Host configuration
+<br />
+
+<a id="host-configuration"></a>
+
+[![Host configuration](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=HOST%20CONFIGURATION)](#host-configuration)
 
 Import `inputs.apostrophe.nixosModules.aposWindowsVm` in an x86-64 NixOS host
 and set `apos.windowsVm.enable = true;`. KVM must be accessible to the
@@ -47,7 +61,11 @@ from the share. Guest networking supports outbound access.
 [Dockur environment variables](https://github.com/dockur/windows/blob/v6.06/docs/environment.md) ·
 [FreeRDP SDL client](https://man.archlinux.org/man/extra/freerdp/sdl-freerdp3.1.en)
 
-## Guest profile
+<br />
+
+<a id="guest-profile"></a>
+
+[![Guest profile](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=GUEST%20PROFILE)](#guest-profile)
 
 Apostrophe enables `apos.windowsVm.trimGuest` and
 `apos.windowsVm.disableWindowsUpdate`. Either option attaches a read-only

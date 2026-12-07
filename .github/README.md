@@ -84,7 +84,24 @@ Once the build succeeds and you have reviewed the host configuration, stage it f
 
 [![SECRETS & SOPS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=SECRETS%20%26%20SOPS)](#secrets)
 
-SOPS and age keep encrypted configuration in [`secrets/secrets.yaml`](../secrets/secrets.yaml). For your own deployment, generate an age key at `~/.config/sops/age/keys.txt`, set its public recipient in [`.sops.yaml`](../.sops.yaml), and encrypt your own YAML for the `secrets/secrets.yaml` path. Keep the private key and plaintext outside the checkout. The [secrets module](../modules/hosts/apostrophe/system/secrets.nix) lists the keys and enables integrations with `apostrophe.secrets.enable`. See the [Wallpaper Stash guide](../modules/features/wm/wallpaper-stash/README.md) for its optional Wallhaven key.
+SOPS and age keep encrypted configuration in [`secrets/secrets.yaml`](../secrets/secrets.yaml). For your own deployment, generate an age key at `~/.config/sops/age/keys.txt`, set its public recipient in [`.sops.yaml`](../.sops.yaml), and encrypt your own YAML for the `secrets/secrets.yaml` path. Keep the private key and plaintext outside the checkout.
+
+The full Apostrophe configuration declares these ten keys. Home Manager declares the OpenCode, Pi, and Hermes MCP credentials independently of the `apostrophe.secrets.enable` flag.
+
+| YAML key | Used by | Declared when |
+| --- | --- | --- |
+| `github-token` | GitHub integrations in Claude and Codex | `apostrophe.secrets.enable` |
+| `context7-api-key` | Context7 documentation lookups in Claude and Codex | `apostrophe.secrets.enable` |
+| `openrouter-api-key` | OpenRouter access for OpenCode and Codex | OpenCode, also declared by `apostrophe.secrets.enable` |
+| `anthropic-api-key` | Claude access to the Anthropic API | `apostrophe.secrets.enable` |
+| `tinyfish-api-key` | TinyFish integration for OpenCode, Claude, Codex, and Hermes | OpenCode, also declared by `apostrophe.secrets.enable` |
+| `wallhaven-api-key` | Wallpaper Stash requests for restricted Wallhaven images | `apos.wallpaperStash.enable` |
+| `hive-api-key` | Hive requests from OpenCode | OpenCode |
+| `meta-api-key` | Meta API access from OpenCode | OpenCode |
+| `openobserve-authorization` | Authorization header for the OpenObserve MCP server | Pi and Hermes MCP configuration |
+| `dokploy-api-key` | API key for the Dokploy MCP server | Pi and Hermes MCP configuration |
+
+Public Wallhaven downloads work without a usable API key. The NixOS Stash module still declares the SOPS entry when enabled. [System secrets module](../modules/hosts/apostrophe/system/secrets.nix) · [OpenCode module](../modules/features/shell/opencode/default.nix) · [Pi and Hermes module](../modules/features/llms/default.nix) · [Wallpaper Stash setup](../modules/features/wm/wallpaper-stash/README.md)
 
 <br />
 

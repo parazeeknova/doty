@@ -1,4 +1,14 @@
-# Apostrophe pre-commit checks
+<div align="center">
+  <a href="../.github/README.md">
+    <img src="../.github/assets/banner.gif" alt="Apostrophe wordmark animated with the ttfx Beams boot effect" width="100%">
+  </a>
+</div>
+
+<br />
+
+<a id="apostrophe-pre-commit-checks"></a>
+
+[![Apostrophe pre-commit checks](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=APOSTROPHE%20PRE-COMMIT%20CHECKS)](#apostrophe-pre-commit-checks)
 
 Run `make hooks-install` once per clone. Git compiles and caches the Rust
 runner on first use. The hook loads the pinned Nix development shell when it
@@ -28,7 +38,11 @@ and Quickshell loads `shell.qml` as its entry point. Cargo manifests and upstrea
 loader files follow their external filename conventions. Existing Apos command
 names and preset IDs keep their spellings.
 
-## Notification helpers
+<br />
+
+<a id="notification-helpers"></a>
+
+[![Notification helpers](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=NOTIFICATION%20HELPERS)](#notification-helpers)
 
 Apostrophe's Hyprland session adds the packaged `Apos.Notifications` module to Qt's
 import path. To try a local build in the current session, run

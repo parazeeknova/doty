@@ -1,4 +1,14 @@
-# Wallpaper Stash
+<div align="center">
+  <a href="../../../../.github/README.md">
+    <img src="../../../../.github/assets/banner.gif" alt="Apostrophe wordmark animated with the ttfx Beams boot effect" width="100%">
+  </a>
+</div>
+
+<br />
+
+<a id="wallpaper-stash"></a>
+
+[![Wallpaper Stash](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=WALLPAPER%20STASH)](#wallpaper-stash)
 
 In Zen, right-click a web image and select **Add to Stash** to queue it in `~/Downloads/Input` without a save dialog. For Wallhaven wallpapers and thumbnails, Stash downloads the full-resolution original and uses the Wallhaven category, tags, and available page title alongside the local models. It keeps the source details in the index for search and reclassification.
 
@@ -16,7 +26,11 @@ The service waits for downloads to settle and processes up to 64 at a time, shar
 
 During a desktop session, Apostrophe shows the new filename, thumbnail, and saved folder for individual imports. Imports of four or more images show one summary with review and duplicate counts and an **Open Stash** action. **Open folder** opens the saved location. **Copy to Apostrophe** is available for safe desktop wallpapers and copies the original bytes into `modules/backgrounds`, where the wallpaper picker looks for repository backgrounds. A copy keeps the original in the stash and preserves any existing files with the same name. Import, copy, and folder-opening failures offer **Retry**.
 
-## Models and routing
+<br />
+
+<a id="models-and-routing"></a>
+
+[![Models and routing](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=MODELS%20AND%20ROUTING)](#models-and-routing)
 
 - **SigLIP 2 Base 224** supplies zero-shot category, scene, lighting, mood, and composition scores. The INT8 vision and text exports share a 768-dimensional embedding space. The service caches prompt embeddings so ordinary imports only need the vision encoder. [Google model card](https://huggingface.co/google/siglip2-base-patch16-224), [ONNX exports](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)
 - **PixAI Tagger v1.0** supplies anime characters, franchises, scene tags, and content ratings. It runs on CUDA on AC power with a CPU fallback. [PixAI model card](https://huggingface.co/pixai-labs/pixai-tagger-v1.0), [ONNX conversion](https://huggingface.co/nocturna/pixai-tagger-v1.0-onnx)
@@ -32,7 +46,11 @@ A desktop candidate needs at least 1280 × 720. Ratios at or above 1.5 qualify b
 
 Model assets download on first use and resume after an interruption. The pinned assets total about 1.4 GB. Each stage runs in a short-lived subprocess, so inference memory is released after each batch. The Nix package provides native ONNX Runtime and a pinned, patched CUDA provider. [ONNX Runtime CUDA requirements](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html)
 
-## Stash gallery
+<br />
+
+<a id="stash-gallery"></a>
+
+[![Stash gallery](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=STASH%20GALLERY)](#stash-gallery)
 
 Press **Super+L** to open the gallery. The gallery opens beside the left bar at 25% screen width in tiling mode and below the top bar in floating mode. Albums come from the Stash folders and Apostrophe’s wallpaper library. Byte-identical images shared by both libraries appear once, and the Apostrophe Wallpapers album still includes them. An Apostrophe badge marks images already in that library. The header menu controls bookmarks, square and portrait images, and content visibility. **Show unrated previews** displays unrated and unindexed images. **Show NSFW** includes sensitive images with click-to-reveal previews. The gallery remembers the last search, album, and filter settings.
 
@@ -40,7 +58,11 @@ Typing matches names, folders, and tags with typo tolerance. Press **Enter** to 
 
 Click a card to open the original in imv, sized to the current monitor. Hover a card for on-image actions to bookmark it, copy an eligible wallpaper to Apostrophe, set it as the wallpaper, or move it to the desktop Trash. Setting a Stash wallpaper publishes it to Apostrophe, applies it, and refreshes the wallpaper watcher in the background. Bookmarks and recent searches stay in the local Stash index.
 
-## Commands
+<br />
+
+<a id="commands"></a>
+
+[![Commands](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=COMMANDS)](#commands)
 
 ```sh
 wallpaper-stash models                     # Pre-download weights, optional
