@@ -20,6 +20,10 @@
 [![Typing suggestions](https://img.shields.io/badge/Typing%20suggestions-D9C76F?style=flat-square)](#typing-suggestions)
 [![How it works](https://img.shields.io/badge/How%20it%20works-D9C76F?style=flat-square)](#architecture)
 
+<div align="center">
+  <img src="assets/previews/preview.png" alt="Apostrophe desktop preview" width="90%">
+</div>
+
 <br />
 
 <a id="features"></a>
