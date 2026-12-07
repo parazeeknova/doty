@@ -113,14 +113,14 @@ fn window(action: &str, id: &str) -> Result<String> {
     hyprctl(&["aposwebapp", action, id])
 }
 
-fn show(id: &str) -> Result {
-    let address = window("show", id)?;
-    if address.is_empty() || !address.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(format!("Hyprland could not show the app: {address}").into());
+fn focus_address(address: &str) -> Result {
+    let normalized = address.strip_prefix("0x").unwrap_or(address);
+    if normalized.is_empty() || !normalized.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!("Hyprland returned an invalid window address: {address}").into());
     }
     let reply = hyprctl(&[
         "dispatch",
-        &format!("hl.dsp.focus({{ window = \"address:0x{address}\" }})"),
+        &format!("hl.dsp.focus({{ window = \"address:0x{normalized}\" }})"),
     ])?;
     if reply != "ok" {
         return Err(reply.into());
@@ -128,18 +128,51 @@ fn show(id: &str) -> Result {
     Ok(())
 }
 
+fn show(id: &str) -> Result {
+    let address = window("show", id)?;
+    focus_address(&address)
+}
+
+fn existing_window_address(id: &str) -> Option<String> {
+    let raw = hyprctl(&["-j", "clients"]).ok()?;
+    let clients: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    clients
+        .as_array()?
+        .iter()
+        .find(|client| {
+            client["mapped"] == true
+                && (client["class"].as_str() == Some(id)
+                    || client["initialClass"].as_str() == Some(id))
+        })
+        .and_then(|client| client["address"].as_str())
+        .map(str::to_owned)
+}
+
+fn wait_for_controller(background: bool) -> bool {
+    let timeout = if background {
+        Duration::from_secs(15)
+    } else if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        Duration::from_secs(2)
+    } else {
+        Duration::ZERO
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        if matches!(hyprctl(&["aposwebapp", "ping"]).as_deref(), Ok("ok")) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 fn run(app: &'static App, profile: &str, background: bool) -> Result {
     let mut browser = Command::new("helium");
     browser
         .arg(format!("--profile-directory={profile}"))
         .arg(format!("--app=https://{}/", app.host));
-
-    if !matches!(hyprctl(&["aposwebapp", "ping"]).as_deref(), Ok("ok")) {
-        if background {
-            return Err("The Hyprland web app controller is unavailable".into());
-        }
-        return Err(browser.exec().into());
-    }
 
     let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").ok_or("Missing XDG_RUNTIME_DIR")?)
         .join("apos");
@@ -153,8 +186,8 @@ fn run(app: &'static App, profile: &str, background: bool) -> Result {
         .truncate(false)
         .open(dir.join(format!("tray-{}.lock", app.key)))?;
     let socket = dir.join(format!("tray-{}.sock", app.key));
-    // The concurrent launcher may still be binding its control socket.
-    for attempt in 0..=20 {
+    // A concurrent launcher may still be initializing or binding its control socket.
+    for attempt in 0..=100 {
         match lock.try_lock() {
             Ok(()) => break,
             Err(TryLockError::WouldBlock) => {
@@ -169,7 +202,7 @@ fn run(app: &'static App, profile: &str, background: bool) -> Result {
                             io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
                         ) =>
                     {
-                        if attempt == 20 {
+                        if attempt == 100 {
                             return Err(error.into());
                         }
                         std::thread::sleep(Duration::from_millis(50));
@@ -181,6 +214,17 @@ fn run(app: &'static App, profile: &str, background: bool) -> Result {
         }
     }
 
+    let id = format!("chrome-{}__-{}", app.host, profile.replace(' ', "_"));
+    if !wait_for_controller(background) {
+        if background {
+            return Err("The Hyprland web app controller is unavailable".into());
+        }
+        if let Some(address) = existing_window_address(&id) {
+            return focus_address(&address);
+        }
+        return Err(browser.exec().into());
+    }
+
     let control = Control::bind(socket)?;
     let _tray = AppTray {
         app,
@@ -188,7 +232,6 @@ fn run(app: &'static App, profile: &str, background: bool) -> Result {
     }
     .assume_sni_available(true)
     .spawn()?;
-    let id = format!("chrome-{}__-{}", app.host, profile.replace(' ', "_"));
     let prepare = if background {
         "prepare-hidden"
     } else {
@@ -201,24 +244,28 @@ fn run(app: &'static App, profile: &str, background: bool) -> Result {
 
     let mut child = None;
     if window("status", &id)? != "ok" {
-        // The shared Helium process must outlive the tray service's cgroup.
-        child = Some(
-            Command::new("uwsm")
-                .args(["app", "--", "helium"])
-                .args(browser.get_args())
-                .spawn()?,
-        );
-        let deadline = Instant::now() + Duration::from_secs(25);
-        while window("status", &id)? != "ok" {
-            if let Some(status) = child.as_mut().unwrap().try_wait()?
-                && !status.success()
-            {
-                return Err(format!("Helium exited with {status}").into());
+        if existing_window_address(&id).is_some() {
+            let _ = window(prepare, &id)?;
+        } else {
+            // The shared Helium process must outlive the tray service's cgroup.
+            child = Some(
+                Command::new("uwsm")
+                    .args(["app", "--", "helium"])
+                    .args(browser.get_args())
+                    .spawn()?,
+            );
+            let deadline = Instant::now() + Duration::from_secs(25);
+            while window("status", &id)? != "ok" {
+                if let Some(status) = child.as_mut().unwrap().try_wait()?
+                    && !status.success()
+                {
+                    return Err(format!("Helium exited with {status}").into());
+                }
+                if Instant::now() >= deadline {
+                    return Err("Helium did not open the app window".into());
+                }
+                std::thread::sleep(Duration::from_millis(200));
             }
-            if Instant::now() >= deadline {
-                return Err("Helium did not open the app window".into());
-            }
-            std::thread::sleep(Duration::from_millis(200));
         }
     }
     if !background {
@@ -228,9 +275,13 @@ fn run(app: &'static App, profile: &str, background: bool) -> Result {
     let mut action = [0; 8];
     loop {
         match control.socket.recv(&mut action) {
-            Ok(size) if &action[..size] == b"show" => show(&id)?,
+            Ok(size) if &action[..size] == b"show" => {
+                if let Err(error) = show(&id) {
+                    eprintln!("{}: {error}", app.title);
+                }
+            }
             Ok(size) if &action[..size] == b"quit" => {
-                window("quit", &id)?;
+                let _ = window("quit", &id);
             }
             Ok(_) => {}
             Err(error)
@@ -244,6 +295,10 @@ fn run(app: &'static App, profile: &str, background: bool) -> Result {
             let _ = child.try_wait()?;
         }
         if window("status", &id)? != "ok" {
+            if existing_window_address(&id).is_some() {
+                let _ = window("prepare", &id);
+                continue;
+            }
             return Ok(());
         }
     }

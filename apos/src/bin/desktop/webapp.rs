@@ -1,4 +1,5 @@
 use super::{Result, config_home, home, lock, menu, notify, text};
+use apos::state_file::atomic_write;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
@@ -6,11 +7,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tempfile::NamedTempFile;
 use url::Url;
-use apos::state_file::atomic_write;
 
 const URL_KEY: &str = "X-Apos-WebApp-URL=";
 const PROFILE_KEY: &str = "X-Apos-WebApp-Profile=";
 const PRESET_KEY: &str = "X-Apos-WebApp-Preset=";
+const LEGACY_URL_KEY: &str = "X-Wabi-WebApp-URL=";
+const LEGACY_PROFILE_KEY: &str = "X-Wabi-WebApp-Profile=";
+const LEGACY_PRESET_KEY: &str = "X-Wabi-WebApp-Preset=";
 
 struct Preset {
     key: &'static str,
@@ -139,10 +142,14 @@ fn valid_profile(profile: &str) -> bool {
 }
 
 fn last_profile() -> String {
+    let config_root = absolute_env("CHROME_CONFIG_HOME").unwrap_or_else(config_home);
     let directory = absolute_env("CHROME_USER_DATA_DIR").unwrap_or_else(|| {
-        absolute_env("CHROME_CONFIG_HOME")
-            .unwrap_or_else(config_home)
-            .join("net.imput.helium")
+        let webapps_dir = config_root.join("net.imput.helium-webapps");
+        if webapps_dir.join("Local State").is_file() {
+            webapps_dir
+        } else {
+            config_root.join("net.imput.helium")
+        }
     });
     apos::read_json::<serde_json::Value>(&directory.join("Local State"))
         .and_then(|value| value["profile"]["last_used"].as_str().map(str::to_owned))
@@ -199,9 +206,16 @@ fn field<'a>(entry: &'a str, key: &str) -> Option<&'a str> {
     entry.lines().find_map(|line| line.strip_prefix(key))
 }
 
+fn field_any<'a>(entry: &'a str, primary: &str, legacy: &str) -> Option<&'a str> {
+    field(entry, primary).or_else(|| field(entry, legacy))
+}
+
 fn registered(entry: &str) -> Result<(Url, &str)> {
-    let url = web_url(field(entry, URL_KEY).ok_or("This desktop entry is not a Apostrophe web app")?)?;
-    let profile = field(entry, PROFILE_KEY)
+    let url = web_url(
+        field_any(entry, URL_KEY, LEGACY_URL_KEY)
+            .ok_or("This desktop entry is not a Apostrophe web app")?,
+    )?;
+    let profile = field_any(entry, PROFILE_KEY, LEGACY_PROFILE_KEY)
         .filter(|profile| valid_profile(profile))
         .ok_or("The installed web app has an invalid Helium profile")?;
     Ok((url, profile))
@@ -356,7 +370,7 @@ fn autostart_dir() -> PathBuf {
 
 fn autostart_entry(entry: &str) -> Result<String> {
     let (url, profile) = registered(entry)?;
-    let Some(key) = field(entry, PRESET_KEY) else {
+    let Some(key) = field_any(entry, PRESET_KEY, LEGACY_PRESET_KEY) else {
         return Ok(entry.to_owned());
     };
     let tray = is_tray_app(key);
@@ -417,7 +431,7 @@ fn installed_preset(directory: &Path, key: &str) -> Result<Option<(PathBuf, Stri
         let path = file.path();
         if path.extension().is_some_and(|ext| ext == "desktop")
             && let Ok(entry) = fs::read_to_string(&path)
-            && field(&entry, PRESET_KEY) == Some(key)
+            && field_any(&entry, PRESET_KEY, LEGACY_PRESET_KEY) == Some(key)
         {
             return Ok(Some((path, entry)));
         }
@@ -624,10 +638,15 @@ pub(super) fn run(args: &[String]) -> Result {
         [action, url] if action == "launch" => launch(&web_url(url)?, None),
         [action, id] if action == "open" => {
             let entry = fs::read_to_string(entry_path(&applications(), id)?)?;
-            if let Some(key) = field(&entry, PRESET_KEY) {
+            if let Some(key) = field_any(&entry, PRESET_KEY, LEGACY_PRESET_KEY) {
                 return open_preset(key, false);
             }
             let (url, profile) = registered(&entry)?;
+            if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+                && let Some(window) = app_window(&desktop_id(&url, profile))?
+            {
+                return show_window(&window);
+            }
             launch(&url, Some(profile))
         }
         [action, key] if action == "preset" => open_preset(key, false),
@@ -696,5 +715,32 @@ mod tests {
             assert!(svg.contains("<svg"), "{}", app.key);
             assert!(app.icon.starts_with("apos-webapp-"), "{}", app.key);
         }
+    }
+
+    #[test]
+    fn legacy_wabi_entries_are_recognized_for_migration() {
+        let legacy = "\
+[Desktop Entry]
+Type=Application
+Name=WhatsApp
+Exec=wabi-desktop webapp preset whatsapp --background
+Icon=wabi-webapp-whatsapp
+Terminal=false
+Categories=Network;
+StartupNotify=false
+StartupWMClass=chrome-web.whatsapp.com__-Default
+X-Wabi-WebApp-URL=https://web.whatsapp.com/
+X-Wabi-WebApp-Profile=Default
+X-Wabi-WebApp-Preset=whatsapp
+";
+        let (url, profile) = registered(legacy).unwrap();
+        assert_eq!(url.as_str(), "https://web.whatsapp.com/");
+        assert_eq!(profile, "Default");
+        assert_eq!(
+            field_any(legacy, PRESET_KEY, LEGACY_PRESET_KEY),
+            Some("whatsapp")
+        );
+        let migrated = autostart_entry(legacy).unwrap();
+        assert!(migrated.contains("Exec=apos webapp preset whatsapp --background"));
     }
 }

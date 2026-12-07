@@ -232,6 +232,24 @@ local workspace_assignments = {
 	["10"] = { "^[Pp]odman-[Dd]esktop$" },
 }
 
+-- Tray web apps open silently on their assigned workspaces so background
+-- startup does not pull focus off workspace 1 before hiding into the tray.
+hl.window_rule({
+	name = "whatsapp-webapp-workspace",
+	match = {
+		initial_class = "^chrome-web[.]whatsapp[.]com__-.*$",
+	},
+	workspace = "3 silent",
+})
+
+hl.window_rule({
+	name = "youtube-music-webapp-workspace",
+	match = {
+		initial_class = "^chrome-music[.]youtube[.]com__-.*$",
+	},
+	workspace = "4 silent",
+})
+
 for ws, classes in pairs(workspace_assignments) do
 	for _, class in ipairs(classes) do
 		hl.window_rule({

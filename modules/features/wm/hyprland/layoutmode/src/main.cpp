@@ -96,6 +96,14 @@ bool isTrayWebappClass(const std::string &id) {
            id.starts_with("chrome-music.youtube.com__-");
 }
 
+PHLWINDOW findMappedWebappWindow(const std::string &id) {
+    for (const auto &window : Desktop::windowState()->windows()) {
+        if (window->mapped() && window->metadata().initialAppID() == id)
+            return window;
+    }
+    return nullptr;
+}
+
 void hideTrayWebapp(STrayWebapp &app, PHLWINDOW window) {
     const auto monitor = window->m_monitor.lock();
     const auto workspace = window->m_workspace;
@@ -147,18 +155,37 @@ void hideTrayWebapp(STrayWebapp &app, PHLWINDOW window) {
         {.event = "aposwebappvisibility", .data = std::format("{:x}", window)});
 }
 
+State::Workspace::STarget defaultTrayWorkspace(const std::string &id) {
+    if (id.starts_with("chrome-web.whatsapp.com__-"))
+        return {.id = Workspace::SWorkspaceNumberedID{3},
+                .address = "3",
+                .displayName = "3",
+                .type = Workspace::eWorkspaceType::NORMAL};
+    if (id.starts_with("chrome-music.youtube.com__-"))
+        return {.id = Workspace::SWorkspaceNumberedID{4},
+                .address = "4",
+                .displayName = "4",
+                .type = Workspace::eWorkspaceType::NORMAL};
+    return {};
+}
+
 void showTrayWebapp(STrayWebapp &app, PHLWINDOW window) {
     if (!window->isHidden() || !window->m_workspace)
         return;
 
+    auto restore = app.restoreWorkspace;
+    if (!restore.valid())
+        restore = defaultTrayWorkspace(window->metadata().initialAppID());
+
     const auto state = State::workspaceState().get();
-    auto workspace = state->find(app.restoreWorkspace);
+    auto workspace = restore.valid() ? state->find(restore) : nullptr;
     if (!workspace) {
         auto monitor = app.restoreMonitor.lock();
         if (!monitor || !monitor->m_enabled)
             monitor = Desktop::focusState()->monitor();
         if (monitor) {
-            workspace = state->create(app.restoreWorkspace, monitor, false);
+            if (restore.valid())
+                workspace = state->create(restore, monitor, false);
             if (!workspace)
                 workspace = monitor->m_activeWorkspace;
         }
@@ -212,24 +239,27 @@ hyprctlTrayWebapp(const IPC::Socket1::SRequest &request) {
         entry.deadline =
             std::chrono::steady_clock::now() + std::chrono::seconds(30);
         entry.startHidden = action == "prepare-hidden";
-        for (const auto &window : Desktop::windowState()->windows()) {
-            if (window->mapped() && window->metadata().initialAppID() == id) {
-                entry.window = window;
-                if (entry.startHidden)
-                    hideTrayWebapp(entry, window);
-                return "ok";
-            }
+        if (const auto window = findMappedWebappWindow(id)) {
+            entry.window = window;
+            if (entry.startHidden)
+                hideTrayWebapp(entry, window);
+            return "ok";
         }
         entry.window.reset();
         return "ok";
     }
 
-    const auto entry = g_trayWebapps.find(id);
-    if (entry == g_trayWebapps.end())
-        return "missing";
-    const auto window = entry->second.window.lock();
-    if (!window || !window->mapped())
-        return "missing";
+    auto entry = g_trayWebapps.find(id);
+    PHLWINDOW window =
+        entry != g_trayWebapps.end() ? entry->second.window.lock() : nullptr;
+    if (!window || !window->mapped()) {
+        window = findMappedWebappWindow(id);
+        if (!window)
+            return "missing";
+        auto &attached = g_trayWebapps[id];
+        attached.window = window;
+        entry = g_trayWebapps.find(id);
+    }
 
     if (action == "show") {
         showTrayWebapp(entry->second, window);
@@ -844,8 +874,11 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         Event::bus()->m_events.window.openLate.listen([](PHLWINDOW window) {
             const auto entry =
                 g_trayWebapps.find(window->metadata().initialAppID());
-            if (entry == g_trayWebapps.end() || entry->second.window.lock() ||
+            if (entry == g_trayWebapps.end() ||
                 entry->second.deadline < std::chrono::steady_clock::now())
+                return;
+            if (const auto existing = entry->second.window.lock();
+                existing && existing->mapped())
                 return;
             entry->second.window = window;
             if (entry->second.startHidden)
@@ -855,10 +888,13 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         Event::bus()->m_events.window.openEarly.listen([](PHLWINDOW window) {
             const auto entry =
                 g_trayWebapps.find(window->metadata().initialAppID());
-            if (entry != g_trayWebapps.end() && entry->second.startHidden &&
-                !entry->second.window.lock() &&
-                entry->second.deadline >= std::chrono::steady_clock::now())
-                window->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+            if (entry == g_trayWebapps.end() || !entry->second.startHidden ||
+                entry->second.deadline < std::chrono::steady_clock::now())
+                return;
+            if (const auto existing = entry->second.window.lock();
+                existing && existing->mapped())
+                return;
+            window->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
         });
 
     static const auto openListener = Event::bus()->m_events.window.open.listen(
