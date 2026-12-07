@@ -10,7 +10,7 @@
     {
       packages.apos-windows-vm = buildApos {
         pname = "apos-windows-vm";
-        version = "0.1.0";
+        version = lib.trim (builtins.readFile ../../../../VERSION);
         src = ../../../../apos;
         cargoLock.lockFile = ../../../../apos/Cargo.lock;
         cargoBuildFlags = [

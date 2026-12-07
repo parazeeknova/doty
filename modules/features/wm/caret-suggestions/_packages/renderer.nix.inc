@@ -1,4 +1,5 @@
 {
+  lib,
   stdenv,
   cmake,
   qtbase,
@@ -6,7 +7,7 @@
 }:
 stdenv.mkDerivation {
   pname = "apos-caret-renderer";
-  version = "0.1.0";
+  version = lib.trim (builtins.readFile ../../../../../VERSION);
   src = ../renderer;
   nativeBuildInputs = [ cmake ];
   buildInputs = [

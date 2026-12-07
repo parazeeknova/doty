@@ -3,12 +3,13 @@
     { pkgs, ... }:
     let
       inherit (pkgs) lib;
+      aposVersion = lib.trim (builtins.readFile ../../VERSION);
       forge = pkgs.stdenv.mkDerivation (finalAttrs: {
         pname = "forge";
-        version = "0.1.5";
+        version = "0.1.6";
         src = pkgs.fetchurl {
           url = "https://github.com/0xtlt/forge/releases/download/v${finalAttrs.version}/forge-v${finalAttrs.version}-x86_64-unknown-linux-gnu.tar.gz";
-          hash = "sha256-2LnPa6yKYV5ztkF6LuAoKOrZVijtWbjUju+Ty1rXgl0=";
+          hash = "sha256-QaPyddqAyaWod1Upn6etVwPicBfEOEo0TPyhA3UKz0s=";
         };
         # Forge's backend links to the exact rustc driver shipped by rust-lang.
         rustDist =
@@ -100,7 +101,7 @@
       packages.forge = forge;
       packages.apos-log = buildApos {
         pname = "apos-log";
-        version = "0.1.0";
+        version = aposVersion;
         src = ../../apos;
         cargoLock.lockFile = ../../apos/Cargo.lock;
         buildFeatures = [ "update-log" ];
@@ -125,7 +126,7 @@
       };
       packages.apos-desktop = buildApos {
         pname = "apos-desktop";
-        version = "0.1.0";
+        version = aposVersion;
         src = ../../apos;
         cargoLock.lockFile = ../../apos/Cargo.lock;
         cargoBuildFlags = [
@@ -224,7 +225,7 @@
           }
           ''
             mkdir -p "$out/bin"
-            rustc --edition=2024 -C opt-level=2 ${src}/rebuild.rs -o "$out/bin/apos"
+            APOS_VERSION=${lib.escapeShellArg aposVersion} rustc --edition=2024 -C opt-level=2 ${src}/rebuild.rs -o "$out/bin/apos"
             ln -s ${self.packages.${system}.apos-log}/bin/apos-log "$out/bin/apos-log"
             ln -s ${self.packages.${system}.apos-desktop}/bin/apos-desktop "$out/bin/apos-desktop"
             ln -s ${self.packages.${system}.apos-desktop}/share "$out/share"
@@ -245,7 +246,7 @@
 
       packages.apos-freeze-sample = buildApos {
         pname = "apos-freeze-sample";
-        version = "0.1.0";
+        version = aposVersion;
         src = ../../apos;
         cargoLock.lockFile = ../../apos/Cargo.lock;
         nativeBuildInputs = [ pkgs.makeWrapper ];
@@ -265,7 +266,7 @@
 
       packages.apos-sleep = buildApos {
         pname = "apos-sleep";
-        version = "0.1.0";
+        version = aposVersion;
         src = ../../apos;
         cargoLock.lockFile = ../../apos/Cargo.lock;
         nativeBuildInputs = [ pkgs.pkg-config ];
@@ -283,7 +284,7 @@
 
       packages.apos-notification-qml = buildApos {
         pname = "apos-notification-qml";
-        version = "0.1.0";
+        version = aposVersion;
         src = ../../apos;
         cargoLock.lockFile = ../../apos/Cargo.lock;
         cargoBuildFlags = [
@@ -361,7 +362,7 @@
         in
         buildApos {
           pname = "apos-runtime";
-          version = "0.1.0";
+          version = aposVersion;
           src = pkgs.lib.fileset.toSource {
             root = ../../apos;
             fileset = pkgs.lib.fileset.unions [
@@ -397,7 +398,7 @@
 
       packages.apos-webapp = buildApos {
         pname = "apos-webapp";
-        version = "0.1.0";
+        version = aposVersion;
         src = ../../apos;
         cargoLock.lockFile = ../../apos/Cargo.lock;
         cargoBuildFlags = [

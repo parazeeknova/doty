@@ -22,7 +22,7 @@ let
 in
 buildApos {
   pname = "wallpaper-stash";
-  version = "0.1.0";
+  version = lib.trim (builtins.readFile ../../../../../VERSION);
   src = lib.cleanSource ../../../../../apos;
   cargoLock.lockFile = ../../../../../apos/Cargo.lock;
   buildFeatures = [ "wallpaper-stash" ];

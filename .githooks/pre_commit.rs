@@ -1,4 +1,5 @@
 mod quality;
+mod versioning;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -523,6 +524,7 @@ fn run() -> Result<i32> {
             fixes.insert(path.clone(), formatted);
         }
     }
+    let bumped_version = versioning::apply(check, &snapshot, &entries, &mut originals, &mut fixes)?;
     if !fixes.is_empty() {
         if check {
             let paths: Vec<_> = fixes
@@ -532,6 +534,9 @@ fn run() -> Result<i32> {
             return Err(format!("Formatting needed:\n{}", paths.join("\n")).into());
         }
         apply_fixes(&root, &scratch.0, &snapshot, &entries, &originals, &fixes)?;
+        if let Some(version) = bumped_version {
+            eprintln!("apos hooks: synced unified version {version}");
+        }
     }
     Ok(0)
 }

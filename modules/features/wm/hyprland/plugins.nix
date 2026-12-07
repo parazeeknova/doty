@@ -70,14 +70,8 @@
         version = "0.1";
         src = inputs.hyprland-scroll-overview;
         patches = [
-          ./patches/scrolloverview-lua-bind.patch
-          ./patches/scrolloverview-hyprbars-abi.patch
           ./patches/scrolloverview-hidden-windows.patch
         ];
-        postPatch = lib.optionalString (!privateOverlay) ''
-          substituteInPlace scrollOverview.cpp \
-            --replace-fail 'workspace.created.listen' 'workspace.createdLate.listen'
-        '';
 
         dontUseCmakeConfigure = true;
 
@@ -209,14 +203,7 @@
         version = "0.11.0-master";
         src = inputs.hymission;
 
-        patches = [
-          ./patches/hymission-deprecated-expansion-warning.patch
-        ]
-        ++ lib.optional privateOverlay ./patches/hymission-effective-alpha.patch;
-        postPatch = lib.optionalString (!privateOverlay) ''
-          substituteInPlace src/stage_controller.cpp src/tiles_controller.cpp \
-            --replace-fail 'workspace.created.listen' 'workspace.createdLate.listen'
-        '';
+        patches = lib.optional privateOverlay ./patches/hymission-effective-alpha.patch;
         cmakeFlags = [ "-DBUILD_TESTING=OFF" ];
 
         nativeBuildInputs = [
@@ -268,7 +255,6 @@
 
         patches = [
           ./patches/hyprbars-only-floating.patch
-          ./patches/hyprbars-overview-api.patch
         ];
 
         dontUseCmakeConfigure = true;

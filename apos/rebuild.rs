@@ -17,7 +17,7 @@ mod progress;
 const LOCKFILE: &str = ".tack/pins.lock.json";
 const SYSTEM: &str = ".#nixosConfigurations.apostrophe.config.system.build.toplevel";
 const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
-const GENERATIONS_TO_KEEP: usize = 18;
+const GENERATIONS_TO_KEEP: usize = 12;
 const AUTH_CANCELLED: &str = "System authorization cancelled";
 const SUDO_PROMPT: &str = "apos-sudo-password";
 const DESKTOP_SUBCOMMANDS: &[&str] = &[
@@ -42,6 +42,12 @@ const APP_UPDATERS: &[(&str, &[&str])] = &[
         &["update_portless"],
     ),
     ("modules/features/llms/cua.nix", &["update_cua"]),
+    ("modules/features/llms/default.nix", &["update_podman_mcp"]),
+    ("modules/devshell/default.nix", &["update_forge"]),
+    (
+        "modules/hosts/apostrophe/packages/desktop.nix",
+        &["update_blender"],
+    ),
     (
         "modules/hosts/apostrophe/packages/dev.nix",
         &[
@@ -57,7 +63,7 @@ const HELP: &str = "Apostrophe · apos
 
 System maintenance:
   apos                     Sync helpers, update the system, apps, and npm, then clean up
-  apos update [PIN ...]    Refresh Tack pins, build, switch, and update npm
+  apos update [PIN ...]    Run full maintenance update (or refresh specific Tack pins)
   apos check [PIN ...]     Preview upstream changes with Tack
   apos build               Build the current checkout
   apos boot                Build and stage for the next reboot
@@ -88,6 +94,7 @@ Update options:
 Build options:
   --pure                   Use pure Nix evaluation (default is impure)
   --offline                Use local inputs and outputs for build, boot, or switch
+  -V, --version            Show the unified Apostrophe version
 
 Set APOS_ROOT (or DOTY_ROOT) to use a specific checkout.
 ";
@@ -802,7 +809,7 @@ fn update(options: &Options, git_dir: &Path) -> Result<PathBuf> {
         .ok_or("The Tack lockfile has local changes. Use apos build to validate them")?;
     let mut files = vec![pins];
     let mut app_updaters = Vec::new();
-    if options.action == Action::Maintain {
+    if matches!(options.action, Action::Maintain | Action::Update) && options.pins.is_empty() {
         for &(path, updaters) in APP_UPDATERS {
             if let Some(file) = UpdateFile::open(path, true)? {
                 files.push(file);
@@ -909,6 +916,7 @@ fn updaters_are_current(updaters: &[&str]) -> bool {
         "apos/src/lib.rs",
         "apos/src/system/mod.rs",
         "apos/src/system/command.rs",
+        "apos/src/storage/state_file.rs",
     ]
     .into_iter()
     .map(PathBuf::from)
@@ -949,6 +957,9 @@ fn update_apps(updaters: &[&str]) -> Result {
             "update_flea" => "Flea",
             "update_portless" => "Portless",
             "update_cua" => "CUA",
+            "update_podman_mcp" => "Podman MCP",
+            "update_forge" => "Forge",
+            "update_blender" => "Blender",
             "update_herdr" => "Herdr",
             "update_terminal_browser" => "Terminal Browser",
             "update_terminal_code" => "Terminal Code",
@@ -1105,7 +1116,16 @@ fn update_npm(system: &Path) -> Result {
 fn maintain(options: &Options, git_dir: &Path) -> Result {
     let system = update(options, git_dir)?;
     progress::target(&system);
-    let activation = deploy_system(Action::Switch, &system);
+    if options.deploy == Action::Build {
+        detail(&system.display().to_string());
+        return Ok(());
+    }
+    let activation = deploy_system(options.deploy, &system);
+    if options.deploy == Action::Boot {
+        activation?;
+        detail(&system.display().to_string());
+        return Ok(());
+    }
     let npm = if activation.is_ok() {
         update_npm(&system)
     } else {
@@ -1188,7 +1208,10 @@ fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
     } else {
         None
     };
-    if matches!(options.action, Action::Maintain | Action::Switch) {
+    let sync_before_build = matches!(options.action, Action::Switch)
+        || (matches!(options.action, Action::Maintain | Action::Update)
+            && options.deploy != Action::Build);
+    if sync_before_build {
         progress::phase(16, "Building and installing Apostrophe helpers");
         step("Syncing Apostrophe helpers before the system build");
         let mut sync = Command::new("make");
@@ -1202,7 +1225,7 @@ fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
         Action::Check => {
             tack("look", &options.pins, false)?;
         }
-        Action::Maintain => maintain(&options, git_dir)?,
+        Action::Maintain | Action::Update => maintain(&options, git_dir)?,
         Action::Apps => {
             progress::phase(35, "Refreshing standalone apps");
             let updaters: Vec<_> = APP_UPDATERS
@@ -1214,24 +1237,9 @@ fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
         }
         Action::Doctor | Action::Status | Action::RestartBar => unreachable!(),
         action => {
-            let system = if action == Action::Update {
-                update(&options, git_dir)?
-            } else {
-                build(&options, git_dir)?
-            };
+            let system = build(&options, git_dir)?;
             progress::target(&system);
-            let deploy = if action == Action::Update {
-                options.deploy
-            } else {
-                action
-            };
-            if deploy != Action::Build {
-                deploy_system(deploy, &system)?;
-            }
-            if action == Action::Update && deploy == Action::Switch {
-                update_npm(&system)?;
-            }
-            detail(&system.display().to_string());
+            deploy_system(action, &system)?;
         }
     }
     step(&format!("Done in {:.1}s", start.elapsed().as_secs_f64()));
@@ -1256,6 +1264,28 @@ fn exec_sibling(program: &str, args: &[String]) -> ExitCode {
     let err = Command::new(&resolved).args(args).exec();
     eprintln!("apos  could not start {}: {err}", resolved.display());
     ExitCode::FAILURE
+}
+
+fn version_string() -> String {
+    if let Some(version) = option_env!("APOS_VERSION") {
+        let trimmed = version.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if let Ok(root) = checkout()
+        && let Ok(version) = fs::read_to_string(root.join("VERSION"))
+    {
+        let trimmed = version.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    fs::read_to_string("/etc/apostrophe-version")
+        .ok()
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| "0.0.1".to_string())
 }
 
 fn main() -> ExitCode {
@@ -1288,6 +1318,13 @@ fn main() -> ExitCode {
         .any(|arg| matches!(arg.as_str(), "--help" | "-h" | "help"))
     {
         print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
+    if args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--version" | "-V" | "version"))
+    {
+        println!("apos {}", version_string());
         return ExitCode::SUCCESS;
     }
 

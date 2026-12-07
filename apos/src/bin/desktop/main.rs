@@ -299,6 +299,10 @@ fn dispatch(args: &[String]) -> Result {
             println!("{}", include_str!("usage.txt"));
             Ok(())
         }
+        "version" | "--version" | "-V" => {
+            println!("apos-desktop {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         _ => Err(format!("Unknown command {action}. Run apos --help").into()),
     }
 }

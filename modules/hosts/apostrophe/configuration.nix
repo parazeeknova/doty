@@ -435,6 +435,8 @@
         mv /bin/.bash.tmp /bin/bash # atomically replace /bin/bash
       '';
 
-      system.stateVersion = "26.11";
+      environment.etc."apostrophe-version".text = lib.trim (builtins.readFile ../../../VERSION) + "\n";
+
+      system.stateVersion = "27.05";
     };
 }

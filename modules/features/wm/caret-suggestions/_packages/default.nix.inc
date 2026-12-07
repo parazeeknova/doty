@@ -13,7 +13,7 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = "apos-caret";
-  version = "0.1.0";
+  version = lib.trim (builtins.readFile ../../../../../VERSION);
   src = lib.cleanSourceWith {
     src = lib.cleanSource ../.;
     filter = path: type: !(type == "directory" && baseNameOf path == "target");

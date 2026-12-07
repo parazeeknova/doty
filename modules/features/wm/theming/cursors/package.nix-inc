@@ -3,7 +3,7 @@ let
   apos = ../../../../../apos;
   converter = pkgs.rustPlatform.buildRustPackage {
     pname = "convert-cursor-theme";
-    version = "0.1.0";
+    version = pkgs.lib.trim (builtins.readFile ../../../../../VERSION);
     src = pkgs.lib.fileset.toSource {
       root = apos;
       fileset = pkgs.lib.fileset.unions [

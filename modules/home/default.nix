@@ -31,15 +31,13 @@
           home = {
             username = "parazeeknova";
             homeDirectory = "/home/parazeeknova";
-            stateVersion = "26.11";
+            stateVersion = "27.05";
           };
 
           programs.home-manager.enable = true;
 
           home.activation.aposWebApps = inputs.home-manager.lib.hm.dag.entryAfter [ "installPackages" ] ''
-            run ${
-              self.packages.${pkgs.stdenv.hostPlatform.system}.apos
-            }/bin/apos webapp defaults
+            run ${self.packages.${pkgs.stdenv.hostPlatform.system}.apos}/bin/apos webapp defaults
           '';
 
           home.activation.aposMimeDefaults =

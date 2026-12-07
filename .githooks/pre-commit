@@ -14,7 +14,7 @@ with_nix() {
 }
 
 runner=$(git rev-parse --git-path apos-hooks-runner)
-if [ ! -x "$runner" ] || [ .githooks/pre_commit.rs -nt "$runner" ] || [ .githooks/quality.rs -nt "$runner" ]; then
+if [ ! -x "$runner" ] || [ .githooks/pre_commit.rs -nt "$runner" ] || [ .githooks/quality.rs -nt "$runner" ] || [ .githooks/versioning.rs -nt "$runner" ]; then
     if ! rustc --version >/dev/null 2>&1; then
         with_nix "$@"
     fi

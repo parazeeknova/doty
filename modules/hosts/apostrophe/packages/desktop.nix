@@ -10,10 +10,10 @@
     let
       blenderBin = pkgs.stdenv.mkDerivation (finalAttrs: {
         pname = "blender-bin";
-        version = "5.2.3";
+        version = "5.3.0";
         src = pkgs.fetchurl {
           url = "https://download.blender.org/release/Blender${lib.versions.majorMinor finalAttrs.version}/blender-${finalAttrs.version}-linux-x64.tar.xz";
-          sha256 = "78486c018b4443efe5e75ab54c290ed8c15abafd249b862c2c9ce2530a918eec";
+          sha256 = "019fya1chqxxqg1624l88glpxjbga1d5la01c3d7ygvs35j85jys";
         };
         nativeBuildInputs = with pkgs; [
           makeWrapper

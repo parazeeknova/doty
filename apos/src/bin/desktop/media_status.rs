@@ -1,10 +1,10 @@
+use apos::media_db;
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
-use apos::media_db;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Settings {

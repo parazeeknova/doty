@@ -3,11 +3,11 @@
   perSystem =
     { pkgs, ... }:
     {
-      packages.podman-mcp-server = pkgs.stdenvNoCC.mkDerivation {
+      packages.podman-mcp-server = pkgs.stdenvNoCC.mkDerivation (finalAttrs: {
         pname = "podman-mcp-server";
         version = "0.0.15";
         src = pkgs.fetchurl {
-          url = "https://github.com/manusa/podman-mcp-server/releases/download/v0.0.15/podman-mcp-server-linux-amd64";
+          url = "https://github.com/manusa/podman-mcp-server/releases/download/v${finalAttrs.version}/podman-mcp-server-linux-amd64";
           hash = "sha256-pw4Q9FhP0xOIWStjNI0jDUqWo+Eu+tYLVQIFJ4O7jTg=";
         };
         dontUnpack = true;
@@ -22,7 +22,7 @@
           runHook postInstall
         '';
         meta.mainProgram = "podman-mcp-server";
-      };
+      });
     };
 
   flake.nixosModules.parazeeknovaLlms =

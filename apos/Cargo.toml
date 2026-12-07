@@ -1,6 +1,6 @@
 [package]
 name = "apos"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
 
 [workspace]
@@ -220,6 +220,10 @@ name = "world_clock"
 path = "src/bin/time/world_clock/main.rs"
 
 [[bin]]
+name = "update_blender"
+path = "src/bin/updates/update_blender.rs"
+
+[[bin]]
 name = "update_bun"
 path = "src/bin/updates/update_bun.rs"
 
@@ -232,12 +236,20 @@ name = "update_flea"
 path = "src/bin/updates/update_flea.rs"
 
 [[bin]]
+name = "update_forge"
+path = "src/bin/updates/update_forge.rs"
+
+[[bin]]
 name = "update_herdr"
 path = "src/bin/updates/update_herdr.rs"
 
 [[bin]]
 name = "update_hypr_plugins"
 path = "src/bin/updates/update_hypr_plugins.rs"
+
+[[bin]]
+name = "update_podman_mcp"
+path = "src/bin/updates/update_podman_mcp.rs"
 
 [[bin]]
 name = "update_portless"
