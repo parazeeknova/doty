@@ -8,38 +8,39 @@
 
 <a id="what"></a>
 
-[![WHAT?](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=WHAT%3F)](#what)
+**Apostrophe** is my opinionated nix flake, built with Hyprland, Quickshell, and the `apos` CLI. NixOS and Home Manager describe the system and user environment. QML drives the desktop, and Rust handles the launcher, status helpers, maintenance, and local indexing.
 
-**Apostrophe** is my opinionated NixOS desktop, built with Hyprland, Quickshell, and the `apos` CLI. NixOS and Home Manager describe the system and user environment. QML drives the desktop, and Rust handles the launcher, status helpers, maintenance, and local indexing.
-
-- **NixOS** uses the [main branch](https://github.com/parazeeknova/apostrophe/tree/main).
-- **Arch Linux** uses the historical [arch-dots branch](https://github.com/parazeeknova/apostrophe/tree/arch-dots).
-
-[Features](#features) · [Installation](#installation) · [Updates](#updates) · [Secrets](#secrets) · [Previews](#preview) · [Themes](#themes) · [Wallpaper outline](#wallpaper-outline-transition) · [Typing suggestions](#typing-suggestions) · [How it works](#architecture)
+[![Features](https://img.shields.io/badge/Features-D9C76F?style=flat-square)](#features)
+[![Installation](https://img.shields.io/badge/Installation-D9C76F?style=flat-square)](#installation)
+[![Updates](https://img.shields.io/badge/Updates-D9C76F?style=flat-square)](#updates)
+[![Secrets](https://img.shields.io/badge/Secrets-D9C76F?style=flat-square)](#secrets)
+[![Previews](https://img.shields.io/badge/Previews-D9C76F?style=flat-square)](#preview)
+[![Themes](https://img.shields.io/badge/Themes-D9C76F?style=flat-square)](#themes)
+[![Wallpaper outline](https://img.shields.io/badge/Wallpaper%20outline-D9C76F?style=flat-square)](#wallpaper-outline-transition)
+[![Typing suggestions](https://img.shields.io/badge/Typing%20suggestions-D9C76F?style=flat-square)](#typing-suggestions)
+[![How it works](https://img.shields.io/badge/How%20it%20works-D9C76F?style=flat-square)](#architecture)
 
 <br />
 
 <a id="features"></a>
 
-[![FEATURES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=FEATURES)](#features)
+[![FEATURES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=FEATURES)](#features)
 
-- `[Core]` **Declarative setup.** NixOS, Home Manager, and pinned Tack inputs describe the system and applications.
-- `[Desktop]` **Quickshell widgets.** An app and file launcher, Control Center, notification history, clipboard, emoji, and system panels.
 - `[Layout]` **Hyprland workspaces and Stage Manager.** Scroll through your tiling layout or pick a live window preview. The bar expands on hover and collapses on empty workspaces.
 - `[Theme]` **Dynamic desktop colors.** Matugen applies wallpaper palettes to the bar, widgets, Starship, and configured apps. The wallpaper switcher supports live previews and subject-outline transitions.
 - `[Local AI]` **Caret suggestions and image sorting.** Get completions and spelling suggestions while typing, and organize your wallpaper library with local models.
 - `[Audio]` **PipeWire controls.** Per-app volume, input effects, output profiles, loudness, crossfeed, surround, and AutoEQ.
 - `[Tools]` **Capture and media.** Screenshots, OCR, screen recording, media controls, and a color picker.
-- `[Virtualization]` **Containers and VMs.** Desktop panels for Podman, VMware, and KVM/QEMU, plus Windows VM and Waydroid integrations.
-- `[Boot]` **Plymouth.** The animated wordmark in the banner uses the boot theme’s [ttfx Beams effect](https://github.com/omacom/ttfx).
+- `[Virtualization]` **Containers and VMs.** Desktop panels for Podman, VMware, and KVM/QEMU, plus Windows VM.
+- `[Boot]` **Plymouth.** The animated wordmark in the banner uses the boot theme’s.
 
 <br />
 
 <a id="installation"></a>
 
-[![INSTALLATION](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=INSTALLATION)](#installation)
+[![INSTALLATION](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=INSTALLATION)](#installation)
 
-This flake targets my x86-64 NixOS laptop and its `parazeeknova` user. Before building it on another machine, review the [host modules](../modules/hosts/apostrophe) for disks and mounts, boot, GPU, audio, networking, user paths, and secrets. The optional [Arch Linux configuration](https://github.com/parazeeknova/apostrophe/tree/arch-dots) is maintained as a historical branch.
+This flake targets my x86-64 NixOS and its `parazeeknova` user. Before building it on another machine, review the [host modules](../modules/hosts/apostrophe) for disks and mounts, boot, GPU, audio, networking, user paths, and secrets. The optional [Arch Linux configuration](https://github.com/parazeeknova/apostrophe/tree/arch-dots) is maintained as a historical branch.
 
 ```sh
 git clone https://github.com/parazeeknova/apostrophe.git "$HOME/apostrophe"
@@ -48,31 +49,31 @@ export NIX_CONFIG='extra-experimental-features = nix-command flakes'
 nixos-rebuild build --flake .#apostrophe
 ```
 
-Once the build succeeds and you have reviewed the host configuration, stage it for the next boot with `sudo nixos-rebuild boot --flake .#apostrophe`. Use `make hooks-install` to install the repository hooks and `nix develop` for the pinned development tools.
+Once the build succeeds and you have reviewed the host configuration, stage it for the next boot with `apos switch`. Use `make hooks-install` to install the repository hooks and `nix develop` for the pinned development tools.
 
 <br />
 
 <a id="updates"></a>
 
-[![UPDATES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=UPDATES)](#updates)
+[![UPDATES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=UPDATES)](#updates)
 
 [Tack](https://docs.manic.systems/tack/) pins inputs in [`.tack/pins.toml`](../.tack/pins.toml) and [`.tack/pins.lock.json`](../.tack/pins.lock.json). Run `apos` for the routine update and maintenance flow. The CLI finds the enclosing checkout or `~/apostrophe`. Set `APOS_ROOT` to select a different checkout.
 
-| Command | What it does |
-| --- | --- |
-| `apos check [PIN ...]` | Preview upstream changes. |
-| `apos update [PIN ...]` | Refresh the selected pins, validate the build, and activate it. |
-| `apos update --build-only --no-commit` | Verify an update and leave its pin changes for review. |
-| `apos build` / `apos boot` / `apos switch` | Build the current checkout, stage it for reboot, or activate it. |
-| `apos doctor` / `apos status` | Check services and desktop readiness, or follow update progress. |
-| `apos capture` / `apos record` / `apos view` | Work with screenshots, recordings, OCR, and local media. |
-| `apos launcher` / `apos menu` / `apos webapp` | Use the desktop action catalog and manage web apps. |
+| Command                                       | What it does                                                     |
+| --------------------------------------------- | ---------------------------------------------------------------- |
+| `apos check [PIN ...]`                        | Preview upstream changes.                                        |
+| `apos update [PIN ...]`                       | Refresh the selected pins, validate the build, and activate it.  |
+| `apos update --build-only --no-commit`        | Verify an update and leave its pin changes for review.           |
+| `apos build` / `apos boot` / `apos switch`    | Build the current checkout, stage it for reboot, or activate it. |
+| `apos doctor` / `apos status`                 | Check services and desktop readiness, or follow update progress. |
+| `apos capture` / `apos record` / `apos view`  | Work with screenshots, recordings, OCR, and local media.         |
+| `apos launcher` / `apos menu` / `apos webapp` | Use the desktop action catalog and manage web apps.              |
 
 <br />
 
 <a id="secrets"></a>
 
-[![SECRETS & SOPS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=SECRETS%20%26%20SOPS)](#secrets)
+[![SECRETS & SOPS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=SECRETS%20%26%20SOPS)](#secrets)
 
 SOPS and age keep encrypted configuration in [`secrets/secrets.yaml`](../secrets/secrets.yaml). For your own deployment, generate an age key at `~/.config/sops/age/keys.txt`, set its public recipient in [`.sops.yaml`](../.sops.yaml), and encrypt your own YAML for the `secrets/secrets.yaml` path. Keep the private key and plaintext outside the checkout. The [secrets module](../modules/hosts/apostrophe/system/secrets.nix) lists the keys and enables integrations with `apostrophe.secrets.enable`. See the [Wallpaper Stash guide](../modules/features/wm/wallpaper-stash/README.md) for its optional Wallhaven key.
 
@@ -80,36 +81,36 @@ SOPS and age keep encrypted configuration in [`secrets/secrets.yaml`](../secrets
 
 <a id="preview"></a>
 
-[![PREVIEW](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=PREVIEW)](#preview)
+[![PREVIEW](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=PREVIEW)](#preview)
 
 Click any tile for its full-size GIF.
 
 ### Landscape previews
 
-| | | |
-| :---: | :---: | :---: |
-| **Notifications**<br><a href="assets/notifications.gif"><img src="assets/previews/notifications.gif" alt="Notifications" width="250" height="175"></a> | **Workspace Overview**<br><a href="assets/workspace-overview.gif"><img src="assets/previews/workspace-overview.gif" alt="Workspace Overview" width="250" height="175"></a> | **Tiled and Floating Bar**<br><a href="assets/terminal-bar.gif"><img src="assets/previews/terminal-bar.gif" alt="The bar expands with a tiled terminal and shrinks when it floats" width="250" height="175"></a> |
-| **Wallpaper Switcher**<br><a href="assets/wallpaper-switcher.gif"><img src="assets/previews/wallpaper-switcher.gif" alt="Wallpaper Switcher" width="250" height="175"></a> | **Volume OSD**<br><a href="assets/volume-osd.gif"><img src="assets/previews/volume-osd.gif" alt="Volume OSD" width="250" height="175"></a> | **Brightness**<br><a href="assets/brightness.gif"><img src="assets/previews/brightness.gif" alt="Brightness" width="250" height="175"></a> |
-| **Wi-Fi**<br><a href="assets/wifi.gif"><img src="assets/previews/wifi.gif" alt="Wi-Fi" width="250" height="175"></a> | **Bluetooth**<br><a href="assets/bluetooth.gif"><img src="assets/previews/bluetooth.gif" alt="Bluetooth" width="250" height="175"></a> | **Tailscale**<br><a href="assets/tailscale.gif"><img src="assets/previews/tailscale.gif" alt="Tailscale" width="250" height="175"></a> |
-| **Virtual Machines**<br><a href="assets/virtual.gif"><img src="assets/previews/virtual.gif" alt="Virtual Machines" width="250" height="175"></a> | **GitHub Activity**<br><a href="assets/github.gif"><img src="assets/previews/github.gif" alt="GitHub Activity" width="250" height="175"></a> | **System Monitor**<br><a href="assets/system.gif"><img src="assets/previews/system.gif" alt="System Monitor" width="250" height="175"></a> |
-| **System Tray**<br><a href="assets/system-tray.gif"><img src="assets/previews/system-tray.gif" alt="System Tray" width="250" height="175"></a> |  |  |
+|                                                                                                                                                                            |                                                                                                                                                                            |                                                                                                                                                                                                                  |
+| :------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
+|           **Notifications**<br><a href="assets/notifications.gif"><img src="assets/previews/notifications.gif" alt="Notifications" width="250" height="175"></a>           | **Workspace Overview**<br><a href="assets/workspace-overview.gif"><img src="assets/previews/workspace-overview.gif" alt="Workspace Overview" width="250" height="175"></a> | **Tiled and Floating Bar**<br><a href="assets/terminal-bar.gif"><img src="assets/previews/terminal-bar.gif" alt="The bar expands with a tiled terminal and shrinks when it floats" width="250" height="175"></a> |
+| **Wallpaper Switcher**<br><a href="assets/wallpaper-switcher.gif"><img src="assets/previews/wallpaper-switcher.gif" alt="Wallpaper Switcher" width="250" height="175"></a> |                 **Volume OSD**<br><a href="assets/volume-osd.gif"><img src="assets/previews/volume-osd.gif" alt="Volume OSD" width="250" height="175"></a>                 |                                    **Brightness**<br><a href="assets/brightness.gif"><img src="assets/previews/brightness.gif" alt="Brightness" width="250" height="175"></a>                                    |
+|                            **Wi-Fi**<br><a href="assets/wifi.gif"><img src="assets/previews/wifi.gif" alt="Wi-Fi" width="250" height="175"></a>                            |                   **Bluetooth**<br><a href="assets/bluetooth.gif"><img src="assets/previews/bluetooth.gif" alt="Bluetooth" width="250" height="175"></a>                   |                                      **Tailscale**<br><a href="assets/tailscale.gif"><img src="assets/previews/tailscale.gif" alt="Tailscale" width="250" height="175"></a>                                      |
+|              **Virtual Machines**<br><a href="assets/virtual.gif"><img src="assets/previews/virtual.gif" alt="Virtual Machines" width="250" height="175"></a>              |                **GitHub Activity**<br><a href="assets/github.gif"><img src="assets/previews/github.gif" alt="GitHub Activity" width="250" height="175"></a>                |                                    **System Monitor**<br><a href="assets/system.gif"><img src="assets/previews/system.gif" alt="System Monitor" width="250" height="175"></a>                                    |
+|               **System Tray**<br><a href="assets/system-tray.gif"><img src="assets/previews/system-tray.gif" alt="System Tray" width="250" height="175"></a>               |                                                                                                                                                                            |                                                                                                                                                                                                                  |
 
 ### Portrait previews
 
-| | | |
-| :---: | :---: | :---: |
-| **App Launcher**<br><a href="assets/app-launcher.gif"><img src="assets/previews/app-launcher.gif" alt="App Launcher" width="180" height="240"></a> | **Stage Manager**<br><a href="assets/stage-manager.gif"><img src="assets/previews/stage-manager.gif" alt="Stage Manager" width="180" height="240"></a> | **Control Center**<br><a href="assets/control-center.gif"><img src="assets/previews/control-center.gif" alt="Control Center" width="180" height="240"></a> |
-| **Clipboard**<br><a href="assets/clipboard.gif"><img src="assets/previews/clipboard.gif" alt="Clipboard" width="180" height="240"></a> | **Workspace Picker**<br><a href="assets/workspaces.gif"><img src="assets/previews/workspaces.gif" alt="Workspace Picker" width="180" height="240"></a> | **Wallpaper Stash**<br><a href="assets/stash-gallery.gif"><img src="assets/previews/stash-gallery.gif" alt="Wallpaper Stash" width="180" height="240"></a> |
-| **Volume & Audio FX**<br><a href="assets/volume.gif"><img src="assets/previews/volume.gif" alt="Volume & Audio FX" width="180" height="240"></a> | **Media Controls**<br><a href="assets/media.gif"><img src="assets/previews/media.gif" alt="Media Controls" width="180" height="240"></a> | **Battery**<br><a href="assets/battery.gif"><img src="assets/previews/battery.gif" alt="Battery" width="180" height="240"></a> |
-| **Power Profiles**<br><a href="assets/power-profile.gif"><img src="assets/previews/power-profile.gif" alt="Power Profiles" width="180" height="240"></a> | **Podman**<br><a href="assets/podman.gif"><img src="assets/previews/podman.gif" alt="Podman" width="180" height="240"></a> | **Ports**<br><a href="assets/ports.gif"><img src="assets/previews/ports.gif" alt="Ports" width="180" height="240"></a> |
-| **Emoji Picker**<br><a href="assets/emoji.gif"><img src="assets/previews/emoji.gif" alt="Emoji Picker" width="180" height="240"></a> | **Shortcuts**<br><a href="assets/shortcuts.gif"><img src="assets/previews/shortcuts.gif" alt="Shortcuts" width="180" height="240"></a> | **World Clock**<br><a href="assets/world-clock.gif"><img src="assets/previews/world-clock.gif" alt="World Clock" width="180" height="240"></a> |
-| **Power Menu**<br><a href="assets/power.gif"><img src="assets/previews/power.gif" alt="Power Menu" width="180" height="240"></a> | **Night Light**<br><a href="assets/night-light.gif"><img src="assets/previews/night-light.gif" alt="Night Light" width="180" height="240"></a> | **Color Schemes**<br><a href="assets/color-scheme.gif"><img src="assets/previews/color-scheme.gif" alt="Color Schemes" width="180" height="240"></a> |
+|                                                                                                                                                          |                                                                                                                                                        |                                                                                                                                                            |
+| :------------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------------------------------------------------: |
+|    **App Launcher**<br><a href="assets/app-launcher.gif"><img src="assets/previews/app-launcher.gif" alt="App Launcher" width="180" height="240"></a>    | **Stage Manager**<br><a href="assets/stage-manager.gif"><img src="assets/previews/stage-manager.gif" alt="Stage Manager" width="180" height="240"></a> | **Control Center**<br><a href="assets/control-center.gif"><img src="assets/previews/control-center.gif" alt="Control Center" width="180" height="240"></a> |
+|          **Clipboard**<br><a href="assets/clipboard.gif"><img src="assets/previews/clipboard.gif" alt="Clipboard" width="180" height="240"></a>          | **Workspace Picker**<br><a href="assets/workspaces.gif"><img src="assets/previews/workspaces.gif" alt="Workspace Picker" width="180" height="240"></a> | **Wallpaper Stash**<br><a href="assets/stash-gallery.gif"><img src="assets/previews/stash-gallery.gif" alt="Wallpaper Stash" width="180" height="240"></a> |
+|     **Volume & Audio FX**<br><a href="assets/volume.gif"><img src="assets/previews/volume.gif" alt="Volume & Audio FX" width="180" height="240"></a>     |        **Media Controls**<br><a href="assets/media.gif"><img src="assets/previews/media.gif" alt="Media Controls" width="180" height="240"></a>        |               **Battery**<br><a href="assets/battery.gif"><img src="assets/previews/battery.gif" alt="Battery" width="180" height="240"></a>               |
+| **Power Profiles**<br><a href="assets/power-profile.gif"><img src="assets/previews/power-profile.gif" alt="Power Profiles" width="180" height="240"></a> |               **Podman**<br><a href="assets/podman.gif"><img src="assets/previews/podman.gif" alt="Podman" width="180" height="240"></a>               |                   **Ports**<br><a href="assets/ports.gif"><img src="assets/previews/ports.gif" alt="Ports" width="180" height="240"></a>                   |
+|           **Emoji Picker**<br><a href="assets/emoji.gif"><img src="assets/previews/emoji.gif" alt="Emoji Picker" width="180" height="240"></a>           |         **Shortcuts**<br><a href="assets/shortcuts.gif"><img src="assets/previews/shortcuts.gif" alt="Shortcuts" width="180" height="240"></a>         |       **World Clock**<br><a href="assets/world-clock.gif"><img src="assets/previews/world-clock.gif" alt="World Clock" width="180" height="240"></a>       |
+|             **Power Menu**<br><a href="assets/power.gif"><img src="assets/previews/power.gif" alt="Power Menu" width="180" height="240"></a>             |     **Night Light**<br><a href="assets/night-light.gif"><img src="assets/previews/night-light.gif" alt="Night Light" width="180" height="240"></a>     |    **Color Schemes**<br><a href="assets/color-scheme.gif"><img src="assets/previews/color-scheme.gif" alt="Color Schemes" width="180" height="240"></a>    |
 
 <br />
 
 <a id="themes"></a>
 
-[![THEMES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=THEMES)](#themes)
+[![THEMES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=THEMES)](#themes)
 
 The wallpaper picker previews backgrounds immediately. Committing a selection applies the matching palette across the desktop, including prompts such as Starship. Use **Super+Shift+W** for wallpapers, **Super+Alt+C** for color schemes, and **Super+L** for the Stash gallery.
 
@@ -144,7 +145,7 @@ flowchart LR
 
 <a id="architecture"></a>
 
-[![HOW IT WORKS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=HOW%20IT%20WORKS)](#architecture)
+[![HOW IT WORKS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=HOW%20IT%20WORKS)](#architecture)
 
 ### Quickshell architecture
 
@@ -192,6 +193,6 @@ The gallery supports typo-tolerant metadata search and semantic search through l
 
 <a id="credits"></a>
 
-[![CREDITS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=25&pause=1000&color=d9c76f&width=435&height=40&lines=CREDITS)](#credits)
+[![CREDITS](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=CREDITS)](#credits)
 
 Built with [NixOS](https://nixos.org/), [Home Manager](https://github.com/nix-community/home-manager), [Hyprland](https://hypr.land/), [Quickshell](https://quickshell.org/), [Matugen](https://github.com/InioX/matugen), and [ttfx](https://github.com/omacom/ttfx). The boot artwork attribution is in [`apostrophe.LICENSE`](../modules/features/wm/theming/plymouth/apostrophe.LICENSE). The repository is licensed under the [MIT License](../LICENSE).

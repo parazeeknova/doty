@@ -53,3 +53,4 @@ asar-unpacked
 *google_client_secret*.json
 *google_token*.json
 *.env
+.ruff_cache
