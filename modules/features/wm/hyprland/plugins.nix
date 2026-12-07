@@ -71,6 +71,7 @@
         src = inputs.hyprland-scroll-overview;
         patches = [
           ./patches/scrolloverview-hidden-windows.patch
+          ./patches/scrolloverview-safe-rect-hook.patch
         ];
 
         dontUseCmakeConfigure = true;
