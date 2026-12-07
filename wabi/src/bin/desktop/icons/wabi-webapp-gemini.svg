@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="gemini-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#6d5dfc"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#gemini-bg)"/>
+  <path d="M 32,12 C 32,23.2 40.8,32 52,32 C 40.8,32 32,40.8 32,52 C 32,40.8 23.2,32 12,32 C 23.2,32 32,23.2 32,12 Z" fill="#ffffff"/>
+</svg>

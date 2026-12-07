@@ -17,6 +17,7 @@ struct Preset {
     name: &'static str,
     url: &'static str,
     icon: &'static str,
+    icon_svg: &'static str,
     autostart: bool,
 }
 
@@ -25,35 +26,40 @@ const PRESETS: &[Preset] = &[
         key: "chatgpt",
         name: "ChatGPT",
         url: "https://chatgpt.com/",
-        icon: "system-search",
+        icon: "wabi-webapp-chatgpt",
+        icon_svg: include_str!("icons/wabi-webapp-chatgpt.svg"),
         autostart: false,
     },
     Preset {
         key: "whatsapp",
         name: "WhatsApp",
         url: "https://web.whatsapp.com/",
-        icon: "whatsapp",
+        icon: "wabi-webapp-whatsapp",
+        icon_svg: include_str!("icons/wabi-webapp-whatsapp.svg"),
         autostart: true,
     },
     Preset {
         key: "gemini",
         name: "Gemini",
         url: "https://gemini.google.com/",
-        icon: "system-search",
+        icon: "wabi-webapp-gemini",
+        icon_svg: include_str!("icons/wabi-webapp-gemini.svg"),
         autostart: false,
     },
     Preset {
         key: "x",
         name: "X",
         url: "https://x.com/",
-        icon: "web-browser",
+        icon: "wabi-webapp-x",
+        icon_svg: include_str!("icons/wabi-webapp-x.svg"),
         autostart: false,
     },
     Preset {
         key: "youtube-music",
         name: "YouTube Music",
         url: "https://music.youtube.com/",
-        icon: "youtube-music",
+        icon: "wabi-webapp-youtube-music",
+        icon_svg: include_str!("icons/wabi-webapp-youtube-music.svg"),
         autostart: false,
     },
 ];
@@ -68,10 +74,25 @@ fn absolute_env(key: &str) -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
+fn data_home() -> PathBuf {
+    absolute_env("XDG_DATA_HOME").unwrap_or_else(|| home().join(".local/share"))
+}
+
 fn applications() -> PathBuf {
-    absolute_env("XDG_DATA_HOME")
-        .unwrap_or_else(|| home().join(".local/share"))
-        .join("applications")
+    data_home().join("applications")
+}
+
+fn preset_icons_dir() -> PathBuf {
+    data_home().join("icons/hicolor/scalable/apps")
+}
+
+fn ensure_preset_icon(icons_dir: &Path, app: &Preset) -> Result {
+    let icon_path = icons_dir.join(format!("{}.svg", app.icon));
+    let existing = fs::read_to_string(&icon_path).ok();
+    if existing.as_deref() != Some(app.icon_svg) {
+        atomic_write(&icon_path, app.icon_svg.as_bytes())?;
+    }
+    Ok(())
 }
 
 fn web_url(input: &str) -> Result<Url> {
@@ -408,8 +429,10 @@ fn install_defaults() -> Result {
     let guard = lock("webapps")?;
     guard.lock()?;
     let directory = applications();
+    let icons_dir = preset_icons_dir();
     let default_profile = last_profile();
     for app in PRESETS {
+        ensure_preset_icon(&icons_dir, app)?;
         let url = web_url(app.url)?;
         let installed = installed_preset(&directory, app.key)?;
         let old_profile = installed
@@ -432,13 +455,7 @@ fn install_defaults() -> Result {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
-        let icon = directory.join("icons").join(format!("{id}.png"));
-        let icon = if icon.is_file() {
-            icon.to_string_lossy()
-        } else {
-            app.icon.into()
-        };
-        let entry = desktop_entry(app.name, &url, profile, &id, &icon, Some(app));
+        let entry = desktop_entry(app.name, &url, profile, &id, app.icon, Some(app));
         let startup = entry_path(&autostart_dir(), &id)?;
         let first_install = installed.is_none();
         if app.autostart && first_install && !startup.exists() {
@@ -668,5 +685,16 @@ mod tests {
         let id = desktop_id(&nested, "Profile 1");
         assert_eq!(id, "chrome-localhost__Test_A%20B-Profile_1");
         assert!(entry_path(Path::new("/tmp"), "chrome-../../other").is_err());
+    }
+
+    #[test]
+    fn preset_icons_install_named_svg_assets() {
+        let dir = tempfile::tempdir().unwrap();
+        for app in PRESETS {
+            ensure_preset_icon(dir.path(), app).unwrap();
+            let svg = fs::read_to_string(dir.path().join(format!("{}.svg", app.icon))).unwrap();
+            assert!(svg.contains("<svg"), "{}", app.key);
+            assert!(app.icon.starts_with("wabi-webapp-"), "{}", app.key);
+        }
     }
 }

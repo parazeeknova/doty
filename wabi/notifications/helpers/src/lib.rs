@@ -177,6 +177,48 @@ mod tests {
             ),
             json!({"source":"example.org","summary":"New mail","body":"message"})
         );
+        for (url, label, expected, group) in [
+            (
+                "https://web.whatsapp.com/",
+                "web.whatsapp.com",
+                "WhatsApp",
+                "web:whatsapp",
+            ),
+            (
+                "https://gemini.google.com/",
+                "gemini.google.com",
+                "Gemini",
+                "web:gemini",
+            ),
+            (
+                "https://chatgpt.com/",
+                "chatgpt.com",
+                "ChatGPT",
+                "web:chatgpt",
+            ),
+            (
+                "https://music.youtube.com/",
+                "music.youtube.com",
+                "YouTube Music",
+                "web:youtube-music",
+            ),
+            ("https://x.com/", "x.com", "X", "web:x"),
+        ] {
+            let identified = call(
+                "identify",
+                &[
+                    json!("Helium"),
+                    json!("Ping"),
+                    json!(format!("<a href=\"{url}\">{label}</a>\n\nhi")),
+                ],
+            );
+            assert_eq!(identified["source"], expected);
+            assert_eq!(identified["body"], "hi");
+            assert_eq!(
+                call("regroup", &[json!("Helium"), json!(expected), json!("k1")]),
+                group
+            );
+        }
         assert_eq!(
             call(
                 "scan",

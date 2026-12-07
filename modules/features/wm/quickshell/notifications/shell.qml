@@ -436,6 +436,118 @@ Scope {
 
     readonly property var rowRoles: ["originalId", "senderPid", "execArgv", "execActions", "actionsJson", "glyph", "transient", "sticky", "hasInlineReply", "inlineReplyPlaceholder", "progress", "app", "appIcon", "summary", "body", "rawBody", "bodyRich", "bodyLine", "source", "groupKey", "image", "urgency", "expireTimeout", "duration", "ts", "restored_ts", "code", "codes", "link"]
 
+    function resolveWebAppMeta(source, app, appIcon) {
+        var raw = String(source || "").trim();
+        var lower = raw.toLowerCase();
+        var appLower = String(app || "").trim().toLowerCase();
+        var host = lower;
+        if (host.indexOf("chrome-") === 0)
+            host = host.substring("chrome-".length).split("_")[0];
+
+        var presets = {
+            "web.whatsapp.com": {
+                name: "WhatsApp",
+                icon: "wabi-webapp-whatsapp",
+                host: "web.whatsapp.com"
+            },
+            "whatsapp.com": {
+                name: "WhatsApp",
+                icon: "wabi-webapp-whatsapp",
+                host: "web.whatsapp.com"
+            },
+            "com.whatsapp": {
+                name: "WhatsApp",
+                icon: "wabi-webapp-whatsapp",
+                host: "web.whatsapp.com"
+            },
+            "whatsapp": {
+                name: "WhatsApp",
+                icon: "wabi-webapp-whatsapp",
+                host: "web.whatsapp.com"
+            },
+            "gemini.google.com": {
+                name: "Gemini",
+                icon: "wabi-webapp-gemini",
+                host: "gemini.google.com"
+            },
+            "gemini": {
+                name: "Gemini",
+                icon: "wabi-webapp-gemini",
+                host: "gemini.google.com"
+            },
+            "chatgpt.com": {
+                name: "ChatGPT",
+                icon: "wabi-webapp-chatgpt",
+                host: "chatgpt.com"
+            },
+            "chat.openai.com": {
+                name: "ChatGPT",
+                icon: "wabi-webapp-chatgpt",
+                host: "chatgpt.com"
+            },
+            "chatgpt": {
+                name: "ChatGPT",
+                icon: "wabi-webapp-chatgpt",
+                host: "chatgpt.com"
+            },
+            "music.youtube.com": {
+                name: "YouTube Music",
+                icon: "wabi-webapp-youtube-music",
+                host: "music.youtube.com"
+            },
+            "youtube music": {
+                name: "YouTube Music",
+                icon: "wabi-webapp-youtube-music",
+                host: "music.youtube.com"
+            },
+            "youtube-music": {
+                name: "YouTube Music",
+                icon: "wabi-webapp-youtube-music",
+                host: "music.youtube.com"
+            },
+            "x.com": {
+                name: "X",
+                icon: "wabi-webapp-x",
+                host: "x.com"
+            },
+            "twitter.com": {
+                name: "X",
+                icon: "wabi-webapp-x",
+                host: "x.com"
+            }
+        };
+        if (presets[host])
+            return presets[host];
+        if (host === "x" && (appLower === "helium" || appLower === "chromium" || appLower === "google chrome"))
+            return {
+                name: "X",
+                icon: "wabi-webapp-x",
+                host: "x.com"
+            };
+
+        if (host.indexOf(".") > 0 && DesktopEntries && DesktopEntries.applications && DesktopEntries.applications.values) {
+            var entries = DesktopEntries.applications.values;
+            var prefix = "chrome-" + host + "_";
+            for (var i = 0; i < entries.length; i++) {
+                var entry = entries[i];
+                var eid = String(entry && entry.id || "").toLowerCase();
+                if (eid.indexOf(prefix) === 0 || eid === lower) {
+                    var icon = /^[a-zA-Z0-9_.-]{1,256}$/.test(String(entry.icon || "")) ? String(entry.icon) : "";
+                    return {
+                        name: String(entry.name || raw),
+                        icon: icon,
+                        host: host
+                    };
+                }
+            }
+        }
+        return {
+            name: raw,
+            icon: String(appIcon || ""),
+            host: ""
+        };
+    }
+
     function normaliseRow(row) {
         var qsImg = /^image:\/\/qsimage\/[0-9]+\/[0-9]+$/;
         var out = {};
@@ -452,6 +564,11 @@ Scope {
         out.summary = out.summary.slice(0, NotificationHelpers.limits.summary);
         out.source = out.source.slice(0, NotificationHelpers.limits.source);
         out.appIcon = /^[a-zA-Z0-9_.-]{1,256}$/.test(out.appIcon) ? out.appIcon : "";
+        var webMeta = resolveWebAppMeta(out.source, out.app, out.appIcon);
+        if (webMeta.name)
+            out.source = webMeta.name.slice(0, NotificationHelpers.limits.source);
+        if (!out.appIcon && webMeta.icon && /^[a-zA-Z0-9_.-]{1,256}$/.test(webMeta.icon))
+            out.appIcon = webMeta.icon;
         out.link = NotificationHelpers.invoke("httpUrl", [out.link]);
         out.glyph = NotificationHelpers.invoke("glyph", [out.glyph]);
         var argv = NotificationHelpers.invoke("execArgv", [out.execArgv]);
@@ -463,7 +580,7 @@ Scope {
         out.image = qsImg.test(out.image) ? out.image : NotificationHelpers.invoke("imagePath", [out.image]);
         out.bodyRich = NotificationHelpers.invoke("render", [out.body]);
         out.bodyLine = NotificationHelpers.invoke("oneLine", [out.body]);
-        out.groupKey = NotificationHelpers.invoke("regroup", [out.app, out.source, out.key]);
+        out.groupKey = NotificationHelpers.invoke("regroup", [out.app, webMeta.host || out.source, out.key]);
         return out;
     }
 
@@ -827,7 +944,8 @@ Scope {
                 if (!isReplay)
                     continue;
                 row.key = nextKey();
-                row.groupKey = NotificationHelpers.invoke("regroup", [row.app, row.source, row.key]);
+                var replayMeta = resolveWebAppMeta(row.source, row.app, row.appIcon);
+                row.groupKey = NotificationHelpers.invoke("regroup", [row.app, replayMeta.host || row.source, row.key]);
             }
             showRow(row);
         }
@@ -1001,7 +1119,19 @@ Scope {
                 }
             }
         }
-        var candidates = [String(row.appIcon || "").toLowerCase(), String(row.app || "").toLowerCase(), String(row.source || "").toLowerCase()];
+        var webMeta = resolveWebAppMeta(row.source, row.app, row.appIcon);
+        if (webMeta.host) {
+            var hostNeedle = "chrome-" + webMeta.host.toLowerCase() + "_";
+            for (var w = 0; w < tls.length; w++) {
+                var wIpc = tls[w].lastIpcObject || {};
+                var wCls = String(wIpc.class || "").toLowerCase();
+                if (wCls.indexOf(hostNeedle) === 0 && wIpc.address) {
+                    Hyprland.dispatch("focuswindow address:" + wIpc.address);
+                    return true;
+                }
+            }
+        }
+        var candidates = [String(row.source || "").toLowerCase(), String(row.appIcon || "").toLowerCase(), String(row.app || "").toLowerCase()];
         for (var c = 0; c < candidates.length; c++) {
             var needle = candidates[c];
             if (!needle)
@@ -1010,7 +1140,8 @@ Scope {
                 var tIpc = tls[j].lastIpcObject || {};
                 var cls = String(tIpc.class || "").toLowerCase();
                 var title = String(tIpc.title || "").toLowerCase();
-                if ((cls && (cls === needle || cls.indexOf(needle) >= 0)) || (title && title.indexOf(needle) >= 0)) {
+                var matched = needle.length === 1 ? (cls === needle || title === needle) : ((cls && (cls === needle || cls.indexOf(needle) >= 0)) || (title && title.indexOf(needle) >= 0));
+                if (matched) {
                     if (tIpc.address) {
                         Hyprland.dispatch("focuswindow address:" + tIpc.address);
                         return true;

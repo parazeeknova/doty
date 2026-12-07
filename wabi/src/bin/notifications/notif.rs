@@ -44,6 +44,26 @@ fn state_dir() -> PathBuf {
     PathBuf::from(home).join(".local/state/doty/notifications")
 }
 
+fn webapp_display(raw: &str) -> Option<(&'static str, &'static str)> {
+    let lower = raw.trim().to_ascii_lowercase();
+    let host = lower
+        .strip_prefix("chrome-")
+        .and_then(|rest| rest.split('_').next())
+        .unwrap_or(&lower);
+    match host {
+        "web.whatsapp.com" | "whatsapp.com" | "com.whatsapp" | "whatsapp" => {
+            Some(("WhatsApp", "wabi-webapp-whatsapp"))
+        }
+        "gemini.google.com" | "gemini" => Some(("Gemini", "wabi-webapp-gemini")),
+        "chatgpt.com" | "chat.openai.com" | "chatgpt" => Some(("ChatGPT", "wabi-webapp-chatgpt")),
+        "music.youtube.com" | "youtube-music" => {
+            Some(("YouTube Music", "wabi-webapp-youtube-music"))
+        }
+        "x.com" | "twitter.com" => Some(("X", "wabi-webapp-x")),
+        _ => None,
+    }
+}
+
 fn record_to_item(rec: &NotifRecord, now: f64) -> NotifItem {
     let mut actions = Vec::new();
     if let Some(raw_exec) = rec.extra.get("execActions").and_then(|v| v.as_str())
@@ -91,10 +111,27 @@ fn record_to_item(rec: &NotifRecord, now: f64) -> NotifItem {
     } else {
         rec.app.clone()
     };
+    let raw_source = if rec.source.is_empty() {
+        app_name.clone()
+    } else {
+        rec.source.clone()
+    };
+    let webapp = webapp_display(&raw_source).or_else(|| {
+        if raw_source == "X" && rec.app.eq_ignore_ascii_case("helium") {
+            Some(("X", "wabi-webapp-x"))
+        } else {
+            None
+        }
+    });
+    let source = webapp.map_or(raw_source, |(name, _)| name.to_string());
+    let image_exists = !rec.image.is_empty()
+        && (!rec.image.starts_with('/') || std::path::Path::new(&rec.image).exists());
     let app_icon = if !rec.app_icon.is_empty() {
         rec.app_icon.clone()
-    } else {
+    } else if image_exists {
         rec.image.clone()
+    } else {
+        webapp.map_or_else(String::new, |(_, icon)| icon.to_string())
     };
     let display_ts = if rec.restored_ts > rec.ts {
         rec.restored_ts
@@ -107,8 +144,8 @@ fn record_to_item(rec: &NotifRecord, now: f64) -> NotifItem {
     NotifItem {
         id: rec.original_id,
         key: rec.key.clone(),
-        app_name: app_name.clone(),
-        source: if rec.source.is_empty() { app_name } else { rec.source.clone() },
+        app_name,
+        source,
         summary: rec.summary.clone(),
         body: rec.body.clone(),
         urgency,
@@ -242,7 +279,11 @@ fn main() {
 
     let status = NotifStatus {
         active: state.live.iter().map(|r| record_to_item(r, now)).collect(),
-        history: state.history.iter().map(|r| record_to_item(r, now)).collect(),
+        history: state
+            .history
+            .iter()
+            .map(|r| record_to_item(r, now))
+            .collect(),
         bt_enabled,
         wifi_enabled,
         audio_muted,
