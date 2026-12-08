@@ -356,6 +356,15 @@
                   pkgs.ffmpeg
                 ]
               }"
+            wrapProgram "$out/libexec/apos/wallpaper_thumb_watcher" \
+              --prefix PATH : "${
+                pkgs.lib.makeBinPath [
+                  pkgs.lutgen
+                  pkgs.ffmpeg
+                  pkgs.matugen
+                  pkgs.imagemagick
+                ]
+              }"
           '';
         };
 

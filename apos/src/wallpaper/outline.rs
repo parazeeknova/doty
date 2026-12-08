@@ -13,11 +13,12 @@ use std::thread;
 use std::time::Duration;
 
 const MAP_SIZE: &str = "960x960>";
-const MAP_VERSION: u8 = 2;
+const OUTLINE_VERSION: u8 = 3;
+const COLONIES_VERSION: u8 = 2;
 
 fn cache_path(cache: &Path, source: &Path) -> PathBuf {
     cache.join(format!(
-        "{}.outline-v{MAP_VERSION}.bmp",
+        "{}.outline-v{OUTLINE_VERSION}.bmp",
         wallpaper_hash(source)
     ))
 }
@@ -29,7 +30,7 @@ const MODEL_RETRY_DELAY: Duration = Duration::from_secs(60 * 60);
 
 fn colonies_path(cache: &Path, source: &Path) -> PathBuf {
     cache.join(format!(
-        "{}.colonies-v{MAP_VERSION}.bmp",
+        "{}.colonies-v{COLONIES_VERSION}.bmp",
         wallpaper_hash(source)
     ))
 }
@@ -54,6 +55,11 @@ fn use_colonies(source: &Path) -> bool {
 pub fn cached_outline(cache: &Path, source: &Path) -> Option<PathBuf> {
     let path = cache_path(cache, source);
     (fresh(&path, Revision::read(source).ok()?)?.len() > 0 && !use_colonies(source)).then_some(path)
+}
+
+pub fn cached_colonies(cache: &Path, source: &Path) -> Option<PathBuf> {
+    let path = colonies_path(cache, source);
+    (path.metadata().ok()?.len() > 54).then_some(path)
 }
 
 fn model_dir() -> PathBuf {
@@ -241,7 +247,7 @@ pub fn warm_outline(cache: &Path, source: &Path, rembg: &Path) -> io::Result<()>
     run(Command::new("magick")
         .args(["-limit", "thread", "1"])
         .arg(first_frame)
-        .args(["-thumbnail", "1024x1024>"])
+        .args(["-auto-orient", "-thumbnail", "1024x1024>"])
         .arg(&image))?;
     infer(rembg, &image, &mask)?;
     let output = Command::new("magick")
@@ -281,10 +287,10 @@ pub fn warm_outline(cache: &Path, source: &Path, rembg: &Path) -> io::Result<()>
 }
 
 pub fn prepare_colonies(cache: &Path, source: &Path) -> io::Result<PathBuf> {
-    let path = colonies_path(cache, source);
-    if path.metadata().is_ok_and(|meta| meta.len() > 54) {
+    if let Some(path) = cached_colonies(cache, source) {
         return Ok(path);
     }
+    let path = colonies_path(cache, source);
     let seed = u64::from_str_radix(&wallpaper_hash(source), 16).unwrap_or(1);
     let field = colonies(seed);
     fs::create_dir_all(cache)?;

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -12,39 +12,152 @@ use super::{Revision, is_video};
 use crate::keyboard_backlight::hex_to_rgb;
 
 const VANILLA: &str = "vanilla";
-const FAMILIES: &[(&str, &[&str])] = &[
-    ("Vanilla", &["vanilla"]),
-    ("Catppuccin", &["catppuccin-"]),
-    ("Gruvbox", &["gruvbox-"]),
-    ("Nord & Polar", &["nord", "nord-light", "nordic"]),
-    ("Tokyo Night", &["tokyo-night", "tokyo-night-"]),
-    ("Rosé Pine", &["rose-pine", "rose-pine-"]),
-    ("Dracula & Blood", &["dracula", "dracula-soft", "alucard"]),
-    ("Everforest", &["everforest-"]),
-    ("Kanagawa", &["kanagawa-"]),
-    ("Solarized & Selenized", &["solarized-", "selenized-"]),
+const FAMILIES: &[(&str, &[(&str, &str)])] = &[
+    ("Vanilla", &[("vanilla", "Original")]),
     (
-        "One Dark / Light",
-        &["onedark", "onelight", "atom-one-dark", "one-"],
-    ),
-    ("Monokai", &["monokai", "monokai-"]),
-    ("Ayu", &["ayu", "ayu-"]),
-    (
-        "Nightfox / Carbonfox",
+        "Catppuccin",
         &[
-            "nightfox",
-            "dayfox",
-            "dawnfox",
-            "duskfox",
-            "nordfox",
-            "terafox",
-            "carbonfox",
+            ("catppuccin-mocha", "Mocha"),
+            ("catppuccin-macchiato", "Macchiato"),
+            ("catppuccin-frappe", "Frappé"),
+            ("catppuccin-latte", "Latte"),
         ],
     ),
-    ("IBM Carbon", &["carburetor", "carburetor-"]),
     (
-        "Oxocarbon & Material",
-        &["oxocarbon-", "material", "material-"],
+        "Gruvbox",
+        &[
+            ("gruvbox-dark", "Dark"),
+            ("gruvbox-dark-hard", "Dark Hard"),
+            ("gruvbox-dark-soft", "Dark Soft"),
+            ("gruvbox-light", "Light"),
+            ("gruvbox-material-dark-hard", "Material Dark Hard"),
+            ("gruvbox-material-dark-medium", "Material Dark Medium"),
+            ("gruvbox-material-dark-soft", "Material Dark Soft"),
+            ("gruvbox-material-light-hard", "Material Light Hard"),
+            ("gruvbox-material-light-medium", "Material Light Medium"),
+            ("gruvbox-material-light-soft", "Material Light Soft"),
+        ],
+    ),
+    (
+        "Nord",
+        &[
+            ("nord", "Nord"),
+            ("nord-light", "Light"),
+            ("nordic", "Nordic"),
+        ],
+    ),
+    (
+        "Tokyo Night",
+        &[
+            ("tokyo-night", "Night"),
+            ("tokyo-night-storm", "Storm"),
+            ("tokyo-night-moon", "Moon"),
+            ("tokyo-night-light", "Light"),
+        ],
+    ),
+    (
+        "Rosé Pine",
+        &[
+            ("rose-pine", "Rosé Pine"),
+            ("rose-pine-moon", "Moon"),
+            ("rose-pine-dawn", "Dawn"),
+        ],
+    ),
+    (
+        "Dracula",
+        &[
+            ("dracula", "Dracula"),
+            ("dracula-soft", "Soft"),
+            ("alucard", "Alucard"),
+        ],
+    ),
+    (
+        "Everforest",
+        &[
+            ("everforest-dark-medium", "Dark Medium"),
+            ("everforest-dark-hard", "Dark Hard"),
+            ("everforest-dark-soft", "Dark Soft"),
+            ("everforest-light-medium", "Light Medium"),
+            ("everforest-light-hard", "Light Hard"),
+            ("everforest-light-soft", "Light Soft"),
+        ],
+    ),
+    (
+        "Kanagawa",
+        &[
+            ("kanagawa-wave", "Wave"),
+            ("kanagawa-dragon", "Dragon"),
+            ("kanagawa-lotus", "Lotus"),
+        ],
+    ),
+    (
+        "Solarized",
+        &[("solarized-dark", "Dark"), ("solarized-light", "Light")],
+    ),
+    (
+        "Selenized",
+        &[
+            ("selenized-dark", "Dark"),
+            ("selenized-light", "Light"),
+            ("selenized-black", "Black"),
+            ("selenized-white", "White"),
+        ],
+    ),
+    (
+        "One Dark & Light",
+        &[
+            ("onedark", "One Dark"),
+            ("onelight", "One Light"),
+            ("atom-one-dark", "Atom One Dark"),
+        ],
+    ),
+    (
+        "Monokai",
+        &[
+            ("monokai", "Monokai"),
+            ("monokai-pro", "Pro"),
+            ("monokai-extended", "Extended"),
+        ],
+    ),
+    (
+        "Ayu",
+        &[
+            ("ayu-dark", "Dark"),
+            ("ayu-mirage", "Mirage"),
+            ("ayu-light", "Light"),
+        ],
+    ),
+    (
+        "Nightfox",
+        &[
+            ("nightfox", "Nightfox"),
+            ("dayfox", "Dayfox"),
+            ("dawnfox", "Dawnfox"),
+            ("duskfox", "Duskfox"),
+            ("nordfox", "Nordfox"),
+            ("terafox", "Terafox"),
+            ("carbonfox", "Carbonfox"),
+        ],
+    ),
+    (
+        "IBM Carbon",
+        &[
+            ("carburetor", "Carburetor"),
+            ("carburetor-cool", "Cool"),
+            ("carburetor-warm", "Warm"),
+        ],
+    ),
+    (
+        "Oxocarbon",
+        &[("oxocarbon-dark", "Dark"), ("oxocarbon-light", "Light")],
+    ),
+    (
+        "Material",
+        &[
+            ("material", "Material"),
+            ("material-darker", "Darker"),
+            ("material-palenight", "Palenight"),
+        ],
     ),
 ];
 
@@ -179,64 +292,31 @@ pub fn remember(path: &Path, style: &Style) -> io::Result<()> {
 
 #[derive(Serialize)]
 pub struct Family {
-    name: String,
-    variants: Vec<String>,
+    name: &'static str,
+    variants: Vec<&'static str>,
+    labels: BTreeMap<&'static str, &'static str>,
 }
 
-pub fn catalog() -> io::Result<Vec<Family>> {
-    let output = Command::new("lutgen").args(["palette", "names"]).output()?;
-    if !output.status.success() {
-        return Err(io::Error::other("lutgen could not list its palettes"));
-    }
-    let mut names: BTreeSet<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|name| valid_id(name))
-        .map(str::to_owned)
-        .collect();
-    names.insert(VANILLA.into());
-    for &(name, _) in SUPPLEMENTAL {
-        names.insert(name.into());
-    }
-    for &(name, builtin) in ALIASES {
-        if names.remove(builtin) {
-            names.insert(name.into());
-        }
-    }
-    names.remove("kanagawa");
-    let mut families = Vec::new();
-    for &(name, patterns) in FAMILIES {
-        let variants: Vec<_> = names
-            .extract_if(.., |id| {
-                patterns.iter().any(|pattern| {
-                    if pattern.ends_with('-') {
-                        id.starts_with(pattern)
-                    } else {
-                        id == pattern
-                    }
-                })
-            })
-            .collect();
-        if !variants.is_empty() {
-            families.push(Family {
-                name: name.into(),
-                variants,
-            });
-        }
-    }
-    // Give everything else an alphabetical ring position.
-    let mut other: BTreeMap<char, Vec<String>> = BTreeMap::new();
-    for name in names {
-        other
-            .entry(name.as_bytes()[0].to_ascii_uppercase() as char)
-            .or_default()
-            .push(name);
-    }
-    families.extend(other.into_iter().map(|(letter, variants)| Family {
-        name: format!("More · {letter}"),
-        variants,
-    }));
-    Ok(families)
+pub fn catalog() -> Vec<Family> {
+    FAMILIES
+        .iter()
+        .map(|&(name, variants)| Family {
+            name,
+            variants: variants.iter().map(|&(id, _)| id).collect(),
+            labels: variants.iter().copied().collect(),
+        })
+        .collect()
+}
+
+pub fn popular_styles() -> impl Iterator<Item = Style> {
+    FAMILIES
+        .iter()
+        .flat_map(|(_, variants)| variants.iter())
+        .filter(|(id, _)| *id != VANILLA)
+        .map(|&(id, _)| Style {
+            palette: id.into(),
+            ..Style::default()
+        })
 }
 
 pub fn swatches(palette: &str) -> io::Result<Vec<String>> {
@@ -246,6 +326,21 @@ pub fn swatches(palette: &str) -> io::Result<Vec<String>> {
             "invalid Lutgen palette name",
         ));
     }
+    let cache = crate::cache_dir()
+        .join("wallpaper-luts-v2")
+        .join(format!("{palette}.json"));
+    if let Some(colors) = crate::read_json::<Vec<String>>(&cache)
+        && colors.len() >= 2
+        && colors.iter().all(|color| hex_to_rgb(color).is_some())
+    {
+        return Ok(colors);
+    }
+    let colors = load_swatches(palette)?;
+    let _ = crate::state_file::atomic_write(&cache, &serde_json::to_vec(&colors)?);
+    Ok(colors)
+}
+
+fn load_swatches(palette: &str) -> io::Result<Vec<String>> {
     if let Some((_, colors)) = SUPPLEMENTAL.iter().find(|(name, _)| *name == palette) {
         return Ok(colors
             .split_ascii_whitespace()
@@ -304,17 +399,53 @@ pub fn parse_options(args: &[OsString]) -> io::Result<(Option<&str>, Option<Styl
     }
 }
 
-fn rendered_path(input: &Path, style: &Style) -> io::Result<PathBuf> {
+fn lut_path(palette: &str) -> io::Result<PathBuf> {
+    if !valid_id(palette) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Lutgen palette name",
+        ));
+    }
+    let directory = crate::cache_dir().join("wallpaper-luts-v2");
+    let path = directory.join(format!("{palette}.png"));
+    if path.is_file() {
+        return Ok(path);
+    }
+    let colors = swatches(palette)?;
+    fs::create_dir_all(&directory)?;
+    let lut = tempfile::Builder::new()
+        .suffix(".png")
+        .tempfile_in(&directory)?;
+    let generated = Command::new("lutgen")
+        .args(["generate", "-l", "6", "-P", "-o"])
+        .arg(lut.path())
+        .arg("--")
+        .args(colors)
+        .output()?;
+    if !generated.status.success() || lut.as_file().metadata()?.len() == 0 {
+        return Err(io::Error::other(format!(
+            "could not generate the Lutgen table: {}",
+            String::from_utf8_lossy(&generated.stderr).trim()
+        )));
+    }
+    lut.persist(&path)?;
+    Ok(path)
+}
+
+fn rendered_path(input: &Path, style: &Style, preview: bool) -> io::Result<PathBuf> {
     let mut key = DefaultHasher::new();
     (
-        "grade-v1",
+        "grade-v2",
         input,
         Revision::read(input)?,
         &style.palette,
         style.strength,
+        preview,
     )
         .hash(&mut key);
-    let ext = if is_video(input) {
+    let ext = if preview {
+        "jpg"
+    } else if is_video(input) {
         "mp4"
     } else if input
         .extension()
@@ -324,16 +455,68 @@ fn rendered_path(input: &Path, style: &Style) -> io::Result<PathBuf> {
     } else {
         "png"
     };
-    Ok(crate::cache_dir()
-        .join("wallpaper-grades")
-        .join(format!("{:016x}.{ext}", key.finish())))
+    let directory = if preview {
+        preview_dir(input)
+    } else {
+        crate::cache_dir().join("wallpaper-grades")
+    };
+    Ok(directory.join(format!("{:016x}.{ext}", key.finish())))
+}
+
+fn preview_dir(input: &Path) -> PathBuf {
+    crate::cache_dir()
+        .join("wallpaper-previews")
+        .join(super::wallpaper_hash(input))
+}
+
+fn preview_stamp(input: &Path) -> PathBuf {
+    preview_dir(input).join("prepared-v2")
+}
+
+pub fn previews_ready(input: &Path) -> bool {
+    Revision::read(input).is_ok_and(|revision| {
+        preview_stamp(input)
+            .metadata()
+            .is_ok_and(|meta| !revision.newer_than(&meta))
+    })
+}
+
+pub fn discard_previews(input: &Path) {
+    let _ = fs::remove_dir_all(preview_dir(input));
+}
+
+pub fn warm_previews(input: &Path) -> io::Result<()> {
+    if previews_ready(input) {
+        return Ok(());
+    }
+    let revision = Revision::read(input)?;
+    for style in popular_styles() {
+        preview(input, &style)?;
+    }
+    if Revision::read(input)? != revision {
+        return Err(io::Error::other("thumbnail changed while preparing themes"));
+    }
+    crate::state_file::atomic_write(&preview_stamp(input), b"ready")
+}
+
+pub fn preview(input: &Path, style: &Style) -> io::Result<PathBuf> {
+    render_image(input, style, false, true)
 }
 
 pub fn render(input: &Path, style: &Style, cache_only: bool) -> io::Result<PathBuf> {
+    render_image(input, style, cache_only, false)
+}
+
+fn render_image(
+    input: &Path,
+    style: &Style,
+    cache_only: bool,
+    preview: bool,
+) -> io::Result<PathBuf> {
     if !style.active() {
         return Ok(input.into());
     }
-    let output = rendered_path(input, style)?;
+    let output = rendered_path(input, style, preview)?;
     if output.is_file() {
         return Ok(output);
     }
@@ -341,21 +524,7 @@ pub fn render(input: &Path, style: &Style, cache_only: bool) -> io::Result<PathB
         return Ok(input.into());
     }
 
-    let colors = swatches(&style.palette)?;
-    let lut = tempfile::Builder::new().suffix(".png").tempfile()?;
-    let generated = Command::new("lutgen")
-        .args(["generate", "-l", "6", "-o"])
-        .arg(lut.path())
-        .arg("--")
-        .args(colors)
-        .output()?;
-    if !generated.status.success() {
-        return Err(io::Error::other(format!(
-            "could not generate the Lutgen table: {}",
-            String::from_utf8_lossy(&generated.stderr).trim()
-        )));
-    }
-
+    let lut = lut_path(&style.palette)?;
     let ext = output.extension().and_then(|ext| ext.to_str()).unwrap();
     let directory = output.parent().unwrap();
     fs::create_dir_all(directory)?;
@@ -382,7 +551,7 @@ pub fn render(input: &Path, style: &Style, cache_only: bool) -> io::Result<PathB
         ])
         .arg(input)
         .arg("-i")
-        .arg(lut.path())
+        .arg(&lut)
         .args(["-filter_complex", &filter, "-an"]);
     match ext {
         "mp4" => {
@@ -394,8 +563,20 @@ pub fn render(input: &Path, style: &Style, cache_only: bool) -> io::Result<PathB
         "gif" => {
             ffmpeg.args(["-loop", "0"]);
         }
+        "jpg" => {
+            ffmpeg.args([
+                "-frames:v",
+                "1",
+                "-q:v",
+                "4",
+                "-threads",
+                "1",
+                "-update",
+                "1",
+            ]);
+        }
         _ => {
-            ffmpeg.args(["-frames:v", "1", "-update", "1"]);
+            ffmpeg.args(["-frames:v", "1", "-compression_level", "2", "-update", "1"]);
         }
     }
     let result = ffmpeg.arg(rendered.path()).output()?;
@@ -473,79 +654,103 @@ fn readable(color: Rgb, surfaces: &[Rgb], light: bool, minimum: f64) -> Rgb {
     target
 }
 
-pub fn blend(
-    palette: &mut HashMap<String, String>,
-    graded: Option<&HashMap<String, String>>,
-    style: &Style,
-) -> io::Result<()> {
+pub fn blend(palette: &mut HashMap<String, String>, style: &Style) -> io::Result<()> {
     if !style.active() {
         return Ok(());
     }
     let swatches: Vec<_> = swatches(&style.palette)?
         .iter()
         .filter_map(|hex| rgb(hex))
-        .map(|color| (color, oklab(color)))
+        .map(oklab)
         .collect();
-    blend_roles(
-        palette,
-        graded,
-        &swatches,
-        f64::from(style.strength) / 100.0,
-    );
+    blend_roles(palette, &swatches, f64::from(style.strength) / 100.0);
     Ok(())
 }
 
-fn blend_roles(
-    palette: &mut HashMap<String, String>,
-    graded: Option<&HashMap<String, String>>,
-    swatches: &[(Rgb, Rgb)],
-    strength: f64,
-) {
-    let base_surface = palette
+fn oklab_to_rgb([l, a, b]: Rgb) -> Rgb {
+    let lms_l = (l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
+    let lms_m = (l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
+    let lms_s = (l - 0.0894841775 * a - 1.2914855480 * b).powi(3);
+    [
+        4.0767416621 * lms_l - 3.3077115913 * lms_m + 0.2309699292 * lms_s,
+        -1.2684380046 * lms_l + 2.6097574011 * lms_m - 0.3413193965 * lms_s,
+        -0.0041960863 * lms_l - 0.7034186147 * lms_m + 1.7076147010 * lms_s,
+    ]
+    .map(|channel| {
+        if channel <= 0.0031308 {
+            channel * 12.92
+        } else {
+            1.055 * channel.powf(1.0 / 2.4) - 0.055
+        }
+    })
+}
+
+fn in_gamut([l, a, b]: Rgb) -> Rgb {
+    for step in (0..=20).rev() {
+        let scale = f64::from(step) / 20.0;
+        let rgb = oklab_to_rgb([l.clamp(0.0, 1.0), a * scale, b * scale]);
+        if rgb.iter().all(|v| (0.0..=1.0).contains(v)) {
+            return rgb;
+        }
+    }
+    oklab_to_rgb([l.clamp(0.0, 1.0), 0.0, 0.0])
+}
+
+fn blend_roles(palette: &mut HashMap<String, String>, swatches: &[Rgb], strength: f64) {
+    let surface = palette
         .get("surface")
         .and_then(|hex| rgb(hex))
         .unwrap_or([0.08; 3]);
-    let light = luminance(base_surface) > 0.4;
-    let graded_role = |role: &str| {
-        graded
-            .and_then(|colors| colors.get(role))
-            .and_then(|hex| rgb(hex))
+    let light = luminance(surface) > 0.4;
+    let base_surface = oklab(surface);
+    let chroma = |sample: Rgb| sample[1].hypot(sample[2]);
+    let simple_distance = |a: Rgb, b: Rgb| {
+        (a[0] - b[0]).powi(2) + 2.0 * ((a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2))
     };
-    let nearest = |base: Rgb, chroma_weight: f64| {
-        let [l, a, b] = oklab(base);
-        let distance = |sample: Rgb| {
-            (l - sample[0]).powi(2)
-                + chroma_weight * ((a - sample[1]).powi(2) + (b - sample[2]).powi(2))
-        };
-        swatches
-            .iter()
-            .min_by(|left, right| distance(left.1).total_cmp(&distance(right.1)))
-            .map_or(base, |(rgb, _)| *rgb)
-    };
-
-    // Move the entire surface ramp together to preserve the wallpaper's
-    // light/dark mode and visible differences between nested surfaces.
-    let anchor = mix(
-        mix(
-            base_surface,
-            graded_role("surface").unwrap_or(base_surface),
-            0.35,
-        ),
-        nearest(base_surface, 0.7),
-        0.48 * strength,
-    );
-    let offset: Rgb = std::array::from_fn(|i| anchor[i] - base_surface[i]);
+    let rank_surface =
+        |sample: Rgb| (sample[0] - base_surface[0]).powi(2) + 2.0 * chroma(sample).powi(2);
+    let anchor = swatches
+        .iter()
+        .copied()
+        .min_by(|&a, &b| rank_surface(a).total_cmp(&rank_surface(b)))
+        .unwrap_or(base_surface);
+    let surface_shift: Rgb = std::array::from_fn(|i| {
+        (anchor[i] - base_surface[i]) * strength * if i == 0 { 0.40 } else { 0.74 }
+    });
     for (role, value) in palette.iter_mut() {
-        if let Some(base) = rgb(value) {
-            if role.starts_with("surface") && role != "surface_tint" || role == "background" {
-                let shifted = std::array::from_fn(|i| (base[i] + offset[i]).clamp(0.0, 1.0));
-                *value = hex(shifted);
-            } else {
-                let sample = graded_role(role);
-                let photo = mix(base, sample.unwrap_or(base), 0.65);
-                let weight = if sample.is_some() { 0.35 } else { 0.68 };
-                *value = hex(mix(photo, nearest(photo, 2.5), weight * strength));
-            }
+        let Some(rgb) = rgb(value) else { continue };
+        let base = oklab(rgb);
+        if (role.starts_with("surface") && role != "surface_tint") || role == "background" {
+            *value = hex(in_gamut(std::array::from_fn(|i| {
+                base[i] + surface_shift[i]
+            })));
+        } else if !role.contains("error") {
+            let distinct = matches!(
+                role.as_str(),
+                "primary" | "secondary" | "tertiary" | "source_color"
+            );
+            let distance = |sample: Rgb| {
+                if distinct {
+                    // Compare hue/chroma at the same tone, without mapping accents to gray.
+                    let hue_delta = (base[1] * sample[2] - base[2] * sample[1])
+                        .atan2(base[1] * sample[1] + base[2] * sample[2])
+                        .abs();
+                    0.12 * (base[0] - sample[0]).powi(2)
+                        + 0.028 * hue_delta.powi(2)
+                        + 0.6 * (chroma(base) - chroma(sample)).powi(2)
+                        + if chroma(sample) < 0.055 { 0.18 } else { 0.0 }
+                } else {
+                    simple_distance(base, sample)
+                }
+            };
+            let target = swatches
+                .iter()
+                .copied()
+                .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+                .unwrap_or(base);
+            let mut merged = mix(base, target, strength * if distinct { 0.68 } else { 0.36 });
+            merged[0] = base[0] + (target[0] - base[0]) * strength * 0.18;
+            *value = hex(in_gamut(merged));
         }
     }
 
@@ -602,7 +807,7 @@ mod tests {
     fn blending_keeps_auto_tone_and_readable_foregrounds() {
         let swatches = ["#d4d9ff", "#30305a", "#f77a0d", "#f4f1eb"].map(|hex| {
             let color = rgb(hex).unwrap();
-            (color, oklab(color))
+            oklab(color)
         });
         for (surface, text) in [("#171818", "#ededed"), ("#f9f8ef", "#242321")] {
             let mut palette = HashMap::from([
@@ -613,7 +818,7 @@ mod tests {
                 ("on_surface".into(), text.into()),
                 ("source_color".into(), "#5f6b80".into()),
             ]);
-            blend_roles(&mut palette, None, &swatches, 1.0);
+            blend_roles(&mut palette, &swatches, 1.0);
             let surface_before = rgb(surface).unwrap();
             let surface_after = rgb(&palette["surface"]).unwrap();
             assert_eq!(

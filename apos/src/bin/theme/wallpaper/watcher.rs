@@ -6,11 +6,11 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
 use apos::state_file::atomic_write;
 use apos::wallpaper::{
-    Revision, is_video, outline, supports_outline, thumbnail_cache, wallpaper_hash,
+    Revision, is_video, outline, palette, style, supports_outline, thumbnail_cache, wallpaper_hash,
 };
+use serde::{Deserialize, Serialize};
 
 const PREVIEW_SIZE: &str = "440x248";
 const DEFAULT_INTERVAL_SECS: u64 = 2;
@@ -235,54 +235,6 @@ fn generate_thumb(wallpaper: &Wallpaper, thumb: &Path) -> bool {
     true
 }
 
-fn generate_colors(wallpaper: &Wallpaper, cache_dir: &Path) {
-    let hash = wallpaper_hash(&wallpaper.path);
-    let color_cache = cache_dir.join(format!("{}.json", hash));
-
-    if !needs_regen(wallpaper, &color_cache) {
-        return;
-    }
-
-    let matugen_input = if is_video(&wallpaper.path) {
-        thumb_path(cache_dir, &wallpaper.path)
-    } else {
-        wallpaper.path.clone()
-    };
-
-    let output = Command::new("matugen")
-        .arg("image")
-        .arg(&matugen_input)
-        .arg("--json")
-        .arg("hex")
-        .arg("--source-color-index")
-        .arg("0")
-        .output();
-
-    match output {
-        Ok(out) => {
-            if out.status.success() {
-                if let Err(err) = atomic_write(&color_cache, &out.stdout) {
-                    eprintln!(
-                        "failed to write cached colors to {}: {err}",
-                        color_cache.display()
-                    );
-                } else {
-                    println!("colors {}", wallpaper.path.display());
-                }
-            } else {
-                eprintln!(
-                    "matugen failed to extract colors for {}: {}",
-                    wallpaper.path.display(),
-                    String::from_utf8_lossy(&out.stderr)
-                );
-            }
-        }
-        Err(err) => {
-            eprintln!("matugen is not installed or failed to run: {err}");
-        }
-    }
-}
-
 fn generate_video_preview(wallpaper: &Wallpaper, cache_dir: &Path) -> bool {
     let hash = wallpaper_hash(&wallpaper.path);
     let preview_mp4 = cache_dir.join(format!("{}.mp4", hash));
@@ -349,9 +301,13 @@ fn cleanup_stale(cache: &Path, wallpapers: &BTreeMap<PathBuf, Wallpaper>) {
         };
         if hash.len() == 16
             && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-            && (matches!(suffix, "jpg" | "json" | "mp4") || suffix.ends_with(".bmp"))
+            && (matches!(suffix, "jpg" | "json" | "mp4" | "palette-v2.json")
+                || suffix.ends_with(".bmp"))
             && !live.contains(hash)
         {
+            if suffix == "jpg" {
+                style::discard_previews(&entry.path());
+            }
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -489,12 +445,18 @@ fn sync_wallpapers(
         }
 
         let thumb = thumb_path(cache, &wallpaper.path);
-        if generate_thumb(wallpaper, &thumb)
-            && outline::needs_outline(cache, &wallpaper.path, wallpaper.revision)
-        {
-            pending_notices.insert(wallpaper.path.clone());
+        if generate_thumb(wallpaper, &thumb) {
+            style::discard_previews(&thumb);
+            if outline::needs_outline(cache, &wallpaper.path, wallpaper.revision) {
+                pending_notices.insert(wallpaper.path.clone());
+            }
         }
-        generate_colors(wallpaper, cache);
+        if let Err(error) = palette::warm(cache, &wallpaper.path) {
+            eprintln!(
+                "Could not prepare wallpaper colors for {}: {error}",
+                wallpaper.path.display()
+            );
+        }
         if video {
             generate_video_preview(wallpaper, cache);
         } else if supports_outline(&wallpaper.path)
@@ -524,6 +486,27 @@ fn warm_outline(cache: &Path, wallpaper: &Wallpaper, rembg: &Path, announce: boo
             "Wallpaper transition ready",
             &format!("{} · {effect}", name.to_string_lossy()),
             &thumb_path(cache, &wallpaper.path),
+        );
+    }
+}
+
+fn warm_styles(cache: &Path, wallpaper: &Wallpaper) {
+    let thumbnail = thumb_path(cache, &wallpaper.path);
+    if let Err(error) = style::warm_previews(&thumbnail) {
+        eprintln!(
+            "Could not prepare theme thumbnails for {}: {error}",
+            wallpaper.path.display()
+        );
+    }
+    // Saved still-image grades are cheap to reuse; avoid background transcoding of live wallpapers.
+    if supports_outline(&wallpaper.path)
+        && let Ok(appearance) = style::saved(&wallpaper.path)
+        && appearance.active()
+        && let Err(error) = style::render(&wallpaper.path, &appearance, false)
+    {
+        eprintln!(
+            "Could not warm the saved wallpaper grade for {}: {error}",
+            wallpaper.path.display()
         );
     }
 }
@@ -721,9 +704,18 @@ fn main() {
     let mut pending_notices = BTreeSet::new();
     let mut model = None;
     let mut worker: Option<thread::JoinHandle<()>> = None;
+    let mut style_worker: Option<thread::JoinHandle<()>> = None;
+    let mut style_attempted = BTreeMap::new();
     loop {
         if worker.as_ref().is_some_and(|worker| worker.is_finished())
             && let Some(finished) = worker.take()
+        {
+            let _ = finished.join();
+        }
+        if style_worker
+            .as_ref()
+            .is_some_and(|worker| worker.is_finished())
+            && let Some(finished) = style_worker.take()
         {
             let _ = finished.join();
         }
@@ -778,6 +770,7 @@ fn main() {
             if retry {
                 next_retry = Instant::now() + Duration::from_secs(60);
                 attempted.clear();
+                style_attempted.clear();
             }
         }
 
@@ -787,10 +780,17 @@ fn main() {
                     warm_outline(&cache, wallpaper, rembg, false);
                 }
             } else if worker.is_none()
-                && let Some(wallpaper) = wallpapers.values().find(|wallpaper| {
-                    attempted.get(&wallpaper.path) != Some(&wallpaper.revision)
-                        && outline::needs_outline(&cache, &wallpaper.path, wallpaper.revision)
-                })
+                && let Some(wallpaper) = wallpapers
+                    .values()
+                    .filter(|wallpaper| {
+                        attempted.get(&wallpaper.path) != Some(&wallpaper.revision)
+                            && outline::needs_outline(&cache, &wallpaper.path, wallpaper.revision)
+                    })
+                    .max_by_key(|wallpaper| {
+                        fs::metadata(&wallpaper.path)
+                            .and_then(|meta| meta.modified())
+                            .ok()
+                    })
             {
                 attempted.insert(wallpaper.path.clone(), wallpaper.revision);
                 let announce = pending_notices.remove(&wallpaper.path);
@@ -799,6 +799,27 @@ fn main() {
                     warm_outline(&cache, &wallpaper, &rembg, announce)
                 }));
             }
+        }
+        if once {
+            for wallpaper in wallpapers.values() {
+                warm_styles(&cache, wallpaper);
+            }
+        } else if style_worker.is_none()
+            && let Some(wallpaper) = wallpapers
+                .values()
+                .filter(|wallpaper| {
+                    style_attempted.get(&wallpaper.path) != Some(&wallpaper.revision)
+                })
+                .filter(|wallpaper| !style::previews_ready(&thumb_path(&cache, &wallpaper.path)))
+                .max_by_key(|wallpaper| {
+                    fs::metadata(&wallpaper.path)
+                        .and_then(|meta| meta.modified())
+                        .ok()
+                })
+        {
+            style_attempted.insert(wallpaper.path.clone(), wallpaper.revision);
+            let (wallpaper, cache) = (wallpaper.clone(), cache.clone());
+            style_worker = Some(thread::spawn(move || warm_styles(&cache, &wallpaper)));
         }
         if once {
             break;

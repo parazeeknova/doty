@@ -146,7 +146,7 @@ fn wait_until_displayed(path: &Path, video: bool) -> io::Result<()> {
     }
 }
 
-fn show_transition(path: &Path, field: &Path, outline: bool, preview: bool) -> io::Result<bool> {
+fn show_transition(path: &Path, field: &Path, outline: bool) -> io::Result<bool> {
     let config = apos::quickshell_dir().join("wallpaper_transition/shell.qml");
     if !config.is_file() || path.to_str().is_none() || field.to_str().is_none() {
         return Ok(false);
@@ -156,7 +156,6 @@ fn show_transition(path: &Path, field: &Path, outline: bool, preview: bool) -> i
         .arg(config)
         .env("APOS_WALLPAPER_IMAGE", path)
         .env("APOS_WALLPAPER_FIELD", field)
-        .env("APOS_WALLPAPER_PREVIEW", if preview { "1" } else { "0" })
         .env(
             "APOS_WALLPAPER_MODE",
             if outline { "outline" } else { "colonies" },
@@ -176,7 +175,13 @@ fn show_transition(path: &Path, field: &Path, outline: bool, preview: bool) -> i
     }
 }
 
-fn show_image(path: &Path, action: Action, previous: &[u8], current: &[u8]) -> io::Result<()> {
+fn show_image(
+    source: &Path,
+    path: &Path,
+    action: Action,
+    previous: &[u8],
+    current: &[u8],
+) -> io::Result<()> {
     let outputs = ensure_awww()?;
     let video_running = process_exists("mpvpaper");
     if previous == current && !video_running && already_displayed(&outputs, path) {
@@ -184,14 +189,17 @@ fn show_image(path: &Path, action: Action, previous: &[u8], current: &[u8]) -> i
     }
 
     let animate = !matches!(action, Action::Restore | Action::Refresh);
-    if animate && supports_outline(path) {
+    let same_source =
+        previous.split(|&byte| byte == 0).next() == Some(source.as_os_str().as_bytes());
+    let quick = action == Action::Preview || same_source;
+    if animate && !quick && supports_outline(source) {
         let cache = thumbnail_cache();
-        let preview = action == Action::Preview;
-        let result = match outline::cached_outline(&cache, path) {
-            Some(field) => show_transition(path, &field, true, preview),
-            None if preview => Ok(false),
-            None => outline::prepare_colonies(&cache, path)
-                .and_then(|field| show_transition(path, &field, false, false)),
+        let result = if let Some(field) = outline::cached_outline(&cache, source) {
+            show_transition(path, &field, true)
+        } else if let Some(field) = outline::cached_colonies(&cache, source) {
+            show_transition(path, &field, false)
+        } else {
+            Ok(false)
         };
         match result {
             Ok(true) => {
@@ -212,11 +220,7 @@ fn show_image(path: &Path, action: Action, previous: &[u8], current: &[u8]) -> i
             "--transition-type",
             "fade",
             "--transition-duration",
-            if action == Action::Preview {
-                "0.18"
-            } else {
-                "0.45"
-            },
+            if quick { "0.18" } else { "0.45" },
         ]);
     } else {
         command.args(["--transition-type", "none"]);
@@ -238,7 +242,7 @@ fn run() -> io::Result<()> {
         ));
     };
     if first == "--styles" {
-        println!("{}", serde_json::to_string(&style::catalog()?)?);
+        println!("{}", serde_json::to_string(&style::catalog())?);
         return Ok(());
     }
     if first == "--grade-preview" {
@@ -247,7 +251,7 @@ fn run() -> io::Result<()> {
             .ok_or_else(|| io::Error::other("missing thumbnail path"))?;
         let options: Vec<_> = args.collect();
         let (_, style) = style::parse_options(&options)?;
-        let output = style::render(Path::new(&input), &style.unwrap_or_default(), false)?;
+        let output = style::preview(Path::new(&input), &style.unwrap_or_default())?;
         println!("{}", output.display());
         return Ok(());
     }
@@ -307,13 +311,9 @@ fn run() -> io::Result<()> {
     }
     let saved_style = style::saved(&path)?;
     let appearance = requested_style.as_ref().unwrap_or(&saved_style);
-    // Video previews reuse a graded file when present. Full encoding only runs
-    // on apply so scrolling past a video stays responsive.
-    let display = style::render(
-        &path,
-        appearance,
-        action == Action::Preview && is_video(&path),
-    )?;
+    // Browsing only looks up existing full renders. A missing grade is generated
+    // on commit, without holding up later previews.
+    let display = style::render(&path, appearance, action == Action::Preview)?;
     let mut current = path_bytes.to_vec();
     current.push(0);
     current.extend_from_slice(format!("{:?}", Revision::read(&display)?).as_bytes());
@@ -325,7 +325,7 @@ fn run() -> io::Result<()> {
             play_video(&display)?;
         }
     } else {
-        show_image(&display, action, &previous, &current)?;
+        show_image(&path, &display, action, &previous, &current)?;
     }
     if action == Action::Restore {
         wait_until_displayed(&display, video)?;

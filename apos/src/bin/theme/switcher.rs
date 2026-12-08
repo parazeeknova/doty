@@ -1,168 +1,18 @@
 mod icons;
 
 use apos::keyboard_backlight::{self, hex_to_rgb as hex_to_rgb_tuple};
+use apos::wallpaper::palette as wallpaper_palette;
 use apos::wallpaper::style;
-use apos::wallpaper::{Revision, is_video, thumbnail_cache, wallpaper_hash};
-use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[derive(Debug, Deserialize)]
-struct ColorValue {
-    color: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct ColorMode {
-    default: ColorValue,
-}
-
-#[derive(Debug, Deserialize)]
-struct MatugenColors {
-    colors: HashMap<String, ColorMode>,
-}
-
 fn home_dir() -> PathBuf {
     env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"))
-}
-
-fn get_image_stats(image_path: &Path) -> Option<(f64, f64)> {
-    let brightness_out = Command::new("magick")
-        .args([
-            image_path.to_str()?,
-            "-colorspace",
-            "Gray",
-            "-format",
-            "%[fx:mean]",
-            "info:",
-        ])
-        .output()
-        .ok()?;
-    let brightness_str = String::from_utf8_lossy(&brightness_out.stdout);
-    let brightness: f64 = brightness_str.trim().parse().ok()?;
-
-    let saturation_out = Command::new("magick")
-        .args([
-            image_path.to_str()?,
-            "-colorspace",
-            "HSL",
-            "-channel",
-            "G",
-            "-separate",
-            "-format",
-            "%[fx:mean]",
-            "info:",
-        ])
-        .output()
-        .ok()?;
-    let saturation_str = String::from_utf8_lossy(&saturation_out.stdout);
-    let saturation: f64 = saturation_str.trim().parse().ok()?;
-
-    Some((brightness, saturation))
-}
-
-fn get_matugen_palette(wallpaper_path: &Path, force_mode: &str) -> Option<HashMap<String, String>> {
-    let hash = wallpaper_hash(wallpaper_path);
-    let cache_dir = thumbnail_cache();
-    let cache_path = cache_dir.join(format!("{}_{}.json", hash, force_mode));
-
-    // Treat the cache as stale when it's older than the wallpaper itself — a user may
-    // have overwritten the file in place, leaving the path unchanged but the content new.
-    let cache_is_fresh = match (fs::metadata(&cache_path), fs::metadata(wallpaper_path)) {
-        (Ok(cache_meta), Ok(wall_meta)) => match (cache_meta.modified(), wall_meta.modified()) {
-            (Ok(c), Ok(w)) => c >= w,
-            _ => false,
-        },
-        _ => false,
-    };
-
-    let json_content = if cache_path.exists() && cache_is_fresh {
-        fs::read_to_string(cache_path).ok()?
-    } else {
-        let mut video_frame = None;
-        let thumbnail = cache_dir.join(format!("{hash}.jpg"));
-        let animated = is_video(wallpaper_path)
-            || wallpaper_path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"));
-        let matugen_input = if animated {
-            let revision = Revision::read(wallpaper_path).ok()?;
-            if fs::metadata(&thumbnail)
-                .is_ok_and(|meta| meta.len() > 0 && !revision.newer_than(&meta))
-            {
-                &thumbnail
-            } else {
-                // Stash picks and direct commits can happen before the thumbnail watcher runs.
-                let frame = tempfile::Builder::new().suffix(".png").tempfile().ok()?;
-                let status = Command::new("ffmpeg")
-                    .args(["-nostdin", "-v", "error", "-y", "-i"])
-                    .arg(wallpaper_path)
-                    .args(["-frames:v", "1"])
-                    .arg(frame.path())
-                    .status()
-                    .ok()?;
-                if !status.success() {
-                    return None;
-                }
-                video_frame.insert(frame).path()
-            }
-        } else {
-            wallpaper_path
-        };
-
-        let stats = get_image_stats(matugen_input).unwrap_or((0.5, 1.0));
-        let is_monochrome = stats.1 < 0.08;
-        let is_light = match force_mode {
-            "light" => true,
-            "dark" => false,
-            _ => stats.0 > 0.55,
-        };
-        println!(
-            "Wallpaper stats: brightness = {:.3}, saturation = {:.3} (monochrome = {}, light = {}, forced_mode = {})",
-            stats.0, stats.1, is_monochrome, is_light, force_mode
-        );
-
-        let mut cmd = Command::new("matugen");
-        cmd.args([
-            "image",
-            matugen_input.to_str()?,
-            "--json",
-            "hex",
-            "--source-color-index",
-            "0",
-        ]);
-
-        if is_monochrome {
-            cmd.args(["--type", "scheme-monochrome"]);
-        }
-        if is_light {
-            cmd.args(["--mode", "light"]);
-        } else {
-            cmd.args(["--mode", "dark"]);
-        }
-
-        let out = cmd.output().ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        // Refresh the cache so future invocations stay consistent with the wallpaper.
-        let _ = apos::state_file::atomic_write(&cache_path, &out.stdout);
-        String::from_utf8_lossy(&out.stdout).to_string()
-    };
-
-    let data: MatugenColors = serde_json::from_str(&json_content).ok()?;
-    let mut palette = HashMap::new();
-
-    for (name, mode) in data.colors {
-        palette.insert(name, mode.default.color);
-    }
-
-    Some(palette)
 }
 
 fn get_gruvbox_palette() -> HashMap<String, String> {
@@ -773,38 +623,22 @@ fn main() {
                     eprintln!("Could not read wallpaper style: {error}");
                     std::process::exit(1);
                 });
-            match get_matugen_palette(wall, colorscheme_mode) {
-                Some(mut palette) => {
-                    let graded = if appearance.active() {
-                        let display = style::render(wall, &appearance, true).ok();
-                        // Use the original image's tone for both palettes so grading
-                        // cannot switch a light desktop into dark mode or vice versa.
-                        let light = palette
-                            .get("surface")
-                            .and_then(|hex| hex_to_rgb_tuple(hex))
-                            .is_some_and(|(r, g, b)| {
-                                299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b)
-                                    > 140_000
-                            });
-                        let tone = if light { "light" } else { "dark" };
-                        display
-                            .filter(|path| path != wall)
-                            .and_then(|path| get_matugen_palette(&path, tone))
-                    } else {
-                        None
-                    };
-                    if let Err(error) = style::blend(&mut palette, graded.as_ref(), &appearance) {
+            match wallpaper_palette::colors(wall, colorscheme_mode) {
+                Ok(mut palette) => {
+                    if let Err(error) = style::blend(&mut palette, &appearance) {
                         eprintln!("Could not blend wallpaper style: {error}");
                         std::process::exit(1);
                     }
                     palette
                 }
-                None if appearance.active() => {
-                    eprintln!("Could not extract colors for the styled wallpaper");
+                Err(error) if appearance.active() => {
+                    eprintln!("Could not generate wallpaper colors: {error}");
                     std::process::exit(1);
                 }
-                None => {
-                    eprintln!("Failed to extract colors; falling back to Gruvbox");
+                Err(error) => {
+                    eprintln!(
+                        "Could not extract wallpaper colors, falling back to Gruvbox: {error}"
+                    );
                     get_gruvbox_palette()
                 }
             }

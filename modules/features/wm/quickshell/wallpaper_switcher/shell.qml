@@ -30,6 +30,8 @@ Scope {
     property bool themeTracksVisible: false
     property int activeTrack: 0
     property string applyError: ""
+    property var queuedApply: null
+    readonly property bool closingAfterApply: (queuedApply?.close ?? false) || (commitProc.running && commitProc.closeAfterApply)
     readonly property int trackCount: styleModel.styled ? 3 : 2
     readonly property var selectedWallpaper: root.filteredWallpapers[root.pickerList?.currentIndex ?? -1]
 
@@ -168,17 +170,39 @@ Scope {
         applyTimer.restart();
     }
 
-    function confirmWallpaper(path) {
-        applyTimer.stop();
-        if (path === "" || !styleModel.stateReady || commitProc.running)
+    function applySelection(path, close) {
+        if (path === "" || !styleModel.stateReady || root.closingAfterApply)
             return;
+        applyTimer.stop();
         root.applyError = "";
-        commitProc.command = [root.wallpaperHelper, "--commit", path].concat(styleModel.styleArguments());
+        root.queuedApply = {
+            command: [root.wallpaperHelper, "--commit", path].concat(styleModel.styleArguments()),
+            close: close
+        };
+        if (close) {
+            styleApplyTimer.stop();
+            runQueuedApply();
+        } else {
+            styleApplyTimer.restart();
+        }
+    }
+
+    function confirmWallpaper(path) {
+        root.applySelection(path, true);
+    }
+
+    function runQueuedApply() {
+        if (commitProc.running || root.queuedApply === null)
+            return;
+        const request = root.queuedApply;
+        root.queuedApply = null;
+        commitProc.closeAfterApply = request.close;
+        commitProc.command = request.command;
         commitProc.running = true;
     }
 
     function stepTrack(track, direction) {
-        if (commitProc.running)
+        if (root.closingAfterApply)
             return;
         if (track === 0 && root.pickerList) {
             if (direction < 0)
@@ -226,6 +250,7 @@ Scope {
         id: styleModel
         helper: root.wallpaperHelper
         wallpaper: root.selectedWallpaper?.path ?? ""
+        onDraftChanged: root.applySelection(wallpaper, false)
         onStyledChanged: {
             if (!styled && root.activeTrack === 2)
                 root.activeTrack = 1;
@@ -234,17 +259,21 @@ Scope {
 
     Process {
         id: commitProc
+        property bool closeAfterApply: false
         stderr: StdioCollector {
             id: commitError
         }
         onExited: (code, status) => {
-            if (code === 0 && status === 0) {
-                root.notifyBarState(false);
-                Qt.quit();
-            } else {
+            if (code !== 0 || status !== 0) {
                 const errors = commitError.text.trim().split("\n");
                 root.applyError = errors[errors.length - 1] || "Could not apply wallpaper";
+            } else if (commitProc.closeAfterApply) {
+                root.notifyBarState(false);
+                Qt.quit();
+                return;
             }
+            if (!styleApplyTimer.running)
+                root.runQueuedApply();
         }
     }
 
@@ -315,14 +344,23 @@ Scope {
     }
 
     Timer {
+        id: styleApplyTimer
+        interval: 260
+        onTriggered: root.runQueuedApply()
+    }
+
+    Timer {
         id: applyTimer
 
         interval: 260
         repeat: false
         running: false
         onTriggered: {
-            if (root.activeWallpaper !== "")
+            if (commitProc.running || root.queuedApply !== null) {
+                applyTimer.restart();
+            } else if (root.activeWallpaper !== "") {
                 Quickshell.execDetached([root.wallpaperHelper, "--preview", root.activeWallpaper]);
+            }
         }
     }
 
@@ -370,7 +408,7 @@ Scope {
                 property bool hasInitialized: false
 
                 function closePopup() {
-                    if (isClosing || commitProc.running)
+                    if (isClosing || root.closingAfterApply)
                         return;
 
                     if ((root.activeWallpaper !== "" || styleModel.edited) && root.selectedWallpaper) {
@@ -535,7 +573,7 @@ Scope {
                         }
 
                         Keys.onPressed: event => {
-                            if (commitProc.running) {
+                            if (root.closingAfterApply) {
                                 event.accepted = true;
                                 return;
                             }
@@ -642,7 +680,7 @@ Scope {
                                 highlightResizeDuration: 220
                                 snapMode: ListView.SnapToItem
                                 keyNavigationEnabled: false
-                                interactive: !commitProc.running
+                                interactive: !root.closingAfterApply
 
                                 add: Transition {
                                     ParallelAnimation {
@@ -765,6 +803,7 @@ Scope {
                                     property real targetOpacity: Math.max(0.15, 1 - distance * 0.35)
                                     property real targetXOffset: -(distance * distance * 14)
                                     property var colorsList: ["#a9b665", "#7daea3", "#d8a657", "#cc241d", "#1d2021", "#ebdbb2"]
+                                    readonly property var displayColors: wallpaperPath === root.lastWallpaperPath ? [pickerTheme.accent, pickerTheme.secondary, pickerTheme.tertiary, pickerTheme.error, pickerTheme.bg, pickerTheme.fg] : colorsList
 
                                     width: listView.width
                                     height: 136
@@ -862,7 +901,7 @@ Scope {
                                             width: parent.width
                                             height: 18
                                             anchors.bottom: parent.bottom
-                                            color: delegateItem.colorsList[4]
+                                            color: delegateItem.displayColors[4]
                                             opacity: 0.85
 
                                             Text {
@@ -872,7 +911,7 @@ Scope {
                                                     var filename = parts[parts.length - 1];
                                                     return filename.replace(/\.[^/.]+$/, "");
                                                 }
-                                                color: delegateItem.colorsList[5]
+                                                color: delegateItem.displayColors[5]
                                                 font.family: "FiraCode Nerd Font"
                                                 font.pixelSize: 8
                                                 elide: Text.ElideRight
@@ -892,7 +931,7 @@ Scope {
                                         spacing: 5
 
                                         Repeater {
-                                            model: delegateItem.colorsList.slice(0, 5)
+                                            model: delegateItem.displayColors.slice(0, 5)
 
                                             delegate: Rectangle {
                                                 width: 16
@@ -907,7 +946,7 @@ Scope {
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
-                                        enabled: !commitProc.running
+                                        enabled: !root.closingAfterApply
                                         onClicked: {
                                             root.activeTrack = 0;
                                             listView.currentIndex = index;
@@ -983,7 +1022,7 @@ Scope {
                                 spacing: 3
                                 visible: root.selectedWallpaper !== undefined
                                 height: visible ? implicitHeight : 0
-                                enabled: !commitProc.running && styleModel.stateReady
+                                enabled: !root.closingAfterApply && styleModel.stateReady
 
                                 readonly property color line: Qt.rgba(pickerTheme.accent.r, pickerTheme.accent.g, pickerTheme.accent.b, 0.20)
                                 WallpaperStyle.StrengthRow {
@@ -1018,7 +1057,7 @@ Scope {
                             centerY: slideContent.wallpaperCenter
                             radius: 720
                             visible: root.themeTracksVisible && !!root.selectedWallpaper
-                            enabled: styleModel.stateReady && !commitProc.running
+                            enabled: styleModel.stateReady && !root.closingAfterApply
                             label: "Family"
                             choices: styleModel.families.map(family => ({
                                         label: family.name,
@@ -1053,10 +1092,10 @@ Scope {
                             thumbnailSize: 90
                             visible: root.themeTracksVisible && !!root.selectedWallpaper && styleModel.styled
                             revealDuration: 240
-                            enabled: styleModel.stateReady && !commitProc.running
+                            enabled: styleModel.stateReady && !root.closingAfterApply
                             label: "Variant"
                             choices: styleModel.variants.map(palette => ({
-                                        label: palette,
+                                        label: styleModel.variantLabel(palette),
                                         palette: palette
                                     }))
                             currentIndex: styleModel.variantIndex

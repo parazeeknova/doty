@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 pub mod models;
 pub mod outline;
+pub mod palette;
 pub mod stash_index;
 pub mod style;
 

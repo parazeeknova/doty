@@ -17,6 +17,7 @@ Item {
     ]
     property var saved: ({})
     property var drafts: ({})
+    signal draftChanged
     readonly property var selection: drafts[wallpaper] || saved[wallpaper] || ({
             palette: "vanilla",
             strength: 65
@@ -30,12 +31,20 @@ Item {
     function setSelection(palette, strength) {
         if (wallpaper === "" || !stateReady)
             return;
+        if (selection.palette === palette && selection.strength === strength)
+            return;
         drafts = Object.assign({}, drafts, {
             [wallpaper]: {
                 palette: palette,
                 strength: strength
             }
         });
+        draftChanged();
+    }
+
+    function variantLabel(palette) {
+        const family = families.find(entry => entry.variants.includes(palette));
+        return family?.labels?.[palette] ?? palette;
     }
 
     function paletteForFamily(family) {
@@ -47,7 +56,7 @@ Item {
 
     function selectFamily(index) {
         const family = families[index];
-        if (family && index !== familyIndex)
+        if (family)
             setSelection(paletteForFamily(family), selection.strength);
     }
 

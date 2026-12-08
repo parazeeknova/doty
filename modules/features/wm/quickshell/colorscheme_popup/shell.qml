@@ -45,7 +45,12 @@ Panel.Popup {
         const modeName = colorschemeMode === "light" ? "Light" : colorschemeMode === "dark" ? "Dark" : "Auto";
         if (currentThemeMode === "wallpaper") {
             const savedStyle = wallpaperStyles.saved[currentWallpaperPath];
-            return "Wallpaper · " + (savedStyle ? savedStyle.palette + " · " + savedStyle.strength + "% · " : "Vanilla · ") + modeName;
+            if (!savedStyle)
+                return "Wallpaper · Vanilla · " + modeName;
+            const family = wallpaperStyles.families.find(entry => entry.variants.includes(savedStyle.palette));
+            const variant = wallpaperStyles.variantLabel(savedStyle.palette);
+            const name = family && family.name !== variant ? family.name + " " + variant : variant;
+            return "Wallpaper · " + name + " · " + savedStyle.strength + "% · " + modeName;
         }
         return modeName;
     }
@@ -328,7 +333,7 @@ Panel.Popup {
                     Layout.fillWidth: true
                     visible: wallpaperStyles.styled
                     label: "Variant"
-                    choice: wallpaperStyles.selection.palette
+                    choice: wallpaperStyles.variantLabel(wallpaperStyles.selection.palette)
                     foreground: Panel.Colors.fg
                     accent: Panel.Colors.accent
                     line: Panel.Colors.line
