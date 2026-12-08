@@ -35,7 +35,7 @@ Item {
         const offsets = Array.from({
             length: visibleCount
         }, (_, slot) => slot - centerSlot);
-        return offsets.sort((a, b) => Math.abs(a) - Math.abs(b)).map(offset => choices[indexAt(offset)].palette);
+        return offsets.sort((a, b) => Math.abs(a) - Math.abs(b)).map(offset => choices[currentIndex + offset]).filter(choice => choice !== undefined).map(choice => choice.palette);
     }
 
     visible: shown || opacity > 0
@@ -49,10 +49,6 @@ Item {
             duration: arc.revealDuration
             easing.type: Easing.OutCubic
         }
-    }
-
-    function indexAt(offset) {
-        return (currentIndex + offset + choices.length) % choices.length;
     }
 
     function curveX(dy) {
@@ -86,7 +82,7 @@ Item {
 
         Text {
             visible: arc.visibleCount > 0
-            readonly property real firstOffset: arc.offsetY(-arc.centerSlot)
+            readonly property real firstOffset: arc.offsetY(-Math.min(arc.centerSlot, arc.currentIndex))
             x: arc.curveX(firstOffset)
             y: arc.centerY + firstOffset - arc.tileHeight / 2 - height - 5
             width: arc.width
@@ -107,8 +103,7 @@ Item {
 
                 required property int index
                 readonly property int lastSlot: arc.visibleCount - 1 - arc.centerSlot
-                readonly property int wrappedOffset: (index - arc.currentIndex + arc.centerSlot + arc.choices.length) % arc.choices.length - arc.centerSlot
-                readonly property int offset: wrappedOffset > lastSlot && wrappedOffset > arc.choices.length - arc.centerSlot - 2 ? wrappedOffset - arc.choices.length : wrappedOffset
+                readonly property int offset: index - arc.currentIndex
                 readonly property bool onTrack: offset >= -arc.centerSlot && offset <= lastSlot
                 readonly property var choice: arc.choices[index]
                 readonly property bool selected: offset === 0

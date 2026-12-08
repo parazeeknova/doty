@@ -66,13 +66,11 @@ Item {
     }
 
     function stepFamily(direction) {
-        const count = families.length;
-        selectFamily((familyIndex + direction + count) % count);
+        selectFamily(Math.max(0, Math.min(families.length - 1, familyIndex + direction)));
     }
 
     function stepVariant(direction) {
-        const count = variants.length;
-        selectVariant((variantIndex + direction + count) % count);
+        selectVariant(Math.max(0, Math.min(variants.length - 1, variantIndex + direction)));
     }
 
     function setStrength(value) {

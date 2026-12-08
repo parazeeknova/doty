@@ -435,7 +435,7 @@ fn lut_path(palette: &str) -> io::Result<PathBuf> {
 fn rendered_path(input: &Path, style: &Style, preview: bool) -> io::Result<PathBuf> {
     let mut key = DefaultHasher::new();
     (
-        "grade-v2",
+        "grade-v3",
         input,
         Revision::read(input)?,
         &style.palette,
@@ -470,7 +470,7 @@ fn preview_dir(input: &Path) -> PathBuf {
 }
 
 fn preview_stamp(input: &Path) -> PathBuf {
-    preview_dir(input).join("prepared-v2")
+    preview_dir(input).join("prepared-v3")
 }
 
 pub fn previews_ready(input: &Path) -> bool {
@@ -532,8 +532,12 @@ fn render_image(
         .suffix(&format!(".{ext}"))
         .tempfile_in(directory)?;
     let opacity = f64::from(style.strength) / 100.0;
+    // Keep Hald lookup packed RGB. FFmpeg's planar GBR path can rotate the
+    // channels even with an identity Hald table. Only the blend uses planar RGB.
     let mut filter = format!(
-        "[0:v]format=gbrp,split[original][input];[input][1:v]haldclut=clut=first[graded];[graded][original]blend=all_opacity={opacity}"
+        "[0:v]format=rgb24,split[original][input];[1:v]format=rgb24[table];\
+         [input][table]haldclut=clut=first,format=rgb24,format=gbrp[graded];\
+         [original]format=gbrp[base];[graded][base]blend=all_opacity={opacity}"
     );
     if ext == "gif" {
         filter.push_str(",split[g0][g1];[g0]palettegen[palette];[g1][palette]paletteuse");
