@@ -67,7 +67,14 @@ Item {
     onDateHoveredChanged: updateReveal()
     onEnabledChanged: updateReveal()
 
+    Timer {
+        id: hideDelay
+        interval: 120
+        onTriggered: group.revealHeld = false
+    }
+
     Item {
+        id: visibleStrip
         x: group.vertical ? 0 : group.width - group.shownExtent
         y: group.vertical ? group.height - group.shownExtent : 0
         width: group.vertical ? group.width : group.shownExtent
@@ -77,76 +84,70 @@ Item {
             id: pointer
             onHoveredChanged: group.updateReveal()
         }
-    }
 
-    Timer {
-        id: hideDelay
-        interval: 120
-        onTriggered: group.revealHeld = false
-    }
+        Item {
+            id: inactiveBlock
+            property real extent: group.revealHeld ? group.inactiveOrder.length * group.slot : 0
+            x: 0
+            y: 0
+            width: group.vertical ? parent.width : extent
+            height: group.vertical ? extent : parent.height
+            opacity: group.revealHeld ? 1 : 0
+            clip: true
 
-    Item {
-        id: inactiveBlock
-        property real extent: group.revealHeld ? group.inactiveOrder.length * group.slot : 0
-        x: group.vertical ? 0 : group.width - group.activeExtent - extent
-        y: group.vertical ? group.height - group.activeExtent - extent : 0
-        width: group.vertical ? group.width : extent
-        height: group.vertical ? extent : group.height
-        opacity: group.revealHeld ? 1 : 0
-        clip: true
-
-        Behavior on extent {
-            NumberAnimation {
-                duration: 180
-                easing.type: Easing.OutCubic
+            Behavior on extent {
+                NumberAnimation {
+                    duration: 180
+                    easing.type: Easing.OutCubic
+                }
             }
-        }
-        Behavior on opacity {
-            NumberAnimation {
-                duration: 140
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: 140
+                }
+            }
+
+            Repeater {
+                model: group.inactiveOrder
+
+                IndicatorButton {
+                    required property string modelData
+                    required property int index
+                    indicator: modelData
+                    active: false
+                    x: group.vertical ? 0 : (index - group.inactiveOrder.length) * group.slot + inactiveBlock.width
+                    y: group.vertical ? (index - group.inactiveOrder.length) * group.slot + inactiveBlock.height : 0
+                    enabled: group.revealHeld
+                }
             }
         }
 
         Repeater {
-            model: group.inactiveOrder
+            model: group.shownActiveOrder
 
             IndicatorButton {
                 required property string modelData
                 required property int index
                 indicator: modelData
-                active: false
-                x: group.vertical ? 0 : (index - group.inactiveOrder.length) * group.slot + inactiveBlock.width
-                y: group.vertical ? (index - group.inactiveOrder.length) * group.slot + inactiveBlock.height : 0
-                enabled: group.revealHeld
+                active: true
+                x: group.vertical ? 0 : visibleStrip.width - group.activeExtent + index * group.slot
+                y: group.vertical ? visibleStrip.height - group.activeExtent + index * group.slot : 0
             }
         }
-    }
 
-    Repeater {
-        model: group.shownActiveOrder
-
-        IndicatorButton {
-            required property string modelData
-            required property int index
-            indicator: modelData
-            active: true
-            x: group.vertical ? 0 : group.width - group.activeExtent + index * group.slot
-            y: group.vertical ? group.height - group.activeExtent + index * group.slot : 0
+        StashActivityIcon {
+            id: stashIcon
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            count: group.stashCount
+            slot: group.slot
+            vertical: group.vertical
+            accent: group.accent
+            hoverColor: group.hoverColor
+            background: group.background
+            fontFamily: group.fontFamily
+            onActivated: group.activated("stash", stashIcon)
         }
-    }
-
-    StashActivityIcon {
-        id: stashIcon
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        count: group.stashCount
-        slot: group.slot
-        vertical: group.vertical
-        accent: group.accent
-        hoverColor: group.hoverColor
-        background: group.background
-        fontFamily: group.fontFamily
-        onActivated: group.activated("stash", stashIcon)
     }
 
     component IndicatorButton: Item {
