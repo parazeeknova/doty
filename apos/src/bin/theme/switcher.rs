@@ -1,10 +1,11 @@
 mod icons;
 
+use apos::keyboard_backlight::{self, hex_to_rgb as hex_to_rgb_tuple};
+use apos::wallpaper::{Revision, is_video, thumbnail_cache, wallpaper_hash};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::fs;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -27,12 +28,6 @@ fn home_dir() -> PathBuf {
     env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"))
-}
-
-fn stable_hash(path: &Path) -> String {
-    let mut hasher = DefaultHasher::new();
-    path.to_string_lossy().hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
 }
 
 fn get_image_stats(image_path: &Path) -> Option<(f64, f64)> {
@@ -71,12 +66,8 @@ fn get_image_stats(image_path: &Path) -> Option<(f64, f64)> {
 }
 
 fn get_matugen_palette(wallpaper_path: &Path, force_mode: &str) -> Option<HashMap<String, String>> {
-    let hash = stable_hash(wallpaper_path);
-    let cache_dir = home_dir()
-        .join(".cache")
-        .join("quickshell")
-        .join("wallpaper_switcher")
-        .join("thumbs");
+    let hash = wallpaper_hash(wallpaper_path);
+    let cache_dir = thumbnail_cache();
     let cache_path = cache_dir.join(format!("{}_{}.json", hash, force_mode));
 
     // Treat the cache as stale when it's older than the wallpaper itself — a user may
@@ -92,19 +83,34 @@ fn get_matugen_palette(wallpaper_path: &Path, force_mode: &str) -> Option<HashMa
     let json_content = if cache_path.exists() && cache_is_fresh {
         fs::read_to_string(cache_path).ok()?
     } else {
-        let is_video = wallpaper_path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "webm"))
-            .unwrap_or(false);
-
-        let matugen_input = if is_video {
-            cache_dir.join(format!("{}.jpg", hash))
+        let mut video_frame = None;
+        let thumbnail = cache_dir.join(format!("{hash}.jpg"));
+        let matugen_input = if is_video(wallpaper_path) {
+            let revision = Revision::read(wallpaper_path).ok()?;
+            if fs::metadata(&thumbnail)
+                .is_ok_and(|meta| meta.len() > 0 && !revision.newer_than(&meta))
+            {
+                &thumbnail
+            } else {
+                // Stash picks and direct commits can happen before the thumbnail watcher runs.
+                let frame = tempfile::Builder::new().suffix(".png").tempfile().ok()?;
+                let status = Command::new("ffmpeg")
+                    .args(["-nostdin", "-v", "error", "-y", "-i"])
+                    .arg(wallpaper_path)
+                    .args(["-frames:v", "1"])
+                    .arg(frame.path())
+                    .status()
+                    .ok()?;
+                if !status.success() {
+                    return None;
+                }
+                video_frame.insert(frame).path()
+            }
         } else {
-            wallpaper_path.to_path_buf()
+            wallpaper_path
         };
 
-        let stats = get_image_stats(&matugen_input).unwrap_or((0.5, 1.0));
+        let stats = get_image_stats(matugen_input).unwrap_or((0.5, 1.0));
         let is_monochrome = stats.1 < 0.08;
         let is_light = match force_mode {
             "light" => true,
@@ -196,18 +202,6 @@ fn load_preset_palette(name: &str) -> Option<HashMap<String, String>> {
         }
     }
     Some(palette)
-}
-
-fn hex_to_rgb_tuple(hex: &str) -> Option<(u8, u8, u8)> {
-    let h = hex.trim_start_matches('#');
-    if h.len() == 6 {
-        let r = u8::from_str_radix(&h[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&h[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&h[4..6], 16).ok()?;
-        Some((r, g, b))
-    } else {
-        None
-    }
 }
 
 fn get_closest_cmatrix_color(hex: &str) -> String {
@@ -777,6 +771,14 @@ fn main() {
     };
 
     let vars = build_vars(&palette);
+    let keyboard_color = palette
+        .get("source_color")
+        .filter(|color| mode == "wallpaper" && hex_to_rgb_tuple(color).is_some())
+        .unwrap_or(&vars["accent_hex"]);
+    if let Err(error) = keyboard_backlight::apply(keyboard_color) {
+        eprintln!("Failed to apply keyboard backlight color: {error}");
+    }
+
     let is_light_theme = vars.get("is_light").is_some_and(|value| value == "true");
     let repo = home_dir().join("apostrophe");
 
@@ -1227,24 +1229,6 @@ fn main() {
 
     // Restore glass state after template rendering
     apply_glass_state();
-
-    // Update keyboard backlight color using kbd_aura utility
-    if let Some(accent_hex) = vars.get("accent_hex") {
-        let kbd_aura_path = repo.join("scripts/kbd_aura");
-        let clean_hex = accent_hex.replace("#", "").to_uppercase();
-
-        let status = if kbd_aura_path.exists() {
-            Command::new(&kbd_aura_path).arg(&clean_hex).status()
-        } else {
-            Command::new("asusctl")
-                .args(["aura", "effect", "static", "--colour", &clean_hex])
-                .status()
-        };
-
-        if let Err(e) = status {
-            eprintln!("Failed to apply keyboard backlight color: {}", e);
-        }
-    }
 
     println!("Theme applied successfully!");
 }
