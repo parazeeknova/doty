@@ -170,13 +170,13 @@ Scope {
         applyTimer.restart();
     }
 
-    function applySelection(path, close) {
+    function applySelection(path, close, styleArgs = styleModel.styleArguments()) {
         if (path === "" || !styleModel.stateReady || root.closingAfterApply)
             return;
         applyTimer.stop();
         root.applyError = "";
         root.queuedApply = {
-            command: [root.wallpaperHelper, "--commit", path].concat(styleModel.styleArguments()),
+            command: [root.wallpaperHelper, "--commit", path].concat(styleArgs),
             close: close
         };
         if (close) {
@@ -250,7 +250,7 @@ Scope {
         id: styleModel
         helper: root.wallpaperHelper
         wallpaper: root.selectedWallpaper?.path ?? ""
-        onDraftChanged: root.applySelection(wallpaper, false)
+        onDraftChanged: (path, palette, strength) => root.applySelection(path, false, ["--style", palette, String(strength)])
         onStyledChanged: {
             if (!styled && root.activeTrack === 2)
                 root.activeTrack = 1;
@@ -267,6 +267,7 @@ Scope {
             if (code !== 0 || status !== 0) {
                 const errors = commitError.text.trim().split("\n");
                 root.applyError = errors[errors.length - 1] || "Could not apply wallpaper";
+                console.warn("Wallpaper apply failed:", commitError.text.trim());
             } else if (commitProc.closeAfterApply) {
                 root.notifyBarState(false);
                 Qt.quit();
@@ -345,7 +346,7 @@ Scope {
 
     Timer {
         id: styleApplyTimer
-        interval: 260
+        interval: 110
         onTriggered: root.runQueuedApply()
     }
 
@@ -456,7 +457,7 @@ Scope {
                 WlrLayershell.namespace: "wallpaper_switcher"
                 WlrLayershell.layer: WlrLayer.Top
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
-                implicitWidth: root.themeTracksVisible ? 535 : 280
+                implicitWidth: root.themeTracksVisible ? 590 : 280
                 implicitHeight: Math.min(870, modelData.height - 24)
                 Component.onCompleted: {
                     if (root.isReady)
@@ -849,15 +850,9 @@ Scope {
                                             z: 2
                                         }
 
-                                        Image {
-                                            id: wallpaperPreview
-
+                                        PreviewImage {
                                             anchors.fill: parent
                                             source: "file://" + ((index === listView.currentIndex ? thumbnails.pathFor(styleModel.selection.palette) : "") || thumbnailPath)
-                                            fillMode: Image.PreserveAspectCrop
-                                            asynchronous: true
-                                            cache: true
-                                            smooth: true
                                         }
 
                                         Rectangle {
@@ -1021,20 +1016,8 @@ Scope {
                                 x: 12
                                 spacing: 3
                                 visible: root.selectedWallpaper !== undefined
-                                height: visible ? implicitHeight : 0
+                                height: visible ? 20 : 0
                                 enabled: !root.closingAfterApply && styleModel.stateReady
-
-                                readonly property color line: Qt.rgba(pickerTheme.accent.r, pickerTheme.accent.g, pickerTheme.accent.b, 0.20)
-                                WallpaperStyle.StrengthRow {
-                                    width: parent.width
-                                    visible: root.themeTracksVisible && styleModel.styled
-                                    foreground: pickerTheme.fg_light
-                                    accent: pickerTheme.accent
-                                    line: styleFooter.line
-                                    strength: styleModel.selection.strength
-                                    keyboardFocus: false
-                                    onStrengthMoved: value => styleModel.setStrength(value)
-                                }
 
                                 Text {
                                     width: parent.width
@@ -1043,7 +1026,7 @@ Scope {
                                     font.family: "FiraCode Nerd Font"
                                     font.pixelSize: 9
                                     horizontalAlignment: Text.AlignHCenter
-                                    wrapMode: Text.WordWrap
+                                    elide: Text.ElideRight
                                 }
                             }
                         }
@@ -1056,7 +1039,7 @@ Scope {
                             height: parent.height
                             centerY: slideContent.wallpaperCenter
                             radius: 720
-                            visible: root.themeTracksVisible && !!root.selectedWallpaper
+                            shown: root.themeTracksVisible && !!root.selectedWallpaper
                             enabled: styleModel.stateReady && !root.closingAfterApply
                             label: "Family"
                             choices: styleModel.families.map(family => ({
@@ -1090,10 +1073,11 @@ Scope {
                             reach: height * 0.47
                             maxVisible: 9
                             thumbnailSize: 90
-                            visible: root.themeTracksVisible && !!root.selectedWallpaper && styleModel.styled
+                            shown: root.themeTracksVisible && !!root.selectedWallpaper && styleModel.styled
                             revealDuration: 240
                             enabled: styleModel.stateReady && !root.closingAfterApply
                             label: "Variant"
+                            groupKey: styleModel.families[styleModel.familyIndex].name
                             choices: styleModel.variants.map(palette => ({
                                         label: styleModel.variantLabel(palette),
                                         palette: palette
@@ -1112,6 +1096,16 @@ Scope {
                                 root.activeTrack = 2;
                                 root.stepTrack(2, direction);
                             }
+                        }
+                        StrengthSlider {
+                            x: 538
+                            y: slideContent.wallpaperCenter - height / 2
+                            visible: root.themeTracksVisible && !!root.selectedWallpaper && styleModel.styled
+                            enabled: styleModel.stateReady && !root.closingAfterApply
+                            foreground: pickerTheme.fg_light
+                            accent: pickerTheme.accent
+                            strength: styleModel.selection.strength
+                            onStrengthMoved: value => styleModel.setStrength(value)
                         }
                     }
                 }

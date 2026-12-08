@@ -146,7 +146,13 @@ fn wait_until_displayed(path: &Path, video: bool) -> io::Result<()> {
     }
 }
 
-fn show_transition(path: &Path, field: &Path, outline: bool) -> io::Result<bool> {
+fn show_transition(
+    path: &Path,
+    field: &Path,
+    outline: bool,
+    preview: bool,
+    superseded: &impl Fn() -> bool,
+) -> io::Result<bool> {
     let config = apos::quickshell_dir().join("wallpaper_transition/shell.qml");
     if !config.is_file() || path.to_str().is_none() || field.to_str().is_none() {
         return Ok(false);
@@ -156,6 +162,7 @@ fn show_transition(path: &Path, field: &Path, outline: bool) -> io::Result<bool>
         .arg(config)
         .env("APOS_WALLPAPER_IMAGE", path)
         .env("APOS_WALLPAPER_FIELD", field)
+        .env("APOS_WALLPAPER_PREVIEW", if preview { "1" } else { "0" })
         .env(
             "APOS_WALLPAPER_MODE",
             if outline { "outline" } else { "colonies" },
@@ -165,6 +172,11 @@ fn show_transition(path: &Path, field: &Path, outline: bool) -> io::Result<bool>
     loop {
         if let Some(status) = renderer.try_wait()? {
             return Ok(status.success());
+        }
+        if superseded() {
+            let _ = renderer.kill();
+            let _ = renderer.wait();
+            return Err(io::Error::from(io::ErrorKind::Interrupted));
         }
         if Instant::now() >= deadline {
             let _ = renderer.kill();
@@ -181,6 +193,7 @@ fn show_image(
     action: Action,
     previous: &[u8],
     current: &[u8],
+    superseded: &impl Fn() -> bool,
 ) -> io::Result<()> {
     let outputs = ensure_awww()?;
     let video_running = process_exists("mpvpaper");
@@ -191,13 +204,13 @@ fn show_image(
     let animate = !matches!(action, Action::Restore | Action::Refresh);
     let same_source =
         previous.split(|&byte| byte == 0).next() == Some(source.as_os_str().as_bytes());
-    let quick = action == Action::Preview || same_source;
-    if animate && !quick && supports_outline(source) {
+    let preview = action == Action::Preview;
+    if animate && !same_source && supports_outline(source) {
         let cache = thumbnail_cache();
         let result = if let Some(field) = outline::cached_outline(&cache, source) {
-            show_transition(path, &field, true)
+            show_transition(path, &field, true, preview, superseded)
         } else if let Some(field) = outline::cached_colonies(&cache, source) {
-            show_transition(path, &field, false)
+            show_transition(path, &field, false, preview, superseded)
         } else {
             Ok(false)
         };
@@ -209,6 +222,7 @@ fn show_image(
                 return Ok(());
             }
             Ok(false) => {}
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => return Err(err),
             Err(err) => eprintln!("Wallpaper transition unavailable: {err}"),
         }
     }
@@ -220,7 +234,13 @@ fn show_image(
             "--transition-type",
             "fade",
             "--transition-duration",
-            if quick { "0.18" } else { "0.45" },
+            if same_source {
+                "0.36"
+            } else if preview {
+                "0.24"
+            } else {
+                "0.45"
+            },
         ]);
     } else {
         command.args(["--transition-type", "none"]);
@@ -295,11 +315,31 @@ fn run() -> io::Result<()> {
         .write(true)
         .truncate(false)
         .open(state.join("wallpaper.lock"))?;
+    let superseded = || {
+        action == Action::Preview
+            && request.as_ref().is_some_and(|request| {
+                fs::read(&pending)
+                    .is_ok_and(|latest| latest != request.path().as_os_str().as_bytes())
+            })
+    };
+    if superseded() {
+        return Ok(());
+    }
+
+    // Warm a saved still grade before taking the display lock. Browsing can
+    // show the saved filter even on a cache miss, and newer requests can move on.
+    let prepared_preview = if action == Action::Preview && supports_outline(&path) {
+        let appearance = requested_style
+            .clone()
+            .map_or_else(|| style::saved(&path), Ok)?;
+        let revision = Revision::read(&path)?;
+        let display = style::render(&path, &appearance, false)?;
+        Some((appearance, revision, display))
+    } else {
+        None
+    };
     lock.lock()?;
-    if action == Action::Preview
-        && let Some(request) = request.as_ref()
-        && fs::read(&pending)? != request.path().as_os_str().as_bytes()
-    {
+    if superseded() {
         return Ok(());
     }
 
@@ -311,9 +351,15 @@ fn run() -> io::Result<()> {
     }
     let saved_style = style::saved(&path)?;
     let appearance = requested_style.as_ref().unwrap_or(&saved_style);
-    // Browsing only looks up existing full renders. A missing grade is generated
-    // on commit, without holding up later previews.
-    let display = style::render(&path, appearance, action == Action::Preview)?;
+    let display = if let Some((prepared_style, revision, display)) = prepared_preview
+        && &prepared_style == appearance
+        && Revision::read(&path)? == revision
+    {
+        display
+    } else {
+        // Animated wallpapers only reuse full grades during browsing.
+        style::render(&path, appearance, action == Action::Preview)?
+    };
     let mut current = path_bytes.to_vec();
     current.push(0);
     current.extend_from_slice(format!("{:?}", Revision::read(&display)?).as_bytes());
@@ -325,7 +371,12 @@ fn run() -> io::Result<()> {
             play_video(&display)?;
         }
     } else {
-        show_image(&path, &display, action, &previous, &current)?;
+        if let Err(error) = show_image(&path, &display, action, &previous, &current, &superseded) {
+            if action == Action::Preview && error.kind() == io::ErrorKind::Interrupted {
+                return Ok(());
+            }
+            return Err(error);
+        }
     }
     if action == Action::Restore {
         wait_until_displayed(&display, video)?;

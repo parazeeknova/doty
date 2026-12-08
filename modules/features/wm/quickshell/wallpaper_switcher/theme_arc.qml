@@ -14,6 +14,8 @@ Item {
     required property bool active
     required property real centerY
     required property var previews
+    property bool shown: true
+    property string groupKey: ""
     property int maxVisible: 7
     property int thumbnailSize: 86
     property int revealDuration: 180
@@ -28,7 +30,7 @@ Item {
     readonly property real tileHeight: thumbnailSize + 24
     readonly property real availableReach: Math.max(0, Math.min(reach, centerY - tileHeight / 2 - 18, height - centerY - tileHeight / 2 - 4))
     readonly property var visiblePalettes: {
-        if (!visible || visibleCount === 0)
+        if (!shown || visibleCount === 0)
             return [];
         const offsets = Array.from({
             length: visibleCount
@@ -36,7 +38,8 @@ Item {
         return offsets.sort((a, b) => Math.abs(a) - Math.abs(b)).map(offset => choices[indexAt(offset)].palette);
     }
 
-    opacity: visible ? 1 : 0
+    visible: shown || opacity > 0
+    opacity: shown ? 1 : 0
     transform: Translate {
         x: -24 * (1 - arc.opacity)
     }
@@ -61,99 +64,149 @@ Item {
         return offset * Math.min(tileHeight + 14, availableReach / Math.max(1, slots));
     }
 
-    Text {
-        visible: arc.visibleCount > 0
-        readonly property real firstOffset: arc.offsetY(-arc.centerSlot)
-        x: arc.curveX(firstOffset)
-        y: arc.centerY + firstOffset - arc.tileHeight / 2 - height - 5
-        width: arc.width
-        text: arc.label
-        horizontalAlignment: Text.AlignHCenter
-        font.family: "FiraCode Nerd Font"
-        font.pixelSize: 9
-        font.letterSpacing: 1
-        color: arc.active ? arc.accent : arc.foreground
-        opacity: arc.active ? 1 : 0.75
+    onGroupKeyChanged: {
+        if (shown)
+            groupIntro.restart();
     }
 
-    Repeater {
-        model: arc.visibleCount
+    NumberAnimation {
+        id: groupIntro
+        target: cards
+        property: "opacity"
+        from: 0.42
+        to: 1
+        duration: 230
+        easing.type: Easing.OutCubic
+    }
 
-        delegate: Item {
-            id: option
+    Item {
+        id: cards
 
-            required property int index
-            readonly property int offset: index - arc.centerSlot
-            readonly property int choiceIndex: arc.indexAt(offset)
-            readonly property var choice: arc.choices[choiceIndex]
-            readonly property bool selected: offset === 0
-            readonly property real dy: arc.offsetY(offset)
-            readonly property string preview: choice ? arc.previews.pathFor(choice.palette) : ""
+        anchors.fill: parent
 
-            x: arc.curveX(dy)
-            y: arc.centerY + dy - height / 2
+        Text {
+            visible: arc.visibleCount > 0
+            readonly property real firstOffset: arc.offsetY(-arc.centerSlot)
+            x: arc.curveX(firstOffset)
+            y: arc.centerY + firstOffset - arc.tileHeight / 2 - height - 5
             width: arc.width
-            height: arc.tileHeight
-            opacity: selected || mouse.containsMouse ? 1 : Math.max(0.6, 0.94 - Math.abs(offset) * 0.075)
+            text: arc.label
+            horizontalAlignment: Text.AlignHCenter
+            font.family: "FiraCode Nerd Font"
+            font.pixelSize: 9
+            font.letterSpacing: 1
+            color: arc.active ? arc.accent : arc.foreground
+            opacity: arc.active ? 1 : 0.75
+        }
 
-            Accessible.role: Accessible.ListItem
-            Accessible.name: choice?.label ?? ""
-            Accessible.selected: selected
-            Accessible.onPressAction: arc.choiceClicked(choiceIndex)
+        Repeater {
+            model: arc.choices.length
 
-            Rectangle {
-                id: thumb
+            delegate: Item {
+                id: option
 
-                anchors.top: parent.top
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: arc.thumbnailSize
-                height: width
-                color: arc.background
-                clip: true
+                required property int index
+                readonly property int lastSlot: arc.visibleCount - 1 - arc.centerSlot
+                readonly property int wrappedOffset: (index - arc.currentIndex + arc.centerSlot + arc.choices.length) % arc.choices.length - arc.centerSlot
+                readonly property int offset: wrappedOffset > lastSlot && wrappedOffset > arc.choices.length - arc.centerSlot - 2 ? wrappedOffset - arc.choices.length : wrappedOffset
+                readonly property bool onTrack: offset >= -arc.centerSlot && offset <= lastSlot
+                readonly property var choice: arc.choices[index]
+                readonly property bool selected: offset === 0
+                readonly property real dy: arc.offsetY(Math.max(-arc.centerSlot - 1, Math.min(offset, lastSlot + 1)))
+                readonly property string preview: onTrack && choice ? arc.previews.pathFor(choice.palette) : ""
 
-                Image {
-                    anchors.fill: parent
-                    source: option.preview === "" ? "" : "file://" + option.preview
-                    asynchronous: true
-                    fillMode: Image.PreserveAspectCrop
+                x: arc.curveX(Math.max(-arc.radius, Math.min(arc.radius, dy)))
+                y: arc.centerY + dy - height / 2
+                width: arc.width
+                height: arc.tileHeight
+                visible: onTrack || opacity > 0
+                opacity: !onTrack ? 0 : selected || mouse.containsMouse ? 1 : Math.max(0.6, 0.94 - Math.abs(offset) * 0.075)
+                scale: selected ? 1 : 0.94
+
+                Behavior on x {
+                    NumberAnimation {
+                        duration: 190
+                        easing.type: Easing.OutCubic
+                    }
                 }
+                Behavior on y {
+                    enabled: Math.abs(targetValue - option.y) < arc.tileHeight * 2
+                    NumberAnimation {
+                        duration: 190
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: 170
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: 190
+                        easing.type: Easing.OutCubic
+                    }
+                }
+
+                Accessible.role: Accessible.ListItem
+                Accessible.name: choice?.label ?? ""
+                Accessible.selected: selected
+                Accessible.onPressAction: arc.choiceClicked(index)
 
                 Rectangle {
-                    anchors.fill: parent
-                    color: "transparent"
-                    border.width: option.selected ? 3 : mouse.containsMouse ? 1 : 0
-                    border.color: arc.accent
-                    opacity: arc.active || mouse.containsMouse ? 1 : 0.55
+                    id: thumb
+
+                    anchors.top: parent.top
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: arc.thumbnailSize
+                    height: width
+                    color: arc.background
+                    clip: true
+
+                    PreviewImage {
+                        anchors.fill: parent
+                        source: option.preview === "" ? "" : "file://" + option.preview
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        color: "transparent"
+                        border.width: option.selected ? 3 : mouse.containsMouse ? 1 : 0
+                        border.color: arc.accent
+                        opacity: arc.active || mouse.containsMouse ? 1 : 0.55
+                    }
                 }
-            }
 
-            Text {
-                anchors.top: thumb.bottom
-                anchors.topMargin: 3
-                anchors.left: parent.left
-                anchors.right: parent.right
-                text: option.choice?.label ?? ""
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                maximumLineCount: 2
-                elide: Text.ElideRight
-                font.family: "FiraCode Nerd Font"
-                font.pixelSize: 9
-                font.bold: option.selected
-                color: option.selected && arc.active ? arc.accent : arc.foreground
-            }
+                Text {
+                    anchors.top: thumb.bottom
+                    anchors.topMargin: 3
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    text: option.choice?.label ?? ""
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    font.family: "FiraCode Nerd Font"
+                    font.pixelSize: 9
+                    font.bold: option.selected
+                    color: option.selected && arc.active ? arc.accent : arc.foreground
+                }
 
-            MouseArea {
-                id: mouse
+                MouseArea {
+                    id: mouse
 
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: arc.choiceClicked(option.choiceIndex)
-                onWheel: event => {
-                    if (event.angleDelta.y !== 0) {
-                        arc.stepped(event.angleDelta.y > 0 ? -1 : 1);
-                        event.accepted = true;
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    enabled: option.onTrack && arc.shown
+                    onClicked: arc.choiceClicked(option.index)
+                    onWheel: event => {
+                        if (event.angleDelta.y !== 0) {
+                            arc.stepped(event.angleDelta.y > 0 ? -1 : 1);
+                            event.accepted = true;
+                        }
                     }
                 }
             }

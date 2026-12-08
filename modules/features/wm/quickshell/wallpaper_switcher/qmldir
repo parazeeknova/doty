@@ -1,3 +1,5 @@
 Theme 1.0 Theme.qml
 ThemeArc 1.0 theme_arc.qml
 ThumbnailPreviews 1.0 thumbnail_previews.qml
+PreviewImage 1.0 preview_image.qml
+StrengthSlider 1.0 strength_slider.qml

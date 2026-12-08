@@ -17,7 +17,7 @@ Item {
     ]
     property var saved: ({})
     property var drafts: ({})
-    signal draftChanged
+    signal draftChanged(string path, string palette, int strength)
     readonly property var selection: drafts[wallpaper] || saved[wallpaper] || ({
             palette: "vanilla",
             strength: 65
@@ -39,7 +39,7 @@ Item {
                 strength: strength
             }
         });
-        draftChanged();
+        draftChanged(wallpaper, palette, strength);
     }
 
     function variantLabel(palette) {
