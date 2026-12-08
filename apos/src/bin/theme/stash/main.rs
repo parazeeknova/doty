@@ -111,7 +111,7 @@ fn usage() {
   search TEXT         Search using SigLIP text and image embeddings
   similar ID          Find semantically similar images
   duplicates          Index the library and report exact and near duplicates
-  gallery             Browse with separate NSFW and Unrated filters and live updates in Quickshell
+  gallery             Browse with separate NSFW and Unrated filters, parallel thumbnails, and live updates in Quickshell
   pick [CATEGORY]     Print an eligible desktop wallpaper path
   rotate [CATEGORY]   Apply an eligible wallpaper through Apostrophe's setter
   copy ID             Copy a safe desktop wallpaper to modules/backgrounds

@@ -45,9 +45,9 @@ Flickable {
         wheelScroll.stop();
         cancelFlick();
         if (pixels) {
-            board[scrollProperty] = Math.max(0, Math.min(maximumPosition, position - pixels));
+            board[scrollProperty] = Math.max(0, Math.min(maximumPosition, position - pixels * 1.5));
         } else {
-            const distance = Math.max(48, Math.min(100, span * 0.23));
+            const distance = Math.max(110, Math.min(280, span * 0.24));
             wheelScroll.from = position;
             wheelScroll.to = Math.max(0, Math.min(maximumPosition, destination - steps / 120 * distance));
             wheelScroll.start();
@@ -59,7 +59,7 @@ Flickable {
         id: wheelScroll
         target: board
         property: board.scrollProperty
-        duration: 170
+        duration: 135
         easing.type: Easing.OutCubic
     }
 
@@ -160,15 +160,17 @@ Flickable {
     }
 
     function pack(items) {
+        const minSize = Math.min(92, tile);
+        const maxSize = Math.max(minSize, Math.round(tile * 2.6));
         for (const record of items) {
             const lane = ends.indexOf(Math.min(...ends));
             if (lane < 0)
                 break;
             const ratio = record.width > 0 && record.height > 0 ? record.width / record.height : 1;
-            // The card fits the whole thumbnail. Keep extreme ratios from
-            // creating unusably short or oversized cards.
+            // The card fits the thumbnail cleanly while keeping extreme aspect
+            // ratios large enough to display responsive action controls.
             const fitted = Math.round(tile * (horizontal ? ratio : 1 / ratio));
-            const size = Math.min(3 * tile, Math.max(Math.min(54, tile), fitted));
+            const size = Math.min(maxSize, Math.max(minSize, fitted));
             lanes[lane].push({
                 record: record,
                 start: ends[lane],
@@ -180,8 +182,8 @@ Flickable {
     }
 
     function updateViewport() {
-        const start = Math.max(0, position - 220);
-        const stop = position + span + 220;
+        const start = Math.max(0, position - 280);
+        const stop = position + span + 280;
         const visible = ({});
         for (let lane = 0; lane < lanes.length; lane++) {
             const entries = lanes[lane];
@@ -207,8 +209,9 @@ Flickable {
                         existing.width = horizontal ? entry.size : tile;
                         existing.height = horizontal ? tile : entry.size;
                         existing.record = record;
-                        existing.thumb = record.thumb;
-                        if (record.thumb == null)
+                        if (record.thumb || existing.thumb == null)
+                            existing.thumb = record.thumb;
+                        if (existing.thumb == null)
                             thumbnailRequested(record.key);
                     }
                     continue;
@@ -231,7 +234,7 @@ Flickable {
                 delete active[key];
             }
         }
-        if (position + span * 1.7 >= extent)
+        if (position + span * 1.8 >= extent)
             nearEnd();
     }
 

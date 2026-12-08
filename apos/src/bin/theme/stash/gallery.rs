@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
@@ -831,8 +831,6 @@ fn watch_gallery(settings: &Settings, db: &Connection) -> Result<()> {
     refresh_watches(&mut watcher, &mut watched)?;
     let mut indexed = indexed_assets(db)?;
     let mut output = io::stdout().lock();
-    writeln!(output, "changed")?;
-    output.flush()?;
     loop {
         let (mut assets, mut index) = receiver.recv()?;
         std::thread::sleep(Duration::from_millis(80));
@@ -904,89 +902,145 @@ fn resolve(settings: &Settings, db: &Connection, key: &str) -> Result<Image> {
     Image::new(&settings.stash, path, id, sha.as_deref()).context("invalid image")
 }
 
+fn generate_thumbnail(
+    path: &Path,
+    thumb: &Path,
+    cache: &Path,
+    verify_sha: Option<&str>,
+) -> Result<PathBuf> {
+    if thumb.is_file() {
+        return Ok(thumb.to_path_buf());
+    }
+    if let Some(expected_sha) = verify_sha {
+        ensure!(
+            files::digest(path)? == expected_sha,
+            "the saved image has changed"
+        );
+    }
+    let draft = tempfile::Builder::new().suffix(".jpg").tempfile_in(cache)?;
+    let input = files::open(path)?;
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .context("missing format")?;
+    let status = Command::new("magick")
+        .args([
+            "-limit",
+            "thread",
+            "2",
+            "-limit",
+            "time",
+            "15",
+            "-limit",
+            "memory",
+            "512MiB",
+            "-limit",
+            "map",
+            "1GiB",
+            "-limit",
+            "disk",
+            "2GiB",
+            "-limit",
+            "width",
+            "24000",
+            "-limit",
+            "height",
+            "24000",
+            // Downsample large JPEGs during decoding, before allocating the pixel cache.
+            "-define",
+            "jpeg:size=720x720",
+        ])
+        .arg(format!("{extension}:-[0]"))
+        .args([
+            "-auto-orient",
+            "-thumbnail",
+            THUMB_SIZE,
+            "-background",
+            "white",
+            "-alpha",
+            "remove",
+            "-strip",
+            "-quality",
+            "80",
+        ])
+        .arg(draft.path())
+        .stdin(input)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    ensure!(
+        status.success() && draft.as_file().metadata()?.len() > 0,
+        "thumbnail generation failed"
+    );
+    if let Err(error) = draft.persist_noclobber(thumb) {
+        if thumb.is_file() {
+            return Ok(thumb.to_path_buf());
+        }
+        return Err(error.error.into());
+    }
+    Ok(thumb.to_path_buf())
+}
+
 fn thumbnails(settings: &Settings, db: &Connection, keys: &[String]) -> Result<()> {
     let cache = thumb_cache();
     fs::create_dir_all(&cache)?;
-    for key in keys.iter().take(12) {
-        let outcome = (|| -> Result<PathBuf> {
-            let item = resolve(settings, db, key)?;
-            let thumb = item
-                .thumb_path(&cache)
-                .context("could not identify thumbnail")?;
-            if !thumb.is_file() {
-                let draft = tempfile::Builder::new()
-                    .suffix(".jpg")
-                    .tempfile_in(&cache)?;
-                if item.id.is_some() {
-                    ensure!(
-                        files::digest(&item.path)? == item.identity,
-                        "the saved image has changed"
-                    );
-                }
-                let input = files::open(&item.path)?;
-                let extension = item
-                    .path
-                    .extension()
-                    .and_then(|value| value.to_str())
-                    .context("missing format")?;
-                let status = Command::new("magick")
-                    .args([
-                        "-limit",
-                        "thread",
-                        "1",
-                        "-limit",
-                        "time",
-                        "5",
-                        "-limit",
-                        "memory",
-                        "96MiB",
-                        "-limit",
-                        "map",
-                        "192MiB",
-                        "-limit",
-                        "disk",
-                        "384MiB",
-                        "-limit",
-                        "width",
-                        "24000",
-                        "-limit",
-                        "height",
-                        "24000",
-                        // Downsample large JPEGs during decoding, before allocating the pixel cache.
-                        "-define",
-                        "jpeg:size=720x720",
-                    ])
-                    .arg(format!("{extension}:-[0]"))
-                    .args([
-                        "-auto-orient",
-                        "-thumbnail",
-                        THUMB_SIZE,
-                        "-background",
-                        "white",
-                        "-alpha",
-                        "remove",
-                        "-strip",
-                        "-quality",
-                        "80",
-                    ])
-                    .arg(draft.path())
-                    .stdin(input)
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()?;
-                ensure!(
-                    status.success() && draft.as_file().metadata()?.len() > 0,
-                    "thumbnail generation failed"
-                );
-                draft.persist(thumb.clone())?;
+    let stdout = Mutex::new(io::stdout());
+    let emit = |key: &str, path: Option<&Path>| {
+        if let Ok(mut out) = stdout.lock() {
+            let _ = writeln!(out, "{}", serde_json::json!({ "key": key, "path": path }));
+            let _ = out.flush();
+        }
+    };
+
+    let mut pending = Vec::new();
+    for key in keys.iter().take(16) {
+        let Ok(item) = resolve(settings, db, key) else {
+            emit(key, None);
+            continue;
+        };
+        let Some(thumb) = item.thumb_path(&cache) else {
+            emit(key, None);
+            continue;
+        };
+        if thumb.is_file() {
+            emit(key, Some(&thumb));
+            continue;
+        }
+        let verify_sha = if item.id.is_some() {
+            if cached_digest(db, &item.path).ok().as_deref() == Some(item.identity.as_str()) {
+                None
+            } else {
+                Some(item.identity)
             }
-            Ok(thumb)
-        })();
-        println!(
-            "{}",
-            serde_json::json!({ "key": key, "path": outcome.ok() })
-        );
+        } else {
+            None
+        };
+        pending.push((key.as_str(), item.path, thumb, verify_sha));
     }
+
+    if pending.is_empty() {
+        return Ok(());
+    }
+
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |count| count.get().clamp(2, 6))
+        .min(pending.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some((key, path, thumb, verify_sha)) = pending.get(index) else {
+                        break;
+                    };
+                    let outcome =
+                        generate_thumbnail(path, thumb, &cache, verify_sha.as_deref()).ok();
+                    emit(key, outcome.as_deref());
+                }
+            });
+        }
+    });
     Ok(())
 }
 

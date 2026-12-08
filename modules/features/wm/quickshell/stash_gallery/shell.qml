@@ -39,8 +39,14 @@ ShellRoot {
     property var board: null
     property var selectedForTrash: null
     property var missing: ({})
+    property var thumbBatchKeys: []
+    property string activeRatingKey: ""
     signal closeRequested
     signal resultsChanged
+    signal ratingMenuRequested(var anchorItem, var record)
+    signal tipRequested(var targetItem, string label, string badge, int delayMs)
+    signal tipDismissed(var targetItem)
+    signal tipsCleared
     property string runningAction: ""
     property var actionRecord: null
 
@@ -127,8 +133,13 @@ ShellRoot {
         return path ? "file://" + path.split("/").map(encodeURIComponent).join("/") : "";
     }
 
+    function canDirectFallback(path) {
+        return /\.(jpe?g|png|webp|gif|bmp)$/i.test(path || "");
+    }
+
     function openInViewer(record) {
         if (record.path) {
+            tipsCleared();
             Quickshell.execDetached(["/run/current-system/sw/bin/apos", "view", "image", record.path, String(record.width || 0), String(record.height || 0), galleryScreen?.name ?? ""]);
             closeRequested();
         }
@@ -139,10 +150,20 @@ ShellRoot {
         messageError = error;
     }
 
+    function cancelThumbs() {
+        thumbDelay.stop();
+        missing = ({});
+        thumbBatchKeys = [];
+        if (thumbProcess.running)
+            thumbProcess.running = false;
+    }
+
     function reload(remember) {
         if (!preferencesReady)
             return;
         savePreferences();
+        tipsCleared();
+        cancelThumbs();
         revision++;
         loaded = 0;
         more = false;
@@ -250,11 +271,24 @@ ShellRoot {
     function makeThumbs() {
         if (!board || thumbProcess.running)
             return;
-        // Drop requests belonging to cards the user has already scrolled past.
-        const batch = Object.keys(missing).filter(key => board.active[key]).sort((left, right) => board.distanceToViewportStart(left) - board.distanceToViewportStart(right)).slice(0, 6);
-        missing = ({});
-        if (batch.length === 0)
+        // Prioritize visible non-hidden cards closest to the viewport start.
+        const candidates = Object.keys(missing).filter(key => board.active[key] && board.active[key].thumb == null).sort((left, right) => {
+            const leftHidden = board.active[left].previewHidden ? 1 : 0;
+            const rightHidden = board.active[right].previewHidden ? 1 : 0;
+            if (leftHidden !== rightHidden)
+                return leftHidden - rightHidden;
+            return board.distanceToViewportStart(left) - board.distanceToViewportStart(right);
+        });
+        const batch = candidates.slice(0, 12);
+        const remaining = ({});
+        for (let i = 12; i < candidates.length; i++)
+            remaining[candidates[i]] = true;
+        missing = remaining;
+        if (batch.length === 0) {
+            thumbBatchKeys = [];
             return;
+        }
+        thumbBatchKeys = batch;
         thumbProcess.command = [executable, "gallery", "thumbs"].concat(batch);
         thumbProcess.running = true;
     }
@@ -327,19 +361,31 @@ ShellRoot {
                     return;
                 try {
                     const thumb = JSON.parse(line);
+                    delete root.missing[thumb.key];
+                    root.thumbBatchKeys = root.thumbBatchKeys.filter(k => k !== thumb.key);
                     root.board.acceptThumb(thumb.key, thumb.path);
                 } catch (error) {}
             }
         }
         onExited: (code, status) => {
-            // Refill from the live viewport instead of accumulating requests
-            // for images that are no longer visible.
-            if (root.board)
+            if (root.board) {
+                if (code !== 0 && root.thumbBatchKeys.length > 0) {
+                    for (const failedKey of root.thumbBatchKeys) {
+                        if (root.board.active[failedKey] && root.board.active[failedKey].thumb == null)
+                            root.board.acceptThumb(failedKey, "");
+                    }
+                }
+                root.thumbBatchKeys = [];
+                // Refill from the live viewport instead of accumulating requests
+                // for images that are no longer visible.
                 for (const key of Object.keys(root.board.active))
                     if (root.board.active[key].thumb == null)
                         root.missing[key] = true;
-            if (code === 0)
-                thumbDelay.restart();
+                if (Object.keys(root.missing).length > 0)
+                    thumbDelay.restart();
+            } else {
+                root.thumbBatchKeys = [];
+            }
         }
     }
 
@@ -363,8 +409,6 @@ ShellRoot {
                 root.refreshAssets();
             } else if (root.runningAction === "mark-safe" || root.runningAction === "mark-nsfw") {
                 root.showMessage(root.runningAction === "mark-safe" ? "Marked safe" : "Marked NSFW", false);
-                if (root.board)
-                    root.board.replace([]);
                 root.reload(false);
             } else {
                 root.refreshAssets();
@@ -499,6 +543,7 @@ ShellRoot {
                 clip: true
 
                 Rectangle {
+                    id: panelRoot
                     anchors.fill: parent
                     anchors.leftMargin: !panel.horizontal && barAttachment.expanded ? -1 : 0
                     anchors.topMargin: panel.horizontal && barAttachment.expanded ? -1 : 0
@@ -514,6 +559,22 @@ ShellRoot {
                     border.color: theme.accent
                     radius: 0
                     antialiasing: false
+
+                    Connections {
+                        target: root
+                        function onRatingMenuRequested(anchorItem, record) {
+                            ratingMenu.openFor(anchorItem, record);
+                        }
+                        function onTipRequested(targetItem, label, badge, delayMs) {
+                            galleryTooltip.showFor(targetItem, label, badge, delayMs);
+                        }
+                        function onTipDismissed(targetItem) {
+                            galleryTooltip.hideFor(targetItem);
+                        }
+                        function onTipsCleared() {
+                            galleryTooltip.clearNow();
+                        }
+                    }
 
                     ColumnLayout {
                         anchors.fill: parent
@@ -532,6 +593,7 @@ ShellRoot {
                                 text: root.query
                                 focus: true
                                 selectByMouse: true
+                                hoverEnabled: true
                                 placeholderText: root.assetCount < 0 ? "Search stash" : "Search stash from " + root.assetCount + " assets"
                                 placeholderTextColor: Qt.alpha(theme.fg, 0.58)
                                 color: theme.fg
@@ -642,19 +704,25 @@ ShellRoot {
                                 onAccepted: root.submit(text)
                                 onEnabledChanged: if (enabled)
                                     forceActiveFocus()
-                                Controls.ToolTip.visible: hovered
-                                Controls.ToolTip.delay: 650
-                                Controls.ToolTip.text: "Enter to search by description"
+                                onHoveredChanged: {
+                                    if (hovered && !clearSearch.hovered)
+                                        root.tipRequested(search, "Visual search by description", "Enter", 550);
+                                    else
+                                        root.tipDismissed(search);
+                                }
                                 Component.onCompleted: if (enabled)
                                     forceActiveFocus()
                             }
 
                             IconButton {
                                 id: headerButton
-                                glyph: "󰇙"
-                                hint: "Gallery options"
+                                glyph: "󰈶"
+                                hint: "Gallery filters & options"
                                 marked: root.showNsfw || root.showUnrated || root.onlyFavorites || root.onlyAvatars || headerMenu.visible
-                                onClicked: headerMenu.open()
+                                onClicked: {
+                                    root.tipsCleared();
+                                    headerMenu.open();
+                                }
                             }
 
                             GalleryMenu {
@@ -662,14 +730,15 @@ ShellRoot {
                                 parent: headerButton
                                 x: headerButton.width - width
                                 y: headerButton.height + 2
-                                width: 220
+                                width: 224
                                 delegate: ActionItem {
                                     glyph: "󰋚"
                                 }
 
                                 ActionItem {
-                                    glyph: "󰈲"
+                                    glyph: root.showNsfw ? "󰈈" : "󰈉"
                                     text: "Show NSFW"
+                                    hint: "Display sensitive NSFW images"
                                     checkable: true
                                     checked: root.showNsfw
                                     onTriggered: {
@@ -681,8 +750,9 @@ ShellRoot {
                                 }
 
                                 ActionItem {
-                                    glyph: "󰋽"
-                                    text: "Show unrated previews (may be NSFW)"
+                                    glyph: "󰋗"
+                                    text: "Show unrated previews"
+                                    hint: "Display unrated & unindexed images (may be NSFW)"
                                     checkable: true
                                     checked: root.showUnrated
                                     onTriggered: {
@@ -696,6 +766,7 @@ ShellRoot {
                                 ActionItem {
                                     glyph: "󰃀"
                                     text: "Bookmarks only"
+                                    hint: "Filter to bookmarked wallpapers"
                                     checkable: true
                                     checked: root.onlyFavorites
                                     onTriggered: {
@@ -707,6 +778,7 @@ ShellRoot {
                                 ActionItem {
                                     glyph: "󰀄"
                                     text: "Avatars only"
+                                    hint: "Filter to portrait & square images"
                                     checkable: true
                                     checked: root.onlyAvatars
                                     onTriggered: {
@@ -736,6 +808,8 @@ ShellRoot {
                                 ActionItem {
                                     glyph: "󰅖"
                                     text: "Close"
+                                    hint: "Close gallery"
+                                    hintBadge: "Esc"
                                     onTriggered: root.closeRequested()
                                 }
                             }
@@ -757,7 +831,8 @@ ShellRoot {
                                 onWheel: event => {
                                     const delta = event.pixelDelta.y || event.angleDelta.y;
                                     if (delta && chips.contentWidth > chips.width) {
-                                        chips.contentX = Math.max(0, Math.min(chips.contentWidth - chips.width, chips.contentX - delta * 0.65));
+                                        root.tipsCleared();
+                                        chips.contentX = Math.max(0, Math.min(chips.contentWidth - chips.width, chips.contentX - delta * 1.15));
                                         event.accepted = true;
                                     }
                                 }
@@ -767,6 +842,7 @@ ShellRoot {
                                 id: chip
                                 required property var modelData
                                 readonly property string key: modelData[0]
+                                readonly property int albumCount: modelData[1] || 0
                                 readonly property bool selected: root.album === key
                                 width: label.implicitWidth + 6
                                 height: chips.height
@@ -774,7 +850,7 @@ ShellRoot {
                                 bottomPadding: 1
                                 horizontalPadding: 3
                                 hoverEnabled: true
-                                text: key ? "󰉋 " + key.split("/").pop().replace(/-/g, " ") : "󰋩 All"
+                                text: key ? "󰉏 " + key.split("/").pop().replace(/-/g, " ") : "󰋹 All"
                                 contentItem: Text {
                                     id: label
                                     text: chip.text
@@ -796,7 +872,17 @@ ShellRoot {
                                         color: theme.accent
                                     }
                                 }
+                                onHoveredChanged: {
+                                    if (hovered) {
+                                        const tipLabel = key ? key.replace(/\//g, " / ").replace(/-/g, " ") : "All albums";
+                                        const badge = albumCount > 0 ? String(albumCount) : "";
+                                        root.tipRequested(chip, tipLabel, badge, 380);
+                                    } else {
+                                        root.tipDismissed(chip);
+                                    }
+                                }
                                 onClicked: {
+                                    root.tipsCleared();
                                     root.album = key;
                                     root.reload(false);
                                 }
@@ -855,7 +941,10 @@ ShellRoot {
                                 anchors.fill: parent
                                 z: 1
                                 acceptedButtons: Qt.NoButton
-                                onWheel: event => event.accepted = masonry.scrollWheel(event)
+                                onWheel: event => {
+                                    root.tipsCleared();
+                                    event.accepted = masonry.scrollWheel(event);
+                                }
                             }
 
                             Column {
@@ -872,7 +961,7 @@ ShellRoot {
 
                                 Text {
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    text: root.searching ? "󰍉" : root.messageError ? "󰀪" : "󰋨"
+                                    text: root.searching ? "󰍉" : root.messageError ? "󰀪" : "󰋫"
                                     font.family: root.fontFamily
                                     font.pixelSize: 26
                                     color: root.messageError && !root.searching ? theme.error : theme.accent
@@ -900,53 +989,433 @@ ShellRoot {
                         }
                     }
 
+                    GalleryMenu {
+                        id: ratingMenu
+                        parent: panelRoot
+                        width: 148
+                        property var targetRecord: null
+                        readonly property string targetKey: targetRecord ? targetRecord.key : ""
+
+                        function openFor(anchorItem, record) {
+                            if (!anchorItem || !record)
+                                return;
+                            root.tipsCleared();
+                            targetRecord = record;
+                            root.activeRatingKey = record.key;
+                            const pt = anchorItem.mapToItem(panelRoot, 0, 0);
+                            const menuHeight = 48;
+                            const clampedX = Math.max(6, Math.min(panelRoot.width - width - 6, pt.x + anchorItem.width - width));
+                            const belowY = pt.y + anchorItem.height + 3;
+                            const aboveY = pt.y - menuHeight - 3;
+                            x = clampedX;
+                            y = (belowY + menuHeight <= panelRoot.height - 6) ? belowY : Math.max(6, aboveY);
+                            open();
+                        }
+
+                        onClosed: {
+                            if (root.activeRatingKey === targetKey)
+                                root.activeRatingKey = "";
+                        }
+
+                        ActionItem {
+                            glyph: "󰕥"
+                            text: "Mark safe"
+                            hint: "Allow wallpaper & show preview"
+                            checkable: true
+                            checked: ratingMenu.targetRecord?.rating === "safe"
+                            enabled: ratingMenu.targetRecord?.rating !== "safe"
+                            onTriggered: {
+                                if (ratingMenu.targetRecord)
+                                    root.act("mark-safe", ratingMenu.targetRecord);
+                            }
+                        }
+                        ActionItem {
+                            glyph: "󰈉"
+                            text: "Mark NSFW"
+                            hint: "Hide behind NSFW filter"
+                            checkable: true
+                            checked: ratingMenu.targetRecord?.rating === "sensitive"
+                            enabled: ratingMenu.targetRecord?.rating !== "sensitive"
+                            onTriggered: {
+                                if (ratingMenu.targetRecord)
+                                    root.act("mark-nsfw", ratingMenu.targetRecord);
+                            }
+                        }
+                    }
+
                     Rectangle {
-                        visible: root.selectedForTrash !== null
+                        id: trashOverlay
+                        visible: opacity > 0
+                        opacity: root.selectedForTrash !== null ? 1 : 0
+                        enabled: root.selectedForTrash !== null
                         anchors.fill: parent
-                        color: Qt.alpha(theme.bg_dark, 0.82)
-                        z: 2
+                        color: Qt.alpha(theme.bg_dark, 0.84)
+                        z: 5000
+
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: 120
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+
+                        onVisibleChanged: {
+                            if (visible && root.selectedForTrash !== null)
+                                trashConfirmModal.forceActiveFocus();
+                            else if (!visible)
+                                search.forceActiveFocus();
+                        }
+
                         MouseArea {
                             anchors.fill: parent
+                            onClicked: root.selectedForTrash = null
+                        }
+
+                        FocusScope {
+                            id: trashConfirmModal
+                            anchors.centerIn: parent
+                            width: Math.min(340, parent.width - 20)
+                            height: Math.min(parent.height - 20, trashModalLayout.implicitHeight + 24)
+                            Keys.onEscapePressed: root.selectedForTrash = null
+                            Keys.onReturnPressed: {
+                                if (root.selectedForTrash) {
+                                    root.act("trash", root.selectedForTrash);
+                                    root.selectedForTrash = null;
+                                }
+                            }
+                            Keys.onEnterPressed: {
+                                if (root.selectedForTrash) {
+                                    root.act("trash", root.selectedForTrash);
+                                    root.selectedForTrash = null;
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                color: theme.bg
+                                border.width: 1
+                                border.color: theme.error
+                                radius: 0
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                }
+
+                                ColumnLayout {
+                                    id: trashModalLayout
+                                    anchors {
+                                        left: parent.left
+                                        right: parent.right
+                                        top: parent.top
+                                        margins: 12
+                                    }
+                                    spacing: 10
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 10
+
+                                        Rectangle {
+                                            Layout.preferredWidth: 46
+                                            Layout.preferredHeight: 46
+                                            color: theme.bg_dark
+                                            border.width: 1
+                                            border.color: Qt.alpha(theme.fg, 0.16)
+                                            clip: true
+
+                                            Image {
+                                                anchors.fill: parent
+                                                asynchronous: true
+                                                fillMode: Image.PreserveAspectCrop
+                                                source: {
+                                                    const rec = root.selectedForTrash;
+                                                    if (!rec)
+                                                        return "";
+                                                    if (rec.thumb)
+                                                        return root.fileUrl(rec.thumb);
+                                                    if (root.canDirectFallback(rec.path))
+                                                        return root.fileUrl(rec.path);
+                                                    return "";
+                                                }
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 2
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: "Move image to Trash?"
+                                                color: theme.error
+                                                font.family: root.fontFamily
+                                                font.pixelSize: 12
+                                                font.bold: true
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                elide: Text.ElideRight
+                                                textFormat: Text.PlainText
+                                                text: root.selectedForTrash ? root.selectedForTrash.title : ""
+                                                color: theme.fg
+                                                font.family: root.fontFamily
+                                                font.pixelSize: 11
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                elide: Text.ElideRight
+                                                textFormat: Text.PlainText
+                                                text: root.selectedForTrash ? root.selectedForTrash.album : ""
+                                                color: theme.fg_light
+                                                font.family: root.fontFamily
+                                                font.pixelSize: 9
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Layout.alignment: Qt.AlignRight
+                                        spacing: 6
+
+                                        Item {
+                                            Layout.fillWidth: true
+                                        }
+
+                                        GalleryButton {
+                                            text: "Cancel"
+                                            hint: "Keep image in library"
+                                            hintBadge: "Esc"
+                                            onClicked: root.selectedForTrash = null
+                                        }
+                                        GalleryButton {
+                                            text: "Move to Trash"
+                                            glyph: "󰆴"
+                                            hint: "Send file to desktop Trash"
+                                            hintBadge: "Enter"
+                                            danger: true
+                                            onClicked: {
+                                                if (root.selectedForTrash) {
+                                                    root.act("trash", root.selectedForTrash);
+                                                    root.selectedForTrash = null;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Item {
+                        id: galleryTooltip
+                        z: 100000
+                        enabled: false
+                        property var anchorItem: null
+                        property var pendingItem: null
+                        property string labelText: ""
+                        property string badgeText: ""
+                        property string pendingLabel: ""
+                        property string pendingBadge: ""
+                        property bool showing: false
+                        property real animOpacity: 0
+                        property real animSlide: 3
+                        property real targetX: 0
+                        property real targetY: 0
+
+                        visible: anchorItem !== null && (showing || animOpacity > 0) && labelText.length > 0
+
+                        function updatePosition() {
+                            if (!anchorItem || !anchorItem.parent)
+                                return;
+                            const pt = anchorItem.mapToItem(panelRoot, 0, 0);
+                            const tipW = tipCard.implicitWidth;
+                            const tipH = tipCard.implicitHeight;
+                            const centeredX = Math.round(pt.x + (anchorItem.width - tipW) / 2);
+                            targetX = Math.max(6, Math.min(panelRoot.width - tipW - 6, centeredX));
+                            const belowY = Math.round(pt.y + anchorItem.height + 5);
+                            const aboveY = Math.round(pt.y - tipH - 5);
+                            if (belowY + tipH <= panelRoot.height - 6)
+                                targetY = belowY;
+                            else
+                                targetY = Math.max(6, aboveY);
+                        }
+
+                        function applyPending() {
+                            if (!pendingItem)
+                                return;
+                            anchorItem = pendingItem;
+                            labelText = pendingLabel;
+                            badgeText = pendingBadge;
+                            updatePosition();
+                        }
+
+                        function showFor(item, label, badge, delayMs) {
+                            if (!item || !label)
+                                return;
+                            tipHideTimer.stop();
+                            pendingItem = item;
+                            pendingLabel = label;
+                            pendingBadge = badge || "";
+                            if (showing) {
+                                tipShowTimer.stop();
+                                applyPending();
+                            } else {
+                                tipShowTimer.interval = delayMs > 0 ? delayMs : 280;
+                                tipShowTimer.restart();
+                            }
+                        }
+
+                        function hideFor(item) {
+                            if (!item || pendingItem === item) {
+                                tipShowTimer.stop();
+                                pendingItem = null;
+                            }
+                            if (!item || anchorItem === item)
+                                tipHideTimer.restart();
+                        }
+
+                        function clearNow() {
+                            tipShowTimer.stop();
+                            tipHideTimer.stop();
+                            pendingItem = null;
+                            showing = false;
+                            tipShowAnim.stop();
+                            tipHideAnim.restart();
+                        }
+
+                        Timer {
+                            id: tipShowTimer
+                            repeat: false
+                            onTriggered: {
+                                if (!galleryTooltip.pendingItem)
+                                    return;
+                                galleryTooltip.applyPending();
+                                galleryTooltip.showing = true;
+                                tipHideAnim.stop();
+                                galleryTooltip.animOpacity = 0;
+                                galleryTooltip.animSlide = 3;
+                                tipShowAnim.restart();
+                            }
+                        }
+
+                        Timer {
+                            id: tipHideTimer
+                            interval: 60
+                            repeat: false
+                            onTriggered: {
+                                galleryTooltip.showing = false;
+                                tipShowAnim.stop();
+                                tipHideAnim.restart();
+                            }
+                        }
+
+                        ParallelAnimation {
+                            id: tipShowAnim
+                            NumberAnimation {
+                                target: galleryTooltip
+                                property: "animOpacity"
+                                from: 0
+                                to: 1
+                                duration: 110
+                                easing.type: Easing.OutCubic
+                            }
+                            NumberAnimation {
+                                target: galleryTooltip
+                                property: "animSlide"
+                                from: 3
+                                to: 0
+                                duration: 120
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+
+                        ParallelAnimation {
+                            id: tipHideAnim
+                            NumberAnimation {
+                                target: galleryTooltip
+                                property: "animOpacity"
+                                from: galleryTooltip.animOpacity
+                                to: 0
+                                duration: 85
+                                easing.type: Easing.InCubic
+                            }
+                            NumberAnimation {
+                                target: galleryTooltip
+                                property: "animSlide"
+                                from: galleryTooltip.animSlide
+                                to: 3
+                                duration: 85
+                                easing.type: Easing.InCubic
+                            }
                         }
 
                         Rectangle {
-                            anchors.centerIn: parent
-                            width: Math.min(320, parent.width - 24)
-                            height: 110
-                            color: theme.bg
+                            id: tipCard
+                            x: galleryTooltip.targetX
+                            y: galleryTooltip.targetY + galleryTooltip.animSlide
+                            implicitWidth: Math.min(panelRoot.width - 12, tipRow.implicitWidth + 14)
+                            implicitHeight: tipRow.implicitHeight + 8
+                            opacity: galleryTooltip.animOpacity
+                            color: theme.bg_dark
+                            border.width: 1
                             border.color: theme.accent
+                            radius: 0
+                            antialiasing: false
 
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: 12
+                            onImplicitWidthChanged: {
+                                if (galleryTooltip.showing)
+                                    galleryTooltip.updatePosition();
+                            }
+
+                            Rectangle {
+                                anchors {
+                                    left: parent.left
+                                    top: parent.top
+                                    bottom: parent.bottom
+                                }
+                                width: 2
+                                color: theme.accent
+                            }
+
+                            Row {
+                                id: tipRow
+                                anchors.centerIn: parent
+                                anchors.horizontalCenterOffset: 1
+                                spacing: 6
+
                                 Text {
-                                    Layout.fillWidth: true
-                                    elide: Text.ElideRight
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: galleryTooltip.labelText
                                     textFormat: Text.PlainText
-                                    text: root.selectedForTrash ? root.selectedForTrash.title : ""
                                     color: theme.fg
                                     font.family: root.fontFamily
-                                    font.pixelSize: 13
+                                    font.pixelSize: 9
+                                    elide: Text.ElideRight
+                                    maximumLineCount: 1
                                 }
-                                Text {
-                                    text: "Move this image to Trash?"
-                                    color: theme.fg
-                                    font.family: root.fontFamily
-                                }
-                                RowLayout {
-                                    Layout.alignment: Qt.AlignRight
-                                    GalleryButton {
-                                        text: "Cancel"
-                                        onClicked: root.selectedForTrash = null
-                                    }
-                                    GalleryButton {
-                                        text: "Move to Trash"
-                                        glyph: "󰆴"
-                                        marked: true
-                                        onClicked: {
-                                            root.act("trash", root.selectedForTrash);
-                                            root.selectedForTrash = null;
-                                        }
+
+                                Rectangle {
+                                    visible: galleryTooltip.badgeText !== ""
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    implicitWidth: tipBadgeText.implicitWidth + 6
+                                    implicitHeight: tipBadgeText.implicitHeight + 3
+                                    color: Qt.alpha(theme.accent, 0.16)
+                                    border.width: 1
+                                    border.color: Qt.alpha(theme.accent, 0.50)
+                                    radius: 0
+
+                                    Text {
+                                        id: tipBadgeText
+                                        anchors.centerIn: parent
+                                        text: galleryTooltip.badgeText
+                                        textFormat: Text.PlainText
+                                        color: theme.accent
+                                        font.family: root.fontFamily
+                                        font.pixelSize: 8
+                                        font.bold: true
                                     }
                                 }
                             }
@@ -965,8 +1434,28 @@ ShellRoot {
             required property var record
             property var thumb
             property bool previewRevealed: false
-            readonly property bool previewHidden: !previewRevealed && (record.rating === "sensitive" || (record.rating !== "safe" && !root.showUnrated))
-            readonly property bool showingActions: pointer.hovered || activeFocus
+            readonly property bool previewHidden: !previewRevealed && ((record.rating === "sensitive" && !root.showNsfw) || (record.rating !== "safe" && record.rating !== "sensitive" && !root.showUnrated))
+            readonly property bool ratingMenuOpen: root.activeRatingKey === record.key
+            readonly property bool showingActions: pointer.hovered || activeFocus || ratingMenuOpen
+            readonly property bool narrowCard: width < 145
+            readonly property bool compactCard: width < 118 || height < 92
+            readonly property bool tinyHeight: height < 72
+            readonly property int actionBtnSize: compactCard ? 18 : 21
+            readonly property int actionGap: compactCard ? 1 : 2
+            readonly property bool reviewVisible: root.reviewReady && /^\d+$/.test(record.key)
+            readonly property bool copyVisible: !record.in_apos
+            readonly property int actionCount: 3 + (reviewVisible ? 1 : 0) + (copyVisible ? 1 : 0)
+            readonly property string resolvedSource: {
+                if (previewHidden)
+                    return "";
+                if (thumb)
+                    return root.fileUrl(thumb);
+                if (thumb === "" && root.canDirectFallback(record.path))
+                    return root.fileUrl(record.path);
+                return "";
+            }
+            readonly property bool imageBroken: !previewHidden && (image.status === Image.Error || (thumb === "" && !root.canDirectFallback(record.path)))
+            readonly property bool imageLoading: !previewHidden && image.status !== Image.Ready && !imageBroken
             property real reveal: showingActions ? 1 : 0
             clip: true
             activeFocusOnTab: true
@@ -975,6 +1464,7 @@ ShellRoot {
             Keys.onEnterPressed: activate()
 
             function activate() {
+                root.tipsCleared();
                 if (previewHidden)
                     previewRevealed = true;
                 else
@@ -996,41 +1486,116 @@ ShellRoot {
             HoverHandler {
                 id: pointer
                 cursorShape: Qt.PointingHandCursor
+                onHoveredChanged: {
+                    if (hovered && tile.previewHidden) {
+                        const kind = tile.record.rating === "sensitive" ? "NSFW preview hidden" : "Unrated preview hidden";
+                        root.tipRequested(tile, kind + " · Click to reveal", tile.record.rating === "sensitive" ? "NSFW" : "Unrated", 380);
+                    } else if (!hovered) {
+                        root.tipDismissed(tile);
+                    }
+                }
             }
 
-            Text {
+            Column {
                 anchors.centerIn: parent
-                text: tile.previewHidden ? "󰈲" : image.status === Image.Error || tile.thumb === "" ? "󰋨" : "󰋩"
-                font.family: root.fontFamily
-                font.pixelSize: 20
-                color: Qt.alpha(theme.fg, 0.45)
+                spacing: tile.compactCard ? 3 : 5
                 visible: image.status !== Image.Ready
+                width: Math.max(20, tile.width - 12)
+
+                Text {
+                    id: stateGlyph
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: tile.previewHidden ? "󰈉" : tile.imageBroken ? "󰋮" : "󰋩"
+                    font.family: root.fontFamily
+                    font.pixelSize: tile.compactCard ? 16 : 21
+                    color: tile.previewHidden ? (tile.record.rating === "sensitive" ? Qt.alpha(theme.accent, 0.85) : Qt.alpha(theme.fg_light, 0.72)) : tile.imageBroken ? Qt.alpha(theme.error, 0.75) : Qt.alpha(theme.fg, 0.55)
+
+                    SequentialAnimation on opacity {
+                        running: tile.imageLoading
+                        loops: Animation.Infinite
+                        NumberAnimation {
+                            from: 0.32
+                            to: 0.88
+                            duration: 550
+                            easing.type: Easing.InOutSine
+                        }
+                        NumberAnimation {
+                            from: 0.88
+                            to: 0.32
+                            duration: 550
+                            easing.type: Easing.InOutSine
+                        }
+                    }
+                    Binding on opacity {
+                        when: !tile.imageLoading
+                        value: 1
+                    }
+                }
+
+                Rectangle {
+                    visible: tile.previewHidden
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    implicitWidth: Math.min(tile.width - 10, hiddenLabel.implicitWidth + 10)
+                    implicitHeight: hiddenLabel.implicitHeight + 4
+                    color: Qt.alpha(theme.bg, 0.88)
+                    border.width: 1
+                    border.color: tile.record.rating === "sensitive" ? Qt.alpha(theme.accent, 0.55) : Qt.alpha(theme.fg_light, 0.28)
+                    radius: 0
+
+                    Text {
+                        id: hiddenLabel
+                        anchors.centerIn: parent
+                        width: Math.min(implicitWidth, parent.width - 6)
+                        elide: Text.ElideRight
+                        horizontalAlignment: Text.AlignHCenter
+                        text: tile.narrowCard ? (tile.record.rating === "sensitive" ? "NSFW" : "Unrated") : (tile.record.rating === "sensitive" ? "NSFW · Click" : "Unrated · Click")
+                        color: tile.record.rating === "sensitive" ? theme.accent : theme.fg_light
+                        font.family: root.fontFamily
+                        font.pixelSize: tile.compactCard ? 8 : 9
+                    }
+                }
             }
 
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 5
-                visible: tile.previewHidden && !tile.showingActions
-                text: tile.record.rating === "sensitive" ? "NSFW" : "Unrated"
-                color: theme.fg_light
-                font.family: root.fontFamily
-                font.pixelSize: 9
+            Rectangle {
+                visible: tile.imageLoading
+                anchors {
+                    left: parent.left
+                    right: parent.right
+                    bottom: parent.bottom
+                }
+                height: 2
+                color: Qt.alpha(theme.accent, 0.16)
+
+                Rectangle {
+                    width: parent.width * 0.35
+                    height: parent.height
+                    color: theme.accent
+                    NumberAnimation on x {
+                        running: tile.imageLoading
+                        from: -tile.width * 0.35
+                        to: tile.width
+                        loops: Animation.Infinite
+                        duration: 850
+                        easing.type: Easing.InOutSine
+                    }
+                }
             }
 
             Image {
                 id: image
                 anchors.fill: parent
-                source: tile.previewHidden ? "" : root.fileUrl(tile.thumb)
+                source: tile.resolvedSource
                 asynchronous: true
+                smooth: true
+                mipmap: true
                 opacity: status === Image.Ready ? 1 : 0
                 Behavior on opacity {
                     NumberAnimation {
                         duration: 130
                     }
                 }
-                sourceSize: Qt.size(360, 360)
-                fillMode: Image.PreserveAspectFit
+                sourceSize: Qt.size(420, 420)
+                fillMode: Image.PreserveAspectCrop
 
                 TapHandler {
                     onTapped: tile.activate()
@@ -1044,12 +1609,13 @@ ShellRoot {
             }
 
             Rectangle {
+                visible: !tile.tinyHeight
                 anchors {
                     bottom: parent.bottom
                     left: parent.left
                     right: parent.right
                 }
-                height: Math.min(38, tile.height * 0.48)
+                height: Math.min(tile.compactCard ? 26 : 36, tile.height * 0.42)
                 opacity: tile.reveal
                 gradient: Gradient {
                     GradientStop {
@@ -1064,11 +1630,12 @@ ShellRoot {
             }
 
             Text {
+                visible: !tile.tinyHeight
                 anchors {
                     left: parent.left
                     right: parent.right
                     bottom: parent.bottom
-                    margins: 6
+                    margins: tile.compactCard ? 4 : 6
                 }
                 opacity: tile.reveal
                 transform: Translate {
@@ -1078,17 +1645,23 @@ ShellRoot {
                 text: tile.record.title
                 color: theme.fg
                 font.family: root.fontFamily
-                font.pixelSize: 11
+                font.pixelSize: tile.compactCard ? 9 : 11
                 elide: Text.ElideRight
             }
 
-            Row {
+            Rectangle {
+                id: actionBar
                 anchors {
                     top: parent.top
                     right: parent.right
-                    margins: 4
+                    margins: tile.compactCard ? 3 : 4
                 }
-                spacing: 2
+                width: actionFlow.width + 4
+                height: actionFlow.implicitHeight + 4
+                color: Qt.alpha(theme.bg_dark, 0.86)
+                border.width: 1
+                border.color: Qt.alpha(theme.accent, 0.30)
+                radius: 0
                 opacity: tile.reveal
                 visible: opacity > 0
                 enabled: tile.showingActions
@@ -1096,87 +1669,101 @@ ShellRoot {
                     y: (1 - tile.reveal) * -4
                 }
 
-                IconButton {
-                    glyph: "󰸉"
-                    hint: "Set wallpaper"
-                    onImage: true
-                    enabled: tile.record.rating === "safe" && (tile.record.in_apos || tile.record.copyable) && !actionProcess.running
-                    onClicked: root.act("set", tile.record)
-                }
-                IconButton {
-                    id: reviewButton
-                    glyph: "󰒡"
-                    hint: "Review content rating"
-                    onImage: true
-                    visible: root.reviewReady && /^\d+$/.test(tile.record.key)
-                    enabled: !actionProcess.running
-                    onClicked: ratingMenu.open()
+                Flow {
+                    id: actionFlow
+                    anchors.centerIn: parent
+                    readonly property int singleRowWidth: tile.actionCount * tile.actionBtnSize + Math.max(0, tile.actionCount - 1) * tile.actionGap
+                    readonly property int maxFlowWidth: Math.max(tile.actionBtnSize, tile.width - (tile.compactCard ? 10 : 12))
+                    width: Math.min(singleRowWidth, maxFlowWidth)
+                    spacing: tile.actionGap
 
-                    GalleryMenu {
-                        id: ratingMenu
-                        parent: reviewButton
-                        y: reviewButton.height
-                        ActionItem {
-                            glyph: "󰄬"
-                            text: "Mark safe"
-                            enabled: tile.record.rating !== "safe"
-                            onTriggered: root.act("mark-safe", tile.record)
-                        }
-                        ActionItem {
-                            glyph: "󰈲"
-                            text: "Mark NSFW"
-                            enabled: tile.record.rating !== "sensitive"
-                            onTriggered: root.act("mark-nsfw", tile.record)
+                    IconButton {
+                        glyph: "󰸉"
+                        hint: tile.record.rating !== "safe" ? "Set wallpaper requires a safe image" : (tile.record.in_apos || tile.record.copyable) ? "Set as wallpaper" : "Requires a landscape wallpaper"
+                        hintBadge: tile.record.rating === "safe" && (tile.record.in_apos || tile.record.copyable) ? "Apply" : ""
+                        onImage: true
+                        compact: tile.compactCard
+                        enabled: tile.record.rating === "safe" && (tile.record.in_apos || tile.record.copyable) && !actionProcess.running
+                        onClicked: root.act("set", tile.record)
+                    }
+                    IconButton {
+                        id: reviewButton
+                        glyph: tile.record.rating === "safe" ? "󰕥" : tile.record.rating === "sensitive" ? "󰈉" : "󰒘"
+                        hint: "Rating: " + (tile.record.rating === "safe" ? "Safe" : tile.record.rating === "sensitive" ? "NSFW" : "Unrated")
+                        hintBadge: "Change"
+                        onImage: true
+                        compact: tile.compactCard
+                        marked: tile.record.rating === "sensitive" || tile.ratingMenuOpen
+                        visible: tile.reviewVisible
+                        enabled: !actionProcess.running
+                        onClicked: root.ratingMenuRequested(reviewButton, tile.record)
+                    }
+                    IconButton {
+                        glyph: "󰆏"
+                        visible: tile.copyVisible
+                        hint: tile.record.copyable ? "Copy to Apostrophe" : "Copy requires a safe desktop wallpaper"
+                        onImage: true
+                        compact: tile.compactCard
+                        enabled: tile.record.copyable && !actionProcess.running
+                        onClicked: root.act("copy", tile.record)
+                    }
+                    IconButton {
+                        glyph: tile.record.favorite ? "󰃀" : "󰃃"
+                        hint: tile.record.favorite ? "Remove bookmark" : "Bookmark image"
+                        onImage: true
+                        compact: tile.compactCard
+                        marked: tile.record.favorite
+                        enabled: !actionProcess.running
+                        onClicked: root.act("favorite", tile.record)
+                    }
+                    IconButton {
+                        glyph: "󰆴"
+                        hint: "Move to Trash"
+                        onImage: true
+                        compact: tile.compactCard
+                        enabled: !actionProcess.running
+                        onClicked: {
+                            root.tipsCleared();
+                            root.selectedForTrash = tile.record;
                         }
                     }
                 }
-                IconButton {
-                    glyph: "󰆏"
-                    visible: !tile.record.in_apos
-                    hint: tile.record.copyable ? "Copy to Apostrophe" : "Copy requires a safe desktop wallpaper"
-                    onImage: true
-                    enabled: tile.record.copyable && !actionProcess.running
-                    onClicked: root.act("copy", tile.record)
-                }
-                IconButton {
-                    glyph: tile.record.favorite ? "󰃀" : "󰃃"
-                    hint: tile.record.favorite ? "Remove bookmark" : "Bookmark image"
-                    onImage: true
-                    marked: tile.record.favorite
-                    enabled: !actionProcess.running
-                    onClicked: root.act("favorite", tile.record)
-                }
-                IconButton {
-                    glyph: "󰆴"
-                    hint: "Move to Trash"
-                    onImage: true
-                    enabled: !actionProcess.running
-                    onClicked: root.selectedForTrash = tile.record
-                }
             }
 
-            Text {
+            Rectangle {
                 id: aposBadge
-                visible: tile.record.in_apos === true
+                visible: tile.record.in_apos === true && !(tile.showingActions && tile.width < 195)
                 anchors {
                     top: parent.top
                     left: parent.left
-                    margins: 5
+                    margins: tile.compactCard ? 3 : 5
                 }
-                text: "󰄬 Apostrophe"
-                color: theme.fg
-                style: Text.Outline
-                styleColor: theme.bg_dark
-                font.family: root.fontFamily
-                font.pixelSize: 10
-                Accessible.name: "Already in Apostrophe"
+                implicitWidth: aposBadgeText.implicitWidth + (tile.narrowCard ? 6 : 8)
+                implicitHeight: aposBadgeText.implicitHeight + 3
+                color: Qt.alpha(theme.bg_dark, 0.82)
+                border.width: 1
+                border.color: Qt.alpha(theme.accent, 0.35)
+                radius: 0
+
+                Text {
+                    id: aposBadgeText
+                    anchors.centerIn: parent
+                    text: tile.narrowCard ? "󰄬" : "󰄬 Apostrophe"
+                    color: theme.fg
+                    font.family: root.fontFamily
+                    font.pixelSize: tile.compactCard ? 8 : 9
+                    Accessible.name: "Already in Apostrophe"
+                }
 
                 HoverHandler {
                     id: badgePointer
+                    onHoveredChanged: {
+                        if (hovered)
+                            root.tipRequested(aposBadge, "Already in Apostrophe library", "", 320);
+                        else
+                            root.tipDismissed(aposBadge);
+                    }
                 }
-                Controls.ToolTip.visible: badgePointer.hovered
-                Controls.ToolTip.delay: 450
-                Controls.ToolTip.text: "Already in Apostrophe"
             }
 
             Text {
@@ -1184,14 +1771,14 @@ ShellRoot {
                 anchors {
                     top: parent.top
                     right: parent.right
-                    margins: 5
+                    margins: tile.compactCard ? 4 : 5
                 }
                 text: "󰃀"
                 color: theme.accent
                 style: Text.Outline
                 styleColor: theme.bg_dark
                 font.family: root.fontFamily
-                font.pixelSize: 15
+                font.pixelSize: tile.compactCard ? 12 : 15
             }
         }
     }
@@ -1199,6 +1786,7 @@ ShellRoot {
     component GalleryMenu: Controls.Menu {
         popupType: Controls.Popup.Item
         padding: 2
+        onClosed: root.tipsCleared()
         background: Rectangle {
             color: theme.bg_dark
             border.width: 1
@@ -1210,8 +1798,17 @@ ShellRoot {
     component ActionItem: Controls.MenuItem {
         id: entry
         property string glyph: ""
+        property string hint: ""
+        property string hintBadge: ""
         implicitHeight: 21
         padding: 5
+        hoverEnabled: true
+        onHoveredChanged: {
+            if (hovered && hint.length > 0)
+                root.tipRequested(entry, hint, hintBadge, 360);
+            else
+                root.tipDismissed(entry);
+        }
         contentItem: RowLayout {
             spacing: 6
             Text {
@@ -1248,37 +1845,46 @@ ShellRoot {
         id: iconControl
         required property string glyph
         required property string hint
+        property string hintBadge: ""
         property bool marked: false
         property bool onImage: false
-        implicitWidth: 21
-        implicitHeight: 21
+        property bool compact: false
+        implicitWidth: compact ? 18 : 21
+        implicitHeight: compact ? 18 : 21
         padding: 0
         hoverEnabled: true
         Accessible.name: hint
 
+        HoverHandler {
+            id: iconPointer
+            onHoveredChanged: {
+                if (hovered && iconControl.hint.length > 0)
+                    root.tipRequested(iconControl, iconControl.hint, iconControl.hintBadge, 260);
+                else
+                    root.tipDismissed(iconControl);
+            }
+        }
+
         contentItem: Text {
             text: iconControl.glyph
-            style: iconControl.onImage ? Text.Outline : Text.Normal
-            styleColor: theme.bg_dark
-            color: !iconControl.enabled ? Qt.alpha(theme.fg, 0.40) : iconControl.marked || iconControl.hovered ? theme.accent : theme.fg
+            style: Text.Normal
+            color: !iconControl.enabled ? Qt.alpha(theme.fg, 0.36) : iconControl.marked || iconPointer.hovered ? theme.accent : theme.fg
             font.family: root.fontFamily
-            font.pixelSize: 12
+            font.pixelSize: iconControl.compact ? 10 : 12
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
         }
         background: Rectangle {
-            color: !iconControl.onImage && (iconControl.hovered || iconControl.activeFocus) ? theme.bg_light : "transparent"
+            color: (iconControl.enabled && (iconPointer.hovered || iconControl.activeFocus)) ? (iconControl.onImage ? Qt.alpha(theme.accent, 0.16) : theme.bg_light) : "transparent"
         }
-
-        Controls.ToolTip.visible: hovered
-        Controls.ToolTip.delay: 450
-        Controls.ToolTip.text: hint
     }
 
     component GalleryButton: Controls.Button {
         id: control
         property bool marked: false
+        property bool danger: false
         property string hint: ""
+        property string hintBadge: ""
         property string glyph: ""
         implicitHeight: 25
         implicitWidth: Math.max(24, label.implicitWidth + 10)
@@ -1287,11 +1893,18 @@ ShellRoot {
         hoverEnabled: true
         Accessible.name: hint || text
 
+        onHoveredChanged: {
+            if (hovered && hint.length > 0)
+                root.tipRequested(control, hint, hintBadge, 280);
+            else
+                root.tipDismissed(control);
+        }
+
         contentItem: Text {
             id: label
             textFormat: Text.PlainText
             text: control.glyph ? control.glyph + " " + control.text : control.text
-            color: !control.enabled ? Qt.alpha(theme.fg, 0.40) : control.marked ? theme.accent : theme.fg
+            color: !control.enabled ? Qt.alpha(theme.fg, 0.40) : control.danger ? theme.error : control.marked ? theme.accent : theme.fg
             font.family: root.fontFamily
             font.pixelSize: 11
             elide: Text.ElideRight
@@ -1300,12 +1913,8 @@ ShellRoot {
         }
 
         background: Rectangle {
-            color: control.hovered || control.marked ? theme.bg_light : theme.bg_dark
-            border.color: control.marked || control.activeFocus ? theme.accent : Qt.alpha(theme.fg, 0.16)
+            color: control.danger ? Qt.alpha(theme.error, control.hovered ? 0.22 : 0.12) : (control.hovered || control.marked ? theme.bg_light : theme.bg_dark)
+            border.color: control.danger ? theme.error : (control.marked || control.activeFocus ? theme.accent : Qt.alpha(theme.fg, 0.16))
         }
-
-        Controls.ToolTip.visible: hovered && hint.length > 0
-        Controls.ToolTip.delay: 450
-        Controls.ToolTip.text: hint
     }
 }
