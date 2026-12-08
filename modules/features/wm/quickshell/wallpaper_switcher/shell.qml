@@ -457,7 +457,7 @@ Scope {
                 WlrLayershell.namespace: "wallpaper_switcher"
                 WlrLayershell.layer: WlrLayer.Top
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
-                implicitWidth: root.themeTracksVisible ? 590 : 280
+                implicitWidth: root.themeTracksVisible ? 535 : 280
                 implicitHeight: Math.min(870, modelData.height - 24)
                 Component.onCompleted: {
                     if (root.isReady)
@@ -668,7 +668,7 @@ Scope {
                                 property bool suppressApply: false
 
                                 width: parent.width
-                                height: parent.height - styleFooter.height - searchIndicator.height - 4
+                                height: parent.height - searchIndicator.height - 4
                                 clip: true
                                 model: root.filteredWallpapers
                                 focus: false
@@ -1008,27 +1008,6 @@ Scope {
                                     }
                                 }
                             }
-
-                            Column {
-                                id: styleFooter
-
-                                width: parent.width - 24
-                                x: 12
-                                spacing: 3
-                                visible: root.selectedWallpaper !== undefined
-                                height: visible ? 20 : 0
-                                enabled: !root.closingAfterApply && styleModel.stateReady
-
-                                Text {
-                                    width: parent.width
-                                    text: root.applyError || styleModel.error || (commitProc.running ? "Applying…" : root.themeTracksVisible ? "Tab Select   ↑ ↓ Change   ↵ Apply" : "Tab Themes   ↑ ↓ Browse   ↵ Apply")
-                                    color: root.applyError || styleModel.error ? pickerTheme.error : pickerTheme.fg_light
-                                    font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 9
-                                    horizontalAlignment: Text.AlignHCenter
-                                    elide: Text.ElideRight
-                                }
-                            }
                         }
 
                         ThemeArc {
@@ -1097,19 +1076,48 @@ Scope {
                                 root.stepTrack(2, direction);
                             }
                         }
-                        StrengthSlider {
-                            x: 538
-                            y: slideContent.wallpaperCenter - height / 2
-                            visible: root.themeTracksVisible && !!root.selectedWallpaper && styleModel.styled
-                            enabled: styleModel.stateReady && !root.closingAfterApply
-                            foreground: pickerTheme.fg_light
-                            accent: pickerTheme.accent
-                            strength: styleModel.selection.strength
-                            onStrengthMoved: value => styleModel.setStrength(value)
+                        Text {
+                            x: 16
+                            y: 6
+                            width: 240
+                            visible: text !== ""
+                            text: root.applyError || styleModel.error
+                            color: pickerTheme.error
+                            font.family: "FiraCode Nerd Font"
+                            font.pixelSize: 9
+                            elide: Text.ElideRight
                         }
                     }
                 }
             }
+        }
+    }
+
+    PanelWindow {
+        screen: root.launchScreen
+        visible: !!root.launchScreen && root.themeTracksVisible && !!root.selectedWallpaper && styleModel.styled
+        color: "transparent"
+        focusable: false
+        exclusionMode: PanelWindow.ExclusionMode.Ignore
+        WlrLayershell.namespace: "wallpaper_style_strength"
+        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+        implicitWidth: strengthControl.implicitWidth
+        implicitHeight: strengthControl.implicitHeight
+
+        anchors {
+            right: true
+        }
+
+        StrengthSlider {
+            id: strengthControl
+
+            anchors.fill: parent
+            enabled: styleModel.stateReady && !root.closingAfterApply
+            strength: styleModel.selection.strength
+            backgroundColor: pickerTheme.bg
+            accent: pickerTheme.accent
+            onStrengthMoved: value => styleModel.setStrength(value)
         }
     }
 }
