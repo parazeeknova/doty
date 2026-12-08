@@ -185,5 +185,7 @@
   "go.showWelcome": false,
   "material-icon-theme.showWelcomeMessage": false,
   "editor.roundedSelection": false,
-  "react-native-tools.showUserTips": false
+  "react-native-tools.showUserTips": false,
+  "chat.welcomePage.agentsWindowGraphic": "none",
+  "chat.welcomePage.agentsWindowSectionStyle": "none"
 }
