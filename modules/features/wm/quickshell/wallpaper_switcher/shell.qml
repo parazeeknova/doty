@@ -417,7 +417,7 @@ Scope {
                 WlrLayershell.namespace: "wallpaper_switcher"
                 WlrLayershell.layer: WlrLayer.Top
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
-                implicitWidth: 677
+                implicitWidth: 535
                 implicitHeight: Math.min(870, modelData.height - 24)
                 Component.onCompleted: {
                     if (root.isReady)
@@ -1005,8 +1005,8 @@ Scope {
                         ThemeArc {
                             id: familyArc
 
-                            x: 281
-                            width: 171
+                            x: 267
+                            width: 112
                             height: parent.height
                             centerY: slideContent.wallpaperCenter
                             radius: 720
@@ -1036,13 +1036,14 @@ Scope {
                         ThemeArc {
                             id: variantArc
 
-                            x: 486
-                            width: 183
+                            x: 408
+                            width: 118
                             height: parent.height
                             centerY: slideContent.wallpaperCenter
                             radius: 940
                             reach: height * 0.47
                             maxVisible: 9
+                            thumbnailSize: 90
                             visible: !!root.selectedWallpaper && styleModel.styled
                             enabled: styleModel.stateReady && !commitProc.running
                             label: "Variant"
