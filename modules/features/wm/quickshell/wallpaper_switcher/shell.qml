@@ -365,7 +365,7 @@ Scope {
                 required property var modelData
                 property alias wallpaperList: listView
                 property bool isClosing: false
-                property real animSlideX: -implicitWidth
+                property real animSlideX: 0
                 property real animOpacity: 0
                 property bool hasInitialized: false
 
