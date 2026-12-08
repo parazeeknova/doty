@@ -13,7 +13,7 @@ pub use external::{
     active_wifi_device, brightnessctl_percent, cidr_to_netmask, find_kbd_backlight_device,
     parse_percent, split_nmcli_t_line, wpctl_get_volume,
 };
-pub use paths::{cache_dir, dotfiles_dir, home_dir, presets_dir, quickshell_dir};
+pub use paths::{cache_dir, dotfiles_dir, home_dir, presets_dir, quickshell_dir, state_dir};
 pub use settings::{load_json_with_default, save_json_atomic};
 pub use state_file::{atomic_write_json, print_json, read_json, read_trimmed};
 

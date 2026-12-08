@@ -7,6 +7,7 @@ use std::time::SystemTime;
 pub mod models;
 pub mod outline;
 pub mod stash_index;
+pub mod style;
 
 pub fn thumbnail_cache() -> PathBuf {
     std::env::var_os("WALLPAPER_THUMB_CACHE")
@@ -37,7 +38,7 @@ pub fn supports_outline(path: &Path) -> bool {
         })
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Revision {
     modified: SystemTime,
     inode: u64,

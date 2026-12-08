@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
+import "wallpaper_style" as WallpaperStyle
 
 Scope {
     id: root
@@ -26,7 +27,9 @@ Scope {
     property int preSearchIndex: 0
     property string preSearchPath: ""
     property bool barClosedNotified: false
-    property bool wallpaperCommitted: false
+    property int activeTrack: 0
+    property string applyError: ""
+    readonly property var selectedWallpaper: root.filteredWallpapers[root.pickerList?.currentIndex ?? -1]
 
     signal requestClose
 
@@ -163,18 +166,30 @@ Scope {
         applyTimer.restart();
     }
 
-    function commitWallpaper(path) {
+    function confirmWallpaper(path) {
         applyTimer.stop();
-        if (path === "" || root.wallpaperCommitted)
+        if (path === "" || !styleModel.stateReady || commitProc.running)
             return;
-        root.wallpaperCommitted = true;
-        Quickshell.execDetached([root.wallpaperHelper, "--commit", path]);
+        root.applyError = "";
+        commitProc.command = [root.wallpaperHelper, "--commit", path].concat(styleModel.styleArguments());
+        commitProc.running = true;
     }
 
-    function confirmWallpaper(path) {
-        root.commitWallpaper(path);
-        root.notifyBarState(false);
-        Qt.quit();
+    function stepTrack(track, direction) {
+        if (commitProc.running)
+            return;
+        if (track === 0 && root.pickerList) {
+            if (direction < 0)
+                root.pickerList.decrementCurrentIndex();
+            else
+                root.pickerList.incrementCurrentIndex();
+        } else if (track === 1) {
+            styleModel.stepFamily(direction);
+        } else if (track === 2) {
+            styleModel.stepVariant(direction);
+        } else if (track === 3 && styleModel.styled) {
+            styleModel.setStrength(styleModel.selection.strength + 5 * direction);
+        }
     }
 
     onWallpapersChanged: {
@@ -202,7 +217,34 @@ Scope {
     }
 
     Theme {
-        id: theme
+        id: pickerTheme
+    }
+
+    WallpaperStyle.WallpaperStyles {
+        id: styleModel
+        helper: root.wallpaperHelper
+        wallpaper: root.selectedWallpaper?.path ?? ""
+        thumbnail: root.selectedWallpaper?.thumb ?? ""
+        onStyledChanged: {
+            if (!styled && root.activeTrack > 1)
+                root.activeTrack = 1;
+        }
+    }
+
+    Process {
+        id: commitProc
+        stderr: StdioCollector {
+            id: commitError
+        }
+        onExited: (code, status) => {
+            if (code === 0 && status === 0) {
+                root.notifyBarState(false);
+                Qt.quit();
+            } else {
+                const errors = commitError.text.trim().split("\n");
+                root.applyError = errors[errors.length - 1] || "Could not apply wallpaper";
+            }
+        }
     }
 
     IpcHandler {
@@ -327,14 +369,16 @@ Scope {
                 property bool hasInitialized: false
 
                 function closePopup() {
-                    if (isClosing)
+                    if (isClosing || commitProc.running)
                         return;
 
+                    if ((root.activeWallpaper !== "" || styleModel.edited) && root.selectedWallpaper) {
+                        root.confirmWallpaper(root.selectedWallpaper.path);
+                        return;
+                    }
                     isClosing = true;
+                    applyTimer.stop();
                     root.notifyBarState(false);
-
-                    root.commitWallpaper(root.activeWallpaper);
-
                     exitAnim.start();
                 }
 
@@ -413,7 +457,7 @@ Scope {
                 }
 
                 margins {
-                    left: theme.floatingMode ? 12 : 24
+                    left: pickerTheme.floatingMode ? 12 : 24
                 }
 
                 ParallelAnimation {
@@ -465,20 +509,24 @@ Scope {
                 Item {
                     x: 0
                     y: 0
-                    width: 280
+                    width: parent.width
                     height: parent.height
                     clip: true
 
                     Item {
                         id: slideContent
 
-                        width: 280
+                        width: parent.width
                         height: 650
                         x: win.animSlideX
                         opacity: win.animOpacity
                         focus: true
 
                         Keys.onPressed: event => {
+                            if (commitProc.running) {
+                                event.accepted = true;
+                                return;
+                            }
                             if (event.key === Qt.Key_Escape) {
                                 if (root.searchQuery !== "") {
                                     root.isClearingSearch = true;
@@ -505,10 +553,20 @@ Scope {
                                     event.accepted = true;
                                 }
                             } else if (event.key === Qt.Key_Up) {
-                                listView.decrementCurrentIndex();
+                                root.stepTrack(root.activeTrack, -1);
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Down) {
-                                listView.incrementCurrentIndex();
+                                root.stepTrack(root.activeTrack, 1);
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Right || event.key === Qt.Key_Tab) {
+                                root.activeTrack = (root.activeTrack + 1) % (styleModel.styled ? 4 : 2);
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Backtab) {
+                                const count = styleModel.styled ? 4 : 2;
+                                root.activeTrack = (root.activeTrack + count - 1) % count;
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal || event.key === Qt.Key_Minus) {
+                                root.stepTrack(3, event.key === Qt.Key_Minus ? -1 : 1);
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
                                 if (listView.currentIndex >= 0 && listView.currentIndex < root.filteredWallpapers.length)
@@ -523,6 +581,7 @@ Scope {
                                 }
                                 event.accepted = true;
                             } else if (event.text !== "" && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+                                root.activeTrack = 0;
                                 if (root.searchQuery === "") {
                                     root.preSearchIndex = listView.currentIndex;
                                     root.preSearchPath = root.filteredWallpapers[listView.currentIndex]?.path ?? "";
@@ -549,7 +608,7 @@ Scope {
                                 property bool suppressApply: false
 
                                 width: parent.width
-                                height: parent.height - y - 10
+                                height: parent.height - styleFooter.height - searchIndicator.height - 4
                                 clip: true
                                 model: root.filteredWallpapers
                                 focus: false
@@ -562,6 +621,7 @@ Scope {
                                 highlightResizeDuration: 220
                                 snapMode: ListView.SnapToItem
                                 keyNavigationEnabled: false
+                                interactive: !commitProc.running
 
                                 add: Transition {
                                     ParallelAnimation {
@@ -718,14 +778,14 @@ Scope {
                                         anchors.left: parent.left
                                         anchors.leftMargin: 12
                                         anchors.verticalCenter: parent.verticalCenter
-                                        color: theme.bg
+                                        color: pickerTheme.bg
                                         clip: true
 
                                         Rectangle {
                                             anchors.fill: parent
                                             color: "transparent"
                                             border.width: index === listView.currentIndex ? 3 : 0
-                                            border.color: theme.accent
+                                            border.color: pickerTheme.accent
                                             z: 2
                                         }
 
@@ -733,7 +793,7 @@ Scope {
                                             id: wallpaperPreview
 
                                             anchors.fill: parent
-                                            source: "file://" + thumbnailPath
+                                            source: "file://" + (index === listView.currentIndex && styleModel.gradedThumbnail !== "" ? styleModel.gradedThumbnail : thumbnailPath)
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
                                             cache: true
@@ -826,7 +886,9 @@ Scope {
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
+                                        enabled: !commitProc.running
                                         onClicked: {
+                                            root.activeTrack = 0;
                                             listView.currentIndex = index;
                                         }
                                         onDoubleClicked: {
@@ -860,6 +922,7 @@ Scope {
 
                             // Search query indicator
                             Rectangle {
+                                id: searchIndicator
                                 width: parent.width
                                 height: root.searchQuery !== "" ? 24 : 0
                                 color: "transparent"
@@ -875,7 +938,7 @@ Scope {
                                 Text {
                                     anchors.centerIn: parent
                                     text: root.searchQuery
-                                    color: theme.accent
+                                    color: pickerTheme.accent
                                     font.family: "FiraCode Nerd Font"
                                     font.pixelSize: 9
                                     opacity: 0.7
@@ -888,6 +951,80 @@ Scope {
                                             duration: 120
                                         }
                                     }
+                                }
+                            }
+
+                            Column {
+                                id: styleFooter
+
+                                width: parent.width - 24
+                                x: 12
+                                spacing: 3
+                                visible: root.selectedWallpaper !== undefined
+                                height: visible ? implicitHeight : 0
+                                enabled: !commitProc.running && styleModel.stateReady
+
+                                readonly property color line: Qt.rgba(pickerTheme.accent.r, pickerTheme.accent.g, pickerTheme.accent.b, 0.20)
+                                readonly property color selection: Qt.rgba(pickerTheme.accent.r, pickerTheme.accent.g, pickerTheme.accent.b, 0.13)
+
+                                WallpaperStyle.ChoiceRow {
+                                    width: parent.width
+                                    label: "Family"
+                                    choice: styleModel.families[styleModel.familyIndex].name
+                                    foreground: pickerTheme.fg
+                                    accent: pickerTheme.accent
+                                    line: styleFooter.line
+                                    selectedFill: styleFooter.selection
+                                    selected: root.activeTrack === 1
+                                    canStep: styleModel.families.length > 1
+                                    keyboardFocus: false
+                                    onStepped: direction => {
+                                        root.activeTrack = 1;
+                                        styleModel.stepFamily(direction);
+                                    }
+                                }
+
+                                WallpaperStyle.ChoiceRow {
+                                    width: parent.width
+                                    visible: styleModel.styled
+                                    label: "Variant"
+                                    choice: styleModel.selection.palette
+                                    foreground: pickerTheme.fg
+                                    accent: pickerTheme.accent
+                                    line: styleFooter.line
+                                    selectedFill: styleFooter.selection
+                                    selected: root.activeTrack === 2
+                                    canStep: styleModel.variants.length > 1
+                                    keyboardFocus: false
+                                    onStepped: direction => {
+                                        root.activeTrack = 2;
+                                        styleModel.stepVariant(direction);
+                                    }
+                                }
+
+                                WallpaperStyle.StrengthRow {
+                                    width: parent.width
+                                    visible: styleModel.styled
+                                    foreground: pickerTheme.fg_light
+                                    accent: pickerTheme.accent
+                                    line: styleFooter.line
+                                    strength: styleModel.selection.strength
+                                    selected: root.activeTrack === 3
+                                    keyboardFocus: false
+                                    onStrengthMoved: value => {
+                                        root.activeTrack = 3;
+                                        styleModel.setStrength(value);
+                                    }
+                                }
+
+                                Text {
+                                    width: parent.width
+                                    text: root.applyError || styleModel.error || (commitProc.running ? "Applying…" : "← → Select   ↑ ↓ Change   ↵ Apply")
+                                    color: root.applyError || styleModel.error ? pickerTheme.error : pickerTheme.fg_light
+                                    font.family: "FiraCode Nerd Font"
+                                    font.pixelSize: 9
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.WordWrap
                                 }
                             }
                         }

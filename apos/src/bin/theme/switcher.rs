@@ -1,6 +1,7 @@
 mod icons;
 
 use apos::keyboard_backlight::{self, hex_to_rgb as hex_to_rgb_tuple};
+use apos::wallpaper::style;
 use apos::wallpaper::{Revision, is_video, thumbnail_cache, wallpaper_hash};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -85,7 +86,11 @@ fn get_matugen_palette(wallpaper_path: &Path, force_mode: &str) -> Option<HashMa
     } else {
         let mut video_frame = None;
         let thumbnail = cache_dir.join(format!("{hash}.jpg"));
-        let matugen_input = if is_video(wallpaper_path) {
+        let animated = is_video(wallpaper_path)
+            || wallpaper_path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"));
+        let matugen_input = if animated {
             let revision = Revision::read(wallpaper_path).ok()?;
             if fs::metadata(&thumbnail)
                 .is_ok_and(|meta| meta.len() > 0 && !revision.newer_than(&meta))
@@ -146,10 +151,7 @@ fn get_matugen_palette(wallpaper_path: &Path, force_mode: &str) -> Option<HashMa
             return None;
         }
         // Refresh the cache so future invocations stay consistent with the wallpaper.
-        if let Some(parent) = cache_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let _ = fs::write(&cache_path, &out.stdout);
+        let _ = apos::state_file::atomic_write(&cache_path, &out.stdout);
         String::from_utf8_lossy(&out.stdout).to_string()
     };
 
@@ -685,6 +687,21 @@ fn main() {
         return;
     }
 
+    let theme_lock = (|| -> std::io::Result<_> {
+        fs::create_dir_all(&cache_colors_dir)?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(cache_colors_dir.join("theme-apply.lock"))?;
+        lock.lock()?;
+        Ok(lock)
+    })();
+    let _theme_lock = theme_lock.unwrap_or_else(|error| {
+        eprintln!("Could not lock desktop theme application: {error}");
+        std::process::exit(1);
+    });
+
     let mut mode = String::new();
     let mut value = String::new();
 
@@ -716,34 +733,22 @@ fn main() {
         value = args[2].clone();
     }
 
-    // Read/save colorscheme mode (auto/light/dark)
-    let colorscheme_mode = if mode == "wallpaper" && args.len() >= 4 {
-        let val = args[3].trim().to_string();
-        let mode_file = home_dir()
-            .join(".cache")
-            .join("quickshell")
-            .join("colorscheme_mode");
-        let _ = fs::create_dir_all(mode_file.parent().unwrap());
-        let _ = fs::write(&mode_file, &val);
-        val
+    let mode_file = cache_colors_dir.join("colorscheme_mode");
+    let options: Vec<_> = args.iter().skip(3).map(std::ffi::OsString::from).collect();
+    let (forced_mode, requested_style) = if mode == "wallpaper" {
+        style::parse_options(&options).unwrap_or_else(|error| {
+            eprintln!("Invalid wallpaper options: {error}");
+            std::process::exit(1);
+        })
     } else {
-        let mode_file = home_dir()
-            .join(".cache")
-            .join("quickshell")
-            .join("colorscheme_mode");
-        if mode_file.exists() {
-            fs::read_to_string(&mode_file)
-                .ok()
-                .map(|s| s.trim().to_string())
-                .unwrap_or_else(|| "auto".to_string())
-        } else {
-            "auto".to_string()
-        }
+        (None, None)
     };
-
-    // Save selection for restore on login
-    let _ = fs::create_dir_all(cache_theme_path.parent().unwrap());
-    let _ = fs::write(&cache_theme_path, format!("{} {}", mode, value));
+    let cached_mode = apos::read_trimmed(&mode_file);
+    let colorscheme_mode = forced_mode
+        .or(cached_mode
+            .as_deref()
+            .filter(|mode| matches!(*mode, "light" | "dark" | "auto")))
+        .unwrap_or("auto");
 
     let palette = match mode.as_str() {
         "preset" => load_preset_palette(&value).unwrap_or_else(|| {
@@ -756,8 +761,48 @@ fn main() {
         }),
         "wallpaper" => {
             let wall = Path::new(&value);
-            match get_matugen_palette(wall, &colorscheme_mode) {
-                Some(p) => p,
+            let appearance = requested_style
+                .map_or_else(
+                    || {
+                        let canonical = fs::canonicalize(wall).unwrap_or_else(|_| wall.into());
+                        style::saved(&canonical)
+                    },
+                    Ok,
+                )
+                .unwrap_or_else(|error| {
+                    eprintln!("Could not read wallpaper style: {error}");
+                    std::process::exit(1);
+                });
+            match get_matugen_palette(wall, colorscheme_mode) {
+                Some(mut palette) => {
+                    let graded = if appearance.active() {
+                        let display = style::render(wall, &appearance, true).ok();
+                        // Use the original image's tone for both palettes so grading
+                        // cannot switch a light desktop into dark mode or vice versa.
+                        let light = palette
+                            .get("surface")
+                            .and_then(|hex| hex_to_rgb_tuple(hex))
+                            .is_some_and(|(r, g, b)| {
+                                299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b)
+                                    > 140_000
+                            });
+                        let tone = if light { "light" } else { "dark" };
+                        display
+                            .filter(|path| path != wall)
+                            .and_then(|path| get_matugen_palette(&path, tone))
+                    } else {
+                        None
+                    };
+                    if let Err(error) = style::blend(&mut palette, graded.as_ref(), &appearance) {
+                        eprintln!("Could not blend wallpaper style: {error}");
+                        std::process::exit(1);
+                    }
+                    palette
+                }
+                None if appearance.active() => {
+                    eprintln!("Could not extract colors for the styled wallpaper");
+                    std::process::exit(1);
+                }
                 None => {
                     eprintln!("Failed to extract colors; falling back to Gruvbox");
                     get_gruvbox_palette()
@@ -769,6 +814,17 @@ fn main() {
             std::process::exit(1);
         }
     };
+
+    if let Some(forced_mode) = forced_mode
+        && let Err(error) = apos::state_file::atomic_write(&mode_file, forced_mode.as_bytes())
+    {
+        eprintln!("Could not save wallpaper generation mode: {error}");
+    }
+    if let Err(error) =
+        apos::state_file::atomic_write(&cache_theme_path, format!("{mode} {value}").as_bytes())
+    {
+        eprintln!("Could not save the current desktop theme: {error}");
+    }
 
     let vars = build_vars(&palette);
     let keyboard_color = palette
@@ -786,8 +842,8 @@ fn main() {
     // immediately, before slow operations (papirus-folders, make sync, bat cache).
     let _ = fs::create_dir_all(&cache_colors_dir);
     let colors_json_dest = cache_colors_dir.join("colors.json");
-    if let Ok(json_str) = serde_json::to_string(&vars) {
-        let _ = fs::write(colors_json_dest, json_str);
+    if let Ok(json) = serde_json::to_vec(&vars) {
+        let _ = apos::state_file::atomic_write(&colors_json_dest, &json);
     }
     if let Err(error) = set_system_color_scheme(is_light_theme) {
         eprintln!("Could not publish the desktop color scheme: {error}");

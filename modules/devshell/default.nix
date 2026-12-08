@@ -340,9 +340,22 @@
           '';
           postFixup = ''
             wrapProgram "$out/libexec/apos/theme_switcher" \
-              --prefix PATH : "${pkgs.lib.makeBinPath [ pkgs.glib.bin ]}" \
+              --prefix PATH : "${
+                pkgs.lib.makeBinPath [
+                  pkgs.glib.bin
+                  pkgs.lutgen
+                  pkgs.ffmpeg
+                ]
+              }" \
               --prefix XDG_DATA_DIRS : "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}" \
               --prefix GIO_EXTRA_MODULES : "${pkgs.dconf.lib}/lib/gio/modules"
+            wrapProgram "$out/libexec/apos/set_wallpaper" \
+              --prefix PATH : "${
+                pkgs.lib.makeBinPath [
+                  pkgs.lutgen
+                  pkgs.ffmpeg
+                ]
+              }"
           '';
         };
 

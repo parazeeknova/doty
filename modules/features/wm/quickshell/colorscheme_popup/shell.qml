@@ -7,6 +7,7 @@ import QtQuick.Window
 import Quickshell
 import Quickshell.Io
 import "connectivity" as Panel
+import "wallpaper_style" as WallpaperStyle
 
 Panel.Popup {
     id: root
@@ -19,6 +20,9 @@ Panel.Popup {
     property string currentThemeMode: ""
     property string currentThemeValue: ""
     property string colorschemeMode: "auto"
+    property string draftMode: ""
+    property string editingSource: ""
+    property string themeError: ""
     property string barBgMode: ""
     property bool glassEnabled: true
     property bool waybarEnabled: true
@@ -30,7 +34,8 @@ Panel.Popup {
     property string cursorError: ""
     readonly property string dotfilesDir: Quickshell.env("APOS_DOTFILES_DIR") || homeDir + "/apostrophe"
     readonly property string configDir: Quickshell.env("XDG_CONFIG_HOME") || homeDir + "/.config"
-    holdWhileClosing: cursorSetter.running
+    holdWhileClosing: cursorSetter.running || themeSetter.running
+    readonly property bool editingWallpaper: (editingSource || currentThemeMode || "wallpaper") !== "preset"
 
     readonly property bool isLiveWallpaper: currentWallpaperPath.endsWith(".mp4") || currentWallpaperPath.endsWith(".webm")
     readonly property string effectiveBarBgMode: (barBgMode === "opaque" || barBgMode === "glass" || barBgMode === "transparent") ? barBgMode : (glassEnabled ? "glass" : "opaque")
@@ -38,32 +43,47 @@ Panel.Popup {
         if (currentThemeMode === "preset" && currentThemeValue !== "")
             return "Preset · " + currentThemeValue;
         const modeName = colorschemeMode === "light" ? "Light" : colorschemeMode === "dark" ? "Dark" : "Auto";
-        if (currentThemeMode === "wallpaper")
-            return "Wallpaper · " + modeName;
+        if (currentThemeMode === "wallpaper") {
+            const savedStyle = wallpaperStyles.saved[currentWallpaperPath];
+            return "Wallpaper · " + (savedStyle ? savedStyle.palette + " · " + savedStyle.strength + "% · " : "Vanilla · ") + modeName;
+        }
         return modeName;
     }
 
     function applyWallpaperTheme() {
-        if (currentWallpaperPath === "")
+        if (currentWallpaperPath === "" || themeSetter.running || !wallpaperStyles.stateReady)
             return;
-        currentThemeMode = "wallpaper";
-        Quickshell.execDetached([dotfilesDir + "/modules/scripts/set_wallpaper", "--commit", currentWallpaperPath, colorschemeMode]);
-        closeRequested();
+        themeError = "";
+        themeSetter.command = [wallpaperStyles.helper, "--commit", currentWallpaperPath, draftMode || colorschemeMode].concat(wallpaperStyles.styleArguments());
+        themeSetter.running = true;
     }
 
     function applyPreset(name) {
-        currentThemeMode = "preset";
-        currentThemeValue = name;
-        Quickshell.execDetached([dotfilesDir + "/modules/scripts/theme_switcher", "preset", name]);
-        closeRequested();
+        if (themeSetter.running)
+            return;
+        themeError = "";
+        themeSetter.command = [dotfilesDir + "/modules/scripts/theme_switcher", "preset", name];
+        themeSetter.running = true;
     }
 
-    function setColorschemeMode(mode) {
-        colorschemeMode = mode;
-        if (currentThemeMode === "wallpaper" && currentWallpaperPath !== "") {
-            Quickshell.execDetached([dotfilesDir + "/modules/scripts/theme_switcher", "wallpaper", currentWallpaperPath, mode]);
-        } else {
-            Quickshell.execDetached(["sh", "-c", "mkdir -p \"$1\" && printf %s \"$2\" > \"$1/colorscheme_mode\"", "cs-mode", homeDir + "/.cache/quickshell", mode]);
+    WallpaperStyle.WallpaperStyles {
+        id: wallpaperStyles
+        helper: root.dotfilesDir + "/modules/scripts/set_wallpaper"
+        wallpaper: root.currentWallpaperPath
+    }
+
+    Process {
+        id: themeSetter
+        stderr: StdioCollector {
+            id: themeStderr
+        }
+        onExited: (code, status) => {
+            if (code === 0 && status === 0) {
+                root.closeRequested();
+            } else {
+                const errors = themeStderr.text.trim().split("\n");
+                root.themeError = errors[errors.length - 1] || "Could not apply the color scheme";
+            }
         }
     }
 
@@ -266,9 +286,66 @@ Panel.Popup {
                 }
             }
 
-            // Theme generation mode
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 3
+
+                Panel.Control {
+                    Layout.fillWidth: true
+                    text: "Wallpaper"
+                    selected: root.editingWallpaper
+                    enabled: !themeSetter.running
+                    onClicked: root.editingSource = "wallpaper"
+                }
+
+                Panel.Control {
+                    Layout.fillWidth: true
+                    text: "Fixed preset"
+                    selected: !root.editingWallpaper
+                    enabled: !themeSetter.running
+                    onClicked: root.editingSource = "preset"
+                }
+            }
+
             Panel.Section {
-                title: "Generation mode"
+                title: "Wallpaper style"
+                visible: root.editingWallpaper
+                enabled: root.currentWallpaperPath !== "" && wallpaperStyles.stateReady && !themeSetter.running
+
+                WallpaperStyle.ChoiceRow {
+                    Layout.fillWidth: true
+                    label: "Family"
+                    choice: wallpaperStyles.families[wallpaperStyles.familyIndex].name
+                    foreground: Panel.Colors.fg
+                    accent: Panel.Colors.accent
+                    line: Panel.Colors.line
+                    selectedFill: Panel.Colors.highlight
+                    canStep: wallpaperStyles.families.length > 1
+                    onStepped: direction => wallpaperStyles.stepFamily(direction)
+                }
+
+                WallpaperStyle.ChoiceRow {
+                    Layout.fillWidth: true
+                    visible: wallpaperStyles.styled
+                    label: "Variant"
+                    choice: wallpaperStyles.selection.palette
+                    foreground: Panel.Colors.fg
+                    accent: Panel.Colors.accent
+                    line: Panel.Colors.line
+                    selectedFill: Panel.Colors.highlight
+                    canStep: wallpaperStyles.variants.length > 1
+                    onStepped: direction => wallpaperStyles.stepVariant(direction)
+                }
+
+                WallpaperStyle.StrengthRow {
+                    Layout.fillWidth: true
+                    visible: wallpaperStyles.styled
+                    strength: wallpaperStyles.selection.strength
+                    foreground: Panel.Colors.fg
+                    accent: Panel.Colors.accent
+                    line: Panel.Colors.line
+                    onStrengthMoved: value => wallpaperStyles.setStrength(value)
+                }
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -298,16 +375,23 @@ Panel.Popup {
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
                             text: modelData.icon + " " + modelData.label
-                            selected: root.colorschemeMode === modelData.mode
-                            onClicked: root.setColorschemeMode(modelData.mode)
+                            selected: (root.draftMode || root.colorschemeMode) === modelData.mode
+                            onClicked: root.draftMode = modelData.mode
                         }
                     }
                 }
+
+                Panel.Control {
+                    Layout.fillWidth: true
+                    text: themeSetter.running ? "Applying…" : "Apply"
+                    onClicked: root.applyWallpaperTheme()
+                }
             }
 
-            // Presets
             Panel.Section {
-                title: "Presets (" + (root.presets.length + 1) + ")"
+                title: "Fixed desktop presets"
+                visible: !root.editingWallpaper
+                enabled: !themeSetter.running
 
                 Flickable {
                     id: presetsScroll
@@ -366,13 +450,6 @@ Panel.Popup {
                         width: presetsScroll.width - (presetsScrollBar.visible ? 5 : 0)
                         spacing: 2
 
-                        PresetRow {
-                            rowName: "Auto"
-                            rowActive: root.currentThemeMode === "wallpaper"
-                            dotColors: [Panel.Colors.bg, Panel.Colors.bg_light, Panel.Colors.fg, Panel.Colors.accent, Panel.Colors.secondary, Panel.Colors.tertiary]
-                            onTriggered: root.applyWallpaperTheme()
-                        }
-
                         Repeater {
                             model: root.presets
 
@@ -392,6 +469,13 @@ Panel.Popup {
                         }
                     }
                 }
+            }
+
+            Panel.Caption {
+                Layout.fillWidth: true
+                visible: root.themeError !== "" || (root.editingWallpaper && wallpaperStyles.error !== "")
+                text: root.themeError || wallpaperStyles.error
+                wrapMode: Text.WordWrap
             }
 
             // Bar & options

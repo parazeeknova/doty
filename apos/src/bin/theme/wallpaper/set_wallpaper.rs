@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use apos::state_file::atomic_write;
+use apos::wallpaper::style::{self, Style};
 use apos::wallpaper::{Revision, is_video, outline, supports_outline, thumbnail_cache};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -233,9 +234,23 @@ fn run() -> io::Result<()> {
     let mut args = env::args_os().skip(1);
     let Some(first) = args.next() else {
         return Err(io::Error::other(
-            "usage: set_wallpaper [--preview|--commit|--restore|--refresh] WALLPAPER [COLORSCHEME_MODE]",
+            "usage: set_wallpaper [--preview|--commit|--restore|--refresh] WALLPAPER [COLORSCHEME_MODE] [--style PALETTE STRENGTH]",
         ));
     };
+    if first == "--styles" {
+        println!("{}", serde_json::to_string(&style::catalog()?)?);
+        return Ok(());
+    }
+    if first == "--grade-preview" {
+        let input = args
+            .next()
+            .ok_or_else(|| io::Error::other("missing thumbnail path"))?;
+        let options: Vec<_> = args.collect();
+        let (_, style) = style::parse_options(&options)?;
+        let output = style::render(Path::new(&input), &style.unwrap_or_default(), false)?;
+        println!("{}", output.display());
+        return Ok(());
+    }
     let action = match first.to_str() {
         Some("--preview") => Action::Preview,
         Some("--commit") => Action::Commit,
@@ -253,6 +268,8 @@ fn run() -> io::Result<()> {
     if !path.is_file() {
         return Err(io::Error::other("wallpaper must be a file"));
     }
+    let options: Vec<_> = args.collect();
+    let (mode, requested_style) = style::parse_options(&options)?;
 
     let state = env::var_os("XDG_RUNTIME_DIR")
         .map(|dir| PathBuf::from(dir).join("apos"))
@@ -288,34 +305,50 @@ fn run() -> io::Result<()> {
     if action == Action::Refresh && previous.split(|&byte| byte == 0).next() != Some(path_bytes) {
         return Ok(());
     }
+    let saved_style = style::saved(&path)?;
+    let appearance = requested_style.as_ref().unwrap_or(&saved_style);
+    // Video previews reuse a graded file when present. Full encoding only runs
+    // on apply so scrolling past a video stays responsive.
+    let display = style::render(
+        &path,
+        appearance,
+        action == Action::Preview && is_video(&path),
+    )?;
     let mut current = path_bytes.to_vec();
     current.push(0);
-    current.extend_from_slice(format!("{:?}", Revision::read(&path)?).as_bytes());
-    let video = is_video(&path);
+    current.extend_from_slice(format!("{:?}", Revision::read(&display)?).as_bytes());
+    current.push(0);
+    current.extend_from_slice(display.as_os_str().as_bytes());
+    let video = is_video(&display);
     if video {
         if previous != current || !process_exists("mpvpaper") {
-            play_video(&path)?;
+            play_video(&display)?;
         }
     } else {
-        show_image(&path, action, &previous, &current)?;
+        show_image(&display, action, &previous, &current)?;
     }
     if action == Action::Restore {
-        wait_until_displayed(&path, video)?;
+        wait_until_displayed(&display, video)?;
     }
     atomic_write(&applied, &current)?;
 
     if action == Action::Commit {
-        atomic_write(&apos::home_dir().join(".cache/last_wallpaper"), path_bytes)?;
         let mut theme = Command::new(apos::dotfiles_dir().join("modules/scripts/theme_switcher"));
         theme.arg("wallpaper").arg(&path);
-        if let Some(mode) = args.next() {
+        if let Some(mode) = mode {
             theme.arg(mode);
         }
+        let Style { palette, strength } = appearance;
+        theme.args(["--style", palette, &strength.to_string()]);
         if !theme.status()?.success() {
             return Err(io::Error::other(
                 "theme_switcher failed to apply the wallpaper palette",
             ));
         }
+        if requested_style.is_some() {
+            style::remember(&path, appearance)?;
+        }
+        atomic_write(&apos::home_dir().join(".cache/last_wallpaper"), path_bytes)?;
     }
     Ok(())
 }
