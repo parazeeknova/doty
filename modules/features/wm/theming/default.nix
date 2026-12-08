@@ -330,6 +330,24 @@ in
             NIXPKGS_QT6_QML_IMPORT_PATH = "${pkgs.qt6.qtmultimedia}/lib/qt-6/qml";
           };
 
+          home.activation.unlinkLegacyThemeDirSymlinks =
+            inputs.home-manager.lib.hm.dag.entryBefore [ "checkLinkTargets" ]
+              ''
+                for legacy_dir in \
+                  ${lib.escapeShellArg "${config.home.homeDirectory}/.themes/apos"} \
+                  ${lib.escapeShellArg "${config.home.homeDirectory}/.local/share/themes/apos"} \
+                  ${lib.escapeShellArg "${config.home.homeDirectory}/.config/Kvantum/apos"} \
+                  ${lib.escapeShellArg "${config.home.homeDirectory}/.config/bat/themes"} \
+                  ${lib.escapeShellArg "${config.home.homeDirectory}/.config/btop/themes"} \
+                  ${lib.escapeShellArg "${config.home.homeDirectory}/.config/opencode/themes"} \
+                  ${lib.escapeShellArg "${config.home.homeDirectory}/.config/vesktop/settings"} \
+                  ${lib.escapeShellArg "${config.home.homeDirectory}/.config/vim/colors"}; do
+                  if [ -L "$legacy_dir" ]; then
+                    rm -f "$legacy_dir"
+                  fi
+                done
+              '';
+
           home.activation.seedAposThemeCache =
             inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ]
               ''
