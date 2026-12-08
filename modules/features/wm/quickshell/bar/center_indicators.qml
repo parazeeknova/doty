@@ -38,7 +38,7 @@ Item {
 
     function isActive(indicator) {
         if (indicator === "layout")
-            return floatingMode;
+            return false;
         if (indicator === "world")
             return worldClockActive;
         return caffeineActive;
