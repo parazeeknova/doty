@@ -29,6 +29,7 @@ Scope {
     property bool barClosedNotified: false
     property int activeTrack: 0
     property string applyError: ""
+    readonly property int trackCount: styleModel.styled ? 3 : 2
     readonly property var selectedWallpaper: root.filteredWallpapers[root.pickerList?.currentIndex ?? -1]
 
     signal requestClose
@@ -226,7 +227,7 @@ Scope {
         wallpaper: root.selectedWallpaper?.path ?? ""
         thumbnail: root.selectedWallpaper?.thumb ?? ""
         onStyledChanged: {
-            if (!styled && root.activeTrack > 1)
+            if (!styled && root.activeTrack === 2)
                 root.activeTrack = 1;
         }
     }
@@ -364,7 +365,7 @@ Scope {
                 required property var modelData
                 property alias wallpaperList: listView
                 property bool isClosing: false
-                property real animSlideX: -280
+                property real animSlideX: -implicitWidth
                 property real animOpacity: 0
                 property bool hasInitialized: false
 
@@ -417,7 +418,7 @@ Scope {
                 WlrLayershell.namespace: "wallpaper_switcher"
                 WlrLayershell.layer: WlrLayer.Top
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
-                implicitWidth: 280
+                implicitWidth: 528
                 implicitHeight: 650
                 Component.onCompleted: {
                     if (root.isReady)
@@ -466,7 +467,7 @@ Scope {
                     NumberAnimation {
                         target: win
                         property: "animSlideX"
-                        from: -280
+                        from: -win.implicitWidth
                         to: 0
                         duration: 180
                         easing.type: Easing.OutCubic
@@ -491,7 +492,7 @@ Scope {
                         target: win
                         property: "animSlideX"
                         from: 0
-                        to: -280
+                        to: -win.implicitWidth
                         duration: 130
                         easing.type: Easing.InCubic
                     }
@@ -521,6 +522,8 @@ Scope {
                         x: win.animSlideX
                         opacity: win.animOpacity
                         focus: true
+
+                        readonly property real wallpaperCenter: mainLayout.y + listView.y + (listView.currentItem ? listView.currentItem.y - listView.contentY + listView.currentItem.height / 2 : listView.height / 2)
 
                         Keys.onPressed: event => {
                             if (commitProc.running) {
@@ -558,11 +561,11 @@ Scope {
                             } else if (event.key === Qt.Key_Down) {
                                 root.stepTrack(root.activeTrack, 1);
                                 event.accepted = true;
-                            } else if (event.key === Qt.Key_Right || event.key === Qt.Key_Tab) {
-                                root.activeTrack = (root.activeTrack + 1) % (styleModel.styled ? 4 : 2);
+                            } else if (event.key === Qt.Key_Right || (event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier))) {
+                                root.activeTrack = (root.activeTrack + 1) % root.trackCount;
                                 event.accepted = true;
-                            } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Backtab) {
-                                const count = styleModel.styled ? 4 : 2;
+                            } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Backtab || event.key === Qt.Key_Tab) {
+                                const count = root.trackCount;
                                 root.activeTrack = (root.activeTrack + count - 1) % count;
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal || event.key === Qt.Key_Minus) {
@@ -596,8 +599,11 @@ Scope {
                         Column {
                             id: mainLayout
 
-                            anchors.fill: parent
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.left: parent.left
                             anchors.margins: 4
+                            width: 272
                             spacing: 0
 
                             // Vertical curved coverflow stack
@@ -785,7 +791,7 @@ Scope {
                                             anchors.fill: parent
                                             color: "transparent"
                                             border.width: index === listView.currentIndex ? 3 : 0
-                                            border.color: pickerTheme.accent
+                                            border.color: root.activeTrack === 0 ? pickerTheme.accent : Qt.rgba(pickerTheme.accent.r, pickerTheme.accent.g, pickerTheme.accent.b, 0.55)
                                             z: 2
                                         }
 
@@ -965,43 +971,6 @@ Scope {
                                 enabled: !commitProc.running && styleModel.stateReady
 
                                 readonly property color line: Qt.rgba(pickerTheme.accent.r, pickerTheme.accent.g, pickerTheme.accent.b, 0.20)
-                                readonly property color selection: Qt.rgba(pickerTheme.accent.r, pickerTheme.accent.g, pickerTheme.accent.b, 0.13)
-
-                                WallpaperStyle.ChoiceRow {
-                                    width: parent.width
-                                    label: "Family"
-                                    choice: styleModel.families[styleModel.familyIndex].name
-                                    foreground: pickerTheme.fg
-                                    accent: pickerTheme.accent
-                                    line: styleFooter.line
-                                    selectedFill: styleFooter.selection
-                                    selected: root.activeTrack === 1
-                                    canStep: styleModel.families.length > 1
-                                    keyboardFocus: false
-                                    onStepped: direction => {
-                                        root.activeTrack = 1;
-                                        styleModel.stepFamily(direction);
-                                    }
-                                }
-
-                                WallpaperStyle.ChoiceRow {
-                                    width: parent.width
-                                    visible: styleModel.styled
-                                    label: "Variant"
-                                    choice: styleModel.selection.palette
-                                    foreground: pickerTheme.fg
-                                    accent: pickerTheme.accent
-                                    line: styleFooter.line
-                                    selectedFill: styleFooter.selection
-                                    selected: root.activeTrack === 2
-                                    canStep: styleModel.variants.length > 1
-                                    keyboardFocus: false
-                                    onStepped: direction => {
-                                        root.activeTrack = 2;
-                                        styleModel.stepVariant(direction);
-                                    }
-                                }
-
                                 WallpaperStyle.StrengthRow {
                                     width: parent.width
                                     visible: styleModel.styled
@@ -1009,23 +978,67 @@ Scope {
                                     accent: pickerTheme.accent
                                     line: styleFooter.line
                                     strength: styleModel.selection.strength
-                                    selected: root.activeTrack === 3
                                     keyboardFocus: false
-                                    onStrengthMoved: value => {
-                                        root.activeTrack = 3;
-                                        styleModel.setStrength(value);
-                                    }
+                                    onStrengthMoved: value => styleModel.setStrength(value)
                                 }
 
                                 Text {
                                     width: parent.width
-                                    text: root.applyError || styleModel.error || (commitProc.running ? "Applying…" : "← → Select   ↑ ↓ Change   ↵ Apply")
+                                    text: root.applyError || styleModel.error || (commitProc.running ? "Applying…" : "Tab Select   ↑ ↓ Change   ↵ Apply")
                                     color: root.applyError || styleModel.error ? pickerTheme.error : pickerTheme.fg_light
                                     font.family: "FiraCode Nerd Font"
                                     font.pixelSize: 9
                                     horizontalAlignment: Text.AlignHCenter
                                     wrapMode: Text.WordWrap
                                 }
+                            }
+                        }
+
+                        ThemeArc {
+                            x: 266
+                            y: slideContent.wallpaperCenter - height / 2
+                            width: 127
+                            height: implicitHeight
+                            visible: !!root.selectedWallpaper
+                            enabled: styleModel.stateReady && !commitProc.running
+                            label: "Family"
+                            choices: styleModel.families.map(family => family.name)
+                            currentIndex: styleModel.familyIndex
+                            active: root.activeTrack === 1
+                            accent: pickerTheme.accent
+                            foreground: pickerTheme.fg
+                            onChoiceClicked: index => {
+                                root.activeTrack = 1;
+                                styleModel.selectFamily(index);
+                            }
+                            onStepped: direction => {
+                                root.activeTrack = 1;
+                                root.stepTrack(1, direction);
+                            }
+                        }
+
+                        ThemeArc {
+                            x: 398
+                            y: slideContent.wallpaperCenter - height / 2
+                            width: 126
+                            height: implicitHeight
+                            spacing: 47
+                            curvature: 8.5
+                            visible: !!root.selectedWallpaper && styleModel.styled
+                            enabled: styleModel.stateReady && !commitProc.running
+                            label: "Variant"
+                            choices: styleModel.variants
+                            currentIndex: styleModel.variantIndex
+                            active: root.activeTrack === 2
+                            accent: pickerTheme.accent
+                            foreground: pickerTheme.fg
+                            onChoiceClicked: index => {
+                                root.activeTrack = 2;
+                                styleModel.selectVariant(index);
+                            }
+                            onStepped: direction => {
+                                root.activeTrack = 2;
+                                root.stepTrack(2, direction);
                             }
                         }
                     }
