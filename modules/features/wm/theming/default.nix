@@ -52,7 +52,7 @@ in
               '';
             };
             iconTheme = {
-              name = "Papirus-Dark";
+              name = "Apos-Dark";
               package = pkgs.papirus-icon-theme;
             };
             font = {

@@ -89,6 +89,7 @@ hl.config({
 local bar_bg = colors.bg_dark_hex or "282828"
 local bar_inactive_bg = colors.bg_hex or "1d2021"
 local bar_fg = colors.fg_hex or "ebdbb2"
+local bar_accent = colors.accent_hex or bar_fg
 local bar_alpha = glass_enabled and "a6" or "ff"
 local bar_inactive_alpha = glass_enabled and "99" or "ff"
 -- During a live plugin upgrade, the previously loaded hyprbars .so can predate these keys
@@ -137,7 +138,7 @@ hl.config({
 if hl.plugin.hyprbars then
 	hl.plugin.hyprbars.add_button({
 		bg_color = "rgba(00000000)",
-		fg_color = "rgb(" .. bar_fg .. ")",
+		fg_color = "rgb(" .. bar_accent .. ")",
 		size = 22,
 		icon = "×",
 		shape = "close",
@@ -145,7 +146,7 @@ if hl.plugin.hyprbars then
 	})
 	hl.plugin.hyprbars.add_button({
 		bg_color = "rgba(00000000)",
-		fg_color = "rgb(" .. bar_fg .. ")",
+		fg_color = "rgb(" .. bar_accent .. ")",
 		size = 22,
 		icon = "◫",
 		shape = "tile",

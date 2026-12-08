@@ -30,7 +30,7 @@
         {
           settings."org/gnome/desktop/interface" = {
             gtk-theme = "apos";
-            icon-theme = "Papirus-Dark";
+            icon-theme = "Apos-Dark";
             cursor-theme = "capitaine-cursors";
             cursor-size = lib.gvariant.mkInt32 24;
             font-name = "FiraCode Nerd Font 9";

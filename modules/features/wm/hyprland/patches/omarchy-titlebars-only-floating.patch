@@ -1,5 +1,5 @@
 diff --git a/appName.cpp b/appName.cpp
-index 0266cdc..a32a189 100644
+index 0266cdc..fb6ccb7 100644
 --- a/appName.cpp
 +++ b/appName.cpp
 @@ -76,19 +76,47 @@ namespace {
@@ -39,7 +39,7 @@ index 0266cdc..a32a189 100644
            return file.string();
        }
      }
-+    for (const char* theme : {"Papirus-Dark", "Papirus", "Papirus-Light"}) {
++    for (const char* theme : {"Apos-Dark", "Apos-Light", "Papirus-Dark", "Papirus", "Papirus-Light"}) {
 +      for (const char* size : {"scalable", "64x64", "48x48", "128x128", "32x32"}) {
 +        for (const char* ext : {".svg", ".png"}) {
 +          for (const auto& base : bases) {
