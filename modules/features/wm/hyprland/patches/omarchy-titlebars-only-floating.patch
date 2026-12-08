@@ -54,7 +54,7 @@ index 0266cdc..a32a189 100644
        const auto file = fs::path("/usr/share/pixmaps") / (name + extension);
        if (fs::is_regular_file(file, ec))
 diff --git a/barDeco.cpp b/barDeco.cpp
-index 8fcfd85..e8fb47c 100644
+index 8fcfd85..7909042 100644
 --- a/barDeco.cpp
 +++ b/barDeco.cpp
 @@ -71,40 +71,52 @@ COmarchyFloatingHyprBar::COmarchyFloatingHyprBar(PHLWINDOW pWindow) : IHyprWindo
@@ -113,7 +113,78 @@ index 8fcfd85..e8fb47c 100644
      return false;
  
    if (g_pSeatManager->m_seatGrab && (!PWINDOW->wlSurface() || !g_pSeatManager->m_seatGrab->accepts(PWINDOW->wlSurface()->resource())))
-@@ -777,10 +789,18 @@ void COmarchyFloatingHyprBar::draw(Render::CRenderContext &ctx, PHLMONITOR pMoni
+@@ -578,42 +590,55 @@ static SP<Render::ITexture> drawButtonShape(const std::string &shape, const CHyp
+     return nullptr;
+ 
+   const int SIZE   = std::max(1, static_cast<int>(std::round(buttonSize * scale)));
+-  const int STROKE = std::max(1, static_cast<int>(std::round(buttonSize * scale / 20.0)));
+-  int       frame  = std::max(STROKE * 3, static_cast<int>(std::round(buttonSize * scale / 2.0)));
+-  // The lines through the middle only land on whole pixels in a frame as odd
+-  // or as even as the stroke.
+-  if ((frame - STROKE) % 2 != 0)
++  const int STROKE = std::max(1, static_cast<int>(std::round(buttonSize * scale / 18.0)));
++  int       frame  = std::max(STROKE * 4, static_cast<int>(std::round(buttonSize * scale * 0.64)));
++  if ((SIZE - frame) % 2 != 0 && frame < SIZE - 2)
+     frame++;
+   const double ORIGIN = std::floor((SIZE - frame) / 2.0);
+   const double MIDDLE = ORIGIN + frame / 2.0;
+ 
+   const auto SURFACE = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, SIZE, SIZE);
+   const auto CAIRO   = cairo_create(SURFACE);
+   cairo_set_source_rgba(CAIRO, color.r, color.g, color.b, color.a);
+   cairo_set_line_width(CAIRO, STROKE);
+ 
+   if (MINIMIZE) {
+     cairo_rectangle(CAIRO, ORIGIN, MIDDLE - STROKE / 2.0, frame, STROKE);
+     cairo_fill(CAIRO);
+   } else if (CLOSE) {
+-    // Diagonals reach further than a square's sides look to, so the cross is
+-    // drawn a stroke short of the frame all round.
+-    const double FROM = ORIGIN + STROKE, TO = ORIGIN + frame - STROKE;
+-    cairo_set_line_cap(CAIRO, CAIRO_LINE_CAP_SQUARE);
++    const double INSET = std::max(1.0, frame * 0.08);
++    const double FROM  = ORIGIN + INSET;
++    const double TO    = ORIGIN + frame - INSET;
++    cairo_set_line_width(CAIRO, std::max(1.6, buttonSize * scale / 13.0));
++    cairo_set_line_cap(CAIRO, CAIRO_LINE_CAP_ROUND);
+     cairo_move_to(CAIRO, FROM, FROM);
+     cairo_line_to(CAIRO, TO, TO);
+     cairo_move_to(CAIRO, TO, FROM);
+     cairo_line_to(CAIRO, FROM, TO);
+     cairo_stroke(CAIRO);
++  } else if (TILE) {
++    // Master pane on the left and two stacked panes on the right with clean gaps.
++    const int    GAP     = std::max(2, static_cast<int>(std::round(2.0 * scale)));
++    const int    LEFT_W  = std::max(STROKE * 2, (frame - GAP) / 2);
++    const int    RIGHT_W = std::max(STROKE * 2, frame - GAP - LEFT_W);
++    const int    TOP_H   = std::max(STROKE * 2, (frame - GAP) / 2);
++    const int    BOT_H   = std::max(STROKE * 2, frame - GAP - TOP_H);
++    const double RIGHT_X = ORIGIN + LEFT_W + GAP;
++    const double BOT_Y   = ORIGIN + TOP_H + GAP;
++    const double HALF_S  = STROKE / 2.0;
++
++    cairo_set_source_rgba(CAIRO, color.r, color.g, color.b, color.a * 0.28);
++    cairo_rectangle(CAIRO, ORIGIN + STROKE, ORIGIN + STROKE, std::max(0, LEFT_W - STROKE * 2), std::max(0, frame - STROKE * 2));
++    cairo_fill(CAIRO);
++
++    cairo_set_source_rgba(CAIRO, color.r, color.g, color.b, color.a);
++    cairo_rectangle(CAIRO, ORIGIN + HALF_S, ORIGIN + HALF_S, LEFT_W - STROKE, frame - STROKE);
++    cairo_rectangle(CAIRO, RIGHT_X + HALF_S, ORIGIN + HALF_S, RIGHT_W - STROKE, TOP_H - STROKE);
++    cairo_rectangle(CAIRO, RIGHT_X + HALF_S, BOT_Y + HALF_S, RIGHT_W - STROKE, BOT_H - STROKE);
++    cairo_stroke(CAIRO);
+   } else {
+     cairo_rectangle(CAIRO, ORIGIN + STROKE / 2.0, ORIGIN + STROKE / 2.0, frame - STROKE, frame - STROKE);
+     cairo_stroke(CAIRO);
+-    if (TILE) {
+-      // A master pane on the left and two stacked on the right.
+-      cairo_rectangle(CAIRO, MIDDLE - STROKE / 2.0, ORIGIN, STROKE, frame);
+-      cairo_rectangle(CAIRO, MIDDLE, MIDDLE - STROKE / 2.0, frame / 2.0, STROKE);
+-      cairo_fill(CAIRO);
+-    }
+   }
+ 
+   cairo_destroy(CAIRO);
+@@ -777,10 +802,18 @@ void COmarchyFloatingHyprBar::draw(Render::CRenderContext &ctx, PHLMONITOR pMoni
      damageEntire();
    }
  
@@ -135,7 +206,7 @@ index 8fcfd85..e8fb47c 100644
  
    if (!PWINDOW->m_ruleApplicator->decorate().valueOrDefault())
      return;
-@@ -1042,8 +1062,10 @@ void COmarchyFloatingHyprBar::updateWindow(PHLWINDOW pWindow) {
+@@ -1042,8 +1075,10 @@ void COmarchyFloatingHyprBar::updateWindow(PHLWINDOW pWindow) {
  void COmarchyFloatingHyprBar::onConfigReloaded() {
    m_bTitleColorChanged = true;
    m_pTextTex = nullptr;
@@ -146,7 +217,7 @@ index 8fcfd85..e8fb47c 100644
  
    g_pDecorationPositioner->repositionDeco(this);
  
-@@ -1100,8 +1122,13 @@ void COmarchyFloatingHyprBar::updateRules() {
+@@ -1100,8 +1135,13 @@ void COmarchyFloatingHyprBar::updateRules() {
  
    // no_bar hides the bar outright, or with "csd" only while the window draws
    // its own decorations, so one that asks to be decorated gets a bar.

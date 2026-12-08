@@ -91,6 +91,11 @@ local bar_inactive_bg = colors.bg_hex or "1d2021"
 local bar_fg = colors.fg_hex or "ebdbb2"
 local bar_alpha = glass_enabled and "a6" or "ff"
 local bar_inactive_alpha = glass_enabled and "99" or "ff"
+-- During a live plugin upgrade, the previously loaded hyprbars .so can predate these keys
+-- until postConfigReload swaps it in.
+local has_inactive_color = hl.get_config("plugin.hyprbars.bar_color_inactive") ~= nil
+local has_app_icon = hl.get_config("plugin.hyprbars.bar_app_icon") ~= nil
+local has_button_rounding = hl.get_config("plugin.hyprbars.button_rounding") ~= nil
 
 hl.config({
 	plugin = #hl.get_loaded_plugins() > 0
@@ -101,7 +106,9 @@ hl.config({
 					hide_fullscreen = true,
 					bar_height = 28,
 					bar_color = "rgba(" .. bar_bg .. bar_alpha .. ")",
-					bar_color_inactive = "rgba(" .. bar_inactive_bg .. bar_inactive_alpha .. ")",
+					bar_color_inactive = has_inactive_color
+							and ("rgba(" .. bar_inactive_bg .. bar_inactive_alpha .. ")")
+						or nil,
 					col = {
 						text = "rgb(" .. bar_fg .. ")",
 					},
@@ -110,13 +117,13 @@ hl.config({
 					bar_text_weight = 600,
 					bar_text_align = "left",
 					bar_title_enabled = true,
-					bar_app_icon = true,
+					bar_app_icon = has_app_icon or nil,
 					bar_buttons_alignment = "right",
 					bar_part_of_window = true,
 					bar_precedence_over_border = true,
 					bar_padding = 10,
 					bar_button_padding = 6,
-					button_rounding = 0,
+					button_rounding = has_button_rounding and 0 or nil,
 					icon_on_hover = false,
 					bar_blur = glass_enabled,
 					on_double_click = [[hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle", window = "address:%WINDOW%" })']],
@@ -131,7 +138,7 @@ if hl.plugin.hyprbars then
 	hl.plugin.hyprbars.add_button({
 		bg_color = "rgba(00000000)",
 		fg_color = "rgb(" .. bar_fg .. ")",
-		size = 20,
+		size = 22,
 		icon = "×",
 		shape = "close",
 		action = [[hyprctl eval 'require("modules.webapps").dismiss("%WINDOW%")']],
@@ -139,7 +146,7 @@ if hl.plugin.hyprbars then
 	hl.plugin.hyprbars.add_button({
 		bg_color = "rgba(00000000)",
 		fg_color = "rgb(" .. bar_fg .. ")",
-		size = 20,
+		size = 22,
 		icon = "◫",
 		shape = "tile",
 		action = [[hyprctl dispatch 'hl.dsp.window.float({ action = "off", window = "address:%WINDOW%" })']],
