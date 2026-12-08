@@ -19,6 +19,7 @@
     "lennette": "https://releases.itssingularity.com/nix/releases/v0.18.28-build.55.024fcc1/lennette-flake.tar.gz",
     "nix-cachyos-kernel": "github:xddxdd/nix-cachyos-kernel/master",
     "nixpkgs": "github:nixos/nixpkgs/nixos-unstable",
+    "omarchy-hyprland-titlebars": "github:omacom/omarchy-hyprland-titlebars",
     "omarchy-monologue": "github:omacom/monologue",
     "omarchy-omacalc": "github:omacom/omacalc",
     "omarchy-omacut": "github:omacom/omacut",
@@ -183,6 +184,19 @@
     "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
     "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
     "lastModified": 1796087880
+  },
+  "omarchy-hyprland-titlebars": {
+    "type": "github",
+    "owner": "omacom",
+    "repo": "omarchy-hyprland-titlebars",
+    "rev": "7e901cb8f3e9b5c04fac26ffc36a93f209307521",
+    "narHash": "sha256-dDeuwS5SNIgst/1QZt0ODJAHJYfAWHsWmgdLawtKix4=",
+    "lastModified": 1796305653,
+    "archive": {
+      "hash": "sha256-AdnygAvPN63AlfeZuCi0u70WJKMgqJrcLMjespawjdI=",
+      "outHash": "sha256-2lW4tc33W5/jZ9H/FTijxEDzIQTfZh/Vcs6GlAIR7c0="
+    },
+    "public": true
   },
   "omarchy-monologue": {
     "type": "github",

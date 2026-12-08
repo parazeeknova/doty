@@ -26,9 +26,11 @@ function webapps.resize(x, y)
 	hl.dispatch(hl.dsp.window.resize({ x = x, y = y, relative = true }))
 end
 
-function webapps.dismiss()
+function webapps.dismiss(address)
 	if hl.plugin.layoutmode and hl.plugin.layoutmode.close_or_hide_webapp then
-		hl.plugin.layoutmode.close_or_hide_webapp()
+		hl.plugin.layoutmode.close_or_hide_webapp(address)
+	elseif address and address ~= "" then
+		hl.dispatch(hl.dsp.window.close({ window = "address:" .. address }))
 	else
 		hl.dispatch(hl.dsp.window.close())
 	end

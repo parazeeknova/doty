@@ -6,7 +6,7 @@ const PINS: &[&str] = &[
     "hypr-dynamic-cursors",
     "hypr-edgehover",
     "hymission",
-    "hyprland-plugins",
+    "omarchy-hyprland-titlebars",
 ];
 
 const LOCKFILE: &str = ".tack/pins.lock.json";

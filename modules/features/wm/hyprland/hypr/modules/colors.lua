@@ -3,5 +3,12 @@ return {
 	inactive_border = "rgba(4a4739aa)",
 	border_color = "rgb(d9c76f)",
 	accent_hex = "d9c76f",
+	bg_hex = "15130c",
+	bg_dark_hex = "222017",
 	bg_light_hex = "4a4739",
+	fg_hex = "e8e2d4",
+	fg_light_hex = "cdc6b4",
+	secondary_hex = "d0c7a2",
+	tertiary_hex = "a8d0b4",
+	error_hex = "ffb4ab",
 }

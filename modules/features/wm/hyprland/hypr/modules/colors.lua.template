@@ -3,5 +3,12 @@ return {
 	inactive_border = "rgba({{bg_light_hex}}aa)",
 	border_color = "rgb({{accent_hex}})",
 	accent_hex = "{{accent_hex}}",
+	bg_hex = "{{bg_hex}}",
+	bg_dark_hex = "{{bg_dark_hex}}",
 	bg_light_hex = "{{bg_light_hex}}",
+	fg_hex = "{{fg_hex}}",
+	fg_light_hex = "{{fg_light_hex}}",
+	secondary_hex = "{{secondary_hex}}",
+	tertiary_hex = "{{tertiary_hex}}",
+	error_hex = "{{error_hex}}",
 }

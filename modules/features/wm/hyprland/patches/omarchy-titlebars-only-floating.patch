@@ -1,0 +1,229 @@
+diff --git a/appName.cpp b/appName.cpp
+index 0266cdc..a32a189 100644
+--- a/appName.cpp
++++ b/appName.cpp
+@@ -76,19 +76,47 @@ namespace {
+     if (name.empty() || name == "." || name == "..")
+       return "";
+ 
++    const char* stateHome = std::getenv("XDG_STATE_HOME");
++    const char* home = std::getenv("HOME");
++    fs::path aposIcons;
++    if (stateHome && *stateHome)
++      aposIcons = fs::path(stateHome) / "apos/current/icons";
++    else if (home && *home)
++      aposIcons = fs::path(home) / ".local/state/apos/current/icons";
++    if (!aposIcons.empty()) {
++      for (const char* ext : {".svg", ".png"}) {
++        const auto file = aposIcons / (name + ext);
++        if (fs::is_regular_file(file, ec))
++          return file.string();
++      }
++    }
++
+     const auto bases = dataDirs("icons");
+     for (const auto& base : bases) {
+-      const auto file = base / "hicolor/scalable/apps" / (name + ".svg");
+-      if (fs::is_regular_file(file, ec))
+-        return file.string();
++      for (const char* ext : {".svg", ".png"}) {
++        const auto file = base / "hicolor/scalable/apps" / (name + ext);
++        if (fs::is_regular_file(file, ec))
++          return file.string();
++      }
+     }
+     for (const auto& base : bases) {
+       for (const char* size : {"512x512", "256x256", "128x128", "96x96", "64x64", "48x48", "32x32"}) {
+         const auto file = base / "hicolor" / size / "apps" / (name + ".png");
+         if (fs::is_regular_file(file, ec))
+           return file.string();
+       }
+     }
++    for (const char* theme : {"Papirus-Dark", "Papirus", "Papirus-Light"}) {
++      for (const char* size : {"scalable", "64x64", "48x48", "128x128", "32x32"}) {
++        for (const char* ext : {".svg", ".png"}) {
++          for (const auto& base : bases) {
++            const auto file = base / theme / size / "apps" / (name + ext);
++            if (fs::is_regular_file(file, ec))
++              return file.string();
++          }
++        }
++      }
++    }
+     for (const char* extension : {".svg", ".png"}) {
+       const auto file = fs::path("/usr/share/pixmaps") / (name + extension);
+       if (fs::is_regular_file(file, ec))
+diff --git a/barDeco.cpp b/barDeco.cpp
+index 8fcfd85..e8fb47c 100644
+--- a/barDeco.cpp
++++ b/barDeco.cpp
+@@ -71,40 +71,52 @@ COmarchyFloatingHyprBar::COmarchyFloatingHyprBar(PHLWINDOW pWindow) : IHyprWindo
+   Animation::mgr()->createAnimation(configColor(g_pOmarchyFloatingGlobalState->config.barColor->value()), m_cRealBarColor,
+                                     Config::animationTree()->getAnimationPropertyConfig("border"), pWindow, AVARDAMAGE_NONE);
+   m_cRealBarColor->setUpdateCallback([&](auto) { damageEntire(); });
++
++  const bool ONLY_FLOATING = g_pOmarchyFloatingGlobalState->config.onlyFloating ? g_pOmarchyFloatingGlobalState->config.onlyFloating->value() : true;
++  const bool HIDE_FULLSCREEN = g_pOmarchyFloatingGlobalState->config.hideFullscreen ? g_pOmarchyFloatingGlobalState->config.hideFullscreen->value() : true;
++  if (!pWindow || (ONLY_FLOATING && !pWindow->isFloating()) || (HIDE_FULLSCREEN && Fullscreen::controller()->isFullscreen(pWindow)))
++    m_hidden = true;
+ }
+ 
+ COmarchyFloatingHyprBar::~COmarchyFloatingHyprBar() {
+   clearTopEdgeCursor();
+   if (g_pOmarchyFloatingGlobalState)
+     std::erase(g_pOmarchyFloatingGlobalState->bars, m_self);
+ }
+ 
+ SDecorationPositioningInfo COmarchyFloatingHyprBar::getPositioningInfo() {
++  const auto PWINDOW = m_pWindow.lock();
+   const auto HEIGHT = std::max<Config::INTEGER>(0, g_pOmarchyFloatingGlobalState->config.barHeight->value());
+   const auto ENABLED = g_pOmarchyFloatingGlobalState->config.enabled->value();
+   const auto PRECEDENCE = g_pOmarchyFloatingGlobalState->config.barPrecedenceOverBorder->value();
++  const bool ONLY_FLOATING = g_pOmarchyFloatingGlobalState->config.onlyFloating ? g_pOmarchyFloatingGlobalState->config.onlyFloating->value() : true;
++  const bool HIDE_FULLSCREEN = g_pOmarchyFloatingGlobalState->config.hideFullscreen ? g_pOmarchyFloatingGlobalState->config.hideFullscreen->value() : true;
++  const bool hidden = m_hidden || !PWINDOW || (ONLY_FLOATING && !PWINDOW->isFloating()) || (HIDE_FULLSCREEN && Fullscreen::controller()->isFullscreen(PWINDOW));
+ 
+   SDecorationPositioningInfo info;
+-  info.policy = m_hidden ? DECORATION_POSITION_ABSOLUTE : DECORATION_POSITION_STICKY;
++  info.policy = (hidden || !ENABLED) ? DECORATION_POSITION_ABSOLUTE : DECORATION_POSITION_STICKY;
+   info.edges = DECORATION_EDGE_TOP;
+   info.priority = PRECEDENCE ? 10005 : 5000;
+   info.reserved = true;
+-  info.desiredExtents = {{0, m_hidden || !ENABLED ? 0 : HEIGHT}, {0, 0}};
++  info.desiredExtents = {{0, hidden || !ENABLED ? 0 : HEIGHT}, {0, 0}};
+   return info;
+ }
+ 
+ void COmarchyFloatingHyprBar::onPositioningReply(const SDecorationPositioningReply &reply) {
+   if (reply.assignedGeometry.size() != m_bAssignedBox.size())
+     m_bWindowSizeChanged = true;
+ 
+   m_bAssignedBox = reply.assignedGeometry;
+ }
+ 
+ std::string COmarchyFloatingHyprBar::getDisplayName() { return "Hyprbar"; }
+ 
+ bool COmarchyFloatingHyprBar::inputIsValid() {
+   const auto PWINDOW = m_pWindow.lock();
+-  if (m_hidden || !validMapped(PWINDOW) || !g_pOmarchyFloatingGlobalState->config.enabled->value())
++  const bool ONLY_FLOATING = g_pOmarchyFloatingGlobalState->config.onlyFloating ? g_pOmarchyFloatingGlobalState->config.onlyFloating->value() : true;
++  const bool HIDE_FULLSCREEN = g_pOmarchyFloatingGlobalState->config.hideFullscreen ? g_pOmarchyFloatingGlobalState->config.hideFullscreen->value() : true;
++  if (m_hidden || !validMapped(PWINDOW) || !g_pOmarchyFloatingGlobalState->config.enabled->value() ||
++      (ONLY_FLOATING && !PWINDOW->isFloating()) || (HIDE_FULLSCREEN && Fullscreen::controller()->isFullscreen(PWINDOW)))
+     return false;
+ 
+   if (g_pSeatManager->m_seatGrab && (!PWINDOW->wlSurface() || !g_pSeatManager->m_seatGrab->accepts(PWINDOW->wlSurface()->resource())))
+@@ -777,10 +789,18 @@ void COmarchyFloatingHyprBar::draw(Render::CRenderContext &ctx, PHLMONITOR pMoni
+     damageEntire();
+   }
+ 
+-  if (m_hidden || !validMapped(m_pWindow) || !ENABLED)
+-    return;
+-
+   const auto PWINDOW = m_pWindow.lock();
++  const bool ONLY_FLOATING = g_pOmarchyFloatingGlobalState->config.onlyFloating ? g_pOmarchyFloatingGlobalState->config.onlyFloating->value() : true;
++  const bool HIDE_FULLSCREEN = g_pOmarchyFloatingGlobalState->config.hideFullscreen ? g_pOmarchyFloatingGlobalState->config.hideFullscreen->value() : true;
++  const bool hidden = m_hidden || !PWINDOW || (ONLY_FLOATING && !PWINDOW->isFloating()) || (HIDE_FULLSCREEN && Fullscreen::controller()->isFullscreen(PWINDOW));
++
++  if (hidden != m_hidden) {
++    m_hidden = hidden;
++    g_pDecorationPositioner->repositionDeco(this);
++  }
++
++  if (hidden || !validMapped(m_pWindow) || !ENABLED)
++    return;
+ 
+   if (!PWINDOW->m_ruleApplicator->decorate().valueOrDefault())
+     return;
+@@ -1042,8 +1062,10 @@ void COmarchyFloatingHyprBar::updateWindow(PHLWINDOW pWindow) {
+ void COmarchyFloatingHyprBar::onConfigReloaded() {
+   m_bTitleColorChanged = true;
+   m_pTextTex = nullptr;
++  m_szIcon.clear();
+   m_titleTexByScale.clear();
+   m_iconTexByScale.clear();
++  updateRules();
+ 
+   g_pDecorationPositioner->repositionDeco(this);
+ 
+@@ -1100,8 +1122,13 @@ void COmarchyFloatingHyprBar::updateRules() {
+ 
+   // no_bar hides the bar outright, or with "csd" only while the window draws
+   // its own decorations, so one that asks to be decorated gets a bar.
++  const bool ONLY_FLOATING = g_pOmarchyFloatingGlobalState->config.onlyFloating ? g_pOmarchyFloatingGlobalState->config.onlyFloating->value() : true;
++  const bool HIDE_FULLSCREEN = g_pOmarchyFloatingGlobalState->config.hideFullscreen ? g_pOmarchyFloatingGlobalState->config.hideFullscreen->value() : true;
++
+   m_bFollowsDecorationMode = false;
+-  if (PWINDOW->m_ruleApplicator->m_otherProps.props.contains(g_pOmarchyFloatingGlobalState->nobarRuleIdx)) {
++  if ((ONLY_FLOATING && !PWINDOW->isFloating()) || (HIDE_FULLSCREEN && Fullscreen::controller()->isFullscreen(PWINDOW))) {
++    m_hidden = true;
++  } else if (PWINDOW->m_ruleApplicator->m_otherProps.props.contains(g_pOmarchyFloatingGlobalState->nobarRuleIdx)) {
+     const auto &NOBAR = PWINDOW->m_ruleApplicator->m_otherProps.props.at(g_pOmarchyFloatingGlobalState->nobarRuleIdx)->effect;
+     m_bFollowsDecorationMode = NOBAR == "csd";
+     m_bWantsServerDecorations = m_bFollowsDecorationMode && omarchyWantsServerDecorations(PWINDOW);
+diff --git a/globals.hpp b/globals.hpp
+index 0a8e70c..2a51b22 100644
+--- a/globals.hpp
++++ b/globals.hpp
+@@ -50,16 +50,18 @@ struct SOmarchyFloatingGlobalState {
+     SP<Config::Values::CIntValue> barButtonPadding;
+     SP<Config::Values::CIntValue> buttonRounding;
+     SP<Config::Values::CIntValue> buttonBorderSize;
+-    SP<Config::Values::CBoolValue> barBlur, barTitleEnabled, barAppIcon, barPartOfWindow, barPrecedenceOverBorder, enabled, iconOnHover;
++    SP<Config::Values::CBoolValue> barBlur, barTitleEnabled, barAppIcon, barPartOfWindow, barPrecedenceOverBorder, enabled, iconOnHover, onlyFloating, hideFullscreen;
+     SP<Config::Values::CStringValue> barTextFont, barTextAlign, barButtonsAlignment, onDoubleClick, workspaceTag;
+   } config;
+ 
+   // Declared last so listeners disconnect before state tears down.
+   struct {
+     CHyprSignalListener windowOpen;
+     CHyprSignalListener windowUpdateRules;
+     CHyprSignalListener preConfigReload;
+     CHyprSignalListener configReloaded;
++    CHyprSignalListener windowFloating;
++    CHyprSignalListener windowFullscreen;
+   } listeners;
+ };
+ 
+diff --git a/main.cpp b/main.cpp
+index b1de3c0..a611141 100644
+--- a/main.cpp
++++ b/main.cpp
+@@ -74,7 +74,7 @@ static void onConfigReloaded() {
+ }
+ 
+ static void onUpdateWindowRules(PHLWINDOW window) {
+-  if (!g_pOmarchyFloatingGlobalState)
++  if (!g_pOmarchyFloatingGlobalState || !window)
+     return;
+ 
+   for (auto &b : g_pOmarchyFloatingGlobalState->bars) {
+@@ -235,6 +235,10 @@ static PLUGIN_DESCRIPTION_INFO initializeOmarchyFloating(HANDLE handle) {
+   state->config.enabled = makeShared<Config::Values::CBoolValue>("plugin:hyprbars:enabled", "Whether bars are enabled", false);
+   state->config.iconOnHover =
+       makeShared<Config::Values::CBoolValue>("plugin:hyprbars:icon_on_hover", "Whether to use an icon on hover of the buttons", false);
++  state->config.onlyFloating =
++      makeShared<Config::Values::CBoolValue>("plugin:hyprbars:only_floating", "Only show bars on floating windows", true);
++  state->config.hideFullscreen =
++      makeShared<Config::Values::CBoolValue>("plugin:hyprbars:hide_fullscreen", "Hide bars on fullscreen windows", true);
+   state->config.onDoubleClick =
+       makeShared<Config::Values::CStringValue>("plugin:hyprbars:on_double_click", "Action to execute on double click of the bar", "");
+   state->config.workspaceTag =
+@@ -264,6 +268,8 @@ static PLUGIN_DESCRIPTION_INFO initializeOmarchyFloating(HANDLE handle) {
+       state->config.enabled,
+       state->config.workspaceTag,
+       state->config.iconOnHover,
++      state->config.onlyFloating,
++      state->config.hideFullscreen,
+       state->config.onDoubleClick,
+   };
+ 
+@@ -284,6 +290,8 @@ static PLUGIN_DESCRIPTION_INFO initializeOmarchyFloating(HANDLE handle) {
+   g_pOmarchyFloatingGlobalState->listeners.windowUpdateRules = Event::bus()->m_events.window.updateRules.listen([](PHLWINDOW w) { onUpdateWindowRules(w); });
+   g_pOmarchyFloatingGlobalState->listeners.preConfigReload = Event::bus()->m_events.config.preReload.listen([] { onPreConfigReload(); });
+   g_pOmarchyFloatingGlobalState->listeners.configReloaded = Event::bus()->m_events.config.reloaded.listen([] { onConfigReloaded(); });
++  g_pOmarchyFloatingGlobalState->listeners.windowFloating = Event::bus()->m_events.window.floating.listen([](PHLWINDOW w) { onUpdateWindowRules(w); });
++  g_pOmarchyFloatingGlobalState->listeners.windowFullscreen = Event::bus()->m_events.window.fullscreen.listen([](PHLWINDOW w) { onUpdateWindowRules(w); });
+ 
+   // add deco to existing windows
+   for (auto &w : Desktop::windowState()->windows()) {

@@ -251,22 +251,24 @@
 
       hyprbars = pluginPkgs.gcc16Stdenv.mkDerivation {
         pname = "hyprbars";
-        version = "git-c7216a9";
-        src = "${inputs.hyprland-plugins}/hyprbars";
+        version = "git-7e901cb";
+        src = inputs.omarchy-hyprland-titlebars;
 
         patches = [
-          ./patches/hyprbars-only-floating.patch
+          ./patches/omarchy-titlebars-only-floating.patch
         ];
-
-        dontUseCmakeConfigure = true;
 
         inherit (pluginPkgs.hyprland) buildInputs;
         nativeBuildInputs = pluginPkgs.hyprland.nativeBuildInputs ++ [
+          pluginPkgs.cmake
           pluginPkgs.hyprland
           pluginPkgs.gcc16
           pluginPkgs.pkg-config
           pluginPkgs.pixman
           pluginPkgs.libdrm
+          pluginPkgs.libinput
+          pluginPkgs.udev
+          pluginPkgs.hyprgraphics
           pluginPkgs.cairo
           pluginPkgs.pango
           pluginPkgs.lua5_5
@@ -274,18 +276,10 @@
 
         enableParallelBuilding = true;
 
-        buildPhase = ''
-          runHook preBuild
-          make all
-          runHook postBuild
-        '';
-
-        installPhase = ''
-          runHook preInstall
+        postInstall = ''
           mkdir -p "$out/lib"
-          cp hyprbars.so "$out/lib/libhyprbars.so"
-          cp hyprbars.so "$out/lib/hyprbars.so"
-          runHook postInstall
+          ln -s "$out/lib/omarchy-hyprland-titlebars/titlebars.so" "$out/lib/libhyprbars.so"
+          ln -s "$out/lib/omarchy-hyprland-titlebars/titlebars.so" "$out/lib/hyprbars.so"
         '';
       };
 

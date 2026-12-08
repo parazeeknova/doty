@@ -82,39 +82,79 @@ hl.config({
 	},
 })
 
--- Hyprbars (title bars). The layoutmode plugin flips `enabled` with the
--- global mode: bars on while floating, off while tiling. Overlay style
--- (not part of window geometry) so exact geometry restore keeps working.
--- Bar color/blur follow glass mode via `hyprctl layoutmode syncbars`.
+-- Titlebars (omarchy-hyprland-titlebars). Enabled only in floating mode via
+-- layoutmode (`enabled` flipped with global mode, hidden during overview), and
+-- only drawn on non-fullscreen floating windows (`only_floating`, `hide_fullscreen`).
+-- Bar color/blur follow theme + glass mode via `colors.lua` and `hyprctl layoutmode syncbars`.
+local bar_bg = colors.bg_dark_hex or "282828"
+local bar_inactive_bg = colors.bg_hex or "1d2021"
+local bar_fg = colors.fg_hex or "ebdbb2"
+local bar_alpha = glass_enabled and "a6" or "ff"
+local bar_inactive_alpha = glass_enabled and "99" or "ff"
+
 hl.config({
-	plugin = #hl.get_loaded_plugins() > 0 and {
-		hyprbars = {
-			enabled = false,
-			bar_height = 26,
-			bar_color = "rgba(19120cff)",
-			col = {
-				text = "rgb(ffb77b)",
-			},
-			bar_text_font = "FiraCode Nerd Font",
-			bar_text_size = 9,
-			bar_text_weight = 600,
-			bar_text_align = "left",
-			bar_title_enabled = true,
-			bar_part_of_window = false,
-			bar_blur = false,
-		},
-	} or {},
+	plugin = #hl.get_loaded_plugins() > 0
+			and {
+				hyprbars = {
+					enabled = false,
+					only_floating = true,
+					hide_fullscreen = true,
+					bar_height = 28,
+					bar_color = "rgba(" .. bar_bg .. bar_alpha .. ")",
+					bar_color_inactive = "rgba(" .. bar_inactive_bg .. bar_inactive_alpha .. ")",
+					col = {
+						text = "rgb(" .. bar_fg .. ")",
+					},
+					bar_text_font = "FiraCode Nerd Font",
+					bar_text_size = 9,
+					bar_text_weight = 600,
+					bar_text_align = "left",
+					bar_title_enabled = true,
+					bar_app_icon = true,
+					bar_buttons_alignment = "right",
+					bar_part_of_window = true,
+					bar_precedence_over_border = true,
+					bar_padding = 10,
+					bar_button_padding = 6,
+					button_rounding = 0,
+					icon_on_hover = false,
+					bar_blur = glass_enabled,
+					on_double_click = [[hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle", window = "address:%WINDOW%" })']],
+				},
+			}
+		or {},
 })
 
--- Close button, pinned right: bare "X" text, no background. Guarded:
--- hyprbars must be loaded already.
+-- Right-side buttons: Close & Tile only (vector shapes, transparent faces).
+-- Guarded: hyprbars must be loaded already.
 if hl.plugin.hyprbars then
 	hl.plugin.hyprbars.add_button({
 		bg_color = "rgba(00000000)",
-		fg_color = "rgb(e06c5b)",
-		size = 14,
-		icon = "X",
-		action = "hyprctl eval 'require(\"modules.webapps\").dismiss()'",
+		fg_color = "rgb(" .. bar_fg .. ")",
+		size = 20,
+		icon = "×",
+		shape = "close",
+		action = [[hyprctl eval 'require("modules.webapps").dismiss("%WINDOW%")']],
+	})
+	hl.plugin.hyprbars.add_button({
+		bg_color = "rgba(00000000)",
+		fg_color = "rgb(" .. bar_fg .. ")",
+		size = 20,
+		icon = "◫",
+		shape = "tile",
+		action = [[hyprctl dispatch 'hl.dsp.window.float({ action = "off", window = "address:%WINDOW%" })']],
+	})
+
+	-- Avoid double headers on Chromium browsers using CSD, and keep overlays clean.
+	hl.window_rule({
+		name = "titlebars-chromium-csd",
+		match = { class = "^((google-)?[cC]hrom(e|ium)|[bB]rave-(browser|origin).*|helium)$" },
+		["hyprbars:no_bar"] = "csd",
+	})
+	hl.window_rule({
+		name = "titlebars-overlays-nobar",
+		match = { class = "^(apos-webcam|.*[Ll]ennette.*)$" },
+		["hyprbars:no_bar"] = true,
 	})
 end
 

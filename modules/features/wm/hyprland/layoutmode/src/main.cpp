@@ -40,6 +40,10 @@
 #include <utility>
 #include <vector>
 
+extern "C" {
+#include <lua.h>
+}
+
 // access compositor internals like hymission does; scoped so libstdc++
 // headers (parsed later) are unaffected
 #define private public
@@ -208,8 +212,23 @@ void showTrayWebapp(STrayWebapp &app, PHLWINDOW window) {
         {.event = "aposwebappvisibility", .data = std::format("{:x}", window)});
 }
 
-int closeOrHideTrayWebapp(lua_State *) {
-    const auto window = Desktop::focusState()->window();
+PHLWINDOW resolveWindowArg(lua_State *L) {
+    if (L && lua_gettop(L) >= 1 && lua_isstring(L, 1)) {
+        const std::string target = lua_tostring(L, 1);
+        if (!target.empty()) {
+            const unsigned long long addr =
+                std::strtoull(target.c_str(), nullptr, 16);
+            for (const auto &w : Desktop::windowState()->windows()) {
+                if (w && reinterpret_cast<uintptr_t>(w.get()) == addr)
+                    return w;
+            }
+        }
+    }
+    return Desktop::focusState()->window();
+}
+
+int closeOrHideTrayWebapp(lua_State *L) {
+    const auto window = resolveWindowArg(L);
     if (!window)
         return 0;
 
@@ -529,13 +548,47 @@ void setConfigValue(const std::string &name, const T &value) {
     *rc<T *>(*reply.dataptr) = value;
 }
 
+uint32_t readThemeHexColor(const std::string &key, uint32_t fallbackRgb) {
+    std::ifstream f(homeDir() + "/.cache/quickshell/colors.json");
+    if (!f)
+        return fallbackRgb;
+    std::string content((std::istreambuf_iterator<char>(f)),
+                        std::istreambuf_iterator<char>());
+    const std::string needle = "\"" + key + "\":\"";
+    const auto pos = content.find(needle);
+    if (pos == std::string::npos)
+        return fallbackRgb;
+    const auto start = pos + needle.size();
+    const auto end = content.find('"', start);
+    if (end == std::string::npos)
+        return fallbackRgb;
+    std::string hex = content.substr(start, end - start);
+    if (!hex.empty() && hex.front() == '#')
+        hex.erase(0, 1);
+    if (hex.size() != 6)
+        return fallbackRgb;
+    try {
+        return static_cast<uint32_t>(std::stoul(hex, nullptr, 16)) & 0xFFFFFFu;
+    } catch (...) {
+        return fallbackRgb;
+    }
+}
+
 void syncBarTheme() {
     const bool glass = glassEnabled();
+    const uint32_t bgDark = readThemeHexColor("bg_dark_hex", 0x19120Cu);
+    const uint32_t bg = readThemeHexColor("bg_hex", bgDark);
+    const uint64_t activeAlpha = glass ? 0xA6000000ULL : 0xFF000000ULL;
+    const uint64_t inactiveAlpha = glass ? 0x99000000ULL : 0xFF000000ULL;
+
     setConfigValue<Config::BOOL>("plugin:hyprbars:bar_blur",
                                  static_cast<Config::BOOL>(glass ? 1 : 0));
     setConfigValue<Config::INTEGER>(
         "plugin:hyprbars:bar_color",
-        static_cast<Config::INTEGER>(glass ? 0xA619120C : 0xFF19120C));
+        static_cast<Config::INTEGER>(activeAlpha | bgDark));
+    setConfigValue<Config::INTEGER>(
+        "plugin:hyprbars:bar_color_inactive",
+        static_cast<Config::INTEGER>(inactiveAlpha | bg));
 }
 
 // Title bars live only in floating mode. Individual window floating and
