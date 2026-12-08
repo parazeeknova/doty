@@ -60,7 +60,8 @@ in
           };
 
           xdg.configFile = {
-            "kitty/current-theme.conf".source = mkOutOfStoreSymlink "${kittyDir}/current-theme.conf";
+            "kitty/current-theme.conf".source =
+              mkOutOfStoreSymlink "${config.home.homeDirectory}/.cache/apos/theme/kitty/current-theme.conf";
             "kitty/current-theme.conf.template".source =
               mkOutOfStoreSymlink "${kittyDir}/current-theme.conf.template";
             "kitty/search.py".source = mkOutOfStoreSymlink "${kittyDir}/search.py";

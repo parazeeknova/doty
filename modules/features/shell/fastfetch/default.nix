@@ -19,6 +19,7 @@ in
         { config, pkgs, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
+          themeCache = "${config.home.homeDirectory}/.cache/apos/theme";
         in
         {
           programs.fastfetch = {
@@ -26,7 +27,7 @@ in
           };
 
           xdg.configFile = {
-            "fastfetch/config.jsonc".source = mkOutOfStoreSymlink "${fastfetchDir}/config.jsonc";
+            "fastfetch/config.jsonc".source = mkOutOfStoreSymlink "${themeCache}/fastfetch/config.jsonc";
             "fastfetch/config.jsonc.template".source =
               mkOutOfStoreSymlink "${fastfetchDir}/config.jsonc.template";
             "fastfetch/cat.txt".source = mkOutOfStoreSymlink "${fastfetchDir}/cat.txt";

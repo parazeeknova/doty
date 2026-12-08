@@ -19,6 +19,7 @@ in
         { config, pkgs, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
+          themeCache = "${config.home.homeDirectory}/.cache/apos/theme";
         in
         {
           programs.zathura = {
@@ -26,7 +27,7 @@ in
           };
 
           xdg.configFile = {
-            "zathura/zathurarc".source = mkOutOfStoreSymlink "${zathuraDir}/zathurarc";
+            "zathura/zathurarc".source = mkOutOfStoreSymlink "${themeCache}/zathura/zathurarc";
             "zathura/zathurarc.template".source = mkOutOfStoreSymlink "${zathuraDir}/zathurarc.template";
           };
         };

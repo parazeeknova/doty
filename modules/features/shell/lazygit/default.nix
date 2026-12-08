@@ -19,10 +19,11 @@ in
         { config, pkgs, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
+          themeCache = "${config.home.homeDirectory}/.cache/apos/theme";
         in
         {
           xdg.configFile = {
-            "lazygit/config.yml".source = mkOutOfStoreSymlink "${lazygitDir}/config.yml";
+            "lazygit/config.yml".source = mkOutOfStoreSymlink "${themeCache}/lazygit/config.yml";
             "lazygit/config.yml.template".source = mkOutOfStoreSymlink "${lazygitDir}/config.yml.template";
           };
         };

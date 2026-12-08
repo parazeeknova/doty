@@ -19,6 +19,7 @@ in
         { config, pkgs, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
+          themeCache = "${config.home.homeDirectory}/.cache/apos/theme";
         in
         {
           programs.eza = {
@@ -28,7 +29,7 @@ in
           };
 
           xdg.configFile = {
-            "eza/theme.yml".source = mkOutOfStoreSymlink "${ezaDir}/theme.yml";
+            "eza/theme.yml".source = mkOutOfStoreSymlink "${themeCache}/eza/theme.yml";
             "eza/theme.yml.template".source = mkOutOfStoreSymlink "${ezaDir}/theme.yml.template";
           };
         };

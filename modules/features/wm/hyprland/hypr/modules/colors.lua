@@ -1,3 +1,13 @@
+local cache_home = os.getenv("XDG_CACHE_HOME")
+if not cache_home or cache_home == "" then
+	cache_home = (os.getenv("HOME") or "") .. "/.cache"
+end
+
+local ok, cached = pcall(dofile, cache_home .. "/apos/theme/hypr/colors.lua")
+if ok and type(cached) == "table" then
+	return cached
+end
+
 return {
 	active_border = "rgba(d9c76fee)",
 	inactive_border = "rgba(4a4739aa)",

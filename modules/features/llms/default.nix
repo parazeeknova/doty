@@ -172,7 +172,7 @@
               config.sops.templates."pi-mcp.json".path;
 
           home.file.".pi/agent/themes/matugen.json".source =
-            config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/themes/matugen.json";
+            config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/.cache/apos/theme/llms/themes/matugen.json";
 
           home.file.".pi/agent/extensions/minimal-header.ts".source =
             config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/llms/extensions/minimal_header.ts";

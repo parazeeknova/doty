@@ -101,7 +101,7 @@
           xdg.configFile = {
             "hypr/hypridle.conf".source = ./hypr/hypridle.conf;
             "hypr/hyprlock.conf".source =
-              config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/wm/hyprland/hypr/hyprlock.conf";
+              config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/.cache/apos/theme/hypr/hyprlock.conf";
             "hypr/hyprlock.conf.template".source =
               config.lib.file.mkOutOfStoreSymlink "/home/parazeeknova/apostrophe/modules/features/wm/hyprland/hypr/hyprlock.conf.template";
             "hypr/hyprsunset.conf".source = ./hypr/hyprsunset.conf;

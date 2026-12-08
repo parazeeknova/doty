@@ -19,12 +19,15 @@ in
         { config, pkgs, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
+          themeCache = "${config.home.homeDirectory}/.cache/apos/theme";
         in
         {
           xdg.configFile = {
             "vim/vimrc".source = mkOutOfStoreSymlink "${vimDir}/vimrc";
             "vim/apos.vim".source = mkOutOfStoreSymlink "${vimDir}/apos.vim";
-            "vim/colors".source = mkOutOfStoreSymlink "${vimDir}/colors";
+            "vim/colors/matugen.vim".source = mkOutOfStoreSymlink "${themeCache}/vim/colors/matugen.vim";
+            "vim/colors/matugen.vim.template".source =
+              mkOutOfStoreSymlink "${vimDir}/colors/matugen.vim.template";
           };
         };
     };

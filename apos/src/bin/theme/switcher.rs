@@ -15,6 +15,187 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/tmp"))
 }
 
+fn theme_cache_dir() -> PathBuf {
+    env::var_os("XDG_CACHE_HOME")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".cache"))
+        .join("apos")
+        .join("theme")
+}
+
+fn default_restore_target(
+    repo: &Path,
+    cache_theme_path: &Path,
+    last_wallpaper_path: &Path,
+) -> (String, String) {
+    if cache_theme_path.exists()
+        && let Ok(content) = fs::read_to_string(cache_theme_path)
+    {
+        let parts: Vec<&str> = content.trim().splitn(2, ' ').collect();
+        if parts.len() == 2 {
+            return (parts[0].to_string(), parts[1].to_string());
+        }
+    }
+
+    let fallback_wall = apos::read_trimmed(last_wallpaper_path)
+        .map(PathBuf::from)
+        .filter(|path| path.exists())
+        .unwrap_or_else(|| repo.join("modules/backgrounds/japan_scene.png"));
+
+    if fallback_wall.exists() {
+        return (
+            "wallpaper".to_string(),
+            fallback_wall.to_string_lossy().into_owned(),
+        );
+    }
+
+    ("preset".to_string(), "gruvbox".to_string())
+}
+
+const GTK_SETTINGS_MAPPINGS: [(&str, &str); 2] = [
+    (
+        "modules/features/wm/theming/.config/gtk-3.0/settings.ini.template",
+        "gtk-3.0/settings.ini",
+    ),
+    (
+        "modules/features/wm/theming/.config/gtk-4.0/settings.ini.template",
+        "gtk-4.0/settings.ini",
+    ),
+];
+
+const THEME_TEMPLATE_MAPPINGS: [(&str, &str); 33] = [
+    (
+        "modules/features/wm/hyprland/hypr/modules/colors.lua.template",
+        "hypr/colors.lua",
+    ),
+    (
+        "modules/features/shell/kitty/current-theme.conf.template",
+        "kitty/current-theme.conf",
+    ),
+    (
+        "modules/features/shell/yazi/theme.toml.template",
+        "yazi/theme.toml",
+    ),
+    ("modules/home/programs/git/colors.template", "git/colors"),
+    (
+        "modules/features/shell/lazygit/config.yml.template",
+        "lazygit/config.yml",
+    ),
+    (
+        "modules/features/shell/btop/themes/matugen.theme.template",
+        "btop/themes/matugen.theme",
+    ),
+    (
+        "modules/features/shell/bat/themes/matugen.tmTheme.template",
+        "bat/themes/matugen.tmTheme",
+    ),
+    (
+        "modules/features/shell/eza/theme.yml.template",
+        "eza/theme.yml",
+    ),
+    (
+        "modules/features/shell/opencode/themes/matugen.json.template",
+        "opencode/themes/matugen.json",
+    ),
+    (
+        "modules/features/wm/theming/.config/gtk-3.0/colors.css.template",
+        "themes/apos/gtk-3.0/colors.css",
+    ),
+    (
+        "modules/features/wm/theming/.config/gtk-3.0/colors.css.template",
+        "themes/apos/gtk-3.20/colors.css",
+    ),
+    (
+        "modules/features/wm/theming/.config/gtk-3.0/colors.css.template",
+        "gtk-3.0/colors.css",
+    ),
+    (
+        "modules/features/wm/theming/.config/gtk-4.0/colors.css.template",
+        "themes/apos/gtk-4.0/colors.css",
+    ),
+    (
+        "modules/features/wm/theming/.config/gtk-4.0/colors.css.template",
+        "gtk-4.0/colors.css",
+    ),
+    (
+        "modules/features/wm/theming/.config/gtk-3.0/settings.ini.template",
+        "gtk-3.0/settings.ini",
+    ),
+    (
+        "modules/features/wm/theming/.config/gtk-4.0/settings.ini.template",
+        "gtk-4.0/settings.ini",
+    ),
+    (
+        "modules/features/wm/theming/.config/qt5ct/style-colors.conf.template",
+        "qt5ct/style-colors.conf",
+    ),
+    (
+        "modules/features/wm/theming/.config/qt6ct/style-colors.conf.template",
+        "qt6ct/style-colors.conf",
+    ),
+    (
+        "modules/features/wm/hyprland/hypr/hyprlock.conf.template",
+        "hypr/hyprlock.conf",
+    ),
+    (
+        "modules/features/wm/theming/.config/Kvantum/apos/apos.kvconfig.template",
+        "Kvantum/apos/apos.kvconfig",
+    ),
+    (
+        "modules/features/wm/theming/.config/color-schemes/Kvantum.colors.template",
+        "color-schemes/Kvantum.colors",
+    ),
+    (
+        "modules/features/shell/starship/starship.toml.template",
+        "starship/starship.toml",
+    ),
+    (
+        "modules/features/shell/tmux/tmux.conf.template",
+        "tmux/tmux.conf",
+    ),
+    (
+        "modules/features/shell/fastfetch/config.jsonc.template",
+        "fastfetch/config.jsonc",
+    ),
+    (
+        "modules/features/wm/satty/config.toml.template",
+        "satty/config.toml",
+    ),
+    (
+        "modules/features/shell/vim/colors/matugen.vim.template",
+        "vim/colors/matugen.vim",
+    ),
+    (
+        "modules/features/applications/zathura/zathurarc.template",
+        "zathura/zathurarc",
+    ),
+    (
+        "modules/features/shell/mpv/mpv.conf.template",
+        "mpv/mpv.conf",
+    ),
+    (
+        "modules/features/applications/vesktop/settings/quickCss.css.template",
+        "vesktop/settings/quickCss.css",
+    ),
+    (
+        "modules/features/wm/hyprland-preview-share-picker/style.css.template",
+        "hyprland-preview-share-picker/style.css",
+    ),
+    (
+        "modules/features/shell/herdr/config.toml.template",
+        "herdr/config.toml",
+    ),
+    (
+        "modules/features/shell/claude/themes/matugen.json.template",
+        "claude/themes/matugen.json",
+    ),
+    (
+        "modules/features/llms/themes/matugen.json.template",
+        "llms/themes/matugen.json",
+    ),
+];
+
 fn get_gruvbox_palette() -> HashMap<String, String> {
     load_preset_palette("gruvbox").unwrap_or_else(default_palette)
 }
@@ -455,6 +636,9 @@ fn patch_kvantum_svg(svg_template: &Path, svg_output: &Path, vars: &HashMap<Stri
 fn main() {
     let args: Vec<String> = env::args().collect();
     let cache_colors_dir = home_dir().join(".cache/quickshell");
+    let repo = apos::dotfiles_dir();
+    let theme_cache = theme_cache_dir();
+
     if let Some(
         action @ ("--refresh-omarchy"
         | "--refresh-system-appearance"
@@ -464,7 +648,6 @@ fn main() {
         | "--icon-set"),
     ) = args.get(1).map(String::as_str)
     {
-        let repo = home_dir().join("apostrophe");
         if action == "--icon-set-current" {
             println!("{}", icons::current_icon_set());
             return;
@@ -506,17 +689,12 @@ fn main() {
                         .status();
                     let mut updated_vars = vars.clone();
                     updated_vars.insert("gtk_icon_theme".to_string(), icon_theme.to_string());
-                    for (tmpl, dest) in [
-                        (
-                            "modules/features/wm/theming/.config/gtk-3.0/settings.ini.template",
-                            "modules/features/wm/theming/.config/gtk-3.0/settings.ini",
-                        ),
-                        (
-                            "modules/features/wm/theming/.config/gtk-4.0/settings.ini.template",
-                            "modules/features/wm/theming/.config/gtk-4.0/settings.ini",
-                        ),
-                    ] {
-                        let _ = render_template(&repo.join(tmpl), &repo.join(dest), &updated_vars);
+                    for (tmpl, dest) in GTK_SETTINGS_MAPPINGS {
+                        let _ = render_template(
+                            &repo.join(tmpl),
+                            &theme_cache.join(dest),
+                            &updated_vars,
+                        );
                     }
                     let _ = Command::new("hyprctl").arg("reload").status();
                     Ok(())
@@ -552,34 +730,23 @@ fn main() {
         std::process::exit(1);
     });
 
-    let mut mode = String::new();
-    let mut value = String::new();
+    let (mode, value);
 
     let cache_theme_path = home_dir()
         .join(".cache")
         .join("quickshell")
         .join("last_theme");
+    let last_wallpaper_path = home_dir().join(".cache").join("last_wallpaper");
 
     if args.len() < 2 || args[1] == "restore" {
-        if cache_theme_path.exists()
-            && let Ok(content) = fs::read_to_string(&cache_theme_path)
-        {
-            let parts: Vec<&str> = content.trim().splitn(2, ' ').collect();
-            if parts.len() == 2 {
-                mode = parts[0].to_string();
-                value = parts[1].to_string();
-            }
-        }
-        if mode.is_empty() {
-            mode = "preset".to_string();
-            value = "gruvbox".to_string();
-        }
+        (mode, value) = default_restore_target(&repo, &cache_theme_path, &last_wallpaper_path);
     } else {
-        mode = args[1].clone();
+        let arg_mode = args[1].clone();
         if args.len() < 3 {
-            eprintln!("Missing argument for mode {}", mode);
+            eprintln!("Missing argument for mode {}", arg_mode);
             std::process::exit(1);
         }
+        mode = arg_mode;
         value = args[2].clone();
     }
 
@@ -670,7 +837,6 @@ fn main() {
     }
 
     let is_light_theme = vars.get("is_light").is_some_and(|value| value == "true");
-    let repo = home_dir().join("apostrophe");
 
     // Write colors.json and Colors.qml early so QuickShell picks up new colors
     // immediately, before slow operations (papirus-folders, make sync, bat cache).
@@ -691,183 +857,11 @@ fn main() {
         println!("Rendered cache Colors.qml (early)");
     }
 
-    // Define all templates and their destinations
-    let mappings = vec![
-        (
-            "modules/features/wm/theming/console-colors.nix-inc.template",
-            "modules/features/wm/theming/console-colors.nix-inc",
-        ),
-        (
-            "modules/features/wm/hyprland/hypr/modules/colors.lua.template",
-            "modules/features/wm/hyprland/hypr/modules/colors.lua",
-        ),
-        (
-            ".config/rofi/colors.rasi.template",
-            ".config/rofi/colors.rasi",
-        ),
-        (
-            "modules/features/shell/kitty/current-theme.conf.template",
-            "modules/features/shell/kitty/current-theme.conf",
-        ),
-        (
-            "modules/features/shell/yazi/theme.toml.template",
-            "modules/features/shell/yazi/theme.toml",
-        ),
-        (
-            "modules/home/programs/git/colors.template",
-            "modules/home/programs/git/colors",
-        ),
-        (
-            "modules/features/shell/lazygit/config.yml.template",
-            "modules/features/shell/lazygit/config.yml",
-        ),
-        (
-            "modules/features/shell/btop/themes/matugen.theme.template",
-            "modules/features/shell/btop/themes/matugen.theme",
-        ),
-        (
-            "modules/features/shell/bat/themes/matugen.tmTheme.template",
-            "modules/features/shell/bat/themes/matugen.tmTheme",
-        ),
-        (
-            ".config/fish/conf.d/matugen-colors.fish.template",
-            ".config/fish/conf.d/matugen-colors.fish",
-        ),
-        (
-            ".config/fish/conf.d/fzf-colors.fish.template",
-            ".config/fish/conf.d/fzf-colors.fish",
-        ),
-        (
-            "modules/features/shell/eza/theme.yml.template",
-            "modules/features/shell/eza/theme.yml",
-        ),
-        (
-            "modules/features/shell/opencode/themes/matugen.json.template",
-            "modules/features/shell/opencode/themes/matugen.json",
-        ),
-        (
-            "modules/features/wm/quickshell/theme.qml.template",
-            "modules/features/wm/quickshell/Theme.qml",
-        ),
-        (
-            "modules/features/wm/theming/.config/gtk-3.0/colors.css.template",
-            "modules/features/wm/theming/.themes/apos/gtk-3.0/colors.css",
-        ),
-        (
-            "modules/features/wm/theming/.config/gtk-3.0/colors.css.template",
-            "modules/features/wm/theming/.themes/apos/gtk-3.20/colors.css",
-        ),
-        (
-            "modules/features/wm/theming/.config/gtk-3.0/colors.css.template",
-            "modules/features/wm/theming/.config/gtk-3.0/colors.css",
-        ),
-        (
-            "modules/features/wm/theming/.config/gtk-4.0/colors.css.template",
-            "modules/features/wm/theming/.themes/apos/gtk-4.0/colors.css",
-        ),
-        (
-            "modules/features/wm/theming/.config/gtk-4.0/colors.css.template",
-            "modules/features/wm/theming/.config/gtk-4.0/colors.css",
-        ),
-        (
-            "modules/features/wm/theming/.config/gtk-3.0/settings.ini.template",
-            "modules/features/wm/theming/.config/gtk-3.0/settings.ini",
-        ),
-        (
-            "modules/features/wm/theming/.config/gtk-4.0/settings.ini.template",
-            "modules/features/wm/theming/.config/gtk-4.0/settings.ini",
-        ),
-        (
-            "modules/features/wm/theming/.config/qt5ct/style-colors.conf.template",
-            "modules/features/wm/theming/.config/qt5ct/style-colors.conf",
-        ),
-        (
-            "modules/features/wm/theming/.config/qt6ct/style-colors.conf.template",
-            "modules/features/wm/theming/.config/qt6ct/style-colors.conf",
-        ),
-        (
-            "modules/features/wm/mako/config.template",
-            "modules/features/wm/mako/config",
-        ),
-        (
-            "modules/features/wm/hyprland/hypr/hyprlock.conf.template",
-            "modules/features/wm/hyprland/hypr/hyprlock.conf",
-        ),
-        (
-            "modules/features/wm/theming/.config/Kvantum/apos/apos.kvconfig.template",
-            "modules/features/wm/theming/.config/Kvantum/apos/apos.kvconfig",
-        ),
-        (
-            "modules/features/wm/theming/.config/color-schemes/Kvantum.colors.template",
-            "modules/features/wm/theming/.config/color-schemes/Kvantum.colors",
-        ),
-        (
-            "modules/features/shell/starship/starship.toml.template",
-            "modules/features/shell/starship/starship.toml",
-        ),
-        (
-            "modules/features/shell/tmux/tmux.conf.template",
-            "modules/features/shell/tmux/tmux.conf",
-        ),
-        (
-            "modules/features/shell/fastfetch/config.jsonc.template",
-            "modules/features/shell/fastfetch/config.jsonc",
-        ),
-        (
-            "modules/features/wm/satty/config.toml.template",
-            "modules/features/wm/satty/config.toml",
-        ),
-        (
-            "modules/features/shell/nvim/init.lua.template",
-            "modules/features/shell/nvim/init.lua",
-        ),
-        (
-            "modules/features/shell/vim/colors/matugen.vim.template",
-            "modules/features/shell/vim/colors/matugen.vim",
-        ),
-        (
-            "modules/features/applications/zathura/zathurarc.template",
-            "modules/features/applications/zathura/zathurarc",
-        ),
-        (
-            "modules/features/shell/mpv/mpv.conf.template",
-            "modules/features/shell/mpv/mpv.conf",
-        ),
-        (
-            "modules/features/applications/spicetify/Themes/apos/color.ini.template",
-            "modules/features/applications/spicetify/Themes/apos/color.ini",
-        ),
-        (
-            "modules/features/applications/vesktop/settings/quickCss.css.template",
-            "modules/features/applications/vesktop/settings/quickCss.css",
-        ),
-        (
-            "modules/features/wm/hyprland-preview-share-picker/style.css.template",
-            "modules/features/wm/hyprland-preview-share-picker/style.css",
-        ),
-        (
-            "modules/features/wm/theming/limine-theme.conf.template",
-            "modules/features/wm/theming/limine-theme.conf",
-        ),
-        (
-            "modules/features/shell/herdr/config.toml.template",
-            "modules/features/shell/herdr/config.toml",
-        ),
-        (
-            "modules/features/shell/claude/themes/matugen.json.template",
-            "modules/features/shell/claude/themes/matugen.json",
-        ),
-        (
-            "modules/features/llms/themes/matugen.json.template",
-            "modules/features/llms/themes/matugen.json",
-        ),
-    ];
-
-    for (tmpl, dest) in mappings {
+    for (tmpl, dest) in THEME_TEMPLATE_MAPPINGS {
         let t_path = repo.join(tmpl);
-        let d_path = repo.join(dest);
+        let d_path = theme_cache.join(dest);
         if t_path.exists() && render_template(&t_path, &d_path, &vars) {
-            println!("Rendered: {}", dest);
+            println!("Rendered: {}", d_path.display());
         }
     }
 
@@ -902,10 +896,10 @@ fn main() {
 
     // Patch Kvantum SVG
     let svg_tmpl = repo.join("modules/features/wm/theming/.config/Kvantum/apos/apos.svg.template");
-    let svg_dest = repo.join("modules/features/wm/theming/.config/Kvantum/apos/apos.svg");
+    let svg_dest = theme_cache.join("Kvantum/apos/apos.svg");
     if svg_tmpl.exists() {
         patch_kvantum_svg(&svg_tmpl, &svg_dest, &vars);
-        println!("Patched: Kvantum SVG");
+        println!("Patched: {}", svg_dest.display());
     }
 
     // Apply Papirus folder colors
@@ -1547,5 +1541,67 @@ mod tests {
 
         // Factor 1 returns color2
         assert_eq!(interpolate_color("#ff0000", "#00ff00", 1.0), "#00ff00");
+    }
+
+    #[test]
+    fn theme_mappings_target_relative_cache_paths() {
+        for (tmpl, dest) in THEME_TEMPLATE_MAPPINGS {
+            let dest_path = Path::new(dest);
+            assert!(
+                !dest_path.is_absolute(),
+                "destination must be relative to theme cache: {dest}"
+            );
+            assert!(
+                !dest.starts_with("modules/") && !dest.starts_with('.'),
+                "destination must not target repo layout: {dest} (from {tmpl})"
+            );
+        }
+    }
+
+    #[test]
+    fn default_restore_target_prefers_cached_then_default_wallpaper() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let default_wall = repo.join("modules/backgrounds/japan_scene.png");
+        fs::create_dir_all(default_wall.parent().unwrap()).unwrap();
+        fs::write(&default_wall, b"png").unwrap();
+
+        let cache_theme = dir.path().join("last_theme");
+        let last_wall_file = dir.path().join("last_wallpaper");
+
+        assert_eq!(
+            default_restore_target(&repo, &cache_theme, &last_wall_file),
+            (
+                "wallpaper".to_string(),
+                default_wall.to_string_lossy().into_owned(),
+            )
+        );
+
+        let custom_wall = dir.path().join("custom.png");
+        fs::write(&custom_wall, b"png").unwrap();
+        fs::write(&last_wall_file, custom_wall.to_string_lossy().as_bytes()).unwrap();
+        assert_eq!(
+            default_restore_target(&repo, &cache_theme, &last_wall_file),
+            (
+                "wallpaper".to_string(),
+                custom_wall.to_string_lossy().into_owned(),
+            )
+        );
+
+        fs::write(&cache_theme, b"preset nord\n").unwrap();
+        assert_eq!(
+            default_restore_target(&repo, &cache_theme, &last_wall_file),
+            ("preset".to_string(), "nord".to_string())
+        );
+
+        let empty_repo = dir.path().join("empty_repo");
+        assert_eq!(
+            default_restore_target(
+                &empty_repo,
+                &dir.path().join("missing_theme"),
+                &dir.path().join("missing_wall")
+            ),
+            ("preset".to_string(), "gruvbox".to_string())
+        );
     }
 }

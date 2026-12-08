@@ -19,10 +19,16 @@ in
         { config, pkgs, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
+          themeCache = "${config.home.homeDirectory}/.cache/apos/theme";
         in
         {
           xdg.configFile = {
-            "vesktop/settings".source = mkOutOfStoreSymlink "${vesktopDir}/settings";
+            "vesktop/settings/settings.json".source =
+              mkOutOfStoreSymlink "${vesktopDir}/settings/settings.json";
+            "vesktop/settings/quickCss.css".source =
+              mkOutOfStoreSymlink "${themeCache}/vesktop/settings/quickCss.css";
+            "vesktop/settings/quickCss.css.template".source =
+              mkOutOfStoreSymlink "${vesktopDir}/settings/quickCss.css.template";
           };
         };
     };

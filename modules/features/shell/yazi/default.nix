@@ -19,6 +19,7 @@ in
         { config, pkgs, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
+          themeCache = "${config.home.homeDirectory}/.cache/apos/theme";
         in
         {
           programs.yazi = {
@@ -27,7 +28,7 @@ in
           };
 
           xdg.configFile = {
-            "yazi/theme.toml".source = mkOutOfStoreSymlink "${yaziDir}/theme.toml";
+            "yazi/theme.toml".source = mkOutOfStoreSymlink "${themeCache}/yazi/theme.toml";
             "yazi/theme.toml.template".source = mkOutOfStoreSymlink "${yaziDir}/theme.toml.template";
             "yazi/yazi.toml".source = mkOutOfStoreSymlink "${yaziDir}/yazi.toml";
           };

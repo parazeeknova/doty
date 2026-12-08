@@ -179,7 +179,7 @@ in
           home = {
             file = {
               ".claude/themes/matugen.json" = {
-                source = mkOutOfStoreSymlink "${claudeDir}/themes/matugen.json";
+                source = mkOutOfStoreSymlink "${config.home.homeDirectory}/.cache/apos/theme/claude/themes/matugen.json";
                 force = true;
               };
               ".claude/themes/matugen.json.template" = {

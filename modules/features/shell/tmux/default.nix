@@ -19,6 +19,7 @@ in
         { config, pkgs, ... }:
         let
           inherit (config.lib.file) mkOutOfStoreSymlink;
+          themeCache = "${config.home.homeDirectory}/.cache/apos/theme";
         in
         {
           programs.tmux = {
@@ -57,7 +58,11 @@ in
               {
                 plugin = continuum;
                 # Load the custom status bar before Continuum adds its save hook.
-                extraConfig = "source-file ${tmuxDir}/tmux.conf";
+                extraConfig = ''
+                  if-shell '[ -r "${themeCache}/tmux/tmux.conf" ]' \
+                    'source-file "${themeCache}/tmux/tmux.conf"' \
+                    'source-file "${tmuxDir}/tmux.conf"'
+                '';
               }
             ];
           };
