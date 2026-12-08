@@ -16,6 +16,7 @@ Item {
     required property var previews
     property int maxVisible: 7
     property int thumbnailSize: 86
+    property int revealDuration: 180
     property real radius: 620
     property real reach: height * 0.43
 
@@ -33,6 +34,18 @@ Item {
             length: visibleCount
         }, (_, slot) => slot - centerSlot);
         return offsets.sort((a, b) => Math.abs(a) - Math.abs(b)).map(offset => choices[indexAt(offset)].palette);
+    }
+
+    opacity: visible ? 1 : 0
+    transform: Translate {
+        x: -24 * (1 - arc.opacity)
+    }
+
+    Behavior on opacity {
+        NumberAnimation {
+            duration: arc.revealDuration
+            easing.type: Easing.OutCubic
+        }
     }
 
     function indexAt(offset) {

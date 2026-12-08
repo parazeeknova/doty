@@ -27,6 +27,7 @@ Scope {
     property int preSearchIndex: 0
     property string preSearchPath: ""
     property bool barClosedNotified: false
+    property bool themeTracksVisible: false
     property int activeTrack: 0
     property string applyError: ""
     readonly property int trackCount: styleModel.styled ? 3 : 2
@@ -417,7 +418,7 @@ Scope {
                 WlrLayershell.namespace: "wallpaper_switcher"
                 WlrLayershell.layer: WlrLayer.Top
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
-                implicitWidth: 535
+                implicitWidth: root.themeTracksVisible ? 535 : 280
                 implicitHeight: Math.min(870, modelData.height - 24)
                 Component.onCompleted: {
                     if (root.isReady)
@@ -569,15 +570,21 @@ Scope {
                             } else if (event.key === Qt.Key_Down) {
                                 root.stepTrack(root.activeTrack, 1);
                                 event.accepted = true;
+                            } else if (event.key === Qt.Key_Tab && event.modifiers === Qt.NoModifier && !root.themeTracksVisible) {
+                                root.themeTracksVisible = true;
+                                root.activeTrack = 1;
+                                event.accepted = true;
                             } else if (event.key === Qt.Key_Right || (event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier))) {
-                                root.activeTrack = (root.activeTrack + 1) % root.trackCount;
+                                if (root.themeTracksVisible)
+                                    root.activeTrack = (root.activeTrack + 1) % root.trackCount;
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Backtab || event.key === Qt.Key_Tab) {
-                                const count = root.trackCount;
-                                root.activeTrack = (root.activeTrack + count - 1) % count;
+                                if (root.themeTracksVisible)
+                                    root.activeTrack = (root.activeTrack + root.trackCount - 1) % root.trackCount;
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal || event.key === Qt.Key_Minus) {
-                                root.stepTrack(3, event.key === Qt.Key_Minus ? -1 : 1);
+                                if (root.themeTracksVisible)
+                                    root.stepTrack(3, event.key === Qt.Key_Minus ? -1 : 1);
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
                                 if (listView.currentIndex >= 0 && listView.currentIndex < root.filteredWallpapers.length)
@@ -981,7 +988,7 @@ Scope {
                                 readonly property color line: Qt.rgba(pickerTheme.accent.r, pickerTheme.accent.g, pickerTheme.accent.b, 0.20)
                                 WallpaperStyle.StrengthRow {
                                     width: parent.width
-                                    visible: styleModel.styled
+                                    visible: root.themeTracksVisible && styleModel.styled
                                     foreground: pickerTheme.fg_light
                                     accent: pickerTheme.accent
                                     line: styleFooter.line
@@ -992,7 +999,7 @@ Scope {
 
                                 Text {
                                     width: parent.width
-                                    text: root.applyError || styleModel.error || (commitProc.running ? "Applying…" : "Tab Select   ↑ ↓ Change   ↵ Apply")
+                                    text: root.applyError || styleModel.error || (commitProc.running ? "Applying…" : root.themeTracksVisible ? "Tab Select   ↑ ↓ Change   ↵ Apply" : "Tab Themes   ↑ ↓ Browse   ↵ Apply")
                                     color: root.applyError || styleModel.error ? pickerTheme.error : pickerTheme.fg_light
                                     font.family: "FiraCode Nerd Font"
                                     font.pixelSize: 9
@@ -1010,7 +1017,7 @@ Scope {
                             height: parent.height
                             centerY: slideContent.wallpaperCenter
                             radius: 720
-                            visible: !!root.selectedWallpaper
+                            visible: root.themeTracksVisible && !!root.selectedWallpaper
                             enabled: styleModel.stateReady && !commitProc.running
                             label: "Family"
                             choices: styleModel.families.map(family => ({
@@ -1044,7 +1051,8 @@ Scope {
                             reach: height * 0.47
                             maxVisible: 9
                             thumbnailSize: 90
-                            visible: !!root.selectedWallpaper && styleModel.styled
+                            visible: root.themeTracksVisible && !!root.selectedWallpaper && styleModel.styled
+                            revealDuration: 240
                             enabled: styleModel.stateReady && !commitProc.running
                             label: "Variant"
                             choices: styleModel.variants.map(palette => ({
