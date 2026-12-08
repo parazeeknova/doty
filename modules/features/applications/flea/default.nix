@@ -1,4 +1,4 @@
-{ self, inputs, ... }:
+{ self, ... }:
 {
   perSystem =
     { pkgs, ... }:
@@ -126,11 +126,10 @@
           install -Dm755 tools/flea-gio-auth tools/flea-mpris tools/flea-udisks \
             tools/flea-filemanager1 tools/flea-portal -t "$out/lib/flea"
           patchShebangs --build "$out/lib/flea"
-          install -Dm644 packaging/com.thisisgm.flea.FileManager1.service \
-            "$out/share/dbus-1/services/org.freedesktop.FileManager1.service"
+          install -Dm644 packaging/com.thisisgm.flea.FileManager1.service -t "$out/share/flea"
           install -Dm644 packaging/org.freedesktop.impl.portal.desktop.flea.service -t "$out/share/dbus-1/services"
           install -Dm644 packaging/flea.portal -t "$out/share/xdg-desktop-portal/portals"
-          substituteInPlace "$out"/share/dbus-1/services/*.service \
+          substituteInPlace "$out"/share/dbus-1/services/*.service "$out"/share/flea/*.service \
             --replace-fail 'Exec=/usr/lib/flea/' "Exec=$out/lib/flea/"
           install -Dm644 packaging/com.thisisgm.flea.desktop -t "$out/share/applications"
           install -Dm644 packaging/com.thisisgm.flea.svg -t "$out/share/icons/hicolor/scalable/apps"
@@ -196,45 +195,9 @@
     { pkgs, ... }:
     let
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
-      desktopId = "com.thisisgm.flea.desktop";
     in
     {
       environment.systemPackages = [ packages.flea ];
-
-      xdg.mime.defaultApplications."inode/directory" = [
-        desktopId
-        "io.github.lgse.Strata.desktop"
-      ];
-
-      home-manager.users.parazeeknova.home.activation.restoreFleaDefault =
-        inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ]
-          ''
-            mimeapps="''${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"
-            if [[ -f "$mimeapps" && ! -L "$mimeapps" ]] &&
-              ${pkgs.gnugrep}/bin/grep -Eq '^inode/directory=io[.]github[.]lgse[.]Strata[.]desktop;?$' "$mimeapps"; then
-              run ${pkgs.gnused}/bin/sed -i -E '/^\[Default Applications\]$/,/^\[/ s@^inode/directory=io[.]github[.]lgse[.]Strata[.]desktop(;?)$@inode/directory=${desktopId}\1@' "$mimeapps"
-            fi
-          '';
-
-      xdg.portal = {
-        extraPortals = [ packages.flea ];
-        config = {
-          common."org.freedesktop.impl.portal.FileChooser" = [
-            "flea"
-            "gtk"
-          ];
-          hyprland = {
-            default = [
-              "hyprland"
-              "gtk"
-            ];
-            "org.freedesktop.impl.portal.FileChooser" = [
-              "flea"
-              "gtk"
-            ];
-          };
-        };
-      };
 
       home-manager.users.parazeeknova.systemd.user = {
         services.flea-theme = {

@@ -5,7 +5,7 @@ local desktop = require("modules.desktop")
 local webapps = require("modules.webapps")
 local mainMod = "SUPER"
 local terminal = "uwsm app -- kitty"
-local fileManager = "uwsm app -- flea --gui"
+local fileManager = "uwsm app -- strata"
 local dotfiles = os.getenv("APOS_DOTFILES_DIR") or (os.getenv("HOME") .. "/apostrophe")
 local osdctl = os.getenv("HOME") .. "/.config/quickshell/osd/bin/osdctl"
 
@@ -17,7 +17,7 @@ hl.bind(mainMod .. " + RETURN", hl.dsp.exec_cmd(terminal))
 hl.bind(mainMod .. " + SHIFT + RETURN", hl.dsp.exec_cmd("uwsm app -- kitty --class=kitty.floating"))
 hl.bind(mainMod .. " + T", hl.dsp.exec_cmd(terminal))
 hl.bind(mainMod .. " + SHIFT + T", hl.dsp.exec_cmd("uwsm app -- t3code"), { description = "Open T3 Code" })
-hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager)) -- Open Flea File Manager
+hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager)) -- Open File Manager
 hl.bind(mainMod .. " + ALT + M", hl.dsp.exec_cmd("uwsm app -- monologue")) -- Open Monologue
 hl.bind(mainMod .. " + ALT + K", hl.dsp.exec_cmd("uwsm app -- omacalc")) -- Open Omacalc
 hl.bind(
@@ -28,14 +28,8 @@ hl.bind(
 	mainMod .. " + SHIFT + ALT + G",
 	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" apos webapp preset whatsapp')
 ) -- Open WhatsApp
-hl.bind(
-	mainMod .. " + SHIFT + ALT + E",
-	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" apos webapp preset gemini')
-) -- Open Gemini
-hl.bind(
-	mainMod .. " + SHIFT + ALT + X",
-	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" apos webapp preset x')
-) -- Open X
+hl.bind(mainMod .. " + SHIFT + ALT + E", hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" apos webapp preset gemini')) -- Open Gemini
+hl.bind(mainMod .. " + SHIFT + ALT + X", hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" apos webapp preset x')) -- Open X
 hl.bind(
 	mainMod .. " + SHIFT + ALT + Y",
 	hl.dsp.exec_cmd('env PATH="$HOME/.local/bin:$PATH" apos webapp preset youtube-music')
@@ -345,19 +339,11 @@ hl.bind(mainMod .. " + H", hl.dsp.exec_cmd("pypr toggle herdr"))
 
 -- Quickshell popups
 if desktop.universal then
-	hl.bind(
-		mainMod .. " + CTRL + V",
-		hl.dsp.exec_cmd("apos clipboard history"),
-		{ description = "Clipboard history" }
-	)
+	hl.bind(mainMod .. " + CTRL + V", hl.dsp.exec_cmd("apos clipboard history"), { description = "Clipboard history" })
 else
 	hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("apos clipboard history"), { description = "Clipboard history" })
 end
-hl.bind(
-	mainMod .. " + CTRL + SPACE",
-	hl.dsp.exec_cmd("apos menu popup media_popup"),
-	{ description = "Media & OCR" }
-)
+hl.bind(mainMod .. " + CTRL + SPACE", hl.dsp.exec_cmd("apos menu popup media_popup"), { description = "Media & OCR" })
 hl.bind(
 	mainMod .. " + comma",
 	hl.dsp.exec_cmd(
@@ -494,11 +480,7 @@ hl.bind(mainMod .. " + SHIFT + S", function()
 	end
 end, { description = "Annotate a screenshot" })
 hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd("apos capture region"), { description = "Screenshot region" })
-hl.bind(
-	mainMod .. " + SHIFT + X",
-	hl.dsp.exec_cmd("apos capture ocr"),
-	{ description = "Extract text from screen" }
-)
+hl.bind(mainMod .. " + SHIFT + X", hl.dsp.exec_cmd("apos capture ocr"), { description = "Extract text from screen" })
 hl.bind(mainMod .. " + CTRL + Print", hl.dsp.exec_cmd("apos capture qr"), { description = "Scan QR code" })
 hl.bind("ALT + Print", hl.dsp.exec_cmd("apos record toggle"), { description = "Screen recording menu or stop" })
 hl.bind(

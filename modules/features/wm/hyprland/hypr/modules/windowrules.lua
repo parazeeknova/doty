@@ -88,6 +88,45 @@ hl.window_rule({
 	animation = "slide top",
 })
 
+local bitwarden_class = "zen-twilight"
+local bitwarden_title = "Extension: (Bitwarden Password Manager) - Bitwarden — Zen Twilight"
+local bitwarden_width, bitwarden_height = 420, 650
+
+hl.window_rule({
+	name = "bitwarden-popup",
+	match = {
+		initial_class = bitwarden_class,
+		initial_title = "Extension: [(]Bitwarden Password Manager[)] - Bitwarden — Zen Twilight",
+	},
+	float = true,
+	pin = true,
+	size = { bitwarden_width, bitwarden_height },
+	center = true,
+})
+
+-- Zen initially maps the extension window with the browser's generic title.
+local function place_bitwarden_popup(window)
+	if not window or not window.mapped or window.class ~= bitwarden_class or window.title ~= bitwarden_title then
+		return
+	end
+	if window.floating and window.pinned then
+		return
+	end
+
+	hl.dispatch(hl.dsp.window.float({ window = window, action = "set" }))
+	hl.dispatch(hl.dsp.window.resize({ window = window, x = bitwarden_width, y = bitwarden_height }))
+	hl.dispatch(hl.dsp.window.pin({ window = window, action = "set" }))
+	hl.dispatch(hl.dsp.window.center({ window = window }))
+	hl.dispatch(hl.dsp.window.alter_zorder({ window = window, mode = "top" }))
+end
+
+hl.on("window.title", place_bitwarden_popup)
+hl.on("config.reloaded", function()
+	for _, window in ipairs(hl.get_windows({ class = bitwarden_class })) do
+		place_bitwarden_popup(window)
+	end
+end)
+
 hl.window_rule({
 	name = "kitty-floating",
 	match = {

@@ -59,9 +59,28 @@
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
       inherit (packages) strata;
       updateTheme = lib.getExe packages.strata-theme;
+      fileChoosers = [
+        "strata"
+        "gtk"
+      ];
     in
     {
       environment.systemPackages = [ strata ];
+      services.dbus.packages = [ strata.fileManagerService ];
+      xdg.mime.defaultApplications."inode/directory" = [ "io.github.lgse.Strata.desktop" ];
+      xdg.portal = {
+        extraPortals = [ strata.fileChooserPortal ];
+        config = {
+          common."org.freedesktop.impl.portal.FileChooser" = fileChoosers;
+          hyprland = {
+            default = [
+              "hyprland"
+              "gtk"
+            ];
+            "org.freedesktop.impl.portal.FileChooser" = fileChoosers;
+          };
+        };
+      };
 
       home-manager.users.parazeeknova = {
         home.activation.strataTheme = inputs.home-manager.lib.hm.dag.entryAfter [ "writeBoundary" ] ''
