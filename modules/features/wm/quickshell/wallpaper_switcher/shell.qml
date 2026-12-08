@@ -225,7 +225,6 @@ Scope {
         id: styleModel
         helper: root.wallpaperHelper
         wallpaper: root.selectedWallpaper?.path ?? ""
-        thumbnail: root.selectedWallpaper?.thumb ?? ""
         onStyledChanged: {
             if (!styled && root.activeTrack === 2)
                 root.activeTrack = 1;
@@ -418,8 +417,8 @@ Scope {
                 WlrLayershell.namespace: "wallpaper_switcher"
                 WlrLayershell.layer: WlrLayer.Top
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
-                implicitWidth: 528
-                implicitHeight: 650
+                implicitWidth: 677
+                implicitHeight: Math.min(870, modelData.height - 24)
                 Component.onCompleted: {
                     if (root.isReady)
                         win.initializeAndStart();
@@ -518,12 +517,21 @@ Scope {
                         id: slideContent
 
                         width: parent.width
-                        height: 650
+                        height: parent.height
                         x: win.animSlideX
                         opacity: win.animOpacity
                         focus: true
 
                         readonly property real wallpaperCenter: mainLayout.y + listView.y + (listView.currentItem ? listView.currentItem.y - listView.contentY + listView.currentItem.height / 2 : listView.height / 2)
+
+                        ThumbnailPreviews {
+                            id: thumbnails
+
+                            helper: root.wallpaperHelper
+                            thumbnail: root.selectedWallpaper?.thumb ?? ""
+                            strength: styleModel.selection.strength
+                            palettes: [styleModel.selection.palette].concat(familyArc.visiblePalettes, variantArc.visiblePalettes)
+                        }
 
                         Keys.onPressed: event => {
                             if (commitProc.running) {
@@ -599,11 +607,11 @@ Scope {
                         Column {
                             id: mainLayout
 
-                            anchors.top: parent.top
-                            anchors.bottom: parent.bottom
+                            anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left
                             anchors.margins: 4
                             width: 272
+                            height: Math.min(642, parent.height * 0.78)
                             spacing: 0
 
                             // Vertical curved coverflow stack
@@ -799,7 +807,7 @@ Scope {
                                             id: wallpaperPreview
 
                                             anchors.fill: parent
-                                            source: "file://" + (index === listView.currentIndex && styleModel.gradedThumbnail !== "" ? styleModel.gradedThumbnail : thumbnailPath)
+                                            source: "file://" + ((index === listView.currentIndex ? thumbnails.pathFor(styleModel.selection.palette) : "") || thumbnailPath)
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
                                             cache: true
@@ -995,18 +1003,26 @@ Scope {
                         }
 
                         ThemeArc {
-                            x: 266
-                            y: slideContent.wallpaperCenter - height / 2
-                            width: 127
-                            height: implicitHeight
+                            id: familyArc
+
+                            x: 281
+                            width: 171
+                            height: parent.height
+                            centerY: slideContent.wallpaperCenter
+                            radius: 720
                             visible: !!root.selectedWallpaper
                             enabled: styleModel.stateReady && !commitProc.running
                             label: "Family"
-                            choices: styleModel.families.map(family => family.name)
+                            choices: styleModel.families.map(family => ({
+                                        label: family.name,
+                                        palette: styleModel.paletteForFamily(family)
+                                    }))
                             currentIndex: styleModel.familyIndex
                             active: root.activeTrack === 1
                             accent: pickerTheme.accent
                             foreground: pickerTheme.fg
+                            background: pickerTheme.bg
+                            previews: thumbnails
                             onChoiceClicked: index => {
                                 root.activeTrack = 1;
                                 styleModel.selectFamily(index);
@@ -1018,20 +1034,28 @@ Scope {
                         }
 
                         ThemeArc {
-                            x: 398
-                            y: slideContent.wallpaperCenter - height / 2
-                            width: 126
-                            height: implicitHeight
-                            spacing: 47
-                            curvature: 8.5
+                            id: variantArc
+
+                            x: 486
+                            width: 183
+                            height: parent.height
+                            centerY: slideContent.wallpaperCenter
+                            radius: 940
+                            reach: height * 0.47
+                            maxVisible: 9
                             visible: !!root.selectedWallpaper && styleModel.styled
                             enabled: styleModel.stateReady && !commitProc.running
                             label: "Variant"
-                            choices: styleModel.variants
+                            choices: styleModel.variants.map(palette => ({
+                                        label: palette,
+                                        palette: palette
+                                    }))
                             currentIndex: styleModel.variantIndex
                             active: root.activeTrack === 2
                             accent: pickerTheme.accent
                             foreground: pickerTheme.fg
+                            background: pickerTheme.bg
+                            previews: thumbnails
                             onChoiceClicked: index => {
                                 root.activeTrack = 2;
                                 styleModel.selectVariant(index);

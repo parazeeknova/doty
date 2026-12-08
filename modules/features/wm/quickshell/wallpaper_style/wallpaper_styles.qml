@@ -7,10 +7,8 @@ Item {
 
     required property string helper
     property string wallpaper: ""
-    property string thumbnail: ""
     property bool stateReady: false
     property string error: ""
-    property string gradedThumbnail: ""
     property var families: [
         {
             name: "Vanilla",
@@ -28,7 +26,6 @@ Item {
     readonly property int variantIndex: Math.max(0, variants.indexOf(selection.palette))
     readonly property bool styled: selection.palette !== "vanilla"
     readonly property bool edited: Object.prototype.hasOwnProperty.call(drafts, wallpaper)
-    readonly property string previewKey: JSON.stringify([thumbnail, selection.palette, selection.strength])
 
     function setSelection(palette, strength) {
         if (wallpaper === "" || !stateReady)
@@ -41,13 +38,17 @@ Item {
         });
     }
 
+    function paletteForFamily(family) {
+        if (family.variants.includes(selection.palette))
+            return selection.palette;
+        const remembered = saved[wallpaper]?.palette;
+        return family.variants.includes(remembered) ? remembered : family.variants[0];
+    }
+
     function selectFamily(index) {
         const family = families[index];
-        if (!family || index === familyIndex)
-            return;
-        const remembered = saved[wallpaper]?.palette;
-        const variant = family.variants.includes(remembered) ? remembered : family.variants[0];
-        setSelection(variant, selection.strength);
+        if (family && index !== familyIndex)
+            setSelection(paletteForFamily(family), selection.strength);
     }
 
     function selectVariant(index) {
@@ -72,11 +73,6 @@ Item {
     function styleArguments() {
         // Let the backend read its saved state when the selection has no edits.
         return edited ? ["--style", selection.palette, String(selection.strength)] : [];
-    }
-
-    onPreviewKeyChanged: {
-        gradedThumbnail = "";
-        previewDebounce.restart();
     }
 
     FileView {
@@ -111,33 +107,6 @@ Item {
                 } catch (error) {}
             }
             root.error = "Could not load Lutgen palettes";
-        }
-    }
-
-    Timer {
-        id: previewDebounce
-        interval: 120
-        onTriggered: {
-            if (root.thumbnail !== "" && root.styled && root.selection.strength > 0 && !preview.running) {
-                preview.requestKey = root.previewKey;
-                preview.command = [root.helper, "--grade-preview", root.thumbnail, "--style", root.selection.palette, String(root.selection.strength)];
-                preview.running = true;
-            }
-        }
-    }
-
-    Process {
-        id: preview
-        property string requestKey: ""
-        stdout: StdioCollector {
-            id: previewOutput
-        }
-        onExited: (code, status) => {
-            if (requestKey !== root.previewKey) {
-                previewDebounce.restart();
-            } else if (code === 0 && status === 0) {
-                root.gradedThumbnail = previewOutput.text.trim();
-            }
         }
     }
 }

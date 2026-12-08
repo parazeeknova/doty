@@ -10,71 +10,114 @@ Item {
     required property string label
     required property color accent
     required property color foreground
+    required property color background
     required property bool active
-    property real spacing: 40
-    property real curvature: 7
+    required property real centerY
+    required property var previews
+    property int maxVisible: 7
+    property real radius: 620
+    property real reach: height * 0.43
+
     signal choiceClicked(int index)
     signal stepped(int direction)
 
-    readonly property int visibleCount: Math.min(5, choices.length)
+    readonly property int visibleCount: Math.min(maxVisible, choices.length, 2 * Math.floor(availableReach / (tileHeight + 6)) + 1)
     readonly property int centerSlot: Math.floor((visibleCount - 1) / 2)
+    readonly property real tileHeight: 48
+    readonly property real availableReach: Math.max(0, Math.min(reach, centerY - 41, height - centerY - 28))
+    readonly property var visiblePalettes: {
+        if (!visible || visibleCount === 0)
+            return [];
+        const offsets = Array.from({
+            length: visibleCount
+        }, (_, slot) => slot - centerSlot);
+        return offsets.sort((a, b) => Math.abs(a) - Math.abs(b)).map(offset => choices[indexAt(offset)].palette);
+    }
 
-    implicitHeight: spacing * 5 + 26
+    function indexAt(offset) {
+        return (currentIndex + offset + choices.length) % choices.length;
+    }
+
+    function curveX(dy) {
+        return Math.sqrt(radius * radius - dy * dy) - radius;
+    }
+
+    function offsetY(offset) {
+        const slots = offset < 0 ? centerSlot : visibleCount - 1 - centerSlot;
+        return offset * availableReach / Math.max(1, slots);
+    }
 
     Text {
-        x: -arc.curvature * arc.centerSlot * arc.centerSlot
-        y: parent.height / 2 - (arc.centerSlot + 0.8) * arc.spacing
+        visible: arc.visibleCount > 0
+        readonly property real firstOffset: arc.offsetY(-arc.centerSlot)
+        x: arc.curveX(firstOffset) + 4
+        y: arc.centerY + firstOffset - arc.tileHeight / 2 - height - 5
         text: arc.label
         font.family: "FiraCode Nerd Font"
         font.pixelSize: 9
+        font.letterSpacing: 1
         color: arc.active ? arc.accent : arc.foreground
-        opacity: arc.active ? 0.9 : 0.6
+        opacity: arc.active ? 1 : 0.75
     }
 
     Repeater {
         model: arc.visibleCount
 
-        delegate: Item {
+        delegate: Rectangle {
             id: option
 
             required property int index
             readonly property int offset: index - arc.centerSlot
-            readonly property int choiceIndex: (arc.currentIndex + offset + arc.choices.length) % arc.choices.length
+            readonly property int choiceIndex: arc.indexAt(offset)
+            readonly property var choice: arc.choices[choiceIndex]
             readonly property bool selected: offset === 0
-            readonly property int distance: Math.abs(offset)
+            readonly property real dy: arc.offsetY(offset)
+            readonly property string preview: choice ? arc.previews.pathFor(choice.palette) : ""
 
-            x: -arc.curvature * offset * offset
-            y: arc.height / 2 + arc.spacing * offset - height / 2
+            x: arc.curveX(dy)
+            y: arc.centerY + dy - height / 2
             width: arc.width
-            height: 24
-            opacity: selected || mouse.containsMouse ? 1 : 0.75 - distance * 0.13
+            height: arc.tileHeight
+            radius: 5
+            opacity: selected || mouse.containsMouse ? 1 : Math.max(0.6, 0.94 - Math.abs(offset) * 0.075)
+            color: arc.background
+            border.width: selected && arc.active ? 2 : 1
+            border.color: selected || mouse.containsMouse ? arc.accent : Qt.rgba(arc.foreground.r, arc.foreground.g, arc.foreground.b, 0.16)
 
             Accessible.role: Accessible.ListItem
-            Accessible.name: arc.choices[choiceIndex] ?? ""
+            Accessible.name: choice?.label ?? ""
             Accessible.selected: selected
             Accessible.onPressAction: arc.choiceClicked(choiceIndex)
 
-            Rectangle {
-                anchors.fill: parent
-                visible: option.selected || mouse.containsMouse
-                color: Qt.rgba(arc.accent.r, arc.accent.g, arc.accent.b, option.selected && arc.active ? 0.18 : 0.08)
+            Image {
+                id: thumb
+
+                anchors.left: parent.left
+                anchors.leftMargin: 4
+                anchors.verticalCenter: parent.verticalCenter
+                width: 68
+                height: 40
+                source: option.preview === "" ? "" : "file://" + option.preview
+                asynchronous: true
+                fillMode: Image.PreserveAspectCrop
             }
 
             Rectangle {
-                width: 2
-                height: parent.height
-                visible: option.selected
-                color: arc.accent
-                opacity: arc.active ? 1 : 0.55
+                anchors.fill: thumb
+                visible: thumb.status !== Image.Ready
+                color: Qt.rgba(arc.foreground.r, arc.foreground.g, arc.foreground.b, 0.08)
             }
 
             Text {
-                anchors.fill: parent
+                anchors.left: thumb.right
                 anchors.leftMargin: 7
-                anchors.rightMargin: 4
-                text: arc.choices[option.choiceIndex] ?? ""
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                text: option.choice?.label ?? ""
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
                 elide: Text.ElideRight
-                verticalAlignment: Text.AlignVCenter
                 font.family: "FiraCode Nerd Font"
                 font.pixelSize: 10
                 font.bold: option.selected
