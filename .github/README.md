@@ -36,6 +36,7 @@
 
 - `[Layout]` **Hyprland workspaces and Stage Manager.** Scroll through your tiling layout or pick a live window preview. The bar expands on hover and collapses on empty workspaces.
 - `[Theme]` **Dynamic desktop colors.** Matugen applies wallpaper palettes to the bar, widgets, Starship, and configured apps. The wallpaper switcher supports live previews and subject-outline transitions.
+- `[Theme]` **Custom wallpaper color schemes.** Grade wallpapers with Lutgen color-scheme families, variants, and blend strength in the cascading wallpaper switcher (**Tab** to reveal variants and strength) or the Color Scheme popup with live graded previews; styles are saved per wallpaper and stay synced between both.
 - `[Theme]` **Glass mode.** Press **Super+Shift+O** to toggle translucent Quickshell panels and Hyprland blur and glass effects. The setting is restored on login.
 - `[Browser]` **Custom Zen Browser.** Custom CSS styles the browser chrome and selected sites, while wallpaper-derived Zen Boosts tint other pages. Right-click a web image and choose **Add to Stash** to queue it for local sorting. [Zen customization](../modules/features/applications/zen/README.md) · [Wallpaper Stash](../modules/features/wm/wallpaper-stash/README.md)
 - `[Apps]` **Custom web apps.** Launch ChatGPT, Gemini, WhatsApp, X, and YouTube Music as desktop windows with app icons and readable notification names. Install your own sites with `apos webapp install`. [Web apps](#web-apps)
@@ -143,7 +144,7 @@ Public Wallhaven downloads work without a usable API key. The NixOS Stash module
 
 [![THEMES](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=THEMES)](#themes)
 
-The wallpaper picker previews backgrounds immediately. Committing a selection applies the matching palette across the desktop, including prompts such as Starship. Use **Super+Shift+W** for wallpapers, **Super+Alt+C** for color schemes, and **Super+L** for the Stash gallery.
+The wallpaper picker previews backgrounds and custom Lutgen color-scheme grades immediately—sliding out theme families on open and revealing variant and strength controls on **Tab**. Committing a selection saves the per-wallpaper style and applies the matching palette across the desktop, including prompts such as Starship. Use **Super+Shift+W** for wallpapers, **Super+Alt+C** for color schemes (with live graded previews, presets, bar, and cursor controls), and **Super+L** for the Stash gallery.
 
 <br />
 
@@ -151,7 +152,7 @@ The wallpaper picker previews backgrounds immediately. Committing a selection ap
 
 |                                                                           Wallpaper Switcher                                                                           |                                                                                             Subject Outline                                                                                              |
 | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
-| <a href="assets/wallpaper-switcher.gif"><img src="assets/wallpaper-switcher.gif" alt="The wallpaper picker previews multiple backgrounds in sequence" width="380"></a> | <a href="assets/wallpaper-transition.gif"><img src="assets/wallpaper-transition.gif" alt="A cat’s outline traces across the old wallpaper, then fills in before the background appears" width="380"></a> |
+| <a href="assets/wallpaper-switcher.gif"><img src="assets/wallpaper-switcher.gif" alt="The wallpaper picker cascades open, previews wallpapers and theme families, reveals variant and strength controls on Tab, and applies the graded wallpaper" width="380"></a> | <a href="assets/wallpaper-transition.gif"><img src="assets/wallpaper-transition.gif" alt="A cat’s outline traces across the old wallpaper, then fills in before the background appears" width="380"></a> |
 
 1. The wallpaper watcher prepares a thumbnail and runs BiRefNet General Lite locally through rembg to get a foreground mask. It keeps the model under `~/.local/share/apos/wallpaper-outline`. [BiRefNet Lite model card](https://huggingface.co/ZhengPeng7/BiRefNet_lite) · [rembg model list](https://github.com/danielgatis/rembg#models)
 2. Rust validates the mask, traces the larger contours, and builds a map that tells the renderer when to reveal each pixel. The watcher caches the map next to the wallpaper thumbnails and rebuilds it when the source changes. [Outline generation](../apos/src/wallpaper/outline.rs)
