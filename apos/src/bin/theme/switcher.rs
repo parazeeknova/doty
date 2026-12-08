@@ -24,6 +24,17 @@ fn theme_cache_dir() -> PathBuf {
         .join("theme")
 }
 
+fn t3code_themes_dir() -> PathBuf {
+    if let Some(state_dir) = env::var_os("T3CODE_STATE_DIR").filter(|path| !path.is_empty()) {
+        return PathBuf::from(state_dir).join("themes");
+    }
+    let base_dir = env::var_os("T3CODE_HOME")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".t3"));
+    base_dir.join("userdata").join("themes")
+}
+
 fn default_restore_target(
     repo: &Path,
     cache_theme_path: &Path,
@@ -277,6 +288,29 @@ fn interpolate_color(c1: &str, c2: &str, factor: f64) -> String {
     rgb_to_hex_string(r, g, b)
 }
 
+fn relative_luminance(hex: &str) -> f64 {
+    let channel = |v: u8| {
+        let s = (v as f64) / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let (r, g, b) = hex_to_rgb_tuple(hex).unwrap_or((0, 0, 0));
+    0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+fn contrasting_foreground(bg_hex: &str) -> &'static str {
+    let bg_l = relative_luminance(bg_hex);
+    let contrast = |fg_l: f64| (bg_l.max(fg_l) + 0.05) / (bg_l.min(fg_l) + 0.05);
+    if contrast(relative_luminance("#18181b")) >= contrast(1.0) {
+        "#18181b"
+    } else {
+        "#ffffff"
+    }
+}
+
 fn build_vars(palette: &HashMap<String, String>) -> HashMap<String, String> {
     let mut vars = HashMap::new();
 
@@ -374,6 +408,14 @@ fn build_vars(palette: &HashMap<String, String>) -> HashMap<String, String> {
     vars.insert("fg_light_hex".to_string(), fg_light.replace("#", ""));
     vars.insert("accent".to_string(), accent.clone());
     vars.insert("accent_hex".to_string(), accent.replace("#", ""));
+    vars.insert(
+        "accent_fg".to_string(),
+        contrasting_foreground(&accent).to_string(),
+    );
+    vars.insert(
+        "accent_hover".to_string(),
+        interpolate_color(&accent, if is_light { "#000000" } else { "#ffffff" }, 0.12),
+    );
     vars.insert("secondary".to_string(), secondary.clone());
     vars.insert("secondary_hex".to_string(), secondary.replace("#", ""));
     vars.insert("tertiary".to_string(), tertiary.clone());
@@ -469,11 +511,7 @@ fn render_template(
         rendered = rendered.replace(&placeholder, val);
     }
 
-    if let Some(parent) = output_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-
-    fs::write(output_path, rendered).is_ok()
+    apos::state_file::atomic_write(output_path, rendered.as_bytes()).is_ok()
 }
 
 fn write_omarchy_theme(cache: &Path, vars: &HashMap<String, String>) -> std::io::Result<()> {
@@ -892,6 +930,13 @@ fn main() {
     let d_nvim = matugen_cache.join("nvim-theme.lua");
     if t_nvim.exists() && render_template(&t_nvim, &d_nvim, &vars) {
         println!("Rendered: ~/.cache/matugen/nvim-theme.lua");
+    }
+
+    // T3 Code refuses symlinked environment theme files (O_NOFOLLOW), so write a real file atomically.
+    let t_t3code = repo.join("modules/features/applications/t3code/matugen.json.template");
+    let d_t3code = t3code_themes_dir().join("matugen.json");
+    if t_t3code.exists() && render_template(&t_t3code, &d_t3code, &vars) {
+        println!("Rendered: {}", d_t3code.display());
     }
 
     // Patch Kvantum SVG
@@ -1603,5 +1648,27 @@ mod tests {
             ),
             ("preset".to_string(), "gruvbox".to_string())
         );
+    }
+
+    #[test]
+    fn t3code_template_renders_valid_environment_theme_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmpl = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../modules/features/applications/t3code/matugen.json.template");
+        let out = dir.path().join("matugen.json");
+
+        let vars = build_vars(&default_palette());
+        assert!(render_template(&tmpl, &out, &vars));
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+        assert_eq!(parsed["version"], 1);
+        assert_eq!(parsed["name"], "Matugen");
+        assert_eq!(parsed["appearance"], "dark");
+        assert_eq!(parsed["canvas"], vars["bg"]);
+        assert_eq!(parsed["accent"], vars["accent"]);
+        assert_eq!(parsed["colors"]["accentForeground"], "#18181b");
+        assert_eq!(parsed["colors"]["terminalBackground"], vars["bg"]);
+        assert_eq!(parsed["colors"]["error"], vars["error"]);
     }
 }

@@ -236,6 +236,74 @@ in
               is_light = "false";
             }
           );
+          defaultT3CodeThemeJson = pkgs.writeText "t3code-matugen.json" (
+            builtins.toJSON {
+              version = 1;
+              name = "Matugen";
+              appearance = "dark";
+              canvas = "#1d2021";
+              accent = "#a9b665";
+              colors = {
+                canvas = "#1d2021";
+                chrome = "#1d2021";
+                toolbar = "#1d2021";
+                toolbarForeground = "#ebdbb2";
+                toolbarBorder = "#3c3836";
+                toolbarControl = "#282828";
+                toolbarControlForeground = "#ebdbb2";
+                toolbarControlHover = "#3c3836";
+                surface = "#282828";
+                surfaceRaised = "#3c3836";
+                surfaceOverlay = "#282828";
+                text = "#ebdbb2";
+                textMuted = "#d5c4a1";
+                border = "#3c3836";
+                input = "#3c3836";
+                focus = "#a9b665";
+                accent = "#a9b665";
+                accentForeground = "#18181b";
+                secondary = "#282828";
+                secondaryForeground = "#ebdbb2";
+                muted = "#282828";
+                mutedForeground = "#d5c4a1";
+                placeholder = "#d5c4a1";
+                secondaryLabel = "#d5c4a1";
+                iconMuted = "#d5c4a1";
+                error = "#cc241d";
+                errorForeground = "#cc241d";
+                errorSurface = "#282828";
+                warning = "#d8a657";
+                warningForeground = "#d8a657";
+                warningSurface = "#282828";
+                update = "#7daea3";
+                updateForeground = "#7daea3";
+                updateSurface = "#282828";
+                accentSurface = "#282828";
+                accentSurfaceForeground = "#ebdbb2";
+                messageSurface = "#282828";
+                messageForeground = "#ebdbb2";
+                messageAction = "#a9b665";
+                messageActionForeground = "#18181b";
+                messageActionHover = "#b3bf77";
+                codeBackground = "#282828";
+                codeForeground = "#ebdbb2";
+                sidebar = "#282828";
+                sidebarForeground = "#ebdbb2";
+                sidebarMutedForeground = "#d5c4a1";
+                sidebarControlSurface = "#1d2021";
+                sidebarRowHover = "#3c3836";
+                sidebarRowActive = "#3c3836";
+                sidebarRowSelected = "#3c3836";
+                sidebarBorder = "#3c3836";
+                terminalBackground = "#1d2021";
+                terminalForeground = "#ebdbb2";
+                terminalCursor = "#a9b665";
+                terminalSelection = "#3c3836";
+                terminalScrollbar = "#3c3836";
+                terminalScrollbarHover = "#d5c4a1";
+              };
+            }
+          );
           inherit (self.packages.${pkgs.stdenv.hostPlatform.system})
             hornet-cursors
             jeanne-cursors
@@ -380,6 +448,11 @@ in
 
                 if [ ! -e "$quickshell_cache/colors.json" ]; then
                   ${pkgs.coreutils}/bin/install -D -m 0644 ${defaultColorsJson} "$quickshell_cache/colors.json"
+                fi
+
+                t3code_themes="${config.home.homeDirectory}/.t3/userdata/themes"
+                if [ ! -e "$t3code_themes/matugen.json" ]; then
+                  ${pkgs.coreutils}/bin/install -D -m 0644 ${defaultT3CodeThemeJson} "$t3code_themes/matugen.json"
                 fi
               '';
 
