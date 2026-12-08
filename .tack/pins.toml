@@ -16,6 +16,12 @@ nixpkgs = "nixpkgs"
 [inputs.flake-parts]
 url = "github:hercules-ci/flake-parts"
 
+[inputs.forge]
+url = "github:0xtlt/forge"
+
+[inputs.forge.follows]
+nixpkgs = "nixpkgs"
+
 [inputs.helium]
 url = "github:schembriaiden/helium-browser-nix-flake"
 

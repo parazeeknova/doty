@@ -1,6 +1,6 @@
 { self, inputs, ... }: {
   perSystem =
-    { pkgs, ... }:
+    { pkgs, system, ... }:
     let
       inherit (pkgs) lib;
       aposVersion = lib.trim (builtins.readFile ../../VERSION);
@@ -18,74 +18,7 @@
           (
             builtins.filter (name: builtins.match "rust_[0-9]+_[0-9]+" name != null) (builtins.attrNames pkgs)
           );
-      forge = pkgs.stdenv.mkDerivation (finalAttrs: {
-        pname = "forge";
-        version = "0.1.6";
-        src = pkgs.fetchurl {
-          url = "https://github.com/0xtlt/forge/releases/download/v${finalAttrs.version}/forge-v${finalAttrs.version}-x86_64-unknown-linux-gnu.tar.gz";
-          hash = "sha256-QaPyddqAyaWod1Upn6etVwPicBfEOEo0TPyhA3UKz0s=";
-        };
-        # Forge's backend links to the exact rustc driver shipped by rust-lang.
-        rustVersion = "1.100.1";
-        rustDate = "2026-11-27";
-        rustDist =
-          lib.mapAttrsToList
-            (
-              name: hash:
-              pkgs.fetchurl {
-                url = "https://static.rust-lang.org/dist/${finalAttrs.rustDate}/${name}-${finalAttrs.rustVersion}-x86_64-unknown-linux-gnu.tar.xz";
-                inherit hash;
-              }
-            )
-            {
-              cargo = "sha256-8KgffqLjI46F+ts7n1vAMRHtNoaXoE3TUFZ/btg21jg=";
-              clippy = "sha256-tStemc794SpG+GHDnzNaT8RB5cVr3fH0iEU26/Kab9c=";
-              rustc = "sha256-6Ojwp52iOnUmrqNPLaWeluqPUeTvXlo4MfcfQeY6SV4=";
-              rust-std = "sha256-J8b/jOfWqWjcmMdODCFKkqHnth18KwJxiQQLxkmkvcE=";
-              rustfmt = "sha256-Jsltv5JTyb6cNAIz2Ryp44UJUzX9ipeiaYNz4YhiBGE=";
-            };
-        sourceRoot = ".";
-        nativeBuildInputs = [
-          pkgs.autoPatchelfHook
-          pkgs.makeWrapper
-        ];
-        buildInputs = [
-          pkgs.stdenv.cc.cc.lib
-          pkgs.zlib
-        ];
-        dontBuild = true;
-        installPhase = ''
-          runHook preInstall
-          install -Dm755 bin/forge "$out/bin/forge"
-          install -Dm644 backend/librustc_codegen_forge.so "$out/lib/forge/librustc_codegen_forge.so"
-
-          rust="$out/libexec/forge-rust"
-          for archive in $rustDist; do
-            unpack=$(mktemp -d)
-            tar -xf "$archive" -C "$unpack" --strip-components=1
-            bash "$unpack/install.sh" --prefix="$rust" --disable-ldconfig
-          done
-
-          wrapProgram "$out/bin/forge" \
-            --prefix PATH : "$rust/bin" \
-            --set FORGE_CARGO "$rust/bin/cargo" \
-            --set FORGE_RUSTC "$rust/bin/rustc" \
-            --set FORGE_BACKEND "$out/lib/forge/librustc_codegen_forge.so"
-          runHook postInstall
-        '';
-        preFixup = ''
-          addAutoPatchelfSearchPath "$out/libexec/forge-rust/lib"
-        '';
-        meta = {
-          mainProgram = "forge";
-          homepage = "https://github.com/0xtlt/forge";
-          license = with lib.licenses; [
-            asl20
-            mit
-          ];
-          platforms = [ "x86_64-linux" ];
-        };
-      });
+      forge = inputs.forge.packages.${system}.forge;
 
       forgeCargo = pkgs.writeShellScriptBin "cargo" ''
         exec ${lib.getExe forge} "$@"

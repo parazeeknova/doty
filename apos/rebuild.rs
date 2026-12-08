@@ -43,7 +43,6 @@ const APP_UPDATERS: &[(&str, &[&str])] = &[
     ),
     ("modules/features/llms/cua.nix", &["update_cua"]),
     ("modules/features/llms/default.nix", &["update_podman_mcp"]),
-    ("modules/devshell/default.nix", &["update_forge"]),
     (
         "modules/hosts/apostrophe/packages/desktop.nix",
         &["update_blender"],
@@ -1007,7 +1006,6 @@ fn update_apps(updaters: &[&str]) -> Result {
             "update_portless" => "Portless",
             "update_cua" => "CUA",
             "update_podman_mcp" => "Podman MCP",
-            "update_forge" => "Forge",
             "update_blender" => "Blender",
             "update_herdr" => "Herdr",
             "update_terminal_browser" => "Terminal Browser",

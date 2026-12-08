@@ -1,6 +1,6 @@
 [package]
 name = "apos"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 
 [workspace]
@@ -234,10 +234,6 @@ path = "src/bin/updates/update_cua.rs"
 [[bin]]
 name = "update_flea"
 path = "src/bin/updates/update_flea.rs"
-
-[[bin]]
-name = "update_forge"
-path = "src/bin/updates/update_forge.rs"
 
 [[bin]]
 name = "update_herdr"

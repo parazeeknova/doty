@@ -3,6 +3,7 @@
     "antigravity-nix": "github:jacopone/antigravity-nix",
     "codex-desktop-linux": "github:ilysenko/codex-desktop-linux",
     "flake-parts": "github:hercules-ci/flake-parts",
+    "forge": "github:0xtlt/forge",
     "helium": "github:schembriaiden/helium-browser-nix-flake",
     "hermes-agent": "github:NousResearch/hermes-agent",
     "home-manager": "github:nix-community/home-manager/master",
@@ -52,6 +53,15 @@
     "rev": "63bf28d1422cb81de4e64a29cb4c7b92ca5d97fc",
     "narHash": "sha256-Ljl9I/IJyDOIfWQtXod8f81JnDgc4HoveQrobekrtX4=",
     "lastModified": 1796169493
+  },
+  "forge": {
+    "type": "github",
+    "owner": "0xtlt",
+    "repo": "forge",
+    "rev": "c542b752261e0a7460f2981fe5820f9ca78c922b",
+    "narHash": "sha256-Rwq3d4V27WT9sCRPuG3jngFkl4800LEfNWPhCQRiAUI=",
+    "lastModified": 1796727103,
+    "public": true
   },
   "helium": {
     "type": "github",
