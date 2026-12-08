@@ -194,7 +194,7 @@ Item {
             anchors.centerIn: parent
             text: button.indicator === "world" ? "󰇧" : ""
             font.family: group.fontFamily
-            font.pixelSize: 12
+            font.pixelSize: button.indicator === "world" ? 13 : 12
             color: button.ink
             renderType: Text.NativeRendering
         }
