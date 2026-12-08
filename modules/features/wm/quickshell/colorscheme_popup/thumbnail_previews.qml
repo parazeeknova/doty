@@ -1,0 +1,1 @@
+../wallpaper_switcher/thumbnail_previews.qml

@@ -27,15 +27,19 @@ Scope {
     property int preSearchIndex: 0
     property string preSearchPath: ""
     property bool barClosedNotified: false
-    property bool themeTracksVisible: false
+    property bool barShrinkReady: false
+    property bool themesVisible: false
+    property bool childTrackVisible: false
+    readonly property bool canReveal: root.isReady && root.barShrinkReady
     property int activeTrack: 0
     property string applyError: ""
     property var queuedApply: null
     readonly property bool closingAfterApply: (queuedApply?.close ?? false) || (commitProc.running && commitProc.closeAfterApply)
     readonly property int trackCount: styleModel.styled ? 3 : 2
+    readonly property int visibleTrackCount: root.themesVisible ? (root.childTrackVisible && styleModel.styled ? 3 : 2) : 1
     readonly property var selectedWallpaper: root.filteredWallpapers[root.pickerList?.currentIndex ?? -1]
 
-    signal requestClose
+    signal requestClose(bool force)
 
     function notifyBarState(isOpen) {
         if (!isOpen && root.barClosedNotified)
@@ -232,6 +236,28 @@ Scope {
     }
 
     Timer {
+        id: barShrinkTimer
+
+        interval: 120
+        repeat: false
+        running: true
+        onTriggered: {
+            root.barShrinkReady = true;
+        }
+    }
+
+    Timer {
+        id: themesRevealTimer
+
+        interval: 95
+        repeat: false
+        running: false
+        onTriggered: {
+            root.themesVisible = true;
+        }
+    }
+
+    Timer {
         id: videoPreviewDelayTimer
 
         interval: 200
@@ -269,8 +295,7 @@ Scope {
                 root.applyError = errors[errors.length - 1] || "Could not apply wallpaper";
                 console.warn("Wallpaper apply failed:", commitError.text.trim());
             } else if (commitProc.closeAfterApply) {
-                root.notifyBarState(false);
-                Qt.quit();
+                root.requestClose(true);
                 return;
             }
             if (!styleApplyTimer.running)
@@ -280,7 +305,7 @@ Scope {
 
     IpcHandler {
         function close() {
-            root.requestClose();
+            root.requestClose(false);
         }
 
         target: "wallpaper_switcher"
@@ -408,27 +433,44 @@ Scope {
                 property real animOpacity: 0
                 property bool hasInitialized: false
 
-                function closePopup() {
-                    if (isClosing || root.closingAfterApply)
+                function closePopup(force = false) {
+                    if (isClosing || (root.closingAfterApply && !force))
                         return;
 
-                    if ((root.activeWallpaper !== "" || styleModel.edited) && root.selectedWallpaper) {
+                    if (!force && (root.activeWallpaper !== "" || styleModel.edited) && root.selectedWallpaper) {
                         root.confirmWallpaper(root.selectedWallpaper.path);
                         return;
                     }
                     isClosing = true;
+                    barShrinkTimer.stop();
+                    themesRevealTimer.stop();
                     applyTimer.stop();
-                    root.notifyBarState(false);
-                    exitAnim.start();
+                    styleApplyTimer.stop();
+                    if (!hasInitialized) {
+                        root.notifyBarState(false);
+                        Qt.quit();
+                        return;
+                    }
+                    if (root.childTrackVisible && (styleModel.styled || variantArc.visible)) {
+                        root.childTrackVisible = false;
+                        closeThemesTimer.start();
+                    } else if (root.themesVisible || familyArc.visible) {
+                        root.themesVisible = false;
+                        closeWallpapersTimer.start();
+                    } else {
+                        root.notifyBarState(false);
+                        exitAnim.start();
+                    }
                 }
 
                 function initializeAndStart() {
-                    if (hasInitialized)
+                    if (hasInitialized || !root.canReveal)
                         return;
 
                     hasInitialized = true;
                     restoreTimer.start();
                     introAnim.start();
+                    themesRevealTimer.restart();
                 }
 
                 function restoreSelection() {
@@ -457,24 +499,48 @@ Scope {
                 WlrLayershell.namespace: "wallpaper_switcher"
                 WlrLayershell.layer: WlrLayer.Top
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
-                implicitWidth: root.themeTracksVisible ? 535 : 280
+                implicitWidth: (root.childTrackVisible || variantArc.visible) ? 535 : ((root.themesVisible || familyArc.visible) ? 395 : 280)
                 implicitHeight: Math.min(870, modelData.height - 24)
                 Component.onCompleted: {
-                    if (root.isReady)
+                    if (root.canReveal)
                         win.initializeAndStart();
                 }
 
                 Connections {
-                    function onRequestClose() {
-                        win.closePopup();
+                    function onRequestClose(force) {
+                        win.closePopup(force);
                     }
 
-                    function onIsReadyChanged() {
-                        if (root.isReady)
+                    function onCanRevealChanged() {
+                        if (root.canReveal)
                             win.initializeAndStart();
                     }
 
                     target: root
+                }
+
+                Timer {
+                    id: closeThemesTimer
+
+                    interval: 75
+                    repeat: false
+                    running: false
+                    onTriggered: {
+                        root.themesVisible = false;
+                        closeWallpapersTimer.start();
+                    }
+                }
+
+                Timer {
+                    id: closeWallpapersTimer
+
+                    interval: 75
+                    repeat: false
+                    running: false
+                    onTriggered: {
+                        root.notifyBarState(false);
+                        exitAnim.start();
+                    }
                 }
 
                 Timer {
@@ -506,9 +572,9 @@ Scope {
                     NumberAnimation {
                         target: win
                         property: "animSlideX"
-                        from: -win.implicitWidth
+                        from: -280
                         to: 0
-                        duration: 180
+                        duration: 120
                         easing.type: Easing.OutCubic
                     }
 
@@ -517,7 +583,7 @@ Scope {
                         property: "animOpacity"
                         from: 0
                         to: 1
-                        duration: 140
+                        duration: 95
                         easing.type: Easing.OutCubic
                     }
                 }
@@ -531,8 +597,8 @@ Scope {
                         target: win
                         property: "animSlideX"
                         from: 0
-                        to: -win.implicitWidth
-                        duration: 130
+                        to: -280
+                        duration: 105
                         easing.type: Easing.InCubic
                     }
 
@@ -541,7 +607,7 @@ Scope {
                         property: "animOpacity"
                         from: 1
                         to: 0
-                        duration: 120
+                        duration: 90
                         easing.type: Easing.InCubic
                     }
                 }
@@ -574,7 +640,7 @@ Scope {
                         }
 
                         Keys.onPressed: event => {
-                            if (root.closingAfterApply) {
+                            if (win.isClosing || root.closingAfterApply) {
                                 event.accepted = true;
                                 return;
                             }
@@ -609,20 +675,24 @@ Scope {
                             } else if (event.key === Qt.Key_Down) {
                                 root.stepTrack(root.activeTrack, 1);
                                 event.accepted = true;
-                            } else if (event.key === Qt.Key_Tab && event.modifiers === Qt.NoModifier && !root.themeTracksVisible) {
-                                root.themeTracksVisible = true;
-                                root.activeTrack = 1;
+                            } else if (event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier) && !root.childTrackVisible) {
+                                themesRevealTimer.stop();
+                                root.themesVisible = true;
+                                root.childTrackVisible = true;
+                                root.activeTrack = (root.activeTrack === 0) ? 1 : (styleModel.styled ? 2 : 1);
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Right || (event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier))) {
-                                if (root.themeTracksVisible)
-                                    root.activeTrack = (root.activeTrack + 1) % root.trackCount;
+                                const count = root.visibleTrackCount;
+                                if (count > 1)
+                                    root.activeTrack = (root.activeTrack + 1) % count;
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Backtab || event.key === Qt.Key_Tab) {
-                                if (root.themeTracksVisible)
-                                    root.activeTrack = (root.activeTrack + root.trackCount - 1) % root.trackCount;
+                                const count = root.visibleTrackCount;
+                                if (count > 1)
+                                    root.activeTrack = (root.activeTrack + count - 1) % count;
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal || event.key === Qt.Key_Minus) {
-                                if (root.themeTracksVisible)
+                                if (root.childTrackVisible)
                                     root.stepTrack(3, event.key === Qt.Key_Minus ? -1 : 1);
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
@@ -653,6 +723,7 @@ Scope {
                         Column {
                             id: mainLayout
 
+                            z: 2
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left
                             anchors.margins: 4
@@ -1014,11 +1085,15 @@ Scope {
                             id: familyArc
 
                             x: 267
+                            z: 1
                             width: 112
                             height: parent.height
                             centerY: slideContent.wallpaperCenter
                             radius: 720
-                            shown: root.themeTracksVisible && !!root.selectedWallpaper
+                            shown: root.themesVisible && !!root.selectedWallpaper
+                            revealDuration: 130
+                            closeDuration: 95
+                            slideOffset: 48
                             enabled: styleModel.stateReady && !root.closingAfterApply
                             label: "Family"
                             choices: styleModel.families.map(family => ({
@@ -1045,6 +1120,7 @@ Scope {
                             id: variantArc
 
                             x: 408
+                            z: 0
                             width: 118
                             height: parent.height
                             centerY: slideContent.wallpaperCenter
@@ -1052,8 +1128,10 @@ Scope {
                             reach: height * 0.47
                             maxVisible: 9
                             thumbnailSize: 90
-                            shown: root.themeTracksVisible && !!root.selectedWallpaper && styleModel.styled
-                            revealDuration: 240
+                            shown: root.childTrackVisible && !!root.selectedWallpaper && styleModel.styled
+                            revealDuration: 140
+                            closeDuration: 95
+                            slideOffset: 48
                             enabled: styleModel.stateReady && !root.closingAfterApply
                             label: "Variant"
                             groupKey: styleModel.families[styleModel.familyIndex].name
@@ -1094,8 +1172,10 @@ Scope {
     }
 
     PanelWindow {
+        id: strengthWin
+        readonly property bool strengthShown: !!root.launchScreen && root.childTrackVisible && !!root.selectedWallpaper && styleModel.styled
         screen: root.launchScreen
-        visible: !!root.launchScreen && root.themeTracksVisible && !!root.selectedWallpaper && styleModel.styled
+        visible: strengthShown || strengthControl.opacity > 0
         color: "transparent"
         focusable: false
         exclusionMode: PanelWindow.ExclusionMode.Ignore
@@ -1114,6 +1194,16 @@ Scope {
 
             anchors.fill: parent
             enabled: styleModel.stateReady && !root.closingAfterApply
+            opacity: strengthWin.strengthShown ? 1 : 0
+            transform: Translate {
+                x: strengthControl.implicitWidth * (1 - strengthControl.opacity)
+            }
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: strengthWin.strengthShown ? 130 : 95
+                    easing.type: strengthWin.strengthShown ? Easing.OutCubic : Easing.InCubic
+                }
+            }
             strength: styleModel.selection.strength
             backgroundColor: pickerTheme.bg
             accent: pickerTheme.accent

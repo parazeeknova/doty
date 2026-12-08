@@ -82,6 +82,14 @@ Item {
         return edited ? ["--style", selection.palette, String(selection.strength)] : [];
     }
 
+    function clearDraft(path = wallpaper) {
+        if (!Object.prototype.hasOwnProperty.call(drafts, path))
+            return;
+        const next = Object.assign({}, drafts);
+        delete next[path];
+        drafts = next;
+    }
+
     FileView {
         id: styleStore
         path: "file://" + (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/apos/wallpaper-styles.json"

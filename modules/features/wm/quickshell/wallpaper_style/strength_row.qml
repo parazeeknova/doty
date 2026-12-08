@@ -11,6 +11,7 @@ RowLayout {
     required property color line
     property bool keyboardFocus: true
     property bool selected: false
+    property string icon: ""
     signal strengthMoved(int value)
 
     implicitHeight: 18
@@ -18,7 +19,7 @@ RowLayout {
 
     Text {
         Layout.leftMargin: 5
-        text: "Strength"
+        text: row.icon !== "" ? (row.icon + " Strength") : "Strength"
         color: row.selected || slider.visualFocus ? row.accent : row.foreground
         font.family: "FiraCode Nerd Font"
         font.pixelSize: 9

@@ -17,6 +17,7 @@ Panel.Popup {
 
     property string homeDir: Quickshell.env("HOME")
     property string currentWallpaperPath: ""
+    property var thumbByPath: ({})
     property string currentThemeMode: ""
     property string currentThemeValue: ""
     property string colorschemeMode: "auto"
@@ -38,6 +39,22 @@ Panel.Popup {
     readonly property bool editingWallpaper: (editingSource || currentThemeMode || "wallpaper") !== "preset"
 
     readonly property bool isLiveWallpaper: currentWallpaperPath.endsWith(".mp4") || currentWallpaperPath.endsWith(".webm")
+    readonly property string currentWallpaperName: {
+        if (currentWallpaperPath === "")
+            return "";
+        const file = currentWallpaperPath.split("/").pop();
+        return file.replace(/\.[^/.]+$/, "");
+    }
+    readonly property string currentThumbnailPath: thumbByPath[currentWallpaperPath] || (!isLiveWallpaper ? currentWallpaperPath : "")
+    readonly property var savedStyle: wallpaperStyles.saved[currentWallpaperPath] || ({
+            palette: "vanilla",
+            strength: 65
+        })
+    readonly property bool styleChanged: wallpaperStyles.stateReady && (wallpaperStyles.selection.palette !== savedStyle.palette || wallpaperStyles.selection.strength !== savedStyle.strength)
+    readonly property bool modeChanged: draftMode !== "" && draftMode !== colorschemeMode
+    readonly property bool sourceChanged: currentThemeMode !== "" && currentThemeMode !== "wallpaper"
+    readonly property bool hasPendingChanges: currentWallpaperPath !== "" && (styleChanged || modeChanged || sourceChanged)
+    readonly property string effectiveMode: draftMode || colorschemeMode
     readonly property string effectiveBarBgMode: (barBgMode === "opaque" || barBgMode === "glass" || barBgMode === "transparent") ? barBgMode : (glassEnabled ? "glass" : "opaque")
     readonly property string activeThemeSubtitle: {
         if (currentThemeMode === "preset" && currentThemeValue !== "")
@@ -56,11 +73,21 @@ Panel.Popup {
     }
 
     function applyWallpaperTheme() {
-        if (currentWallpaperPath === "" || themeSetter.running || !wallpaperStyles.stateReady)
+        if (currentWallpaperPath === "" || themeSetter.running || !wallpaperStyles.stateReady || !hasPendingChanges)
             return;
         themeError = "";
-        themeSetter.command = [wallpaperStyles.helper, "--commit", currentWallpaperPath, draftMode || colorschemeMode].concat(wallpaperStyles.styleArguments());
+        themeSetter.command = [wallpaperStyles.helper, "--commit", currentWallpaperPath, effectiveMode].concat(wallpaperStyles.styleArguments());
         themeSetter.running = true;
+    }
+
+    function resetWallpaperDraft() {
+        wallpaperStyles.clearDraft();
+        draftMode = "";
+    }
+
+    function openWallpaperSwitcher() {
+        Quickshell.execDetached(["sh", "-c", "quickshell -c wallpaper_switcher ipc call wallpaper_switcher close >/dev/null 2>&1 || exec quickshell --config wallpaper_switcher"]);
+        root.closeRequested();
     }
 
     function applyPreset(name) {
@@ -73,8 +100,16 @@ Panel.Popup {
 
     WallpaperStyle.WallpaperStyles {
         id: wallpaperStyles
-        helper: root.dotfilesDir + "/modules/scripts/set_wallpaper"
+        helper: root.homeDir + "/.config/quickshell/wallpaper_switcher/set_wallpaper"
         wallpaper: root.currentWallpaperPath
+    }
+
+    ThumbnailPreviews {
+        id: stylePreviews
+        helper: wallpaperStyles.helper
+        thumbnail: root.currentThumbnailPath
+        strength: wallpaperStyles.selection.strength
+        palettes: root.editingWallpaper && root.currentThumbnailPath !== "" ? [wallpaperStyles.selection.palette] : []
     }
 
     Process {
@@ -84,6 +119,9 @@ Panel.Popup {
         }
         onExited: (code, status) => {
             if (code === 0 && status === 0) {
+                wallpaperStyles.clearDraft();
+                root.draftMode = "";
+                root.editingSource = "";
                 root.closeRequested();
             } else {
                 const errors = themeStderr.text.trim().split("\n");
@@ -103,6 +141,29 @@ Panel.Popup {
         watchChanges: true
         printErrors: false
         onLoaded: root.currentWallpaperPath = lastWallpaperWatcher.text().trim()
+        onFileChanged: reload()
+    }
+
+    FileView {
+        id: searchIndexWatcher
+        path: "file://" + (Quickshell.env("WALLPAPER_THUMB_CACHE") || root.homeDir + "/.cache/quickshell/wallpaper_switcher/thumbs") + "/search_index.json"
+        watchChanges: true
+        printErrors: false
+        onLoaded: {
+            try {
+                const entries = JSON.parse(searchIndexWatcher.text());
+                const byPath = Object.create(null);
+                if (Array.isArray(entries)) {
+                    for (const entry of entries) {
+                        if (entry && entry.path && entry.thumb)
+                            byPath[entry.path] = entry.thumb;
+                    }
+                }
+                root.thumbByPath = byPath;
+            } catch (e) {
+                root.thumbByPath = ({});
+            }
+        }
         onFileChanged: reload()
     }
 
@@ -297,7 +358,7 @@ Panel.Popup {
 
                 Panel.Control {
                     Layout.fillWidth: true
-                    text: "Wallpaper"
+                    text: "󰸉 Wallpaper"
                     selected: root.editingWallpaper
                     enabled: !themeSetter.running
                     onClicked: root.editingSource = "wallpaper"
@@ -305,7 +366,7 @@ Panel.Popup {
 
                 Panel.Control {
                     Layout.fillWidth: true
-                    text: "Fixed preset"
+                    text: "󰐱 Presets"
                     selected: !root.editingWallpaper
                     enabled: !themeSetter.running
                     onClicked: root.editingSource = "preset"
@@ -316,9 +377,104 @@ Panel.Popup {
                 title: "Wallpaper style"
                 visible: root.editingWallpaper
                 enabled: root.currentWallpaperPath !== "" && wallpaperStyles.stateReady && !themeSetter.running
+                headerAction: Component {
+                    Panel.Control {
+                        implicitHeight: 15
+                        padding: 0
+                        leftPadding: 5
+                        rightPadding: 5
+                        text: "󰹑 Browse"
+                        Accessible.name: "Open wallpaper switcher"
+                        onClicked: root.openWallpaperSwitcher()
+                    }
+                }
+
+                Rectangle {
+                    id: previewCard
+
+                    Layout.fillWidth: true
+                    implicitHeight: 92
+                    visible: root.currentWallpaperPath !== ""
+                    color: Panel.Colors.bg_dark
+                    border.width: 1
+                    border.color: root.styleChanged ? Panel.Colors.accent : Panel.Colors.line
+                    clip: true
+
+                    readonly property string gradedPath: stylePreviews.pathFor(wallpaperStyles.selection.palette)
+                    readonly property string resolvedPath: gradedPath !== "" ? gradedPath : root.currentThumbnailPath
+                    readonly property string styleLabel: {
+                        if (!wallpaperStyles.styled)
+                            return "Vanilla";
+                        const family = wallpaperStyles.families[wallpaperStyles.familyIndex]?.name ?? "";
+                        const variant = wallpaperStyles.variantLabel(wallpaperStyles.selection.palette);
+                        const name = family && family !== variant ? (family + " · " + variant) : variant;
+                        return name + " · " + wallpaperStyles.selection.strength + "%";
+                    }
+
+                    PreviewImage {
+                        anchors.fill: parent
+                        anchors.margins: 1
+                        source: previewCard.resolvedPath !== "" ? ("file://" + previewCard.resolvedPath) : ""
+                    }
+
+                    Rectangle {
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.margins: 4
+                        visible: root.hasPendingChanges
+                        width: previewBadgeText.implicitWidth + 8
+                        height: 13
+                        color: Qt.rgba(Panel.Colors.bg.r, Panel.Colors.bg.g, Panel.Colors.bg.b, 0.85)
+                        border.width: 1
+                        border.color: Panel.Colors.accent
+
+                        Panel.Caption {
+                            id: previewBadgeText
+                            anchors.centerIn: parent
+                            text: root.styleChanged || root.modeChanged ? "Preview" : "Ready"
+                            font.pixelSize: 7
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.margins: 1
+                        height: 18
+                        color: Qt.rgba(Panel.Colors.bg.r, Panel.Colors.bg.g, Panel.Colors.bg.b, 0.80)
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 5
+                            anchors.rightMargin: 5
+                            spacing: 4
+
+                            Panel.Caption {
+                                Layout.fillWidth: true
+                                text: root.currentWallpaperName
+                                color: Panel.Colors.fg
+                                elide: Text.ElideRight
+                            }
+
+                            Panel.Caption {
+                                text: previewCard.styleLabel
+                                color: Panel.Colors.accent
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.openWallpaperSwitcher()
+                    }
+                }
 
                 WallpaperStyle.ChoiceRow {
                     Layout.fillWidth: true
+                    icon: "󰉦"
                     label: "Family"
                     choice: wallpaperStyles.families[wallpaperStyles.familyIndex].name
                     foreground: Panel.Colors.fg
@@ -332,6 +488,7 @@ Panel.Popup {
                 WallpaperStyle.ChoiceRow {
                     Layout.fillWidth: true
                     visible: wallpaperStyles.styled
+                    icon: "󰏘"
                     label: "Variant"
                     choice: wallpaperStyles.variantLabel(wallpaperStyles.selection.palette)
                     foreground: Panel.Colors.fg
@@ -345,6 +502,7 @@ Panel.Popup {
                 WallpaperStyle.StrengthRow {
                     Layout.fillWidth: true
                     visible: wallpaperStyles.styled
+                    icon: "󰃠"
                     strength: wallpaperStyles.selection.strength
                     foreground: Panel.Colors.fg
                     accent: Panel.Colors.accent
@@ -380,16 +538,31 @@ Panel.Popup {
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
                             text: modelData.icon + " " + modelData.label
-                            selected: (root.draftMode || root.colorschemeMode) === modelData.mode
-                            onClicked: root.draftMode = modelData.mode
+                            selected: root.effectiveMode === modelData.mode
+                            onClicked: root.draftMode = (modelData.mode === root.colorschemeMode ? "" : modelData.mode)
                         }
                     }
                 }
 
-                Panel.Control {
+                RowLayout {
                     Layout.fillWidth: true
-                    text: themeSetter.running ? "Applying…" : "Apply"
-                    onClicked: root.applyWallpaperTheme()
+                    spacing: 3
+                    visible: root.hasPendingChanges
+
+                    Panel.Control {
+                        Layout.fillWidth: true
+                        text: themeSetter.running ? "󰔟 Applying…" : (root.sourceChanged && !root.styleChanged && !root.modeChanged ? "󰄬 Use Wallpaper Theme" : "󰄬 Apply")
+                        selected: true
+                        onClicked: root.applyWallpaperTheme()
+                    }
+
+                    Panel.Control {
+                        Layout.preferredWidth: 26
+                        visible: root.styleChanged || root.modeChanged
+                        text: "󰕌"
+                        Accessible.name: "Reset pending style changes"
+                        onClicked: root.resetWallpaperDraft()
+                    }
                 }
             }
 
@@ -483,9 +656,124 @@ Panel.Popup {
                 wrapMode: Text.WordWrap
             }
 
-            // Bar & options
+            // Bar & effects
             Panel.Section {
-                title: "Options"
+                title: "Bar & effects"
+
+                Panel.Control {
+                    Layout.fillWidth: true
+                    row: true
+                    text: "󰍹 Status bar"
+                    detail: root.waybarEnabled ? "Shown" : "Hidden"
+                    selected: root.waybarEnabled
+                    onClicked: Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/bar_toggle"])
+                }
+
+                Panel.Control {
+                    Layout.fillWidth: true
+                    row: true
+                    text: "󰂵 Glass blur"
+                    detail: root.glassEnabled ? "On" : "Off"
+                    selected: root.glassEnabled
+                    onClicked: Quickshell.execDetached(["theme_switcher", "--toggle-glass"])
+                }
+
+                Panel.Caption {
+                    text: "Bar background"
+                    color: Panel.Colors.muted
+                    Layout.topMargin: 2
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
+
+                    Repeater {
+                        model: [
+                            {
+                                mode: "opaque",
+                                label: "󰝤 Opaque"
+                            },
+                            {
+                                mode: "glass",
+                                label: "󰂵 Glass"
+                            },
+                            {
+                                mode: "transparent",
+                                label: "󰗌 Clear"
+                            }
+                        ]
+
+                        delegate: Panel.Control {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            text: modelData.label
+                            selected: root.effectiveBarBgMode === modelData.mode
+                            onClicked: root.setBarBgMode(modelData.mode)
+                        }
+                    }
+                }
+
+                Panel.Caption {
+                    text: "Desktop widgets"
+                    color: Panel.Colors.muted
+                    Layout.topMargin: 2
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
+
+                    Repeater {
+                        model: [
+                            {
+                                mode: "default",
+                                label: "󰚌 Auto"
+                            },
+                            {
+                                mode: "both",
+                                label: "󰕰 Both"
+                            },
+                            {
+                                mode: "github",
+                                label: " GH"
+                            },
+                            {
+                                mode: "workspace",
+                                label: "󱂬 WS"
+                            },
+                            {
+                                mode: "none",
+                                label: "󰅖 Off"
+                            }
+                        ]
+
+                        delegate: Panel.Control {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            text: modelData.label
+                            selected: root.widgetsMode === modelData.mode || (modelData.mode === "default" && root.widgetsMode === "")
+                            onClicked: Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", modelData.mode])
+                        }
+                    }
+                }
+            }
+
+            // Desktop & cursor
+            Panel.Section {
+                title: "Desktop & cursor"
+
+                Panel.Control {
+                    Layout.fillWidth: true
+                    row: true
+                    text: root.wallpaperPaused ? "󰐊 Live wallpaper" : "󰏤 Live wallpaper"
+                    detail: root.isLiveWallpaper ? (root.wallpaperPaused ? "Paused" : "Playing") : "Static"
+                    selected: root.wallpaperPaused
+                    enabled: root.isLiveWallpaper
+                    onClicked: Quickshell.execDetached([root.dotfilesDir + "/modules/scripts/toggle_wallpaper_pause"])
+                }
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -493,7 +781,7 @@ Panel.Popup {
 
                     Panel.Caption {
                         Layout.fillWidth: true
-                        text: "Cursor theme"
+                        text: "󰇀 Cursor theme"
                     }
 
                     ComboBox {
@@ -597,115 +885,6 @@ Panel.Popup {
                     visible: root.cursorError !== ""
                     text: root.cursorError
                     color: Panel.Colors.muted
-                }
-
-                Panel.Caption {
-                    text: "Bar background"
-                    color: Panel.Colors.muted
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 3
-
-                    Repeater {
-                        model: [
-                            {
-                                mode: "opaque",
-                                label: "Opaque"
-                            },
-                            {
-                                mode: "glass",
-                                label: "Glass"
-                            },
-                            {
-                                mode: "transparent",
-                                label: "Transparent"
-                            }
-                        ]
-
-                        delegate: Panel.Control {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            text: modelData.label
-                            selected: root.effectiveBarBgMode === modelData.mode
-                            onClicked: root.setBarBgMode(modelData.mode)
-                        }
-                    }
-                }
-
-                Panel.Control {
-                    Layout.fillWidth: true
-                    row: true
-                    text: "Glass blur"
-                    detail: root.glassEnabled ? "On" : "Off"
-                    selected: root.glassEnabled
-                    onClicked: Quickshell.execDetached(["theme_switcher", "--toggle-glass"])
-                }
-
-                Panel.Control {
-                    Layout.fillWidth: true
-                    row: true
-                    text: "Status bar"
-                    detail: root.waybarEnabled ? "Shown" : "Hidden"
-                    selected: root.waybarEnabled
-                    onClicked: Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/bar_toggle"])
-                }
-
-                Panel.Control {
-                    Layout.fillWidth: true
-                    row: true
-                    text: "Pause live wallpaper"
-                    detail: root.wallpaperPaused ? "Paused" : "Playing"
-                    selected: root.wallpaperPaused
-                    enabled: root.isLiveWallpaper
-                    onClicked: Quickshell.execDetached([root.dotfilesDir + "/modules/scripts/toggle_wallpaper_pause"])
-                }
-
-                Panel.Caption {
-                    text: "Desktop widgets"
-                    color: Panel.Colors.muted
-                    Layout.topMargin: 2
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 3
-
-                    Repeater {
-                        model: [
-                            {
-                                mode: "default",
-                                label: "Auto"
-                            },
-                            {
-                                mode: "both",
-                                label: "Both"
-                            },
-                            {
-                                mode: "github",
-                                label: "GH"
-                            },
-                            {
-                                mode: "workspace",
-                                label: "WS"
-                            },
-                            {
-                                mode: "none",
-                                label: "None"
-                            }
-                        ]
-
-                        delegate: Panel.Control {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            text: modelData.label
-                            selected: root.widgetsMode === modelData.mode || (modelData.mode === "default" && root.widgetsMode === "")
-                            onClicked: Quickshell.execDetached([root.homeDir + "/.config/quickshell/bar/toggle_widgets", "--set-mode", modelData.mode])
-                        }
-                    }
                 }
             }
         }

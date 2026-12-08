@@ -1,2 +1,4 @@
 PresetRow 1.0 preset_row.qml
 Theme 1.0 Theme.qml
+ThumbnailPreviews 1.0 thumbnail_previews.qml
+PreviewImage 1.0 preview_image.qml

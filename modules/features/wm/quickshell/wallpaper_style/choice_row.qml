@@ -6,6 +6,7 @@ FocusScope {
     id: row
 
     required property string label
+    property string icon: ""
     required property string choice
     required property color foreground
     required property color accent
@@ -40,8 +41,8 @@ FocusScope {
 
         Text {
             Layout.leftMargin: 5
-            Layout.preferredWidth: 46
-            text: row.label
+            Layout.preferredWidth: row.icon !== "" ? 58 : 46
+            text: row.icon !== "" ? (row.icon + " " + row.label) : row.label
             color: row.accent
             font.family: "FiraCode Nerd Font"
             font.pixelSize: 9

@@ -18,7 +18,9 @@ Item {
     property string groupKey: ""
     property int maxVisible: 7
     property int thumbnailSize: 86
-    property int revealDuration: 180
+    property int revealDuration: 130
+    property int closeDuration: 95
+    property real slideOffset: 48
     property real radius: 620
     property real reach: height * 0.43
 
@@ -41,13 +43,13 @@ Item {
     visible: shown || opacity > 0
     opacity: shown ? 1 : 0
     transform: Translate {
-        x: -24 * (1 - arc.opacity)
+        x: -arc.slideOffset * (1 - arc.opacity)
     }
 
     Behavior on opacity {
         NumberAnimation {
-            duration: arc.revealDuration
-            easing.type: Easing.OutCubic
+            duration: arc.shown ? arc.revealDuration : arc.closeDuration
+            easing.type: arc.shown ? Easing.OutCubic : Easing.InCubic
         }
     }
 
