@@ -39,32 +39,28 @@ Canvas {
             ctx.fillStyle = Qt.alpha(ink, 0.22);
             ctx.fillRect(2, 7, 7, 5); // body tint
         } else {
-            // Left master pane
+            // Left master pane (6x14 with 1px stroke + 0.28 tint)
             ctx.fillStyle = ink;
-            ctx.fillRect(1, 2, 6, 1);
-            ctx.fillRect(1, 11, 6, 1);
-            ctx.fillRect(1, 3, 1, 8);
-            ctx.fillRect(6, 3, 1, 8);
-            ctx.fillStyle = Qt.alpha(ink, 0.24);
-            ctx.fillRect(2, 3, 4, 8);
+            ctx.fillRect(0, 0, 6, 1);
+            ctx.fillRect(0, 13, 6, 1);
+            ctx.fillRect(0, 1, 1, 12);
+            ctx.fillRect(5, 1, 1, 12);
+            ctx.fillStyle = Qt.alpha(ink, 0.28);
+            ctx.fillRect(1, 1, 4, 12);
 
-            // Top-right stacked pane
+            // Top-right stacked pane (6x6, 2px gap)
             ctx.fillStyle = ink;
-            ctx.fillRect(8, 2, 5, 1);
-            ctx.fillRect(8, 5, 5, 1);
-            ctx.fillRect(8, 3, 1, 2);
-            ctx.fillRect(12, 3, 1, 2);
-            ctx.fillStyle = Qt.alpha(ink, 0.12);
-            ctx.fillRect(9, 3, 3, 2);
+            ctx.fillRect(8, 0, 6, 1);
+            ctx.fillRect(8, 5, 6, 1);
+            ctx.fillRect(8, 1, 1, 4);
+            ctx.fillRect(13, 1, 1, 4);
 
-            // Bottom-right stacked pane
+            // Bottom-right stacked pane (6x6, 2px gap)
             ctx.fillStyle = ink;
-            ctx.fillRect(8, 8, 5, 1);
-            ctx.fillRect(8, 11, 5, 1);
-            ctx.fillRect(8, 9, 1, 2);
-            ctx.fillRect(12, 9, 1, 2);
-            ctx.fillStyle = Qt.alpha(ink, 0.12);
-            ctx.fillRect(9, 9, 3, 2);
+            ctx.fillRect(8, 8, 6, 1);
+            ctx.fillRect(8, 13, 6, 1);
+            ctx.fillRect(8, 9, 1, 4);
+            ctx.fillRect(13, 9, 1, 4);
         }
     }
 }

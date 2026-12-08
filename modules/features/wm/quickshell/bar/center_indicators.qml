@@ -67,9 +67,16 @@ Item {
     onDateHoveredChanged: updateReveal()
     onEnabledChanged: updateReveal()
 
-    HoverHandler {
-        id: pointer
-        onHoveredChanged: group.updateReveal()
+    Item {
+        x: group.vertical ? 0 : group.width - group.shownExtent
+        y: group.vertical ? group.height - group.shownExtent : 0
+        width: group.vertical ? group.width : group.shownExtent
+        height: group.vertical ? group.shownExtent : group.height
+
+        HoverHandler {
+            id: pointer
+            onHoveredChanged: group.updateReveal()
+        }
     }
 
     Timer {
