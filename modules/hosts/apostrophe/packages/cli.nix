@@ -62,6 +62,7 @@
         iperf3
         curl
         wget
+        aria2
 
         # -- Archive Utils --
         unzip
