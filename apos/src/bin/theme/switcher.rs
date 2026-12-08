@@ -1,3 +1,5 @@
+mod icons;
+
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::env;
@@ -318,12 +320,7 @@ fn build_vars(palette: &HashMap<String, String>) -> HashMap<String, String> {
     );
     vars.insert(
         "gtk_icon_theme".to_string(),
-        (if is_light {
-            "Papirus-Light"
-        } else {
-            "Papirus-Dark"
-        })
-        .to_string(),
+        icons::active_gtk_icon_theme(is_light).to_string(),
     );
     vars.insert(
         "gtk_prefer_dark".to_string(),
@@ -612,15 +609,74 @@ fn patch_kvantum_svg(svg_template: &Path, svg_output: &Path, vars: &HashMap<Stri
 fn main() {
     let args: Vec<String> = env::args().collect();
     let cache_colors_dir = home_dir().join(".cache/quickshell");
-    if let Some(action @ ("--refresh-omarchy" | "--refresh-system-appearance")) =
-        args.get(1).map(String::as_str)
+    if let Some(
+        action @ ("--refresh-omarchy"
+        | "--refresh-system-appearance"
+        | "--refresh-icons"
+        | "--icon-set-current"
+        | "--icon-sets-list"
+        | "--icon-set"),
+    ) = args.get(1).map(String::as_str)
     {
+        let repo = home_dir().join("apostrophe");
+        if action == "--icon-set-current" {
+            println!("{}", icons::current_icon_set());
+            return;
+        }
+        if action == "--icon-sets-list" {
+            for name in icons::list_icon_sets(&repo) {
+                println!("{name}");
+            }
+            return;
+        }
+        if action == "--icon-set" {
+            let Some(set_name) = args.get(2) else {
+                eprintln!("Missing icon set name");
+                std::process::exit(1);
+            };
+            if let Err(error) = icons::set_current_icon_set(&repo, set_name) {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
         let vars = apos::read_json(&cache_colors_dir.join("colors.json"))
             .unwrap_or_else(|| build_vars(&get_gruvbox_palette()));
-        let result = if action == "--refresh-system-appearance" {
-            set_system_color_scheme(vars.get("is_light").is_some_and(|value| value == "true"))
-        } else {
-            write_omarchy_theme(&cache_colors_dir, &vars)
+        let is_light_theme = vars.get("is_light").is_some_and(|value| value == "true");
+        let result = match action {
+            "--refresh-system-appearance" => set_system_color_scheme(is_light_theme),
+            "--refresh-omarchy" => write_omarchy_theme(&cache_colors_dir, &vars),
+            "--refresh-icons" | "--icon-set" => {
+                if let Err(error) = icons::sync_icons(&vars, &repo) {
+                    Err(std::io::Error::other(error))
+                } else {
+                    let icon_theme = icons::active_gtk_icon_theme(is_light_theme);
+                    let _ = Command::new("gsettings")
+                        .args([
+                            "set",
+                            "org.gnome.desktop.interface",
+                            "icon-theme",
+                            icon_theme,
+                        ])
+                        .status();
+                    let mut updated_vars = vars.clone();
+                    updated_vars.insert("gtk_icon_theme".to_string(), icon_theme.to_string());
+                    for (tmpl, dest) in [
+                        (
+                            "modules/features/wm/theming/.config/gtk-3.0/settings.ini.template",
+                            "modules/features/wm/theming/.config/gtk-3.0/settings.ini",
+                        ),
+                        (
+                            "modules/features/wm/theming/.config/gtk-4.0/settings.ini.template",
+                            "modules/features/wm/theming/.config/gtk-4.0/settings.ini",
+                        ),
+                    ] {
+                        let _ = render_template(&repo.join(tmpl), &repo.join(dest), &updated_vars);
+                    }
+                    let _ = Command::new("hyprctl").arg("reload").status();
+                    Ok(())
+                }
+            }
+            _ => unreachable!(),
         };
         if let Err(error) = result {
             eprintln!("Theme refresh failed: {error}");
@@ -1125,6 +1181,11 @@ fn main() {
         }
     }
 
+    // Sync custom Omarchy icon set before reloading Hyprland so titlebars pick up fresh icons.
+    if let Err(error) = icons::sync_icons(&vars, &repo) {
+        eprintln!("Could not sync icon set: {error}");
+    }
+
     // Reload services
     let _ = Command::new("gsettings")
         .arg("set")
@@ -1132,11 +1193,7 @@ fn main() {
         .arg("gtk-theme")
         .arg("apos")
         .status();
-    let icon_theme = if is_light_theme {
-        "Papirus-Light"
-    } else {
-        "Papirus-Dark"
-    };
+    let icon_theme = icons::active_gtk_icon_theme(is_light_theme);
 
     let _ = Command::new("gsettings")
         .arg("set")

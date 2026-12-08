@@ -287,6 +287,32 @@ exec = ["${repo}/modules/scripts/theme_switcher", "--toggle-glass"]
 toggle = "glass"
 
 [[items.items]]
+scope = "icons"
+label = "App Icons"
+icon = "󰀻"
+
+[[items.items.items]]
+id = "icon-set-papercraft"
+label = "Icon set · Papercraft"
+icon = "󰀻"
+keywords = "omarchy icons theme papercraft default"
+exec = ["${repo}/modules/scripts/theme_switcher", "--icon-set", "papercraft"]
+
+[[items.items.items]]
+id = "icon-set-arcade"
+label = "Icon set · Arcade"
+icon = "󰊗"
+keywords = "omarchy icons theme arcade pixel 8bit"
+exec = ["${repo}/modules/scripts/theme_switcher", "--icon-set", "arcade"]
+
+[[items.items.items]]
+id = "icon-set-original"
+label = "Icon set · Original"
+icon = "󰍹"
+keywords = "omarchy icons theme original native papirus"
+exec = ["${repo}/modules/scripts/theme_switcher", "--icon-set", "original"]
+
+[[items.items]]
 scope = "bar"
 label = "Bar & Widgets"
 icon = "󰍜"
