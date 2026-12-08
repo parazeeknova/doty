@@ -24,8 +24,11 @@ Scope {
     readonly property string barFont: "FiraCode Nerd Font"
     readonly property real barFontPointSize: 7.2
 
-    // Active window title & per-workspace window counts (for empty/floating-only pill mode)
+    // Active window title & Hyprland monitor/workspace/client snapshots (for empty/floating-only pill mode)
     property string activeWindowTitle: ""
+    property var monitorActiveWs: ({})
+    property string focusedMonitorName: ""
+    property var hyprWorkspaces: []
     property var workspaceWindowCounts: ({})
     property var workspaceTiledCounts: ({})
     property bool wsCountsReady: false
@@ -132,7 +135,7 @@ Scope {
 
     Process {
         id: wsCountsProc
-        command: ["hyprctl", "clients", "-j"]
+        command: ["sh", "-c", "hyprctl monitors -j; printf '\\n---HYPR_SPLIT---\\n'; hyprctl workspaces -j; printf '\\n---HYPR_SPLIT---\\n'; hyprctl clients -j"]
         running: false
 
         onRunningChanged: {
@@ -144,30 +147,77 @@ Scope {
 
         stdout: StdioCollector {
             onStreamFinished: {
-                try {
-                    var list = JSON.parse(this.text);
-                    var counts = {};
-                    var tiled = {};
-                    if (Array.isArray(list)) {
-                        for (var i = 0; i < list.length; i++) {
-                            var cl = list[i];
-                            if (!cl || cl.mapped === false || cl.hidden === true)
-                                continue;
-                            var wsId = (cl.workspace && typeof cl.workspace.id === "number") ? cl.workspace.id : -1;
-                            if (wsId <= 0)
-                                continue;
-                            counts[wsId] = (counts[wsId] || 0) + 1;
-                            if (!cl.floating)
-                                tiled[wsId] = (tiled[wsId] || 0) + 1;
+                var sections = this.text.split("\n---HYPR_SPLIT---\n");
+                if (sections.length >= 1) {
+                    try {
+                        var monitors = JSON.parse(sections[0]);
+                        if (Array.isArray(monitors)) {
+                            var activeMap = {};
+                            var focusedMon = "";
+                            for (var m = 0; m < monitors.length; m++) {
+                                var mon = monitors[m];
+                                if (!mon || !mon.name)
+                                    continue;
+                                if (mon.activeWorkspace && typeof mon.activeWorkspace.id === "number" && mon.activeWorkspace.id > 0)
+                                    activeMap[mon.name] = mon.activeWorkspace.id;
+                                if (mon.focused)
+                                    focusedMon = mon.name;
+                            }
+                            if (focusedMon === "" && monitors.length > 0 && monitors[0] && monitors[0].name)
+                                focusedMon = monitors[0].name;
+                            root.monitorActiveWs = activeMap;
+                            root.focusedMonitorName = focusedMon;
                         }
-                    }
-                    root.workspaceWindowCounts = counts;
-                    root.workspaceTiledCounts = tiled;
-                    if (!root.wsCountsReady) {
-                        root.wsCountsReady = true;
-                        animEnableTimer.start();
-                    }
-                } catch (e) {}
+                    } catch (e) {}
+                }
+                if (sections.length >= 2) {
+                    try {
+                        var workspaces = JSON.parse(sections[1]);
+                        if (Array.isArray(workspaces)) {
+                            var wsList = [];
+                            for (var w = 0; w < workspaces.length; w++) {
+                                var ws = workspaces[w];
+                                if (!ws || typeof ws.id !== "number" || ws.id <= 0)
+                                    continue;
+                                wsList.push({
+                                    id: ws.id,
+                                    name: String(ws.name || ws.id),
+                                    monitorName: String(ws.monitor || "")
+                                });
+                            }
+                            wsList.sort(function (a, b) {
+                                return a.id - b.id;
+                            });
+                            root.hyprWorkspaces = wsList;
+                        }
+                    } catch (e) {}
+                }
+                if (sections.length >= 3) {
+                    try {
+                        var list = JSON.parse(sections[2]);
+                        var counts = {};
+                        var tiled = {};
+                        if (Array.isArray(list)) {
+                            for (var i = 0; i < list.length; i++) {
+                                var cl = list[i];
+                                if (!cl || cl.mapped === false || cl.hidden === true)
+                                    continue;
+                                var wsId = (cl.workspace && typeof cl.workspace.id === "number") ? cl.workspace.id : -1;
+                                if (wsId <= 0)
+                                    continue;
+                                counts[wsId] = (counts[wsId] || 0) + 1;
+                                if (!cl.floating)
+                                    tiled[wsId] = (tiled[wsId] || 0) + 1;
+                            }
+                        }
+                        root.workspaceWindowCounts = counts;
+                        root.workspaceTiledCounts = tiled;
+                        if (!root.wsCountsReady) {
+                            root.wsCountsReady = true;
+                            animEnableTimer.start();
+                        }
+                    } catch (e) {}
+                }
             }
         }
     }
@@ -211,7 +261,7 @@ Scope {
                 activeWindowInitProc.running = true;
             }
 
-            if (event.name === "aposwebappvisibility" || event.name === "openwindow" || event.name === "closewindow" || event.name === "movewindow" || event.name === "movewindowv2" || event.name === "changefloatingmode" || event.name === "workspace" || event.name === "workspacev2" || event.name === "createworkspace" || event.name === "createworkspacev2" || event.name === "destroyworkspace" || event.name === "destroyworkspacev2" || event.name === "focusedmon" || event.name === "focusedmonv2") {
+            if (event.name === "aposwebappvisibility" || event.name === "openwindow" || event.name === "closewindow" || event.name === "movewindow" || event.name === "movewindowv2" || event.name === "changefloatingmode" || event.name === "workspace" || event.name === "workspacev2" || event.name === "createworkspace" || event.name === "createworkspacev2" || event.name === "destroyworkspace" || event.name === "destroyworkspacev2" || event.name === "moveworkspace" || event.name === "moveworkspacev2" || event.name === "renameworkspace" || event.name === "focusedmon" || event.name === "focusedmonv2" || event.name === "monitoradded" || event.name === "monitoraddedv2" || event.name === "monitorremoved" || event.name === "monitorremovedv2" || event.name === "configreloaded") {
                 root.requestWsCountsRefresh();
             }
         }
@@ -303,7 +353,8 @@ Scope {
         }
 
         function authorizeUpdate(path: string, mode: string): string {
-            const screen = Quickshell.screens.find(screen => screen.name === Hyprland.focusedMonitor?.name) || Quickshell.screens[0];
+            const focused = root.focusedMonitorName || Hyprland.focusedMonitor?.name;
+            const screen = Quickshell.screens.find(screen => screen.name === focused) || Quickshell.screens[0];
             if (!screen || authorization.isOpen || !authorization.acceptsPath(path))
                 return "unavailable";
             root.closeAllTooltips();
@@ -348,7 +399,7 @@ Scope {
         }
 
         function stashToggle(): void {
-            root.toggleStash(Hyprland.focusedMonitor?.name || Quickshell.screens[0]?.name || "");
+            root.toggleStash(root.focusedMonitorName || Hyprland.focusedMonitor?.name || Quickshell.screens[0]?.name || "");
         }
 
         function stashOpen(screen: string): void {
@@ -967,19 +1018,30 @@ Scope {
     }
 
     function sortedWorkspacesForMonitor(screenInfo) {
-        var all = Hyprland.workspaces.values;
-        var list = [];
-        for (var i = 0; i < all.length; i++) {
-            var ws = all[i];
-            if (!ws || ws.id <= 0)
-                continue;
-            if (!ws.monitor || !screenInfo || ws.monitor.name === screenInfo.name)
-                list.push(ws);
+        if (root.hyprWorkspaces.length > 0) {
+            var list = [];
+            for (var i = 0; i < root.hyprWorkspaces.length; i++) {
+                var ws = root.hyprWorkspaces[i];
+                if (!ws || ws.id <= 0)
+                    continue;
+                if (!ws.monitorName || !screenInfo || ws.monitorName === screenInfo.name)
+                    list.push(ws);
+            }
+            return list;
         }
-        list.sort(function (a, b) {
+        var all = Hyprland.workspaces.values;
+        var fallback = [];
+        for (var j = 0; j < all.length; j++) {
+            var hws = all[j];
+            if (!hws || hws.id <= 0)
+                continue;
+            if (!hws.monitor || !screenInfo || hws.monitor.name === screenInfo.name)
+                fallback.push(hws);
+        }
+        fallback.sort(function (a, b) {
             return a.id - b.id;
         });
-        return list;
+        return fallback;
     }
 
     function togglePopup(name, ipcMethod, extraEnv) {
@@ -1070,6 +1132,9 @@ Scope {
 
                 readonly property var hyprMonitor: Hyprland.monitorFor(modelData)
                 readonly property int activeWsId: {
+                    var monWs = root.monitorActiveWs[modelData.name];
+                    if (typeof monWs === "number" && monWs > 0)
+                        return monWs;
                     if (hyprMonitor && hyprMonitor.activeWorkspace)
                         return hyprMonitor.activeWorkspace.id;
                     if (Hyprland.focusedWorkspace)
@@ -1271,7 +1336,7 @@ Scope {
                                             onExited: leftTooltip.hideFor(leftWsItem)
                                             onClicked: {
                                                 leftTooltip.clearNow();
-                                                Hyprland.dispatch("workspace " + modelData.id);
+                                                Hyprland.dispatch("hl.dsp.focus({ workspace = " + modelData.id + " })");
                                             }
                                         }
                                     }
@@ -2005,7 +2070,7 @@ Scope {
                                             onExited: topTooltip.hideFor(topWsItem)
                                             onClicked: {
                                                 topTooltip.clearNow();
-                                                Hyprland.dispatch("workspace " + modelData.id);
+                                                Hyprland.dispatch("hl.dsp.focus({ workspace = " + modelData.id + " })");
                                             }
                                         }
                                     }
