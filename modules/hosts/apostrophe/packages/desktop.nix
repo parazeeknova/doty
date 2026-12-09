@@ -251,7 +251,7 @@
         # -- Documents --
         zathura
         zathuraPkgs.zathura_pdf_mupdf
-        libreoffice-qt
+        wpsoffice
       ];
     };
 }
