@@ -24,24 +24,29 @@
         exec ${lib.getExe forge} "$@"
       '';
 
+      forgeBuildEnvironment = ''
+        export FORGE_HOME="$TMPDIR/forge"
+        export FORGE_OFFLINE=1
+        # The sandbox root is owned by nobody. Forge's backend is pinned in the read-only store.
+        export FORGE_ALLOW_UNTRUSTED_BACKEND=1
+      '';
+
       buildApos =
         args:
         rustPackages.rustPlatform.buildRustPackage (
           args
           // {
-            preBuild = ''
-              # Keep Nixpkgs' Cargo hooks for vendoring, target flags, and installation.
-              export FORGE_HOME="$TMPDIR/forge"
-              export FORGE_OFFLINE=1
-              # The sandbox root is owned by nobody. Forge's backend is pinned in the read-only store.
-              export FORGE_ALLOW_UNTRUSTED_BACKEND=1
-              export PATH="${lib.makeBinPath [ forgeCargo ]}:$PATH"
-            ''
-            + lib.optionalString (builtins.elem pkgs.sqlite (args.buildInputs or [ ])) ''
-              # Keep system SQLite discoverable in Forge-linked binaries and test executables.
-              export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-Wl,-rpath,${lib.getLib pkgs.sqlite}/lib"
-            ''
-            + (args.preBuild or "");
+            preBuild =
+              forgeBuildEnvironment
+              + ''
+                # Keep Nixpkgs' Cargo hooks for vendoring, target flags, and installation.
+                export PATH="${lib.makeBinPath [ forgeCargo ]}:$PATH"
+              ''
+              + lib.optionalString (builtins.elem pkgs.sqlite (args.buildInputs or [ ])) ''
+                # Keep system SQLite discoverable in Forge-linked binaries and test executables.
+                export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-Wl,-rpath,${lib.getLib pkgs.sqlite}/lib"
+              ''
+              + (args.preBuild or "");
           }
         );
     in
@@ -169,13 +174,28 @@
         pkgs.runCommandCC "apos"
           {
             nativeBuildInputs = [
-              rustPackages.rustc
+              forge
               pkgs.makeWrapper
             ];
           }
           ''
-            mkdir -p "$out/bin"
-            APOS_VERSION=${lib.escapeShellArg aposVersion} rustc --edition=2024 -C opt-level=2 ${src}/rebuild.rs -o "$out/bin/apos"
+            ${forgeBuildEnvironment}
+            # Build the standalone launcher without the desktop workspace's dependencies.
+            cat > Cargo.toml <<'EOF'
+            [package]
+            name = "apos"
+            version = ${builtins.toJSON aposVersion}
+            edition = "2024"
+
+            [[bin]]
+            name = "apos"
+            path = "${src}/rebuild.rs"
+
+            [profile.release]
+            opt-level = 2
+            EOF
+            APOS_VERSION=${lib.escapeShellArg aposVersion} forge build --offline --release --target-dir target
+            install -Dm755 target/release/apos "$out/bin/apos"
             ln -s ${self.packages.${system}.apos-log}/bin/apos-log "$out/bin/apos-log"
             ln -s ${self.packages.${system}.apos-desktop}/bin/apos-desktop "$out/bin/apos-desktop"
             ln -s ${self.packages.${system}.apos-desktop}/share "$out/share"
