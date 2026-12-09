@@ -45,8 +45,8 @@ impl Projection {
         for line in lines {
             let mut path = Vec::new();
             let mut previous: Option<(f64, f64, f64)> = None;
-            for coordinate in line.chunks_exact(2) {
-                let point = self.point(coordinate[1], coordinate[0]);
+            for &[longitude, latitude] in line.as_chunks::<2>().0 {
+                let point = self.point(latitude, longitude);
                 if let Some(last) = previous
                     && (last.2 >= 0.0) != (point.2 >= 0.0)
                 {
@@ -79,8 +79,8 @@ impl Projection {
             .filter_map(|ring| {
                 let mut points = Vec::new();
                 let mut previous = self.point(ring[ring.len() - 1], ring[ring.len() - 2]);
-                for coordinate in ring.chunks_exact(2) {
-                    let point = self.point(coordinate[1], coordinate[0]);
+                for &[longitude, latitude] in ring.as_chunks::<2>().0 {
+                    let point = self.point(latitude, longitude);
                     if (previous.2 >= 0.0) != (point.2 >= 0.0) {
                         let t = previous.2 / (previous.2 - point.2);
                         let x = previous.0 + (point.0 - previous.0) * t;

@@ -712,6 +712,24 @@ fn activate(action: Action, system: &Path) -> Result {
     Ok(())
 }
 
+fn deployment_action(action: Action, system: &Path) -> Action {
+    if action == Action::Switch
+        && let (Ok(loaded), Ok(target)) = (
+            fs::read_to_string("/sys/module/nvidia/version"),
+            fs::read_to_string(system.join("nvidia-driver-version")),
+        )
+        && loaded.trim() != target.trim()
+    {
+        step(&format!(
+            "NVIDIA driver changes from {} to {}. Restart to load the new driver.",
+            loaded.trim(),
+            target.trim(),
+        ));
+        return Action::Boot;
+    }
+    action
+}
+
 fn deploy_system(action: Action, system: &Path) -> Result {
     let previous_hyprland = fs::canonicalize("/run/current-system/sw/bin/Hyprland").ok();
     let boot = action == Action::Boot;
@@ -1167,8 +1185,9 @@ fn maintain(options: &Options, git_dir: &Path) -> Result {
         detail(&system.display().to_string());
         return Ok(());
     }
-    let activation = deploy_system(options.deploy, &system);
-    if options.deploy == Action::Boot {
+    let action = deployment_action(options.deploy, &system);
+    let activation = deploy_system(action, &system);
+    if action == Action::Boot {
         activation?;
         detail(&system.display().to_string());
         return Ok(());
@@ -1289,7 +1308,7 @@ fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
         action => {
             let system = build(&options, git_dir)?;
             progress::target(&system);
-            deploy_system(action, &system)?;
+            deploy_system(deployment_action(action, &system), &system)?;
         }
     }
     step(&format!("Done in {:.1}s", start.elapsed().as_secs_f64()));

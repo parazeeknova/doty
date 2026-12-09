@@ -829,6 +829,33 @@ keywords = "terminal sessionizer tmux project switch"
 exec = ["kitty", "bash", "${repo}/modules/scripts/tmux-sessionizer"]
 
 [[items]]
+scope = "android-devices"
+label = "Android Devices"
+icon = ""
+keywords = "waydroid android studio emulator avd phone tablet"
+
+[[items.items]]
+id = "launch-waydroid"
+label = "Waydroid"
+icon = ""
+keywords = "android container"
+exec = ["waydroid", "first-launch"]
+
+[[items.items]]
+id = "launch-android-phone"
+label = "Pixel 10 Pro"
+icon = ""
+keywords = "android studio emulator avd phone mobile"
+exec = ["apos-android-emulator", "phone"]
+
+[[items.items]]
+id = "launch-android-tablet"
+label = "Medium Tablet"
+icon = ""
+keywords = "android studio emulator avd tablet"
+exec = ["apos-android-emulator", "tablet"]
+
+[[items]]
 scope = "time-help"
 label = "Time & Help"
 icon = "󰋖"

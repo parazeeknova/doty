@@ -307,6 +307,10 @@
         nvidiaPersistenced = true;
       };
 
+      system.systemBuilderCommands = ''
+        printf '%s\n' ${lib.escapeShellArg config.hardware.nvidia.package.version} > "$out/nvidia-driver-version"
+      '';
+
       # Limit simultaneous build jobs and each job's advertised thread count.
       nix.settings.max-jobs = 4;
       nix.settings.cores = 4;

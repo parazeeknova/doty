@@ -1,5 +1,5 @@
 -- luacheck: globals Conf Json State ImplMetadata Log ObjectManager Interest Constraint
--- luacheck: globals SimpleEventHook EventInterest LocalModule Pod Script Features Core
+-- luacheck: globals SimpleEventHook EventInterest LocalModule Pod Script Features Core Plugin
 
 local utils = require("common-utils")
 local linking = require("linking-utils")
@@ -43,6 +43,8 @@ local jack_route
 local jack_override
 local onboard_sink_name
 local startup_ready = false
+local mixer = Plugin.find("mixer-api")
+local analog_volumes = {}
 local log = Log.open_topic("apos-audio")
 local first_slot = 64
 local clear_slots = 10
@@ -386,6 +388,65 @@ local function selection(node)
 	return route, key, profile, graphs, shared == true
 end
 
+local function sync_analog_volume(id, route)
+	if not route then
+		analog_volumes[id] = nil
+		return
+	end
+	if not startup_ready then
+		return
+	end
+
+	local previous = analog_volumes[id]
+	local entry = previous
+	if not entry or entry.route ~= route then
+		entry = { route = route }
+		analog_volumes[id] = entry
+	end
+
+	local info = mixer:call("get-volume", id)
+	local volume = info and info.volume
+	if not volume then
+		return
+	end
+
+	local key = "volume." .. route
+	if not entry.initialized then
+		-- The mixer uses linear gain. The desktop displays its cube root.
+		local target = tonumber(saved[key])
+		if not target then
+			if route == "aux" then
+				target = 0.15 ^ 3
+			else
+				target = previous and 0.40 ^ 3 or volume
+			end
+		end
+
+		entry.initialized = true
+		local needs_restore = math.abs(volume - target) > 1e-6
+		if needs_restore or (previous and previous.target) then
+			if mixer:call("set-volume", id, target + 0.0) and needs_restore then
+				entry.target = target
+				return
+			end
+		end
+	end
+
+	-- A route change requests an asynchronous mixer update. Only remember the
+	-- new route's volume once that update arrives.
+	if entry.target then
+		if math.abs(volume - entry.target) > 1e-6 then
+			return
+		end
+		entry.target = nil
+	end
+	local remembered = tonumber(saved[key])
+	if not remembered or math.abs(volume - remembered) > 1e-6 then
+		saved[key] = tostring(volume)
+		state:save_after_timeout(saved)
+	end
+end
+
 local function valid_overdrive(value)
 	return value == "off" or value == "25" or value == "50"
 end
@@ -683,6 +744,7 @@ end
 
 local function apply(node)
 	local route, state_key, base_profile, graphs, shared = selection(node)
+	sync_analog_volume(node["bound-id"], shared and route or nil)
 	if not route then
 		return
 	end
@@ -1145,6 +1207,7 @@ end)
 nodes:connect("object-removed", function(_, node)
 	local name = node.properties["node.name"]
 	if name then
+		analog_volumes[node["bound-id"]] = nil
 		unload_loudness(name)
 		unload_surround(name)
 		applied[name] = nil
@@ -1153,6 +1216,13 @@ nodes:connect("object-removed", function(_, node)
 		if onboard_sink_name == name then
 			onboard_sink_name = nil
 		end
+	end
+end)
+
+mixer:connect("changed", function(_, id)
+	local entry = analog_volumes[id]
+	if entry then
+		sync_analog_volume(id, entry.route)
 	end
 end)
 
@@ -1301,6 +1371,10 @@ metadata:activate(Features.ALL, function(_, error)
 	evaluate_auto_streams()
 	Core.timeout_add(1500, function()
 		startup_ready = true
+		for node in nodes:iterate() do
+			local route, shared = endpoint(node)
+			sync_analog_volume(node["bound-id"], shared and route or nil)
+		end
 		return false
 	end)
 	Script:finish_activation()

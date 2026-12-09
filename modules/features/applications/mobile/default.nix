@@ -7,6 +7,39 @@
       ...
     }:
     let
+      android-emulator = pkgs.writeShellApplication {
+        name = "apos-android-emulator";
+        runtimeInputs = [ pkgs.libnotify ];
+        text = ''
+          case "''${1:-}" in
+            phone) avd=Pixel_10_Pro ;;
+            tablet) avd=Medium_Tablet ;;
+            *) echo "Usage: apos-android-emulator {phone|tablet}" >&2; exit 2 ;;
+          esac
+
+          export ANDROID_HOME="''${ANDROID_HOME:-''${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          emulator="$ANDROID_HOME/emulator/emulator"
+          if [[ ! -x "$emulator" ]]; then
+            notify-send "Android Emulator" "Install the emulator in Android Studio's SDK Manager."
+            exit 1
+          fi
+
+          # The SDK's QEMU and Qt subprocesses load libraries from the host.
+          export LD_LIBRARY_PATH="${
+            lib.makeLibraryPath [
+              pkgs.libpng
+              pkgs.libbsd
+            ]
+          }:/run/current-system/sw/share/nix-ld/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export QT_QPA_PLATFORM=xcb
+          if ! "$emulator" -avd "$avd" -accel on -gpu host; then
+            notify-send "Android Emulator" "Could not launch $avd. Check the device in Android Studio."
+            exit 1
+          fi
+        '';
+      };
+
       android-fhs = pkgs.buildFHSEnv {
         name = "android-fhs";
         targetPkgs =
@@ -57,6 +90,7 @@
         watchman
         eas-cli
         android-fhs
+        android-emulator
       ];
 
       environment.sessionVariables = {

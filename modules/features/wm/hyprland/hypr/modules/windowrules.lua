@@ -414,14 +414,26 @@ hl.window_rule({
 hl.window_rule({
 	name = "android-emulator-clean",
 	match = {
-		class = "^Emulator$",
+		initial_class = "^(Emulator|emulator)$",
 	},
 	float = true,
+	center = true,
 	border_size = 0,
 	rounding = 0,
 	no_blur = true,
 	no_shadow = true,
 	opacity = "1.0 override 1.0 override",
+})
+
+hl.window_rule({
+	name = "waydroid-floating",
+	match = {
+		initial_class = "^[Ww]aydroid$",
+	},
+	float = true,
+	size = { 1100, 720 },
+	center = true,
+	suppress_event = "fullscreen maximize",
 })
 
 -- Set starting width for browsers in scrolling layout

@@ -720,6 +720,7 @@
                     name = "apos-audio-profiles.lua";
                     type = "script/lua";
                     provides = "custom.apos-audio-profiles";
+                    requires = [ "api.mixer" ];
                   }
                 ];
                 "wireplumber.profiles".main."custom.apos-audio-profiles" = "required";

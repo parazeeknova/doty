@@ -893,7 +893,7 @@ pub fn run(args: &[String]) -> Result {
         }
         [action, name, flags @ ..]
             if action == "keys"
-                && (flags.is_empty() || flags == &["--print"] || flags == &["--json"]) =>
+                && (flags.is_empty() || flags == ["--print"] || flags == ["--json"]) =>
         {
             let (bindings, raw) = match name.as_str() {
                 "tmux" => {
@@ -913,7 +913,7 @@ pub fn run(args: &[String]) -> Result {
                 "fish" => (fish_keys()?, None),
                 _ => return Err("Choose tmux, herdr, or fish".into()),
             };
-            if flags == &["--json"] {
+            if flags == ["--json"] {
                 println!("{}", serde_json::to_string(&bindings)?);
             } else {
                 let labels = match raw {
