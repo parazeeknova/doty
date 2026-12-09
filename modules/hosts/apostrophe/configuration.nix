@@ -357,6 +357,7 @@
 
       # -- Misc --
       nixpkgs.config.allowUnfree = true;
+      environment.sessionVariables.NIXPKGS_ALLOW_UNFREE = "1";
       nixpkgs.config.android_sdk.accept_license = true;
       nixpkgs.config.permittedInsecurePackages = [
         "electron-40.10.5"
