@@ -50,14 +50,25 @@
       # If installation storage declares encrypted disk swap, use it with the
       # NixOS zswap defaults instead of compressing the same pages twice.
       boot.zswap.enable = config.swapDevices != [ ];
-      boot.kernelParams = lib.optional config.zramSwap.enable "zswap.enabled=0";
+      boot.kernelParams = (lib.optional config.zramSwap.enable "zswap.enabled=0") ++ [
+        # Enable EFI pstore so panics/lockup traces survive a hard freeze for
+        # systemd-pstore to archive and unlink from UEFI NVRAM on next boot.
+        # Keep panic=0 (no auto-reboot) to avoid filling limited efivarfs on
+        # a boot-time panic loop.
+        "efi_pstore.pstore_disable=0"
+        "nmi_watchdog=panic,1"
+        "softlockup_panic=1"
+      ];
       boot.kernel.sysctl."vm.swappiness" = lib.mkIf config.zramSwap.enable 100;
 
       systemd.oomd.enable = true;
 
-      # Keep a short record leading up to a machine freeze and allow SysRq
-      # diagnostic dumps from the keyboard in addition to filesystem sync.
+      # Keep a short record leading up to a machine freeze, panic on CPU
+      # lockups so efi_pstore captures a trace, and allow SysRq diagnostic
+      # dumps from the keyboard in addition to filesystem sync.
       boot.kernel.sysctl."kernel.sysrq" = 24;
+      boot.kernel.sysctl."kernel.hardlockup_panic" = 1;
+      boot.kernel.sysctl."kernel.softlockup_panic" = 1;
       services.journald.settings.Journal = {
         Storage = "persistent";
         SystemMaxUse = "512M";
