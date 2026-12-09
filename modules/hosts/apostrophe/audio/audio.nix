@@ -660,7 +660,20 @@
               pkgs.deepfilternet
               pkgs.rnnoise-plugin.ladspa
             ];
-            configPackages = lib.optional audio.speakerTuning dolbyGraphs;
+            configPackages = lib.optionals audio.speakerTuning [
+              dolbyGraphs
+              # WirePlumber 0.5.19 keeps JSON quotes in component dependency names.
+              (pkgs.writeTextDir "share/wireplumber/wireplumber.conf.d/60-apos-audio-component.conf" ''
+                wireplumber.components = [
+                  {
+                    name = apos-audio-profiles.lua
+                    type = script/lua
+                    provides = custom.apos-audio-profiles
+                    requires = [ api.mixer ]
+                  }
+                ]
+              '')
+            ];
             extraScripts."apos-audio-profiles.lua" = lib.mkIf audio.speakerTuning (
               builtins.readFile ./wireplumber/fx707zm_profiles.lua
             );
@@ -715,14 +728,6 @@
                 };
               };
               "60-apos-fx707zm-speakers" = lib.mkIf audio.speakerTuning {
-                "wireplumber.components" = [
-                  {
-                    name = "apos-audio-profiles.lua";
-                    type = "script/lua";
-                    provides = "custom.apos-audio-profiles";
-                    requires = [ "api.mixer" ];
-                  }
-                ];
                 "wireplumber.profiles".main."custom.apos-audio-profiles" = "required";
                 "apos.audio.config" = {
                   inherit cmediaJackEnabled;
