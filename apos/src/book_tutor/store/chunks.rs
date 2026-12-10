@@ -1,0 +1,344 @@
+//! Structure-aware hierarchical chunking.
+//!
+//! Blocks keep their document structure: a *section* (parent) chunk per
+//! heading section, and *child* chunks of at most ~380 words that never
+//! split a heading, code block, or table row. Children carry their
+//! heading path and anchor span; parents are expanded into the tutor
+//! context when a child matches.
+
+use crate::book_tutor::extract::{BlockKind, ExtractedBook};
+
+pub const CHILD_MAX_WORDS: usize = 380;
+pub const PARENT_MAX_WORDS: usize = 1_600;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChunkDraft {
+    pub ord_start: u64,
+    pub ord_end: u64,
+    pub label: String,
+    pub heading_path: String,
+    pub kind: String,
+    pub text: String,
+    /// Index into the returned vec of the parent section chunk (None for parents).
+    pub parent_index: Option<usize>,
+    pub is_parent: bool,
+}
+
+fn word_count(text: &str) -> usize {
+    text.split_whitespace().count()
+}
+
+fn split_sentences(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    for sentence in text.split_inclusive(|c: char| c == '.' || c == '!' || c == '?') {
+        current.push_str(sentence);
+        if word_count(&current) >= 40 {
+            out.push(current.trim().to_string());
+            current.clear();
+        }
+    }
+    if !current.trim().is_empty() {
+        out.push(current.trim().to_string());
+    }
+    out
+}
+
+struct Section {
+    heading_path: Vec<String>,
+    ord_start: u64,
+    ord_end: u64,
+    label: String,
+    blocks: Vec<(BlockKind, String, u64, String)>,
+}
+
+impl Section {
+    fn words(&self) -> usize {
+        self.blocks.iter().map(|b| word_count(&b.1)).sum()
+    }
+}
+
+pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
+    // 1. group blocks into sections split at headings and oversize
+    let mut sections: Vec<Section> = Vec::new();
+    let mut path: Vec<String> = Vec::new();
+    let mut current: Option<Section> = None;
+
+    let flush = |current: &mut Option<Section>, sections: &mut Vec<Section>| {
+        if let Some(section) = current.take() {
+            if !section.blocks.is_empty() {
+                sections.push(section);
+            }
+        }
+    };
+
+    for block in &book.blocks {
+        match &block.kind {
+            BlockKind::Heading(level) => {
+                let level = (*level as usize).max(1);
+                path.truncate(level - 1);
+                while path.len() < level - 1 {
+                    path.push(String::new());
+                }
+                path.push(block.text.clone());
+                flush(&mut current, &mut sections);
+                current = Some(Section {
+                    heading_path: path.clone(),
+                    ord_start: block.ord,
+                    ord_end: block.ord,
+                    label: block.label.clone(),
+                    blocks: Vec::new(),
+                });
+            }
+            _ => {
+                if current.is_none() {
+                    current = Some(Section {
+                        heading_path: path.clone(),
+                        ord_start: block.ord,
+                        ord_end: block.ord,
+                        label: block.label.clone(),
+                        blocks: Vec::new(),
+                    });
+                }
+                let section = current.as_mut().unwrap();
+                section.ord_end = block.ord;
+                section.blocks.push((
+                    block.kind.clone(),
+                    block.text.clone(),
+                    block.ord,
+                    block.label.clone(),
+                ));
+                if section.words() >= PARENT_MAX_WORDS || section.blocks.len() >= 60 {
+                    flush(&mut current, &mut sections);
+                }
+            }
+        }
+    }
+    flush(&mut current, &mut sections);
+
+    // 2. emit parent then children per section
+    let mut drafts: Vec<ChunkDraft> = Vec::new();
+    for section in &sections {
+        let heading_path = section
+            .heading_path
+            .iter()
+            .filter(|p| !p.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" › ");
+        let parent_index = drafts.len();
+        let parent_text = section
+            .blocks
+            .iter()
+            .map(|b| b.1.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        drafts.push(ChunkDraft {
+            ord_start: section.ord_start,
+            ord_end: section.ord_end,
+            label: section.label.clone(),
+            heading_path: heading_path.clone(),
+            kind: "section".to_string(),
+            text: parent_text,
+            parent_index: None,
+            is_parent: true,
+        });
+
+        let mut buffer: Vec<(BlockKind, String, u64, String)> = Vec::new();
+        let mut buffer_words = 0usize;
+        let emit = |drafts: &mut Vec<ChunkDraft>,
+                    buffer: &mut Vec<(BlockKind, String, u64, String)>,
+                    buffer_words: &mut usize,
+                    heading_path: &str,
+                    parent_index: usize| {
+            if buffer.is_empty() {
+                return;
+            }
+            let text = buffer
+                .iter()
+                .map(|b| b.1.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let first = &buffer[0];
+            let last = buffer.last().unwrap();
+            let kind = buffer
+                .iter()
+                .find(|b| b.0 != BlockKind::Paragraph)
+                .map(|b| kind_name(&b.0).to_string())
+                .unwrap_or_else(|| "paragraph".to_string());
+            drafts.push(ChunkDraft {
+                ord_start: first.2,
+                ord_end: last.2,
+                label: first.3.clone(),
+                heading_path: heading_path.to_string(),
+                kind,
+                text,
+                parent_index: Some(parent_index),
+                is_parent: false,
+            });
+            buffer.clear();
+            *buffer_words = 0;
+        };
+
+        for block in &section.blocks {
+            let (kind, text, _, _) = block;
+            let words = word_count(text);
+            let atomic = matches!(kind, BlockKind::Code | BlockKind::Table);
+            if atomic {
+                if !buffer.is_empty() && buffer_words + words > CHILD_MAX_WORDS {
+                    emit(
+                        &mut drafts,
+                        &mut buffer,
+                        &mut buffer_words,
+                        &heading_path,
+                        parent_index,
+                    );
+                }
+                buffer.push(block.clone());
+                buffer_words += words;
+                // oversize atomic blocks stay whole (code must never split)
+                if buffer_words >= CHILD_MAX_WORDS {
+                    emit(
+                        &mut drafts,
+                        &mut buffer,
+                        &mut buffer_words,
+                        &heading_path,
+                        parent_index,
+                    );
+                }
+                continue;
+            }
+            if words > CHILD_MAX_WORDS {
+                emit(
+                    &mut drafts,
+                    &mut buffer,
+                    &mut buffer_words,
+                    &heading_path,
+                    parent_index,
+                );
+                for sentence_piece in split_sentences(text) {
+                    let piece_words = word_count(&sentence_piece);
+                    if piece_words > CHILD_MAX_WORDS {
+                        drafts.push(ChunkDraft {
+                            ord_start: block.2,
+                            ord_end: block.2,
+                            label: block.3.clone(),
+                            heading_path: heading_path.clone(),
+                            kind: kind_name(kind).to_string(),
+                            text: sentence_piece,
+                            parent_index: Some(parent_index),
+                            is_parent: false,
+                        });
+                    } else {
+                        if buffer_words + piece_words > CHILD_MAX_WORDS {
+                            emit(
+                                &mut drafts,
+                                &mut buffer,
+                                &mut buffer_words,
+                                &heading_path,
+                                parent_index,
+                            );
+                        }
+                        buffer.push((kind.clone(), sentence_piece, block.2, block.3.clone()));
+                        buffer_words += piece_words;
+                    }
+                }
+                continue;
+            }
+            if !buffer.is_empty() && buffer_words + words > CHILD_MAX_WORDS {
+                emit(
+                    &mut drafts,
+                    &mut buffer,
+                    &mut buffer_words,
+                    &heading_path,
+                    parent_index,
+                );
+            }
+            buffer.push(block.clone());
+            buffer_words += words;
+        }
+        emit(
+            &mut drafts,
+            &mut buffer,
+            &mut buffer_words,
+            &heading_path,
+            parent_index,
+        );
+    }
+    drafts
+}
+
+pub fn kind_name(kind: &BlockKind) -> &'static str {
+    match kind {
+        BlockKind::Heading(_) => "heading",
+        BlockKind::Paragraph => "paragraph",
+        BlockKind::Code => "code",
+        BlockKind::Table => "table",
+        BlockKind::ListItem => "list",
+        BlockKind::FigureCaption => "figure",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::book_tutor::extract::{BlockKind as K, ExtractedBook, RawBlock};
+
+    fn block(kind: K, text: &str, ord: u64, label: &str) -> RawBlock {
+        RawBlock {
+            kind,
+            text: text.to_string(),
+            ord,
+            label: label.to_string(),
+        }
+    }
+
+    #[test]
+    fn chunking_keeps_structure_and_spans() {
+        let mut book = ExtractedBook::default();
+        book.blocks = vec![
+            block(K::Heading(1), "Chapter 1", 1, "1"),
+            block(K::Paragraph, "intro text here", 1, "1"),
+            block(K::Heading(2), "Pointers", 2, "2"),
+            block(K::Code, "int *p = &x;", 2, "2"),
+            block(K::Paragraph, "more text", 3, "3"),
+        ];
+        let drafts = chunk_book(&book);
+        let parents: Vec<_> = drafts.iter().filter(|d| d.is_parent).collect();
+        let children: Vec<_> = drafts.iter().filter(|d| !d.is_parent).collect();
+        assert_eq!(parents.len(), 2);
+        assert!(parents[0].text.contains("intro text here"));
+        assert!(children.iter().any(|c| c.heading_path.contains("Pointers")));
+        assert!(
+            children
+                .iter()
+                .any(|c| c.kind == "code" && c.text.contains("int *p"))
+        );
+        let pointer_child = children
+            .iter()
+            .find(|c| c.heading_path.contains("Pointers"))
+            .unwrap();
+        assert_eq!(pointer_child.label, "2");
+        assert_eq!(pointer_child.ord_start, 2);
+    }
+
+    #[test]
+    fn oversize_paragraph_splits_at_sentences() {
+        let sentence = "This is one sufficiently long sentence for testing chunk splits. ";
+        let mut book = ExtractedBook::default();
+        book.blocks = vec![
+            block(K::Heading(1), "Long", 1, "1"),
+            block(K::Paragraph, &sentence.repeat(200), 1, "1"),
+        ];
+        let drafts = chunk_book(&book);
+        let children: Vec<_> = drafts.iter().filter(|d| !d.is_parent).collect();
+        assert!(children.len() > 1);
+        for child in &children {
+            assert!(
+                word_count(&child.text) <= CHILD_MAX_WORDS + 20,
+                "{}",
+                child.text.len()
+            );
+        }
+    }
+}

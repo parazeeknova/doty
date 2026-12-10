@@ -1,0 +1,742 @@
+//! SQLite store (bundled rusqlite, WAL): books, anchors, chunks with
+//! FTS5 + int8 vectors, the global concept registry with prerequisite
+//! edges, sessions/messages, the append-only event log that feeds
+//! memory projections, per-concept BKT state, preferences, and hint
+//! ladder state. One database file; no server, no container.
+pub mod chunks;
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use anyhow::{Result, anyhow};
+use rusqlite::{Connection, params};
+
+use crate::book_tutor::store::chunks::ChunkDraft;
+
+pub struct Store {
+    conn: Connection,
+}
+
+#[derive(Debug, Clone)]
+pub struct BookRow {
+    pub id: i64,
+    pub title: String,
+    pub author: String,
+    pub format: String,
+    pub source_path: String,
+    pub content_hash: String,
+    pub current_ord: u64,
+    pub anchor_count: i64,
+    pub chunk_count: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ChunkRow {
+    pub id: i64,
+    pub book_id: i64,
+    pub parent_id: Option<i64>,
+    pub ord_start: u64,
+    pub ord_end: u64,
+    pub label: String,
+    pub heading_path: String,
+    pub kind: String,
+    pub text: String,
+    /// (quantized int8 payload, dequantization scale); None for parents.
+    pub embedding: Option<(Vec<i8>, f32)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConceptRow {
+    pub id: i64,
+    pub name: String,
+    pub introduced_ord: u64,
+    pub introduced_label: String,
+    pub p_known: f64,
+    pub observations: i64,
+}
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS books (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL DEFAULT '',
+    format TEXT NOT NULL,
+    source_path TEXT NOT NULL,
+    content_hash TEXT NOT NULL UNIQUE,
+    current_ord INTEGER NOT NULL DEFAULT 1,
+    imported_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS anchors (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    ord INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    PRIMARY KEY (book_id, ord)
+);
+CREATE TABLE IF NOT EXISTS chunks (
+    id INTEGER PRIMARY KEY,
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    parent_id INTEGER REFERENCES chunks(id) ON DELETE CASCADE,
+    ord_start INTEGER NOT NULL,
+    ord_end INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    heading_path TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL,
+    embedding BLOB,
+    emb_scale REAL
+);
+CREATE INDEX IF NOT EXISTS idx_chunks_book_kind ON chunks(book_id, kind);
+CREATE INDEX IF NOT EXISTS idx_chunks_book_ord ON chunks(book_id, ord_start);
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+    text, heading_path, book_id UNINDEXED
+);
+CREATE TABLE IF NOT EXISTS concepts (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_norm TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS book_concepts (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    concept_id INTEGER NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
+    introduced_ord INTEGER NOT NULL,
+    introduced_label TEXT NOT NULL,
+    PRIMARY KEY (book_id, concept_id)
+);
+CREATE TABLE IF NOT EXISTS concept_edges (
+    concept_id INTEGER NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
+    prereq_id INTEGER NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
+    source TEXT NOT NULL,
+    PRIMARY KEY (concept_id, prereq_id)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY,
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY,
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    body TEXT NOT NULL,
+    citations_json TEXT NOT NULL DEFAULT '[]',
+    hint_level INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    ts TEXT NOT NULL DEFAULT (datetime('now')),
+    kind TEXT NOT NULL,
+    book_id INTEGER,
+    concept_id INTEGER,
+    payload_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS bkt (
+    concept_id INTEGER PRIMARY KEY REFERENCES concepts(id) ON DELETE CASCADE,
+    p_known REAL NOT NULL,
+    observations INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS preferences (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'explicit'
+);
+CREATE TABLE IF NOT EXISTS hint_state (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    concept_id INTEGER NOT NULL DEFAULT 0,
+    level INTEGER NOT NULL,
+    PRIMARY KEY (session_id, concept_id)
+);
+"#;
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self { conn })
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self { conn })
+    }
+
+    // ---- books -------------------------------------------------------
+
+    pub fn upsert_book(
+        &self,
+        title: &str,
+        author: &str,
+        format: &str,
+        source_path: &str,
+        content_hash: &str,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO books (title, author, format, source_path, content_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(content_hash) DO UPDATE SET title=excluded.title,
+                 author=excluded.author, source_path=excluded.source_path",
+            params![title, author, format, source_path, content_hash],
+        )?;
+        self.book_id_by_hash(content_hash)
+    }
+
+    fn book_id_by_hash(&self, hash: &str) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT id FROM books WHERE content_hash = ?1",
+            params![hash],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn get_book(&self, id: i64) -> Result<BookRow> {
+        self.conn
+            .query_row(
+                "SELECT b.id, b.title, b.author, b.format, b.source_path, b.content_hash,
+                    b.current_ord,
+                    (SELECT COUNT(*) FROM anchors a WHERE a.book_id = b.id),
+                    (SELECT COUNT(*) FROM chunks c WHERE c.book_id = b.id)
+             FROM books b WHERE b.id = ?1",
+                params![id],
+                row_to_book,
+            )
+            .map_err(|_| anyhow!("no book with id {id}"))
+    }
+
+    pub fn list_books(&self) -> Result<Vec<BookRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT b.id, b.title, b.author, b.format, b.source_path, b.content_hash,
+                    b.current_ord,
+                    (SELECT COUNT(*) FROM anchors a WHERE a.book_id = b.id),
+                    (SELECT COUNT(*) FROM chunks c WHERE c.book_id = b.id)
+             FROM books b ORDER BY b.title",
+        )?;
+        let rows = stmt.query_map([], row_to_book)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn set_cursor(&self, book_id: i64, ord: u64) -> Result<String> {
+        let label: String = self
+            .conn
+            .query_row(
+                "SELECT label FROM anchors WHERE book_id = ?1 AND ord = ?2",
+                params![book_id, ord as i64],
+                |row| row.get(0),
+            )
+            .map_err(|_| anyhow!("book {book_id} has no anchor at position {ord}"))?;
+        self.conn.execute(
+            "UPDATE books SET current_ord = ?2 WHERE id = ?1",
+            params![book_id, ord as i64],
+        )?;
+        Ok(label)
+    }
+
+    /// Resolve a user-supplied cursor label (printed folio like "120" or
+    /// "xiv", PDF page number, or anchor label) to an ordinal.
+    pub fn resolve_anchor(&self, book_id: i64, label: &str) -> Result<Option<u64>> {
+        let label = label.trim();
+        if let Ok(ord) = self.conn.query_row(
+            "SELECT ord FROM anchors WHERE book_id = ?1 AND label = ?2",
+            params![book_id, label],
+            |row| row.get::<_, i64>(0),
+        ) {
+            return Ok(Some(ord as u64));
+        }
+        if let Ok(n) = label.parse::<u64>() {
+            // treat bare numbers as printed folio first (already tried via
+            // label), then as PDF position
+            if self.conn.query_row(
+                "SELECT COUNT(*) FROM anchors WHERE book_id = ?1 AND ord = ?2",
+                params![book_id, n as i64],
+                |row| row.get::<_, i64>(0),
+            )? > 0
+            {
+                return Ok(Some(n));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn anchors(&self, book_id: i64) -> Result<Vec<(u64, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT ord, label FROM anchors WHERE book_id = ?1 ORDER BY ord")?;
+        let rows = stmt.query_map(params![book_id], |row| {
+            Ok((row.get::<_, i64>(0)? as u64, row.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    // ---- content replacement (ingest) --------------------------------
+
+    /// Replace anchors/chunks for a book in one transaction. Embeddings
+    /// arrive aligned with `drafts` (None for parents or hash mode off).
+    pub fn replace_content(
+        &self,
+        book_id: i64,
+        anchors: &[(u64, String)],
+        drafts: &[ChunkDraft],
+        embeddings: &[Option<Vec<f32>>],
+    ) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM chunks_fts WHERE book_id = ?1",
+            params![book_id],
+        )?;
+        tx.execute("DELETE FROM chunks WHERE book_id = ?1", params![book_id])?;
+        tx.execute("DELETE FROM anchors WHERE book_id = ?1", params![book_id])?;
+        tx.execute(
+            "DELETE FROM book_concepts WHERE book_id = ?1",
+            params![book_id],
+        )?;
+
+        for (ord, label) in anchors {
+            tx.execute(
+                "INSERT INTO anchors (book_id, ord, label) VALUES (?1, ?2, ?3)",
+                params![book_id, *ord as i64, label],
+            )?;
+        }
+
+        let mut ids: Vec<i64> = Vec::with_capacity(drafts.len());
+        for draft in drafts {
+            let (blob, scale) = match embeddings.get(ids.len()) {
+                Some(Some(vector)) => {
+                    let (bytes, scale) = quantize(vector);
+                    (Some(bytes), Some(scale))
+                }
+                _ => (None, None),
+            };
+            tx.execute(
+                "INSERT INTO chunks (book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale)
+                 VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    book_id,
+                    draft.ord_start as i64,
+                    draft.ord_end as i64,
+                    draft.label,
+                    draft.heading_path,
+                    draft.kind,
+                    draft.text,
+                    blob,
+                    scale
+                ],
+            )?;
+            ids.push(tx.last_insert_rowid());
+        }
+        for (i, draft) in drafts.iter().enumerate() {
+            if let Some(parent) = draft.parent_index {
+                tx.execute(
+                    "UPDATE chunks SET parent_id = ?2 WHERE id = ?1",
+                    params![ids[i], ids[parent]],
+                )?;
+            }
+        }
+        // external-content FTS5: rebuild rows for this book
+        tx.execute(
+            "INSERT INTO chunks_fts(rowid, text, heading_path, book_id)
+             SELECT id, text, heading_path, book_id FROM chunks WHERE book_id = ?1",
+            params![book_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn chunk(&self, id: i64) -> Result<ChunkRow> {
+        self.conn.query_row(
+            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale
+             FROM chunks WHERE id = ?1",
+            params![id],
+            row_to_chunk,
+        ).map_err(|_| anyhow!("no chunk {id}"))
+    }
+
+    pub fn chunks_of_book(&self, book_id: i64, children_only: bool) -> Result<Vec<ChunkRow>> {
+        let sql = if children_only {
+            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale
+             FROM chunks WHERE book_id = ?1 AND parent_id IS NOT NULL ORDER BY id"
+        } else {
+            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale
+             FROM chunks WHERE book_id = ?1 ORDER BY id"
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(params![book_id], row_to_chunk)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// BM25 over child chunks of one book.
+    pub fn fts_search(&self, book_id: i64, terms: &[String], limit: usize) -> Result<Vec<i64>> {
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = terms
+            .iter()
+            .map(|t| format!("\"{}\"", t.replace('"', "")))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let mut stmt = self.conn.prepare(
+            "SELECT rowid FROM chunks_fts
+             WHERE chunks_fts MATCH ?1 AND book_id = ?2
+               AND rowid IN (SELECT id FROM chunks WHERE parent_id IS NOT NULL)
+             ORDER BY bm25(chunks_fts) LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![query, book_id, limit as i64], |row| {
+            row.get::<_, i64>(0)
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    // ---- concepts -----------------------------------------------------
+
+    pub fn ensure_concept(&self, name: &str) -> Result<i64> {
+        let display = name.trim();
+        let norm = display.to_lowercase();
+        self.conn.execute(
+            "INSERT INTO concepts (name, name_norm) VALUES (?1, ?2)
+             ON CONFLICT(name_norm) DO NOTHING",
+            params![display, norm],
+        )?;
+        Ok(self.conn.query_row(
+            "SELECT id FROM concepts WHERE name_norm = ?1",
+            params![norm],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn link_book_concept(
+        &self,
+        book_id: i64,
+        concept_id: i64,
+        ord: u64,
+        label: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO book_concepts (book_id, concept_id, introduced_ord, introduced_label)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(book_id, concept_id) DO UPDATE SET introduced_ord = excluded.introduced_ord,
+                 introduced_label = excluded.introduced_label",
+            params![book_id, concept_id, ord as i64, label],
+        )?;
+        Ok(())
+    }
+
+    pub fn add_prereq(&self, concept_id: i64, prereq_id: i64, source: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO concept_edges (concept_id, prereq_id, source) VALUES (?1, ?2, ?3)
+             ON CONFLICT DO NOTHING",
+            params![concept_id, prereq_id, source],
+        )?;
+        Ok(())
+    }
+
+    pub fn book_concepts(&self, book_id: i64) -> Result<Vec<ConceptRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.name, bc.introduced_ord, bc.introduced_label,
+                    COALESCE(b.p_known, 0.0), COALESCE(b.observations, 0)
+             FROM book_concepts bc
+             JOIN concepts c ON c.id = bc.concept_id
+             LEFT JOIN bkt b ON b.concept_id = c.id
+             WHERE bc.book_id = ?1
+             ORDER BY bc.introduced_ord, c.name",
+        )?;
+        let rows = stmt.query_map(params![book_id], |row| {
+            Ok(ConceptRow {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                introduced_ord: row.get::<_, i64>(2)? as u64,
+                introduced_label: row.get(3)?,
+                p_known: row.get(4)?,
+                observations: row.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn all_concept_names(&self) -> Result<Vec<(i64, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name FROM concepts ORDER BY length(name) DESC")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    // ---- BKT ----------------------------------------------------------
+
+    pub fn get_bkt(&self, concept_id: i64) -> Result<(f64, i64)> {
+        let row = self.conn.query_row(
+            "SELECT p_known, observations FROM bkt WHERE concept_id = ?1",
+            params![concept_id],
+            |row| Ok((row.get::<_, f64>(0)?, row.get::<_, i64>(1)?)),
+        );
+        Ok(row.unwrap_or((f64::NAN, 0)))
+    }
+
+    pub fn set_bkt(&self, concept_id: i64, p_known: f64, observations: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO bkt (concept_id, p_known, observations) VALUES (?1, ?2, ?3)
+             ON CONFLICT(concept_id) DO UPDATE SET p_known = excluded.p_known,
+                 observations = excluded.observations",
+            params![concept_id, p_known, observations],
+        )?;
+        Ok(())
+    }
+
+    // ---- sessions / messages / events ---------------------------------
+
+    pub fn new_session(&self, book_id: i64, title: &str) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO sessions (book_id, title) VALUES (?1, ?2)",
+            params![book_id, title],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn list_sessions(&self, book_id: i64) -> Result<Vec<(i64, String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, created_at FROM sessions WHERE book_id = ?1 ORDER BY id DESC",
+        )?;
+        let rows = stmt.query_map(params![book_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn add_message(
+        &self,
+        session_id: i64,
+        role: &str,
+        body: &str,
+        citations_json: &str,
+        hint_level: Option<i64>,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO messages (session_id, role, body, citations_json, hint_level)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![session_id, role, body, citations_json, hint_level],
+        )?;
+        self.conn.execute(
+            "UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1",
+            params![session_id],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn session_messages(&self, session_id: i64) -> Result<Vec<(String, String, Option<i64>)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT role, body, hint_level FROM messages WHERE session_id = ?1 ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![session_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn recent_messages(&self, session_id: i64, limit: usize) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT role, body FROM messages WHERE session_id = ?1 ORDER BY id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![session_id, limit as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        out.reverse();
+        Ok(out)
+    }
+
+    pub fn record_event(
+        &self,
+        kind: &str,
+        book_id: Option<i64>,
+        concept_id: Option<i64>,
+        payload_json: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO events (kind, book_id, concept_id, payload_json) VALUES (?1, ?2, ?3, ?4)",
+            params![kind, book_id, concept_id, payload_json],
+        )?;
+        Ok(())
+    }
+
+    pub fn recent_events(
+        &self,
+        book_id: i64,
+        limit: usize,
+    ) -> Result<Vec<(String, String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ts, kind, payload_json FROM events
+             WHERE book_id = ?1 OR book_id IS NULL ORDER BY id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![book_id, limit as i64], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    // ---- preferences & ladder -----------------------------------------
+
+    pub fn set_pref(&self, key: &str, value: &str, source: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO preferences (key, value, source) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, source = excluded.source",
+            params![key, value, source],
+        )?;
+        Ok(())
+    }
+
+    pub fn prefs(&self) -> Result<HashMap<String, String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT key, value FROM preferences ORDER BY key")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (k, v) = row?;
+            out.insert(k, v);
+        }
+        Ok(out)
+    }
+
+    pub fn get_hint_level(&self, session_id: i64, concept_id: i64) -> Result<Option<u8>> {
+        let row = self.conn.query_row(
+            "SELECT level FROM hint_state WHERE session_id = ?1 AND concept_id = ?2",
+            params![session_id, concept_id],
+            |row| row.get::<_, i64>(0),
+        );
+        Ok(row.ok().map(|v| v.clamp(0, 5) as u8))
+    }
+
+    pub fn set_hint_level(&self, session_id: i64, concept_id: i64, level: u8) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO hint_state (session_id, concept_id, level) VALUES (?1, ?2, ?3)
+             ON CONFLICT(session_id, concept_id) DO UPDATE SET level = excluded.level",
+            params![session_id, concept_id, level],
+        )?;
+        Ok(())
+    }
+}
+
+fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRow> {
+    Ok(BookRow {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        author: row.get(2)?,
+        format: row.get(3)?,
+        source_path: row.get(4)?,
+        content_hash: row.get(5)?,
+        current_ord: row.get::<_, i64>(6)? as u64,
+        anchor_count: row.get(7)?,
+        chunk_count: row.get(8)?,
+    })
+}
+
+fn row_to_chunk(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChunkRow> {
+    let embedding: Option<Vec<u8>> = row.get(9)?;
+    let scale: Option<f32> = row.get(10)?;
+    Ok(ChunkRow {
+        id: row.get(0)?,
+        book_id: row.get(1)?,
+        parent_id: row.get(2)?,
+        ord_start: row.get::<_, i64>(3)? as u64,
+        ord_end: row.get::<_, i64>(4)? as u64,
+        label: row.get(5)?,
+        heading_path: row.get(6)?,
+        kind: row.get(7)?,
+        text: row.get(8)?,
+        embedding: embedding.zip(scale).map(|(bytes, scale)| {
+            let values = bytes.iter().map(|b| *b as i8).collect();
+            (values, scale)
+        }),
+    })
+}
+
+/// Per-vector symmetric int8 quantization: max-abs -> 127.
+pub fn quantize(vector: &[f32]) -> (Vec<u8>, f32) {
+    let max_abs = vector.iter().fold(0f32, |m, v| m.max(v.abs()));
+    let scale = if max_abs > 0.0 { max_abs / 127.0 } else { 1.0 };
+    let bytes = vector
+        .iter()
+        .map(|v| ((v / scale).round().clamp(-127.0, 127.0) as i8) as u8)
+        .collect();
+    (bytes, scale)
+}
+
+pub fn dequantize(bytes: &[i8], scale: f32) -> Vec<f32> {
+    bytes.iter().map(|b| *b as f32 * scale).collect()
+}
+
+pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let (mut dot, mut na, mut nb) = (0f32, 0f32, 0f32);
+    for (x, y) in a.iter().zip(b.iter()) {
+        dot += x * y;
+        na += x * x;
+        nb += y * y;
+    }
+    if na == 0.0 || nb == 0.0 {
+        0.0
+    } else {
+        dot / (na.sqrt() * nb.sqrt())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quantize_roundtrip_keeps_direction() {
+        let v = vec![0.1f32, -0.5, 0.9, 0.0];
+        let (bytes, scale) = quantize(&v);
+        let signed: Vec<i8> = bytes.iter().map(|b| *b as i8).collect();
+        let back = dequantize(&signed, scale);
+        assert!(cosine(&v, &back) > 0.999);
+    }
+}

@@ -1,0 +1,73 @@
+{ self, ... }:
+{
+  perSystem =
+    { pkgs, buildApos, ... }:
+    {
+      packages.apos-book = pkgs.callPackage ./_packages/package.nix { inherit buildApos; };
+      packages.apos-book-cuda = pkgs.callPackage ./_packages/package.nix {
+        inherit buildApos;
+        llamaCuda = true;
+      };
+    };
+
+  flake.nixosModules.parazeeknovaBookTutor =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      cfg = config.apos.bookTutor;
+      packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+      aposBook = if cfg.llamaCuda then packages.apos-book-cuda else packages.apos-book;
+    in
+    {
+      options.apos.bookTutor = {
+        enable = lib.mkEnableOption "the local book tutor daemon";
+        runtime = lib.mkOption {
+          type = lib.types.enum [
+            "llama-server"
+            "extractive"
+            "mistralrs"
+          ];
+          default = "llama-server";
+          description = "Tutor generation runtime. llama-server manages the Qwen3.5-4B GGUF on the GPU on demand; extractive answers with verbatim book excerpts only.";
+        };
+        llamaCuda = lib.mkEnableOption "CUDA build of llama-server for the tutor runtime";
+        idleUnloadSecs = lib.mkOption {
+          type = lib.types.ints.unsigned;
+          default = 300;
+          description = "Seconds of inactivity after which the GPU tutor model is unloaded (VRAM back to 0).";
+        };
+      };
+
+      config = lib.mkIf cfg.enable {
+        home-manager.users.parazeeknova = {
+          home.packages = [ aposBook ];
+          systemd.user.services.apos-book = {
+            Unit = {
+              Description = "Apostrophe local book tutor daemon";
+              PartOf = [ "graphical-session.target" ];
+            };
+            Service = {
+              ExecStart = "${lib.getExe aposBook} serve";
+              Environment = [
+                "APOS_BOOK_RUNTIME=${cfg.runtime}"
+                "APOS_BOOK_IDLE_UNLOAD_SECS=${toString cfg.idleUnloadSecs}"
+              ];
+              Restart = "on-failure";
+              RestartSec = 3;
+              UMask = "0077";
+              # CPU model sessions + caches live in this cgroup; the GPU
+              # tutor runs as a managed llama-server child.
+              MemoryHigh = "6G";
+              StateDirectory = "apos-book";
+              StateDirectoryMode = "0700";
+            };
+            Install.WantedBy = [ "graphical-session.target" ];
+          };
+        };
+      };
+    };
+}

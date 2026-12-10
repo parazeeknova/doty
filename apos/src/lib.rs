@@ -1,3 +1,5 @@
+#[cfg(feature = "book-tutor")]
+pub mod book_tutor;
 mod power;
 mod storage;
 mod system;

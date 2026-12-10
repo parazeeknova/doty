@@ -62,6 +62,11 @@
         tabCenter = true;
       };
 
+      apos.bookTutor = {
+        enable = true;
+        llamaCuda = true;
+      };
+
       # -- Boot --
       boot.loader.timeout = 0;
       boot.loader.systemd-boot.enable = false;

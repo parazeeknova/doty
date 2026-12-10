@@ -1,6 +1,6 @@
 [package]
 name = "apos"
-version = "0.4.6"
+version = "0.4.7"
 edition = "2024"
 
 [workspace]
@@ -8,6 +8,16 @@ members = ["notifications/helpers"]
 resolver = "3"
 
 [features]
+book-tutor = [
+  "dep:anyhow",
+  "dep:lopdf",
+  "dep:ort",
+  "dep:pdfium-render",
+  "dep:regex",
+  "dep:sha2",
+  "dep:tokenizers",
+  "dep:zip",
+]
 update-log = ["dep:console"]
 cursor-converter = ["dep:image", "image/ico"]
 webapp-tray = ["dep:ksni"]
@@ -50,6 +60,11 @@ toml = "1.1.2"
 rusqlite = { version = "0.43", features = ["bundled"] }
 tempfile = "3"
 url = "2.5"
+regex = { version = "1", optional = true }
+zip = { version = "2", default-features = false, features = [
+  "deflate",
+], optional = true }
+pdfium-render = { version = "0.9", optional = true }
 
 [lib]
 name = "apos"
@@ -295,3 +310,8 @@ path = "src/bin/virtualization/windows_vm.rs"
 name = "convert_cursor_theme"
 path = "src/bin/theme/convert_cursor_theme.rs"
 required-features = ["cursor-converter"]
+
+[[bin]]
+name = "apos-book"
+path = "src/bin/books/main.rs"
+required-features = ["book-tutor"]
