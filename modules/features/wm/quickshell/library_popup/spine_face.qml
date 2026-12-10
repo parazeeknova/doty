@@ -1,0 +1,177 @@
+import QtQuick
+import "look.js" as Look
+
+// The visible face of one book spine: cloth colour with edge shading and
+// one of four printed styles (bands, paper label, sans, foil). Title runs
+// down the spine in a rotated host; inside the label style the host is
+// clipped to the cream label plate instead.
+Item {
+    id: root
+
+    required property var book
+    required property var look
+    required property var themeObj
+    readonly property string ink: look.style === "foil" ? "#ecd391" : look.fg
+    readonly property string titleFamily: look.style === "sans" ? "FiraCode Nerd Font" : "Noto Serif"
+
+    component SpineText: Item {
+        required property string ink
+        required property string fam
+        property var book
+        property var look
+
+        Column {
+            anchors.centerIn: parent
+            width: parent.width
+            spacing: 1
+
+            Text {
+                width: parent.width
+                text: root.book.title
+                color: parent.parent.ink
+                font.family: parent.parent.fam
+                font.pixelSize: root.look.w >= 40 ? 13 : 11
+                elide: Text.ElideRight
+                maximumLineCount: 1
+            }
+
+            Text {
+                visible: root.look.w >= 40 && Look.surname(root.book.author) !== ""
+                text: Look.surname(root.book.author)
+                color: parent.parent.ink
+                opacity: 0.82
+                font.family: "FiraCode Nerd Font"
+                font.pixelSize: 9
+                elide: Text.ElideRight
+                maximumLineCount: 1
+            }
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: root.look.color
+        radius: 2
+        border.width: 1
+        border.color: Qt.rgba(0, 0, 0, 0.28)
+
+        // Cloth edge shading: dark at both edges, one highlight line.
+        Rectangle {
+            x: 0
+            width: 3
+            height: parent.height
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop {
+                    position: 0.0
+                    color: Qt.rgba(0, 0, 0, 0.26)
+                }
+                GradientStop {
+                    position: 1.0
+                    color: Qt.rgba(0, 0, 0, 0.0)
+                }
+            }
+        }
+        Rectangle {
+            anchors.right: parent.right
+            width: 4
+            height: parent.height
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop {
+                    position: 0.0
+                    color: Qt.rgba(0, 0, 0, 0.0)
+                }
+                GradientStop {
+                    position: 1.0
+                    color: Qt.rgba(0, 0, 0, 0.22)
+                }
+            }
+        }
+        Rectangle {
+            x: 3
+            width: 1
+            height: parent.height
+            color: Qt.rgba(1, 1, 1, 0.13)
+        }
+
+        Repeater {
+            model: root.look.style === "bands" ? 4 : 0
+
+            Rectangle {
+                required property int index
+                x: 4
+                width: root.width - 8
+                height: 1
+                y: index < 2 ? 8 + index * 5 : root.height - 14 + (index - 2) * 5
+                color: root.ink
+                opacity: index % 2 === 0 ? 0.55 : 0.35
+            }
+        }
+
+        Text {
+            visible: root.look.style === "sans"
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 5
+            text: (root.book.category || "?").charAt(0).toUpperCase()
+            color: root.ink
+            opacity: 0.85
+            font.family: "FiraCode Nerd Font"
+            font.pixelSize: 9
+            font.bold: true
+        }
+
+        Text {
+            visible: root.look.style === "foil"
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 6
+            text: "◆"
+            color: "#ecd391"
+            font.pixelSize: 8
+        }
+
+        Rectangle {
+            id: labelPlate
+            visible: root.look.style === "label"
+            x: 4
+            y: root.height * 0.16
+            width: root.width - 8
+            height: Math.min(root.height * 0.54, 96)
+            color: "#ece1c8"
+            radius: 1
+            border.width: 1
+            border.color: "#8a7a5c"
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 3
+                color: "transparent"
+                border.width: 1
+                border.color: "#8a7a5c"
+            }
+
+            SpineText {
+                width: labelPlate.height - 8
+                height: labelPlate.width - 6
+                anchors.centerIn: labelPlate
+                rotation: 90
+                ink: "#2a2520"
+                fam: "Noto Serif"
+                book: root.book
+                look: root.look
+            }
+        }
+
+        SpineText {
+            visible: root.look.style !== "label"
+            width: root.height - 18
+            height: root.width
+            anchors.centerIn: parent
+            rotation: 90
+            ink: root.ink
+            fam: root.titleFamily
+            book: root.book
+            look: root.look
+        }
+    }
+}

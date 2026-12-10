@@ -1,6 +1,6 @@
 [package]
 name = "apos"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 
 [workspace]
@@ -19,6 +19,7 @@ wallpaper-stash = [
   "dep:sha2",
   "dep:tokenizers",
 ]
+library-list = ["dep:lopdf", "dep:image"]
 
 [dependencies]
 console = { version = "0.16.6", optional = true }
@@ -42,6 +43,7 @@ tokenizers = { version = "0.23", default-features = false, features = [
   "fancy-regex",
 ], optional = true }
 libc = "0.2"
+lopdf = { version = "0.44", optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 toml = "1.1.2"
@@ -86,6 +88,11 @@ path = "src/bin/devices/bluetooth.rs"
 [[bin]]
 name = "get_brightness_status"
 path = "src/bin/devices/brightness.rs"
+
+[[bin]]
+name = "get_library_list"
+path = "src/bin/library/get_library_list.rs"
+required-features = ["library-list"]
 
 [[bin]]
 name = "kbd_aura"

@@ -251,6 +251,7 @@
         # -- Documents --
         zathura
         zathuraPkgs.zathura_pdf_mupdf
+        poppler-utils
         freeoffice
       ];
     };

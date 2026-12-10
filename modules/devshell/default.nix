@@ -300,6 +300,7 @@
             "get_brightness_status"
             "get_github_graph"
             "get_github_repos"
+            "get_library_list"
             "get_network_status"
             "get_notif_status"
             "get_podman_status"
@@ -349,6 +350,7 @@
             pkgs.makeWrapper
           ];
           buildInputs = [ pkgs.sqlite ];
+          buildFeatures = [ "library-list" ];
           cargoBuildFlags = pkgs.lib.concatMap (bin: [
             "--bin"
             bin

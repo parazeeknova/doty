@@ -1067,6 +1067,13 @@ Scope {
         Quickshell.execDetached(["sh", "-c", 'quickshell -c stash_gallery ipc call stash_gallery close || exec env QS_STASH_SCREEN="$1" QS_LAYOUT_MODE="$2" quickshell --no-duplicate -c stash_gallery', "stash-gallery", screenName, theme.floatingMode ? "floating" : "tiling"]);
     }
 
+    function toggleLibrary(screenName) {
+        root.closeAllTooltips();
+        trayOptionsPopup.closePopup();
+        stashActivityPopup.closePopup();
+        Quickshell.execDetached(["sh", "-c", 'quickshell -c library_popup ipc call library_popup close || exec env QS_LIBRARY_SCREEN="$1" QS_LAYOUT_MODE="$2" quickshell --no-duplicate -c library_popup', "library", screenName, theme.floatingMode ? "floating" : "tiling"]);
+    }
+
     function toggleStashActivity(screen) {
         root.closeAllTooltips();
         trayOptionsPopup.closePopup();
@@ -1848,6 +1855,40 @@ Scope {
                                 }
                             }
 
+                            // library (rotate 270)
+                            Item {
+                                id: leftLibraryBox
+                                width: 22
+                                height: Math.ceil(leftLibraryText.implicitWidth) + 7
+
+                                Text {
+                                    id: leftLibraryText
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 110
+                                        }
+                                    }
+                                    anchors.centerIn: parent
+                                    rotation: 90
+                                    text: "Library"
+                                    color: leftLibraryMouse.containsMouse ? theme.fg : theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    id: leftLibraryMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: leftTooltip.showFor(leftLibraryBox, "Library", "SUPER+SHIFT+R")
+                                    onExited: leftTooltip.hideFor(leftLibraryBox)
+                                    onClicked: root.toggleLibrary(screenWrapper.modelData?.name || "")
+                                }
+                            }
+
                             // battery (rotate 270, padding: 4px 0, hidden when full/plugged)
                             Item {
                                 id: leftBatteryBox
@@ -2538,6 +2579,40 @@ Scope {
                                         else if (wheel.angleDelta.y < 0)
                                             Quickshell.execDetached([root.homeDir + "/.config/quickshell/osd/bin/osdctl", "volume", "down"]);
                                     }
+                                }
+                            }
+
+                            // library (padding: 0 6px)
+                            Item {
+                                id: topLibraryBox
+                                width: Math.ceil(topLibraryText.implicitWidth) + 12
+                                height: 20
+
+                                Text {
+                                    id: topLibraryText
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: 110
+                                        }
+                                    }
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: 1
+                                    text: "Library"
+                                    color: topLibraryMouse.containsMouse ? theme.fg : theme.accent
+                                    font.family: root.barFont
+                                    font.pointSize: root.barFontPointSize
+                                    font.hintingPreference: Font.PreferVerticalHinting
+                                    renderType: Text.NativeRendering
+                                }
+
+                                MouseArea {
+                                    id: topLibraryMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: topTooltip.showFor(topLibraryBox, "Library", "SUPER+SHIFT+R")
+                                    onExited: topTooltip.hideFor(topLibraryBox)
+                                    onClicked: root.toggleLibrary(screenWrapper.modelData?.name || "")
                                 }
                             }
 
