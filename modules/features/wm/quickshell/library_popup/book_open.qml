@@ -18,6 +18,7 @@ Item {
 
     property real flyAngle: 0
     property real flyZ: 0
+    property bool vertical: false
     property real spineFaceOpacity: 1
     property real frontFaceOpacity: 0
     property real coverAngle: 0
@@ -57,6 +58,7 @@ Item {
         fly.height = faceH;
         flyAngle = 0;
         flyZ = zrot;
+        vertical = zrot !== 0;
         spineFaceOpacity = 1;
         frontFaceOpacity = 0;
         coverAngle = 0;
@@ -494,8 +496,15 @@ Item {
         ParallelAnimation {
             NumberAnimation {
                 target: fly
+                property: "x"
+                to: root.vertical ? root.srcX - 16 : root.srcX
+                duration: 160
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: fly
                 property: "y"
-                to: root.srcY - 16
+                to: root.vertical ? root.srcY : root.srcY - 16
                 duration: 160
                 easing.type: Easing.OutCubic
             }

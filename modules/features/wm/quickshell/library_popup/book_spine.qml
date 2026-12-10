@@ -11,6 +11,9 @@ Item {
     required property var themeObj
     property bool hiddenOnShelf: false
     property bool kbCurrent: false
+    // Vertical shelf: pull out to the left, away from the plank on the
+    // right, instead of lifting up.
+    property bool verticalMode: false
     readonly property bool lifted: (mouse.containsMouse || kbCurrent) && !hiddenOnShelf
 
     signal clicked
@@ -21,7 +24,15 @@ Item {
     Item {
         id: inner
         anchors.fill: parent
-        y: root.lifted ? -12 : 0
+        x: root.verticalMode && root.lifted ? -12 : 0
+        y: !root.verticalMode && root.lifted ? -12 : 0
+
+        Behavior on x {
+            NumberAnimation {
+                duration: 220
+                easing.type: Easing.OutCubic
+            }
+        }
 
         Behavior on y {
             NumberAnimation {
