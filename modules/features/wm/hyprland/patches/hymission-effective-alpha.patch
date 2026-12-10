@@ -1,14 +1,33 @@
 diff --git a/src/overview_controller.cpp b/src/overview_controller.cpp
-index 79a67c3..407a73b 100644
+index 45d548a..31dcc0e 100644
 --- a/src/overview_controller.cpp
 +++ b/src/overview_controller.cpp
-@@ -2986 +2986 @@ bool OverviewController::nativeWindowRenderActive() const {
+@@ -3012,7 +3012,7 @@ bool OverviewController::rawWindowRenderActive() const {
+ bool OverviewController::nativeWindowRenderActive() const {
+     // Hooks remain installed until the render pass has finished. Once closing
+     // reaches desktop geometry, every hook must agree to use native rendering.
 -    return rawWindowRenderActive() || m_deactivatePending || StageController::renderingPreview();
 +    return renderContext().m_privateOverlayCapture || rawWindowRenderActive() || m_deactivatePending || StageController::renderingPreview();
-@@ -4171,0 +4172,3 @@ bool OverviewController::shouldRenderWindowHook(const PHLWINDOW& window, const P
+ }
+ 
+ std::string OverviewController::handleCaptureInputCommand(const std::string& args) {
+@@ -4224,6 +4224,9 @@ bool OverviewController::shouldRenderWindowHook(const PHLWINDOW& window, const P
+     if (!m_shouldRenderWindowOriginal)
+         return false;
+ 
 +    if (renderContext().m_privateOverlayCapture)
 +        return m_shouldRenderWindowOriginal(g_pHyprRenderer.get(), window, monitor);
 +
-@@ -4252,0 +4256,2 @@ Render::SWindowRenderPresentation OverviewController::effectiveAlphaHook(const D
+     // Native visibility also admits workspaces whose animations are still
+     // settling. They were forced visible for all-workspace previews, but must
+     // not reappear at desktop coordinates during the teardown handoff.
+@@ -4306,6 +4309,9 @@ Render::SWindowRenderPresentation OverviewController::effectiveAlphaHook(const D
+ 
+     auto result = m_effectiveAlphaOriginal(presentation, mode);
+ 
 +    if (renderContext().m_privateOverlayCapture)
 +        return result;
++
+     const auto findInState = [&](const State& state) -> const ManagedWindow* {
+         const auto it = std::find_if(state.windows.begin(), state.windows.end(),
+                                      [&](const ManagedWindow& managed) { return managed.window && &managed.window->presentation() == presentation; });

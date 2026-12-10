@@ -137,6 +137,7 @@ type = "fetch"
 url = "github:omacom/omarchy-hyprland-titlebars"
 type = "fetch"
 
-# Optional patched compositor. Set the local path and run tack update lennette-private.
-# [inputs.lennette-private]
-# url = "path:/absolute/path/to/lennette/packaging/hyprland"
+# Patched compositor (Hyprland 0.57.2 + private_overlay). Local path so the
+# ported patches in the lennette checkout stay the source of truth.
+[inputs.lennette-private]
+url = "path:../Projects/lennette/packaging/hyprland"

@@ -9,9 +9,27 @@
     }:
     let
       privateOverlay = inputs ? lennette-private;
+      # With the private compositor, plugins must build against the same
+      # patched headers the running compositor was built with, including the
+      # Apostrophe patches stacked in default.nix. The nixpkgs overlay stack
+      # does not reach the lennette legacy package set, so apply it here.
       pluginPkgs =
         if privateOverlay then
-          inputs.lennette-private.legacyPackages.${pkgs.stdenv.hostPlatform.system}
+          let
+            legacy = inputs.lennette-private.legacyPackages.${pkgs.stdenv.hostPlatform.system};
+          in
+          legacy
+          // {
+            hyprland = legacy.hyprland.overrideAttrs (old: {
+              patches =
+                (old.patches or [ ])
+                ++ [
+                  ../../../hosts/apostrophe/hyprland-startup-wallpaper.patch
+                ]
+                ++ lib.optional (config.apos.caretSuggestions.enable or false
+                ) ../../../hosts/apostrophe/hyprland-ime-popup-prefer-above.patch;
+            });
+          }
         else
           pkgs;
       hyprcapture =

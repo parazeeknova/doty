@@ -11,6 +11,25 @@
       privateOverlay = inputs ? lennette-private;
       lennette = inputs.lennette.packages.${pkgs.stdenv.hostPlatform.system}.lennette;
       notificationQml = self.packages.${pkgs.stdenv.hostPlatform.system}.apos-notification-qml;
+      # The lennette-private compositor replaces the nixpkgs Hyprland package,
+      # so the Apostrophe patches that normally ride on the nixpkgs overlay
+      # (startup wallpaper/plymouth handoff, IME popup placement) are stacked
+      # onto it here instead. plugins.nix applies the same stack to the
+      # headers plugins are built against.
+      patchedHyprland =
+        if privateOverlay then
+          inputs.lennette-private.packages.${pkgs.stdenv.hostPlatform.system}.hyprland-private.overrideAttrs
+            (old: {
+              patches =
+                (old.patches or [ ])
+                ++ [
+                  ../../../hosts/apostrophe/hyprland-startup-wallpaper.patch
+                ]
+                ++ lib.optional (config.apos.caretSuggestions.enable or false
+                ) ../../../hosts/apostrophe/hyprland-ime-popup-prefer-above.patch;
+            })
+        else
+          null;
     in
     {
       imports = lib.optional privateOverlay inputs.lennette-private.nixosModules.default;
@@ -143,5 +162,8 @@
     }
     // lib.optionalAttrs privateOverlay {
       programs.lennettePrivateOverlay.enable = true;
+      # Stronger than the lennette module's mkForce so the Apostrophe patches
+      # above survive on the compositor that actually runs.
+      programs.hyprland.package = lib.mkOverride 40 patchedHyprland;
     };
 }
