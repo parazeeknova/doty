@@ -20,7 +20,15 @@ Item {
     signal clicked
 
     width: look.w
-    height: look.h
+    // Hovered/selected: the spine grows longer so the full title fits.
+    height: look.h + (lifted ? 44 : 0)
+
+    Behavior on height {
+        NumberAnimation {
+            duration: 240
+            easing.type: Easing.OutCubic
+        }
+    }
 
     Item {
         id: inner
@@ -58,6 +66,7 @@ Item {
             look: root.look
             themeObj: root.themeObj
             flipText: root.flipText
+            revealed: root.lifted
             opacity: root.hiddenOnShelf ? 0 : 1
 
             Behavior on opacity {

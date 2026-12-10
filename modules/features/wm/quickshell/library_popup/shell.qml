@@ -25,9 +25,9 @@ PanelWindow {
     // Width follows content (longest run floating, column count tiling),
     // capped at maxCardW; height follows shelf content, capped at maxCardH.
     readonly property int cardWidth: floating ? Math.min(maxCardW, Math.max(480, Look.longestRunWidth(books) + 2 * Look.PAD + 2)) : Math.max(340, Math.min(460, screenW - 48, Math.max(340, shelfContentW)))
-    readonly property int cardHeight: Math.max(300, Math.min(maxCardH, 36 + 24 + shelfContentH + 12))
+    readonly property int cardHeight: Math.max(300, Math.min(maxCardH, 28 + shelfContentH + 12))
     readonly property int shelfW: cardWidth - 2
-    readonly property int maxColH: Math.max(280, screenH - 72 - 36 - 24 - 34)
+    readonly property int maxColH: Math.max(280, screenH - 72 - 28 - 26)
 
     property var books: []
     property var placed: []
@@ -344,267 +344,235 @@ PanelWindow {
                 }
             }
 
-            RowLayout {
+            ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 1
                 spacing: 0
 
-                // Tiling: the old bottom hint bar becomes a left rail with
-                // the text rotated to run up the card's left edge.
-                Item {
-                    Layout.preferredWidth: popup.floating ? 0 : 24
-                    Layout.fillHeight: true
-                    visible: !popup.floating
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 28
+                    Layout.leftMargin: 8
+                    Layout.rightMargin: 8
+                    spacing: 7
 
                     Text {
-                        anchors.centerIn: parent
-                        rotation: -90
-                        width: Math.max(80, popup.cardHeight - 90)
-                        horizontalAlignment: Text.AlignHCenter
-                        text: "Click a spine to take it down"
-                        color: systemTheme.fg_light
-                        opacity: 0.7
+                        text: "\uf02d"
+                        color: systemTheme.accent
+                        font.family: popup.fontFamily
+                        font.pixelSize: 13
+                    }
+
+                    Text {
+                        text: "Library"
+                        color: systemTheme.accent
                         font.family: popup.fontFamily
                         font.pixelSize: 11
-                        elide: Text.ElideRight
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    spacing: 0
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 36
-                        Layout.leftMargin: 14
-                        Layout.rightMargin: 14
-
-                        Text {
-                            text: "Library"
-                            color: systemTheme.fg
-                            font.family: popup.fontFamily
-                            font.pixelSize: 13
-                            font.bold: true
-                        }
-
-                        Item {
-                            Layout.fillWidth: true
-                        }
-
-                        Text {
-                            Layout.maximumWidth: popup.floating ? 9999 : 200
-                            Layout.minimumWidth: 0
-                            text: popup.scanError ? "scan failed" : (popup.books.length + (popup.books.length === 1 ? " PDF" : " PDFs") + (popup.floating ? " · " + popup.libraryDirShort : ""))
-                            color: popup.scanError ? systemTheme.error : systemTheme.fg_light
-                            font.family: popup.fontFamily
-                            font.pixelSize: 11
-                            elide: Text.ElideRight
-                        }
-                    }
-
-                    Flickable {
-                        id: shelfFlick
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        clip: true
-                        contentWidth: popup.floating ? width : Math.max(popup.shelfContentW, width)
-                        contentHeight: popup.floating ? Math.max(popup.shelfContentH + 8, height) : height
-                        interactive: popup.floating ? popup.shelfContentH + 8 > height : popup.shelfContentW > width
-                        boundsBehavior: Flickable.StopAtBounds
-
-                        Item {
-                            id: shelfContent
-                            width: popup.floating ? shelfFlick.width : popup.shelfContentW
-                            height: popup.floating ? popup.shelfContentH + 8 : shelfFlick.height
-
-                            Repeater {
-                                model: popup.floating ? popup.shelfRows : popup.shelfColFills
-
-                                delegate: Item {
-                                    required property var modelData
-                                    required property int index
-                                    x: popup.floating ? Look.PAD : Look.PAD + index * Look.VCOLW
-                                    y: popup.floating ? index * Look.PITCH + Look.AREA : 0
-                                    width: popup.floating ? popup.shelfW - 2 * Look.PAD : Look.PLANK_H + 4
-                                    height: popup.floating ? Look.PLANK_H + 4 : modelData
-
-                                    Rectangle {
-                                        x: 0
-                                        y: 0
-                                        width: popup.floating ? parent.width : Look.PLANK_H
-                                        height: popup.floating ? Look.PLANK_H : parent.height
-                                        gradient: Gradient {
-                                            orientation: popup.floating ? Gradient.Vertical : Gradient.Horizontal
-                                            GradientStop {
-                                                position: 0.0
-                                                color: "#a3805a"
-                                            }
-                                            GradientStop {
-                                                position: 0.35
-                                                color: "#8a6844"
-                                            }
-                                            GradientStop {
-                                                position: 1.0
-                                                color: "#5d4630"
-                                            }
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        x: popup.floating ? 0 : Look.PLANK_H
-                                        y: popup.floating ? Look.PLANK_H : 0
-                                        width: popup.floating ? parent.width : 3
-                                        height: popup.floating ? 3 : parent.height
-                                        color: Qt.rgba(0, 0, 0, 0.3)
-                                    }
-                                }
-                            }
-
-                            Repeater {
-                                id: shelfRepeater
-                                model: popup.placed
-
-                                delegate: Item {
-                                    id: wrap
-                                    required property var modelData
-                                    required property int index
-                                    property real enterOffset: popup.entranceDone ? 0 : 22
-
-                                    x: modelData.x
-                                    y: modelData.y - enterOffset
-                                    width: popup.floating ? modelData.look.w : modelData.look.h
-                                    height: popup.floating ? modelData.look.h : modelData.look.w
-
-                                    Component.onCompleted: {
-                                        if (!popup.entranceDone) {
-                                            enterAnim.start();
-                                        }
-                                    }
-
-                                    SequentialAnimation {
-                                        id: enterAnim
-
-                                        PauseAnimation {
-                                            duration: wrap.index * 24
-                                        }
-
-                                        NumberAnimation {
-                                            target: wrap
-                                            property: "enterOffset"
-                                            from: 22
-                                            to: 0
-                                            duration: 340
-                                            easing.type: Easing.OutCubic
-                                        }
-                                    }
-
-                                    BookSpine {
-                                        anchors.centerIn: parent
-                                        rotation: popup.floating ? 0 : 90
-                                        verticalMode: !popup.floating
-                                        flipText: !popup.floating
-                                        book: wrap.modelData.book
-                                        look: wrap.modelData.look
-                                        themeObj: systemTheme
-                                        kbCurrent: popup.kbIndex === wrap.index && popup.placed.length > 1
-                                        hiddenOnShelf: popup.openId !== "" && popup.openId === wrap.modelData.book.id
-                                        onClicked: popup.openAt(wrap.index)
-                                    }
-                                }
-                            }
-
-                            Repeater {
-                                model: popup.shelfLabels
-
-                                delegate: Item {
-                                    id: labelItem
-                                    required property var modelData
-                                    width: labelRow.implicitWidth
-                                    height: labelRow.implicitHeight
-                                    x: modelData.x
-                                    y: modelData.y
-
-                                    Row {
-                                        id: labelRow
-                                        spacing: 6
-
-                                        Text {
-                                            text: modelData.text
-                                            color: systemTheme.fg_light
-                                            font.family: popup.fontFamily
-                                            font.pixelSize: 11
-                                        }
-
-                                        Text {
-                                            text: modelData.count
-                                            color: systemTheme.fg_light
-                                            opacity: 0.55
-                                            font.family: popup.fontFamily
-                                            font.pixelSize: 11
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            if (popup.floating)
-                                                shelfScrollAnim.to = Math.max(0, modelData.row * Look.PITCH - 8);
-                                            else
-                                                shelfScrollAnim.to = Math.max(0, modelData.row * Look.VCOLW + Look.PAD - 8);
-                                            shelfScrollAnim.start();
-                                        }
-                                    }
-                                }
-                            }
-
-                            NumberAnimation {
-                                id: shelfScrollAnim
-                                target: shelfFlick
-                                property: popup.floating ? "contentY" : "contentX"
-                                duration: 280
-                                easing.type: Easing.OutCubic
-                            }
-                        }
-
-                        Column {
-                            anchors.centerIn: parent
-                            visible: popup.placed.length === 0
-                            spacing: 6
-
-                            Text {
-                                text: "No PDFs here yet"
-                                color: systemTheme.fg
-                                font.family: popup.fontFamily
-                                font.pixelSize: 14
-                            }
-
-                            Text {
-                                text: "Drop PDFs into " + popup.libraryDirShort + ": folders become shelf categories"
-                                color: systemTheme.fg_light
-                                font.family: popup.fontFamily
-                                font.pixelSize: 11
-                            }
-                        }
+                        font.bold: true
                     }
 
                     Item {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: popup.floating ? 24 : 0
-                        visible: popup.floating
+                    }
+
+                    Text {
+                        Layout.maximumWidth: popup.floating ? 9999 : 200
+                        Layout.minimumWidth: 0
+                        text: popup.scanError ? "scan failed" : (popup.books.length + (popup.books.length === 1 ? " PDF" : " PDFs") + (popup.floating ? " · " + popup.libraryDirShort : ""))
+                        color: popup.scanError ? systemTheme.error : systemTheme.secondary
+                        font.family: popup.fontFamily
+                        font.pixelSize: 10
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Flickable {
+                    id: shelfFlick
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: popup.floating ? width : Math.max(popup.shelfContentW, width)
+                    contentHeight: popup.floating ? Math.max(popup.shelfContentH + 8, height) : height
+                    interactive: popup.floating ? popup.shelfContentH + 8 > height : popup.shelfContentW > width
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Item {
+                        id: shelfContent
+                        width: popup.floating ? shelfFlick.width : popup.shelfContentW
+                        height: popup.floating ? popup.shelfContentH + 8 : shelfFlick.height
+
+                        Repeater {
+                            model: popup.floating ? popup.shelfRows : popup.shelfColFills
+
+                            delegate: Item {
+                                required property var modelData
+                                required property int index
+                                x: popup.floating ? Look.PAD : Look.PAD + index * Look.VCOLW
+                                y: popup.floating ? index * Look.PITCH + Look.AREA : 0
+                                width: popup.floating ? popup.shelfW - 2 * Look.PAD : Look.PLANK_H + 4
+                                height: popup.floating ? Look.PLANK_H + 4 : modelData
+
+                                Rectangle {
+                                    x: 0
+                                    y: 0
+                                    width: popup.floating ? parent.width : Look.PLANK_H
+                                    height: popup.floating ? Look.PLANK_H : parent.height
+                                    gradient: Gradient {
+                                        orientation: popup.floating ? Gradient.Vertical : Gradient.Horizontal
+                                        GradientStop {
+                                            position: 0.0
+                                            color: "#a3805a"
+                                        }
+                                        GradientStop {
+                                            position: 0.35
+                                            color: "#8a6844"
+                                        }
+                                        GradientStop {
+                                            position: 1.0
+                                            color: "#5d4630"
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    x: popup.floating ? 0 : Look.PLANK_H
+                                    y: popup.floating ? Look.PLANK_H : 0
+                                    width: popup.floating ? parent.width : 3
+                                    height: popup.floating ? 3 : parent.height
+                                    color: Qt.rgba(0, 0, 0, 0.3)
+                                }
+                            }
+                        }
+
+                        Repeater {
+                            id: shelfRepeater
+                            model: popup.placed
+
+                            delegate: Item {
+                                id: wrap
+                                required property var modelData
+                                required property int index
+                                property real enterOffset: popup.entranceDone ? 0 : 22
+
+                                x: modelData.x
+                                y: modelData.y - enterOffset
+                                width: popup.floating ? modelData.look.w : modelData.look.h
+                                height: popup.floating ? modelData.look.h : modelData.look.w
+                                z: spineItem.lifted ? 5 : 0
+
+                                Component.onCompleted: {
+                                    if (!popup.entranceDone) {
+                                        enterAnim.start();
+                                    }
+                                }
+
+                                SequentialAnimation {
+                                    id: enterAnim
+
+                                    PauseAnimation {
+                                        duration: wrap.index * 24
+                                    }
+
+                                    NumberAnimation {
+                                        target: wrap
+                                        property: "enterOffset"
+                                        from: 22
+                                        to: 0
+                                        duration: 340
+                                        easing.type: Easing.OutCubic
+                                    }
+                                }
+
+                                BookSpine {
+                                    id: spineItem
+                                    // Floating: bottom anchored so growth rises from the plank.
+                                    // Tiling: shifted so the rotated base stays on the left plank.
+                                    x: popup.floating ? (parent.width - width) / 2 : (height - wrap.modelData.look.w) / 2
+                                    y: popup.floating ? parent.height - height : (parent.height - height) / 2
+                                    rotation: popup.floating ? 0 : 90
+                                    verticalMode: !popup.floating
+                                    flipText: !popup.floating
+                                    book: wrap.modelData.book
+                                    look: wrap.modelData.look
+                                    themeObj: systemTheme
+                                    kbCurrent: popup.kbIndex === wrap.index && popup.placed.length > 1
+                                    hiddenOnShelf: popup.openId !== "" && popup.openId === wrap.modelData.book.id
+                                    onClicked: popup.openAt(wrap.index)
+                                }
+                            }
+                        }
+
+                        Repeater {
+                            model: popup.shelfLabels
+
+                            delegate: Item {
+                                id: labelItem
+                                required property var modelData
+                                width: labelRow.implicitWidth
+                                height: labelRow.implicitHeight
+                                x: modelData.x
+                                y: modelData.y
+
+                                Row {
+                                    id: labelRow
+                                    spacing: 6
+
+                                    Text {
+                                        text: modelData.text
+                                        color: systemTheme.fg_light
+                                        font.family: popup.fontFamily
+                                        font.pixelSize: 11
+                                    }
+
+                                    Text {
+                                        text: modelData.count
+                                        color: systemTheme.fg_light
+                                        opacity: 0.55
+                                        font.family: popup.fontFamily
+                                        font.pixelSize: 11
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (popup.floating)
+                                            shelfScrollAnim.to = Math.max(0, modelData.row * Look.PITCH - 8);
+                                        else
+                                            shelfScrollAnim.to = Math.max(0, modelData.row * Look.VCOLW + Look.PAD - 8);
+                                        shelfScrollAnim.start();
+                                    }
+                                }
+                            }
+                        }
+
+                        NumberAnimation {
+                            id: shelfScrollAnim
+                            target: shelfFlick
+                            property: popup.floating ? "contentY" : "contentX"
+                            duration: 280
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+
+                    Column {
+                        anchors.centerIn: parent
+                        visible: popup.placed.length === 0
+                        spacing: 6
 
                         Text {
-                            x: 14
-                            width: parent.width - 28
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Click a spine to take it down. Arrow keys walk the shelf."
+                            text: "No PDFs here yet"
+                            color: systemTheme.fg
+                            font.family: popup.fontFamily
+                            font.pixelSize: 14
+                        }
+
+                        Text {
+                            text: "Drop PDFs into " + popup.libraryDirShort + ": folders become shelf categories"
                             color: systemTheme.fg_light
-                            opacity: 0.7
                             font.family: popup.fontFamily
                             font.pixelSize: 11
-                            elide: Text.ElideRight
                         }
                     }
                 }

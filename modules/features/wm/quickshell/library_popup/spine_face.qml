@@ -14,6 +14,8 @@ Item {
     // Vertical shelf: the whole spine is rotated +90, so the text host
     // counter-rotates -90 and titles still read left to right.
     property bool flipText: false
+    // Hovered/selected: slightly smaller title type over the grown spine.
+    property bool revealed: false
     readonly property string ink: look.style === "foil" ? "#ecd391" : look.fg
     readonly property string titleFamily: look.style === "sans" ? "FiraCode Nerd Font" : "Noto Serif"
 
@@ -33,7 +35,7 @@ Item {
                 text: root.book.title
                 color: parent.parent.ink
                 font.family: parent.parent.fam
-                font.pixelSize: root.look.w >= 40 ? 13 : 11
+                font.pixelSize: root.revealed ? (root.look.w >= 40 ? 11 : 9) : (root.look.w >= 40 ? 13 : 11)
                 elide: Text.ElideRight
                 maximumLineCount: 1
             }
