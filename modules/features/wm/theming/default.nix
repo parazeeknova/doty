@@ -6,9 +6,11 @@ let
   theming = "${repo}/modules/features/wm/theming";
 in
 {
-  perSystem = { pkgs, ... }: {
-    packages = import ./cursors/package.nix-inc pkgs;
-  };
+  perSystem =
+    { pkgs, buildApos, ... }:
+    {
+      packages = import ./cursors/package.nix-inc { inherit pkgs buildApos; };
+    };
 
   flake.nixosModules.parazeeknovaTheming =
     {

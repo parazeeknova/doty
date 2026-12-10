@@ -31,10 +31,29 @@
         export FORGE_ALLOW_UNTRUSTED_BACKEND=1
       '';
 
+      # Git deps in apos/Cargo.lock carry no checksum, so importCargoLock
+      # needs the hash of each fetched rev pinned here. One entry per rev
+      # is enough: mistralrs, mistralrs-core, ... all share one rev and are
+      # mapped by SHA. Update these when Cargo.lock moves a git rev
+      # (get a new hash via a fetchgit build with lib.fakeHash).
+      aposCargoOutputHashes = {
+        "hf-hub-1.1.0" = "sha256-wwwPRGBG5BB2SMtDaTpWfI4j02SQK0egUs9RYJBnrxo=";
+        "mistralrs-0.10.0" = "sha256-ez/ZlnPim8xAG32RdkIjenhy7oIGHUe0ynOTK56N4Fo=";
+      };
+
       buildApos =
         args:
+        let
+          lockFile = (args.cargoLock or { }).lockFile or null;
+          isAposLockFile = lockFile != null && lib.hasSuffix "/apos/Cargo.lock" (toString lockFile);
+        in
         rustPackages.rustPlatform.buildRustPackage (
           args
+          // lib.optionalAttrs isAposLockFile {
+            cargoLock = args.cargoLock // {
+              outputHashes = aposCargoOutputHashes // (args.cargoLock.outputHashes or { });
+            };
+          }
           // {
             preBuild =
               forgeBuildEnvironment

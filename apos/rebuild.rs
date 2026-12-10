@@ -2,12 +2,12 @@ use std::env;
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[path = "launcher/desktop.rs"]
 mod desktop;
@@ -15,7 +15,7 @@ mod desktop;
 mod progress;
 
 const LOCKFILE: &str = ".tack/pins.lock.json";
-const SYSTEM: &str = ".#nixosConfigurations.apostrophe.config.system.build.toplevel";
+const SYSTEM_ATTR: &str = "nixosConfigurations.apostrophe.config.system.build.toplevel";
 const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
 const GENERATIONS_TO_KEEP: usize = 12;
 const AUTH_CANCELLED: &str = "System authorization cancelled";
@@ -631,9 +631,89 @@ fn tack(action: &str, pins: &[String], allow_api_fallback: bool) -> Result<bool>
     Ok(true)
 }
 
+/// A frozen copy of the checkout, taken at build start.
+///
+/// Nix hashes a dirty Git tree lazily and re-reads it during the long
+/// system evaluation; any save in between (editor, formatter, another
+/// agent) aborts the build with "contents have changed ... Make sure
+/// files do not change during evaluation". Building from this copy
+/// instead makes the evaluation see one consistent tree, exactly as it
+/// was when the build started. The copy holds the same files Nix would
+/// take from the live tree: tracked files plus untracked, non-ignored
+/// ones (`git ls-files -c -o --exclude-standard`).
+struct Snapshot {
+    root: PathBuf,
+}
+
+impl Snapshot {
+    fn new() -> Result<Self> {
+        let source = env::current_dir()
+            .map_err(|err| format!("Could not read the current directory ({err})"))?;
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default();
+        let root = env::temp_dir().join(format!("apos-snapshot-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&root)
+            .map_err(|err| format!("Could not create the build snapshot ({err})"))?;
+        let snapshot = Self { root };
+        if let Err(err) = snapshot.copy_checkout(&source) {
+            return Err(err);
+        }
+        Ok(snapshot)
+    }
+
+    fn copy_checkout(&self, source: &Path) -> Result {
+        let listed = git(&["ls-files", "-c", "-o", "--exclude-standard", "-z"])?;
+        for relative in listed.split('\0').filter(|path| !path.is_empty()) {
+            let relative = Path::new(relative);
+            if relative.is_absolute()
+                || relative
+                    .components()
+                    .any(|component| component.as_os_str() == "..")
+            {
+                continue;
+            }
+            let from = source.join(relative);
+            // A file deleted or replaced mid-copy is simply absent from
+            // this build; the snapshot stays internally consistent.
+            let metadata = match fs::symlink_metadata(&from) {
+                Ok(metadata) => metadata,
+                Err(_) => continue,
+            };
+            let to = self.root.join(relative);
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|err| format!("Could not create the build snapshot ({err})"))?;
+            }
+            if metadata.file_type().is_symlink() {
+                let target = fs::read_link(&from)
+                    .map_err(|err| format!("Could not snapshot {} ({err})", from.display()))?;
+                symlink(&target, &to)
+                    .map_err(|err| format!("Could not snapshot {} ({err})", to.display()))?;
+            } else if metadata.is_file() {
+                fs::copy(&from, &to)
+                    .map_err(|err| format!("Could not snapshot {} ({err})", from.display()))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn flake_ref(&self) -> String {
+        format!("{}#{SYSTEM_ATTR}", self.root.display())
+    }
+}
+
+impl Drop for Snapshot {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
 fn build(options: &Options, git_dir: &Path) -> Result<PathBuf> {
     progress::phase(55, "Building the system and Hyprland plugins");
     step("Building Apostrophe and its pinned Hyprland plugins");
+    let snapshot = Snapshot::new()?;
     let out_link = git_dir.join("apos-result");
     let monitored = !progress::active()
         && io::stderr().is_terminal()
@@ -649,7 +729,8 @@ fn build(options: &Options, git_dir: &Path) -> Result<PathBuf> {
     if options.offline {
         args.push("--offline");
     }
-    args.push(SYSTEM);
+    let flake_ref = snapshot.flake_ref();
+    args.push(&flake_ref);
 
     let mut command = Command::new(if monitored { "nom" } else { "nix" });
     command.args(&args).arg("--out-link").arg(&out_link);

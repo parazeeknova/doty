@@ -1,7 +1,7 @@
-pkgs:
+{ pkgs, buildApos }:
 let
   apos = ../../../../../apos;
-  converter = pkgs.rustPlatform.buildRustPackage {
+  converter = buildApos {
     pname = "convert-cursor-theme";
     version = pkgs.lib.trim (builtins.readFile ../../../../../VERSION);
     src = pkgs.lib.fileset.toSource {
