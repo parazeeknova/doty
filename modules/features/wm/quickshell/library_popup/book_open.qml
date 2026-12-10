@@ -18,11 +18,30 @@ Item {
     required property var themeObj
     property var book: null
     property var look: null
+    // Placeholder spine painted before the first book opens, so the spine
+    // texture item has content from the first layer capture.
+    readonly property var dummyBook: ({
+            "title": "",
+            "author": "",
+            "category": "",
+            "id": "",
+            "pages": 0,
+            "sizeBytes": 0
+        })
+    readonly property var dummyLook: ({
+            "color": "#5d5a55",
+            "fg": "#f6efe2",
+            "light": false,
+            "style": "bands",
+            "w": 35,
+            "h": 150,
+            "minutes": 10
+        })
     property bool busy: false
     property bool isOpen: false
 
     readonly property real startZ: -170
-    readonly property real coverW: Math.max(132, Math.min(215, root.width * 0.3))
+    readonly property real coverW: Math.max(120, Math.min(215, root.width * 0.3, root.height * 0.44))
     readonly property real coverH: coverW * 1.42
     readonly property real thick: look ? Math.max(16, Math.min(58, look.w / look.h * coverH)) : 28
     readonly property real fovDeg: 2 * Math.atan(root.height / 2000) * 180 / Math.PI
@@ -32,6 +51,7 @@ Item {
     property real bookY: 0
     property real bookZ: 0
     property real bookRotY: 90
+    property real bookRotX: 0
     property real bookScale: 1
     property real coverRotY: 0
     property real detailsOpacity: 0
@@ -55,6 +75,7 @@ Item {
         bookY = srcBY;
         bookZ = startZ;
         bookRotY = 90;
+        bookRotX = 0;
         bookScale = srcScale;
         coverRotY = 0;
         detailsOpacity = 0;
@@ -83,21 +104,16 @@ Item {
 
     Item {
         id: spineTexItem
-        width: 90
+        width: 120
         height: 360
         visible: false
         layer.enabled: true
 
-        Loader {
+        SpineFace {
             anchors.fill: parent
-            active: root.book !== null && root.look !== null
-            sourceComponent: Component {
-                SpineFace {
-                    book: root.book
-                    look: root.look
-                    themeObj: root.themeObj
-                }
-            }
+            book: root.book ?? root.dummyBook
+            look: root.look ?? root.dummyLook
+            themeObj: root.themeObj
         }
     }
 
@@ -189,10 +205,27 @@ Item {
             border.color: "#a8905f"
         }
 
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 18
+            color: "transparent"
+            border.width: 1
+            border.color: "#a8905f"
+        }
+
         Column {
             anchors.centerIn: parent
             width: parent.width * 0.72
-            spacing: 14
+            spacing: 20
+
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: root.book ? root.book.category : ""
+                color: "#8a7c62"
+                font.family: "FiraCode Nerd Font"
+                font.pixelSize: 26
+            }
 
             Text {
                 width: parent.width
@@ -200,8 +233,26 @@ Item {
                 text: root.book ? root.book.title : ""
                 color: "#6a5c42"
                 font.family: "Noto Serif"
-                font.pixelSize: 32
+                font.pixelSize: 54
                 wrapMode: Text.Wrap
+            }
+
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                visible: root.book && root.book.author !== ""
+                text: root.book ? root.book.author : ""
+                color: "#7a6c54"
+                font.family: "FiraCode Nerd Font"
+                font.pixelSize: 24
+            }
+
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: "◆"
+                color: "#a8905f"
+                font.pixelSize: 20
             }
         }
     }
@@ -279,7 +330,7 @@ Item {
         DirectionalLight {
             eulerRotation.x: -38
             eulerRotation.y: -32
-            brightness: 1.15
+            brightness: 1.0
         }
 
         DirectionalLight {
@@ -288,9 +339,21 @@ Item {
             brightness: 0.35
         }
 
+        // Spine fill: lights the -x face that starts the flight.
+        DirectionalLight {
+            eulerRotation.y: -90
+            brightness: 0.85
+        }
+
+        // Camera fill so front faces never go flat dark.
+        DirectionalLight {
+            brightness: 0.22
+        }
+
         Node {
             id: book3d
             position: Qt.vector3d(root.bookX, root.bookY, root.bookZ)
+            eulerRotation.x: root.bookRotX
             eulerRotation.y: root.bookRotY
             scale: Qt.vector3d(root.bookScale, root.bookScale, root.bookScale)
 
@@ -431,23 +494,13 @@ Item {
             }
 
             Text {
-                text: root.book ? ((root.book.pages > 0 ? root.book.pages + " pages" : "pages unknown") + " · " + Look.humanSize(root.book.sizeBytes)) : ""
+                width: parent.width
+                text: root.book ? ((root.book.pages > 0 ? root.book.pages + " pages" : "pages unknown") + " · " + Look.humanSize(root.book.sizeBytes) + " · " + root.book.path) : ""
                 color: "#8a7c62"
                 font.family: "FiraCode Nerd Font"
                 font.pixelSize: 11
+                elide: Text.ElideRight
             }
-        }
-
-        Text {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: buttons.top
-            anchors.bottomMargin: 10
-            text: root.book ? root.book.path : ""
-            color: "#9a8a68"
-            font.family: "FiraCode Nerd Font"
-            font.pixelSize: 9
-            elide: Text.ElideLeft
         }
 
         Row {
@@ -565,6 +618,13 @@ Item {
             }
             NumberAnimation {
                 target: root
+                property: "bookRotX"
+                to: -4
+                duration: 720
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
                 property: "bookScale"
                 to: 1.03
                 duration: 720
@@ -576,14 +636,21 @@ Item {
             NumberAnimation {
                 target: root
                 property: "bookRotY"
-                to: 0
+                to: -14
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookRotX"
+                to: 6
                 duration: 240
                 easing.type: Easing.OutCubic
             }
             NumberAnimation {
                 target: root
                 property: "bookZ"
-                to: 0
+                to: 10
                 duration: 240
                 easing.type: Easing.OutCubic
             }
@@ -594,6 +661,10 @@ Item {
                 duration: 240
                 easing.type: Easing.OutCubic
             }
+        }
+
+        PauseAnimation {
+            duration: 200
         }
 
         ParallelAnimation {
@@ -612,7 +683,7 @@ Item {
                 NumberAnimation {
                     target: root
                     property: "coverRotY"
-                    to: -178
+                    to: -168
                     duration: 640
                     easing.type: Easing.InOutCubic
                 }
@@ -695,6 +766,13 @@ Item {
             }
             NumberAnimation {
                 target: root
+                property: "bookRotX"
+                to: -4
+                duration: 620
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
                 property: "bookScale"
                 to: root.srcScale * 1.05
                 duration: 620
@@ -714,6 +792,13 @@ Item {
                 target: root
                 property: "bookRotY"
                 to: 90
+                duration: 200
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookRotX"
+                to: 0
                 duration: 200
                 easing.type: Easing.OutCubic
             }

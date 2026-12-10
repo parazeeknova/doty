@@ -166,7 +166,7 @@ checksum = "fca387cdc0a1f9c7a7c26556d584aa2d07fc529843082e4861003cde4ab914ed"
 
 [[package]]
 name = "apos"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "anyhow",
  "console",
@@ -187,13 +187,15 @@ dependencies = [
  "tokenizers 0.23.2",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
  "url",
  "zip 2.6.1",
 ]
 
 [[package]]
 name = "apos_notification_helpers"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "regex",
  "serde",
