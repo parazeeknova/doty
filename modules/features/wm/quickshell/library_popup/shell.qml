@@ -20,15 +20,23 @@ PanelWindow {
     readonly property string libraryDirShort: libraryDir.startsWith(homeDir) ? "~" + libraryDir.slice(homeDir.length) : libraryDir
     readonly property int screenW: screen?.width ?? 1280
     readonly property int screenH: screen?.height ?? 800
-    readonly property int cardWidth: Math.max(340, Math.min(920, screenW - 48))
-    readonly property int cardHeight: Math.max(300, Math.min(screenH - 72, 36 + 24 + shelfContentH + 12))
+    readonly property int maxCardW: Math.min(920, screenW - 48)
+    readonly property int maxCardH: screenH - 72
+    // Width follows content (longest run floating, column count tiling),
+    // capped at maxCardW; height follows shelf content, capped at maxCardH.
+    readonly property int cardWidth: floating ? Math.min(maxCardW, Math.max(480, Look.longestRunWidth(books) + 2 * Look.PAD + 2)) : Math.max(340, Math.min(460, screenW - 48, Math.max(340, shelfContentW)))
+    readonly property int cardHeight: Math.max(300, Math.min(maxCardH, 36 + 24 + shelfContentH + 12))
     readonly property int shelfW: cardWidth - 2
+    readonly property int maxColH: Math.max(280, screenH - 72 - 36 - 24 - 34)
 
     property var books: []
     property var placed: []
     property var shelfLabels: []
     property int shelfRows: 0
+    property int shelfCols: 0
+    property var shelfColFills: []
     property int shelfContentH: 0
+    property int shelfContentW: 0
     property bool scanError: false
     property int kbIndex: 0
     property string openId: ""
@@ -120,10 +128,22 @@ PanelWindow {
     }
 
     function relayout() {
-        const result = Look.layoutBooks(books, shelfW);
+        let result;
+        if (floating) {
+            result = Look.layoutBooks(books, shelfW);
+            shelfRows = result.rows;
+            shelfCols = 0;
+            shelfColFills = [];
+            shelfContentW = 0;
+        } else {
+            result = Look.layoutBooksVertical(books, maxColH);
+            shelfRows = 0;
+            shelfCols = result.cols;
+            shelfColFills = result.colFills;
+            shelfContentW = result.contentWidth;
+        }
         placed = result.items;
         shelfLabels = result.labels;
-        shelfRows = result.rows;
         shelfContentH = result.contentHeight;
         if (kbIndex >= placed.length)
             kbIndex = Math.max(0, placed.length - 1);
@@ -191,14 +211,23 @@ PanelWindow {
         bookOpen.openBook(item.book, item.look, {
             x: pos.x,
             y: pos.y,
-            w: item.look.w,
-            h: item.look.h
+            w: spine.width,
+            h: spine.height,
+            zrot: floating ? 0 : -90
         });
     }
 
     function scrollCurrentIntoView() {
         if (kbIndex < 0 || kbIndex >= placed.length)
             return;
+        if (!floating) {
+            const left = placed[kbIndex].row * Look.VCOLW + Look.PAD;
+            if (left < shelfFlick.contentX)
+                shelfFlick.contentX = Math.max(0, left - 8);
+            else if (left + Look.VCOLW > shelfFlick.contentX + shelfFlick.width)
+                shelfFlick.contentX = Math.min(Math.max(0, shelfFlick.contentWidth - shelfFlick.width), left - shelfFlick.width + Look.VCOLW + 8);
+            return;
+        }
         const top = placed[kbIndex].row * Look.PITCH;
         if (top < shelfFlick.contentY)
             shelfFlick.contentY = Math.max(0, top - 8);
@@ -286,6 +315,18 @@ PanelWindow {
                     popup.scrollCurrentIntoView();
                 }
             }
+            Keys.onDownPressed: {
+                if (!bookOpen.isOpen && popup.placed.length > 0) {
+                    popup.kbIndex = Math.min(popup.placed.length - 1, popup.kbIndex + 1);
+                    popup.scrollCurrentIntoView();
+                }
+            }
+            Keys.onUpPressed: {
+                if (!bookOpen.isOpen && popup.placed.length > 0) {
+                    popup.kbIndex = Math.max(0, popup.kbIndex - 1);
+                    popup.scrollCurrentIntoView();
+                }
+            }
             Keys.onReturnPressed: {
                 if (bookOpen.isOpen) {
                     Quickshell.execDetached(["zathura", bookOpen.book.path]);
@@ -327,10 +368,13 @@ PanelWindow {
                     }
 
                     Text {
-                        text: popup.scanError ? "scan failed" : (popup.books.length + (popup.books.length === 1 ? " PDF" : " PDFs") + " · " + popup.libraryDirShort)
+                        Layout.maximumWidth: popup.floating ? 9999 : 200
+                        Layout.minimumWidth: 0
+                        text: popup.scanError ? "scan failed" : (popup.books.length + (popup.books.length === 1 ? " PDF" : " PDFs") + (popup.floating ? " · " + popup.libraryDirShort : ""))
                         color: popup.scanError ? systemTheme.error : systemTheme.fg_light
                         font.family: popup.fontFamily
                         font.pixelSize: 11
+                        elide: Text.ElideRight
                     }
                 }
 
@@ -339,31 +383,34 @@ PanelWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
-                    contentWidth: width
-                    contentHeight: Math.max(popup.shelfContentH + 8, height)
-                    interactive: popup.shelfContentH + 8 > height
+                    contentWidth: popup.floating ? width : Math.max(popup.shelfContentW, width)
+                    contentHeight: popup.floating ? Math.max(popup.shelfContentH + 8, height) : height
+                    interactive: popup.floating ? popup.shelfContentH + 8 > height : popup.shelfContentW > width
                     boundsBehavior: Flickable.StopAtBounds
 
                     Item {
                         id: shelfContent
-                        width: shelfFlick.width
-                        height: popup.shelfContentH + 8
+                        width: popup.floating ? shelfFlick.width : popup.shelfContentW
+                        height: popup.floating ? popup.shelfContentH + 8 : shelfFlick.height
 
                         Repeater {
-                            model: popup.shelfRows
+                            model: popup.floating ? popup.shelfRows : popup.shelfColFills
 
                             delegate: Item {
+                                required property var modelData
                                 required property int index
-                                x: Look.PAD
-                                y: index * Look.PITCH + Look.AREA
-                                width: popup.shelfW - 2 * Look.PAD
-                                height: Look.PLANK_H + 4
+                                x: popup.floating ? Look.PAD : Look.PAD + index * Look.VCOLW + Look.VCOLW - Look.PLANK_H - 9
+                                y: popup.floating ? index * Look.PITCH + Look.AREA : 0
+                                width: popup.floating ? popup.shelfW - 2 * Look.PAD : Look.PLANK_H + 4
+                                height: popup.floating ? Look.PLANK_H + 4 : modelData
 
                                 Rectangle {
-                                    anchors.fill: parent
-                                    height: Look.PLANK_H
+                                    x: popup.floating ? 0 : 4
+                                    y: 0
+                                    width: popup.floating ? parent.width : Look.PLANK_H
+                                    height: popup.floating ? Look.PLANK_H : parent.height
                                     gradient: Gradient {
-                                        orientation: Gradient.Vertical
+                                        orientation: popup.floating ? Gradient.Vertical : Gradient.Horizontal
                                         GradientStop {
                                             position: 0.0
                                             color: "#a3805a"
@@ -380,9 +427,10 @@ PanelWindow {
                                 }
 
                                 Rectangle {
-                                    y: Look.PLANK_H
-                                    width: parent.width
-                                    height: 3
+                                    x: popup.floating ? 0 : 1
+                                    y: popup.floating ? Look.PLANK_H : 0
+                                    width: popup.floating ? parent.width : 3
+                                    height: popup.floating ? 3 : parent.height
                                     color: Qt.rgba(0, 0, 0, 0.3)
                                 }
                             }
@@ -398,10 +446,10 @@ PanelWindow {
                                 required property int index
                                 property real enterOffset: popup.entranceDone ? 0 : 22
 
-                                x: modelData.x
-                                y: modelData.y - enterOffset
-                                width: modelData.look.w
-                                height: modelData.look.h
+                                x: popup.floating ? modelData.x : modelData.x - enterOffset
+                                y: popup.floating ? modelData.y - enterOffset : modelData.y
+                                width: popup.floating ? modelData.look.w : modelData.look.h
+                                height: popup.floating ? modelData.look.h : modelData.look.w
 
                                 Component.onCompleted: {
                                     if (!popup.entranceDone) {
@@ -427,7 +475,8 @@ PanelWindow {
                                 }
 
                                 BookSpine {
-                                    anchors.fill: parent
+                                    anchors.centerIn: parent
+                                    rotation: popup.floating ? 0 : -90
                                     book: wrap.modelData.book
                                     look: wrap.modelData.look
                                     themeObj: systemTheme
@@ -473,8 +522,10 @@ PanelWindow {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        const targetY = Math.max(0, modelData.row * Look.PITCH - 8);
-                                        shelfScrollAnim.to = targetY;
+                                        if (popup.floating)
+                                            shelfScrollAnim.to = Math.max(0, modelData.row * Look.PITCH - 8);
+                                        else
+                                            shelfScrollAnim.to = Math.max(0, modelData.row * Look.VCOLW + Look.PAD - 8);
                                         shelfScrollAnim.start();
                                     }
                                 }
@@ -484,7 +535,7 @@ PanelWindow {
                         NumberAnimation {
                             id: shelfScrollAnim
                             target: shelfFlick
-                            property: "contentY"
+                            property: popup.floating ? "contentY" : "contentX"
                             duration: 280
                             easing.type: Easing.OutCubic
                         }
@@ -517,12 +568,14 @@ PanelWindow {
 
                     Text {
                         x: 14
+                        width: parent.width - 28
                         anchors.verticalCenter: parent.verticalCenter
                         text: "Click a spine to take it down. Arrow keys walk the shelf."
                         color: systemTheme.fg_light
                         opacity: 0.7
                         font.family: popup.fontFamily
                         font.pixelSize: 11
+                        elide: Text.ElideRight
                     }
                 }
             }

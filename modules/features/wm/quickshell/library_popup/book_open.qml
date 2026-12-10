@@ -17,6 +17,7 @@ Item {
     property bool isOpen: false
 
     property real flyAngle: 0
+    property real flyZ: 0
     property real spineFaceOpacity: 1
     property real frontFaceOpacity: 0
     property real coverAngle: 0
@@ -43,21 +44,30 @@ Item {
     function openBook(b, lk, rect) {
         book = b;
         look = lk;
-        fly.x = rect.x;
-        fly.y = rect.y;
-        fly.width = rect.w;
-        fly.height = rect.h;
+        // A sideways spine (tiling) starts turned 90 degrees and rotates
+        // upright during the flight; face geometry is the unrotated rect.
+        const zrot = rect.zrot || 0;
+        const faceW = zrot ? rect.h : rect.w;
+        const faceH = zrot ? rect.w : rect.h;
+        const faceX = rect.x + (rect.w - faceW) / 2;
+        const faceY = rect.y + (rect.h - faceH) / 2;
+        fly.x = faceX;
+        fly.y = faceY;
+        fly.width = faceW;
+        fly.height = faceH;
         flyAngle = 0;
+        flyZ = zrot;
         spineFaceOpacity = 1;
         frontFaceOpacity = 0;
         coverAngle = 0;
         spreadOpacity = 0;
         spreadScale = 0.97;
         detailsOpacity = 0;
-        srcX = rect.x;
-        srcY = rect.y;
-        srcW = rect.w;
-        srcH = rect.h;
+        srcX = faceX;
+        srcY = faceY;
+        srcW = faceW;
+        srcH = faceH;
+        srcZ = zrot;
         visible = true;
         isOpen = true;
         busy = true;
@@ -72,6 +82,7 @@ Item {
         fly.y = frontY();
         fly.width = frontW;
         fly.height = frontH;
+        flyZ = 0;
         spineFaceOpacity = 0;
         frontFaceOpacity = 0;
         exitAnim.restart();
@@ -81,6 +92,7 @@ Item {
     property real srcY: 0
     property real srcW: 0
     property real srcH: 0
+    property real srcZ: 0
 
     visible: false
 
@@ -123,7 +135,18 @@ Item {
             width: parent.width * 0.44
             opacity: Math.min(1, Math.max(0, (-root.coverAngle - 20) / 120))
 
+            // The rendered first page, when one was extracted.
+            Image {
+                anchors.fill: parent
+                anchors.margins: 14
+                visible: root.book && root.book.cover
+                source: root.book && root.book.cover ? "file://" + root.book.cover : ""
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+            }
+
             Column {
+                visible: !(root.book && root.book.cover)
                 anchors.centerIn: parent
                 width: parent.width * 0.72
                 spacing: 8
@@ -300,6 +323,14 @@ Item {
                 border.width: 1
                 border.color: Qt.rgba(0, 0, 0, 0.3)
 
+                Image {
+                    anchors.fill: parent
+                    visible: root.book && root.book.cover
+                    source: root.book && root.book.cover ? "file://" + root.book.cover : ""
+                    fillMode: Image.PreserveAspectCrop
+                    smooth: true
+                }
+
                 Rectangle {
                     anchors.fill: parent
                     color: "#000000"
@@ -307,6 +338,7 @@ Item {
                 }
 
                 Text {
+                    visible: !(root.book && root.book.cover)
                     x: 16
                     y: 14
                     text: root.book ? root.book.category : ""
@@ -317,6 +349,7 @@ Item {
                 }
 
                 Text {
+                    visible: !(root.book && root.book.cover)
                     x: 16
                     y: 58
                     width: parent.width - 32
@@ -329,6 +362,7 @@ Item {
                 }
 
                 Text {
+                    visible: !(root.book && root.book.cover)
                     x: 16
                     y: parent.height - 34
                     width: parent.width - 32
@@ -348,6 +382,14 @@ Item {
         id: fly
         transformOrigin: Item.Center
         transform: [
+            Rotation {
+                axis.x: 0
+                axis.y: 0
+                axis.z: 1
+                origin.x: fly.width / 2
+                origin.y: fly.height / 2
+                angle: root.flyZ
+            },
             Rotation {
                 axis.x: 0
                 axis.y: 1
@@ -382,6 +424,14 @@ Item {
                 border.width: 1
                 border.color: Qt.rgba(0, 0, 0, 0.3)
 
+                Image {
+                    anchors.fill: parent
+                    visible: root.book && root.book.cover
+                    source: root.book && root.book.cover ? "file://" + root.book.cover : ""
+                    fillMode: Image.PreserveAspectCrop
+                    smooth: true
+                }
+
                 Rectangle {
                     anchors.right: parent.right
                     width: 6
@@ -391,6 +441,7 @@ Item {
                 }
 
                 Text {
+                    visible: !(root.book && root.book.cover)
                     x: 18
                     y: 16
                     text: root.book ? root.book.category : ""
@@ -401,6 +452,7 @@ Item {
                 }
 
                 Text {
+                    visible: !(root.book && root.book.cover)
                     x: 18
                     y: 64
                     width: parent.width - 42
@@ -413,6 +465,7 @@ Item {
                 }
 
                 Text {
+                    visible: !(root.book && root.book.cover)
                     x: 18
                     y: parent.height - 38
                     width: parent.width - 42
@@ -488,6 +541,13 @@ Item {
                 target: root
                 property: "flyAngle"
                 to: 22
+                duration: 680
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "flyZ"
+                to: 0
                 duration: 680
                 easing.type: Easing.InOutCubic
             }
@@ -653,6 +713,13 @@ Item {
                 target: root
                 property: "flyAngle"
                 to: 18
+                duration: 620
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "flyZ"
+                to: root.srcZ
                 duration: 620
                 easing.type: Easing.InOutCubic
             }

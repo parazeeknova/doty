@@ -1883,7 +1883,7 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onEntered: leftTooltip.showFor(leftLibraryBox, "Library", "SUPER+SHIFT+R")
+                                    onEntered: leftTooltip.showFor(leftLibraryBox, "Library", "SUPER+L")
                                     onExited: leftTooltip.hideFor(leftLibraryBox)
                                     onClicked: root.toggleLibrary(screenWrapper.modelData?.name || "")
                                 }
@@ -2610,7 +2610,7 @@ Scope {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onEntered: topTooltip.showFor(topLibraryBox, "Library", "SUPER+SHIFT+R")
+                                    onEntered: topTooltip.showFor(topLibraryBox, "Library", "SUPER+L")
                                     onExited: topTooltip.hideFor(topLibraryBox)
                                     onClicked: root.toggleLibrary(screenWrapper.modelData?.name || "")
                                 }

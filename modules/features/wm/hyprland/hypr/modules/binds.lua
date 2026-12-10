@@ -388,13 +388,6 @@ hl.bind(
 )
 hl.bind(mainMod .. " + CTRL + ALT + B", hl.dsp.exec_cmd("~/.config/quickshell/battery_popup/get_battery_status notify"))
 hl.bind(
-	mainMod .. " + SHIFT + R",
-	hl.dsp.exec_cmd(
-		"quickshell -c library_popup ipc call library_popup close || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --no-duplicate --config library_popup"
-	),
-	{ description = "Library" }
-)
-hl.bind(
 	mainMod .. " + SHIFT + N",
 	hl.dsp.exec_cmd(
 		"quickshell -c notif_popup ipc call notif_popup toggleKeyboard || env QS_KEYBOARD=1 QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --no-duplicate --config notif_popup"
@@ -508,9 +501,16 @@ hl.bind(
 -- Widget toggle
 hl.bind(mainMod .. " + R", hl.dsp.exec_cmd("~/.config/quickshell/bar/toggle_widgets"))
 
--- Lock screen
+-- Library
 hl.bind(
 	mainMod .. " + L",
+	hl.dsp.exec_cmd(
+		"quickshell -c library_popup ipc call library_popup close || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --no-duplicate --config library_popup"
+	),
+	{ description = "Library" }
+)
+hl.bind(
+	mainMod .. " + ALT + L",
 	hl.dsp.exec_cmd(
 		"quickshell -c bar ipc call bar stashToggle || quickshell -c stash_gallery ipc call stash_gallery close || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --no-duplicate -c stash_gallery"
 	),

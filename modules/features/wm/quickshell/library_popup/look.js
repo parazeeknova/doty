@@ -95,9 +95,11 @@ function lookFor(book) {
     const shades = shadesFor(book.category);
     const pick = r();
     const shadeIndex = pick < 0.38 ? 0 : pick < 0.7 ? 2 : pick < 0.88 ? 1 : 3;
-    const color = shades[shadeIndex];
+    // A colour extracted from the first page overrides the topic cloth.
+    const fromCover = typeof book.coverColor === "string" && book.coverColor !== "";
+    const color = fromCover ? book.coverColor : shades[shadeIndex];
     const minutes = minutesOf(book);
-    const light = shadeIndex === 3 || luminance(color) > 0.3;
+    const light = fromCover ? luminance(color) > 0.3 : shadeIndex === 3 || luminance(color) > 0.3;
     const w = Math.round(clamp(16 + Math.sqrt(minutes) * 2.9, 26, 50));
     let style = STYLES[Math.floor(r() * STYLES.length)];
     if (style === "label" && w < 30)
@@ -199,6 +201,88 @@ function layoutBooks(books, innerWidth) {
         labels: labels,
         rows: rows,
         contentHeight: rows ? rows * PITCH : 0
+    };
+}
+
+// Width of the widest category run: the floating card sizes to this
+// (capped by the screen) instead of always taking the maximum width.
+function longestRunWidth(books) {
+    let best = 0;
+    let run = 0;
+    let current = null;
+    for (let i = 0; i < books.length; i++) {
+        if (books[i].category !== current) {
+            current = books[i].category;
+            run = 0;
+        }
+        run += lookFor(books[i]).w + GAP;
+        if (run - GAP > best)
+            best = run - GAP;
+    }
+    return best;
+}
+
+const VCOLW = 190;
+
+// Tiling mode: the shelf turned 90 degrees. Books stack top to bottom in
+// columns (each spine rotated -90 so its title reads left to right, base
+// on a vertical plank at the column's right), wrapping to the next column
+// at maxColH. Placements carry the unrotated look; the delegate rotates
+// the spine into place. row holds the column index.
+function layoutBooksVertical(books, maxColH) {
+    const items = [];
+    const labels = [];
+    const colFills = [];
+    let col = 0;
+    let y = 0;
+    let i = 0;
+    while (i < books.length) {
+        const category = books[i].category;
+        let runCount = 0;
+        const firstCol = col;
+        while (i < books.length && books[i].category === category) {
+            const book = books[i];
+            const look = lookFor(book);
+            if (y > 0 && y + look.w > maxColH) {
+                col++;
+                y = 0;
+            }
+            while (colFills.length <= col)
+                colFills.push(0);
+            items.push({
+                book: book,
+                look: look,
+                x: PAD + col * VCOLW + VCOLW - PLANK_H - 12 - look.h,
+                y: y,
+                row: col
+            });
+            y += look.w + GAP;
+            colFills[col] = Math.max(colFills[col], y - GAP);
+            runCount++;
+            i++;
+        }
+        labels.push({
+            text: category,
+            count: runCount,
+            x: PAD + firstCol * VCOLW + 2,
+            y: colFills[firstCol] + 5,
+            row: firstCol
+        });
+        y += GROUP_GAP - GAP;
+        if (y > maxColH) {
+            col++;
+            y = 0;
+        }
+    }
+    const cols = colFills.length;
+    const maxFill = cols ? Math.max.apply(null, colFills) : 0;
+    return {
+        items: items,
+        labels: labels,
+        cols: cols,
+        colFills: colFills,
+        contentWidth: cols ? 2 * PAD + cols * VCOLW : 0,
+        contentHeight: cols ? maxFill + 6 + LABEL_H + 8 : 0
     };
 }
 
