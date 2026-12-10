@@ -6,17 +6,17 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, ensure};
 use serde_json::json;
 
 use super::{App, AskResult};
 use crate::book_tutor::retrieve;
 use crate::book_tutor::store::ChunkRow;
+use crate::book_tutor::tutor::GenRequest;
 use crate::book_tutor::tutor::bkt::{BktParams, BktState};
 use crate::book_tutor::tutor::prompt;
 use crate::book_tutor::tutor::router::{Intent, Routing};
 use crate::book_tutor::tutor::verify::{Citation, Hint};
-use crate::book_tutor::tutor::{ExtractiveRuntime, GenRequest, TutorRuntime};
 
 impl App {
     pub fn ask(

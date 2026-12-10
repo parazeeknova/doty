@@ -8,14 +8,14 @@
 use anyhow::{Result, anyhow, ensure};
 use ort::session::Session;
 use ort::value::Tensor;
-use tokenizers::{PaddingParams, PaddingStrategy, Tokenizer, TruncationParams};
+use tokenizers::{Tokenizer, TruncationParams};
 
 use crate::book_tutor::ml::ort_session;
 
 pub const EMBED_DIM: usize = 512;
 const FULL_DIM: usize = 768;
 const MAX_TOKENS: usize = 640;
-const BATCH: usize = 16;
+const BATCH: usize = 32;
 
 pub trait Embedder: Send + Sync {
     fn embed(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>>;
@@ -36,17 +36,19 @@ impl OrtEmbedder {
         let mut tokenizer =
             Tokenizer::from_file(dir.join(crate::book_tutor::models::EMBED_TOKENIZER))
                 .map_err(|err| anyhow!(err))?;
-        tokenizer.with_padding(Some(PaddingParams {
-            strategy: PaddingStrategy::Fixed(MAX_TOKENS),
-            ..Default::default()
-        }));
+        // padding is manual (batch-longest in embed()) so short chunks
+        // never pay for MAX_TOKENS of compute
         tokenizer
             .with_truncation(Some(TruncationParams {
                 max_length: MAX_TOKENS,
                 ..Default::default()
             }))
             .map_err(|err| anyhow!(err))?;
-        let session = ort_session::session(&dir.join(crate::book_tutor::models::EMBED_GRAPH), 4)?;
+        let threads = std::thread::available_parallelism()
+            .map(|n| (n.get() / 2).clamp(4, 12))
+            .unwrap_or(4);
+        let session =
+            ort_session::session(&dir.join(crate::book_tutor::models::EMBED_GRAPH), threads)?;
         Ok(Self { session, tokenizer })
     }
 }
@@ -59,17 +61,27 @@ impl Embedder for OrtEmbedder {
                 .tokenizer
                 .encode_batch(group.to_vec(), true)
                 .map_err(|err| anyhow!(err))?;
-            let mut ids = Vec::with_capacity(group.len() * MAX_TOKENS);
-            let mut mask = Vec::with_capacity(group.len() * MAX_TOKENS);
+            let batch_max = encoded
+                .iter()
+                .map(|item| item.get_ids().len())
+                .max()
+                .unwrap_or(1)
+                .min(MAX_TOKENS);
+            let mut ids = Vec::with_capacity(group.len() * batch_max);
+            let mut mask = Vec::with_capacity(group.len() * batch_max);
             for item in &encoded {
-                ids.extend(item.get_ids().iter().map(|v| i64::from(*v)));
-                mask.extend(item.get_attention_mask().iter().map(|v| i64::from(*v)));
+                let len = item.get_ids().len().min(batch_max);
+                ids.extend(item.get_ids().iter().take(len).map(|v| i64::from(*v)));
+                mask.extend(
+                    item.get_attention_mask()
+                        .iter()
+                        .take(len)
+                        .map(|v| i64::from(*v)),
+                );
+                ids.resize(ids.len() + (batch_max - len), 0);
+                mask.resize(mask.len() + (batch_max - len), 0);
             }
-            while ids.len() < group.len() * MAX_TOKENS {
-                ids.push(0);
-                mask.push(0);
-            }
-            let shape = [group.len(), MAX_TOKENS];
+            let shape = [group.len(), batch_max];
             let inputs = ort::inputs![
                 "input_ids" => Tensor::from_array((shape, ids))?,
                 "attention_mask" => Tensor::from_array((shape, mask))?,
@@ -86,10 +98,10 @@ impl Embedder for OrtEmbedder {
                 .ok_or_else(|| anyhow!("embedding export has no last_hidden_state output"))?;
             let (_, data) = value.try_extract_tensor::<f32>()?;
             ensure!(
-                data.len() == group.len() * MAX_TOKENS * FULL_DIM,
+                data.len() == group.len() * batch_max * FULL_DIM,
                 "unexpected embedding tensor shape"
             );
-            for (row, chunk) in data.chunks_exact(MAX_TOKENS * FULL_DIM).enumerate() {
+            for (row, chunk) in data.chunks_exact(batch_max * FULL_DIM).enumerate() {
                 let _ = row;
                 let mut pooled = vec![0f32; FULL_DIM];
                 let mut count = 0f32;

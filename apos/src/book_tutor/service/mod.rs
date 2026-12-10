@@ -8,29 +8,25 @@ pub mod ask;
 pub mod ingest;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
 use crate::book_tutor::config::BookPaths;
-use crate::book_tutor::extract::{BlockKind, extractor_for};
 use crate::book_tutor::memory;
 use crate::book_tutor::ml::embed::{Embedder, HashEmbedder, OrtEmbedder};
 use crate::book_tutor::ml::guard::{ConstGuard, Guard, OrtGuard};
 use crate::book_tutor::ml::rerank::{OrtReranker, OverlapReranker, Reranker};
 use crate::book_tutor::models;
 use crate::book_tutor::retrieve;
-use crate::book_tutor::store::chunks;
 use crate::book_tutor::store::{BookRow, ChunkRow, Store};
 use crate::book_tutor::tutor::bkt::{BktParams, BktState};
-use crate::book_tutor::tutor::prompt;
-use crate::book_tutor::tutor::router::{Intent, Routing};
-use crate::book_tutor::tutor::verify::{Citation, Hint};
+use crate::book_tutor::tutor::verify::Hint;
 use crate::book_tutor::tutor::{
-    ExtractiveRuntime, GenRequest, LlamaServerRuntime, MistralRsRuntime, TutorRuntime,
+    ExtractiveRuntime, LlamaServerRuntime, MistralRsRuntime, TutorRuntime,
 };
 
 #[derive(Clone, PartialEq)]
@@ -167,7 +163,9 @@ impl App {
         let store = Store::open(&cfg.paths.db_path())?;
         let runtime: Box<dyn TutorRuntime> = match cfg.runtime {
             RuntimeChoice::Extractive => Box::new(ExtractiveRuntime),
-            RuntimeChoice::MistralRs => Box::new(MistralRsRuntime),
+            RuntimeChoice::MistralRs => {
+                Box::new(MistralRsRuntime::new(cfg.paths.models_dir.clone()))
+            }
             RuntimeChoice::LlamaServer => Box::new(LlamaServerRuntime::new(
                 cfg.paths.models_dir.clone(),
                 cfg.llama_server_bin
