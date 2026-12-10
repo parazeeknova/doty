@@ -5,8 +5,9 @@
 //! - `LlamaServerRuntime`: manages a `llama-server` child process with
 //!   the Qwen3.5-4B GGUF from the unified model store (auto-downloaded
 //!   on first use). Sleep = kill the child, which returns VRAM to 0.
-//! - `MistralRsRuntime`: reserved for the embedded mistral.rs spike;
-//!   currently reports itself unavailable rather than guessing.
+//! - `MistralRsRuntime`: embedded mistral.rs (feature
+//!   `book-tutor-mistralrs`); loads the same GGUF in-process and
+//!   drops it on unload.
 //!
 //! Generation is deliberately non-streaming: the pipeline verifies the
 //! complete hint (citations + guard) before anything reaches the user,
@@ -49,14 +50,123 @@ impl TutorRuntime for ExtractiveRuntime {
     }
 }
 
-pub struct MistralRsRuntime;
+/// Embedded mistral.rs runtime (feature `book-tutor-mistralrs`).
+/// Loads the Qwen3.5 GGUF from the unified model store in-process;
+/// `unload` drops the model, returning VRAM/RAM to the OS. Without the
+/// feature this type is an unavailable stub so `runtime=mistralrs`
+/// fails loudly instead of silently falling back.
+#[cfg(not(feature = "book-tutor-mistralrs"))]
+pub struct MistralRsRuntime {
+    #[allow(dead_code)]
+    models_dir: PathBuf,
+}
 
+#[cfg(not(feature = "book-tutor-mistralrs"))]
+impl MistralRsRuntime {
+    pub fn new(models_dir: PathBuf) -> Self {
+        Self { models_dir }
+    }
+}
+
+#[cfg(not(feature = "book-tutor-mistralrs"))]
 impl TutorRuntime for MistralRsRuntime {
     fn generate(&self, _req: &GenRequest) -> Result<String> {
         Err(anyhow!(
-            "mistral.rs runtime has not passed its spike yet; use runtime=llama-server or runtime=extractive"
+            "mistral.rs runtime is not compiled in; rebuild with --features book-tutor-mistralrs or use runtime=llama-server"
         ))
     }
+    fn name(&self) -> &str {
+        "mistralrs"
+    }
+}
+
+#[cfg(feature = "book-tutor-mistralrs")]
+pub struct MistralRsRuntime {
+    models_dir: PathBuf,
+    runtime: tokio::runtime::Runtime,
+    model: Mutex<Option<mistralrs::Model>>,
+}
+
+#[cfg(feature = "book-tutor-mistralrs")]
+impl MistralRsRuntime {
+    pub fn new(models_dir: PathBuf) -> Self {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime for mistral.rs");
+        Self {
+            models_dir,
+            runtime,
+            model: Mutex::new(None),
+        }
+    }
+
+    fn ensure_loaded(&self) -> Result<()> {
+        if self.model.lock().unwrap().is_some() {
+            return Ok(());
+        }
+        crate::book_tutor::models::install(&self.models_dir, "tutor")?;
+        let dir = self.models_dir.to_string_lossy().to_string();
+        let file = crate::book_tutor::models::TUTOR_GGUF.to_string();
+        // mistral.rs can panic (not error) on unsupported GGUF
+        // architectures; never let that cross into the daemon.
+        let model = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.runtime.block_on(async {
+                mistralrs::GgufModelBuilder::new(dir, vec![file])
+                    .build()
+                    .await
+                    .map_err(|e| anyhow!("loading GGUF with mistral.rs: {e}"))
+            })
+        }))
+        .map_err(|_| {
+            anyhow!("mistral.rs panicked while loading the GGUF (unsupported architecture?)")
+        })??;
+        *self.model.lock().unwrap() = Some(model);
+        Ok(())
+    }
+}
+
+#[cfg(feature = "book-tutor-mistralrs")]
+impl TutorRuntime for MistralRsRuntime {
+    fn generate(&self, req: &GenRequest) -> Result<String> {
+        self.ensure_loaded()?;
+        let system = req.system.clone();
+        let user = req.user.clone();
+        let schema = req.json_schema.clone();
+        let guard = self.model.lock().unwrap();
+        let model = guard.as_ref().expect("model just loaded");
+        let request = mistralrs::RequestBuilder::new()
+            .enable_thinking(false)
+            .set_constraint(mistralrs::Constraint::JsonSchema(schema))
+            .set_sampler_temperature(0.2)
+            .set_sampler_max_len(2400)
+            .add_message(mistralrs::TextMessageRole::System, system)
+            .add_message(mistralrs::TextMessageRole::User, user);
+        let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.runtime.block_on(model.send_chat_request(request))
+        }))
+        .map_err(|_| anyhow!("mistral.rs panicked during generation"))?
+        .map_err(|e| anyhow!("mistral.rs generate: {e}"))?;
+        let content = response.choices[0]
+            .message
+            .content
+            .clone()
+            .ok_or_else(|| anyhow!("mistral.rs returned no content"))?;
+        Ok(content)
+    }
+
+    fn unload(&self) {
+        let _ = self.model.lock().unwrap().take();
+    }
+
+    fn status(&self) -> String {
+        if self.model.lock().unwrap().is_some() {
+            "loaded".to_string()
+        } else {
+            "stopped".to_string()
+        }
+    }
+
     fn name(&self) -> &str {
         "mistralrs"
     }

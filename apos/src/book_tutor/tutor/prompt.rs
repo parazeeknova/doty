@@ -109,6 +109,7 @@ pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
     let system = format!(
         "You are a strict book tutor for \"{}\". You teach ONLY from the readable chunks supplied below; they are the entire allowed ground truth for this answer. Rules:\n\
 - Every step must cite at least one supplied chunk by its exact chunk_id and page label, quoting a verbatim substring of that chunk.\n\
+- Step text contains ONLY paraphrase of the cited chunk content, 1-2 sentences. Never mention chunk ids, page numbers, or phrases like 'as stated in...' inside step text; locations belong only in citations.\n\
 - Never use knowledge beyond the supplied chunks. If the topic is covered later in the book, set signpost to that later location and teach only the prerequisite material already read.\n\
 - Hint level {} of 5: {}\n\
 - Short, concrete steps. No filler. End with one checkpoint_question unless level is 5.\n\

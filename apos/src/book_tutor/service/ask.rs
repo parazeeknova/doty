@@ -239,6 +239,18 @@ impl App {
                             // keep individually verified steps; rejected
                             // steps are dropped and recorded, never shown
                             Ok((accepted, reasons)) if !accepted.is_empty() => {
+                                if !reasons.is_empty() {
+                                    let kept: std::collections::HashSet<String> =
+                                        accepted.iter().map(|s| s.text.clone()).collect();
+                                    for step in &parsed.steps {
+                                        if !kept.contains(&step.text) {
+                                            eprintln!(
+                                                "apos-book: dropped unverified step: {}",
+                                                step.text.chars().take(220).collect::<String>()
+                                            );
+                                        }
+                                    }
+                                }
                                 parsed.steps = accepted;
                                 (
                                     parsed,
@@ -254,11 +266,19 @@ impl App {
                                     },
                                 )
                             }
-                            Ok((_, reasons)) => (
-                                fallback.clone(),
-                                "extractive-fallback".to_string(),
-                                Some(reasons),
-                            ),
+                            Ok((_, reasons)) => {
+                                for step in &parsed.steps {
+                                    eprintln!(
+                                        "apos-book: dropped unverified step: {}",
+                                        step.text.chars().take(220).collect::<String>()
+                                    );
+                                }
+                                (
+                                    fallback.clone(),
+                                    "extractive-fallback".to_string(),
+                                    Some(reasons),
+                                )
+                            }
                             Err(err) => (
                                 fallback.clone(),
                                 "extractive-fallback".to_string(),
