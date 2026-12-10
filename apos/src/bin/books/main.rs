@@ -51,7 +51,8 @@ Usage:
   apos-book memory <id>                  render MASTER_MEMORY.md
   apos-book pref list | pref set <k> <v>
   apos-book assess <concept…> --correct|--wrong [--book N]
-  apos-book concepts <id>
+  apos-book concepts <id>          [--json on books/search/ask]
+  apos-book extract-concepts <id>  LLM concept extraction for a book
   apos-book gpu                          runtime + VRAM status
   apos-book rpc <method> '<json-params>' talk to a running daemon
 
@@ -149,7 +150,12 @@ fn real_main() -> Result<()> {
             Ok(())
         }
         "books" => {
+            let json = take_switch(&mut args, "--json");
             let app = open_app()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&app.books()?)?);
+                return Ok(());
+            }
             for book in app.books()? {
                 let (ord, label) = app.cursor(book.id)?;
                 println!(
@@ -225,10 +231,26 @@ fn real_main() -> Result<()> {
             let top: usize = take_flag(&mut args, "--top")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(5);
+            let json = take_switch(&mut args, "--json");
             let query = args[1..].join(" ");
             ensure!(!query.trim().is_empty(), "search query required");
             let app = open_app()?;
-            for hit in app.search(id, &query, top)? {
+            let hits = app.search(id, &query, top)?;
+            if json {
+                let value: Vec<_> = hits
+                    .iter()
+                    .map(|c| {
+                        serde_json::json!({
+                            "chunk_id": c.id, "label": c.label, "heading_path": c.heading_path,
+                            "kind": c.kind, "ord_start": c.ord_start, "ord_end": c.ord_end,
+                            "text": c.text,
+                        })
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&value)?);
+                return Ok(());
+            }
+            for hit in hits {
                 let snippet: String = hit.text.chars().take(180).collect();
                 println!(
                     "[chunk {} p. {} · {}]\n{}\n",
@@ -252,11 +274,16 @@ fn real_main() -> Result<()> {
             if take_switch(&mut args, "--show-me-anyway") {
                 // alias for --override
             }
+            let json = take_switch(&mut args, "--json");
             let question = args[1..].join(" ");
             ensure!(!question.trim().is_empty(), "question required");
             let app = open_app()?;
             let level = if override_ { Some(5) } else { level };
             let result = app.ask(id, session, &question, level, runtime.as_deref())?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+                return Ok(());
+            }
             println!("{}", result.rendered);
             eprintln!(
                 "— level {} · {} · intent {} · session {} · cursor p. {}",
@@ -332,6 +359,16 @@ fn real_main() -> Result<()> {
             let app = open_app()?;
             let (p_known, status) = app.assess(&concept, correct, book_id)?;
             println!("{concept}: p={p_known:.2} ({status})");
+            Ok(())
+        }
+        "extract-concepts" => {
+            let id: i64 = args
+                .first()
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("book id required"))?;
+            let app = open_app()?;
+            let added = app.extract_concepts(id)?;
+            println!("added {added} concepts");
             Ok(())
         }
         "concepts" => {

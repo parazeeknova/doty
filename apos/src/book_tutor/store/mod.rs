@@ -17,7 +17,7 @@ pub struct Store {
     conn: Connection,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct BookRow {
     pub id: i64,
     pub title: String,
@@ -32,7 +32,7 @@ pub struct BookRow {
     pub offset: i64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ChunkRow {
     pub id: i64,
     pub book_id: i64,
@@ -47,7 +47,7 @@ pub struct ChunkRow {
     pub embedding: Option<(Vec<i8>, f32)>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ConceptRow {
     pub id: i64,
     pub name: String,

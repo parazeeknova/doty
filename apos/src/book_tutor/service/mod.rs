@@ -138,6 +138,7 @@ pub struct App {
     cpu_last_used: Mutex<Instant>,
 }
 
+#[derive(serde::Serialize)]
 pub struct IngestReport {
     pub book: BookRow,
     pub anchors: usize,
@@ -148,6 +149,7 @@ pub struct IngestReport {
     pub seconds: f64,
 }
 
+#[derive(serde::Serialize)]
 pub struct AskResult {
     pub session_id: i64,
     pub hint: Hint,
@@ -286,6 +288,12 @@ impl App {
     }
 
     // ---- cursor / memory / mastery -------------------------------------
+
+    /// Run LLM concept extraction with the configured tutor runtime.
+    pub fn extract_concepts(&self, book_id: i64) -> Result<usize> {
+        let slot = self.tutor.lock().unwrap();
+        self.extract_concepts_with(book_id, &*slot.runtime)
+    }
 
     /// Calibrate printed-page -> PDF-ordinal offset from one known
     /// pair (e.g. printed p.102 is PDF ordinal 114 -> offset +12).

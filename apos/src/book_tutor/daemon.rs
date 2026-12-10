@@ -259,6 +259,11 @@ pub fn dispatch(app: &App, method: &str, params: &Value) -> std::result::Result<
                 let (p_known, status) = app.assess(concept, correct, book_id)?;
                 Ok(json!({"p_known": p_known, "status": status}))
             }
+            "concepts.extract" => {
+                let book_id = param_i64(params, "book_id")?;
+                let added = app.extract_concepts(book_id)?;
+                Ok(json!({"added": added}))
+            }
             "concepts.list" => {
                 let book_id = param_i64(params, "book_id")?;
                 let concepts = app.concepts(book_id)?;
