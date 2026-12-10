@@ -432,6 +432,11 @@ hl.window_rule({
 	},
 	float = true,
 	size = { 1100, 720 },
+	-- Resizing is rate-limited guest-side by a rebuilt hwcomposer HAL
+	-- (persist.waydroid.resize_interval_ms=500) in the vendor overlay.
+	-- Stock HALs hotplug on every xdg configure and crash SurfaceFlinger
+	-- on drag resizes (waydroid#2464, android_hardware_waydroid#84).
+	opaque = true,
 	center = true,
 	suppress_event = "fullscreen maximize",
 })
