@@ -27,18 +27,58 @@ pub struct Routing {
     pub page_ref: Option<String>,
 }
 
+fn singular(word: &str) -> String {
+    if let Some(stripped) = word.strip_suffix("ies") {
+        format!("{stripped}y")
+    } else if let Some(stripped) = word.strip_suffix('s') {
+        stripped.to_string()
+    } else {
+        word.to_string()
+    }
+}
+
+/// Does a concept heading match the query? Full-name substring plus
+/// significant-token overlap ("Chapter 1 Pointers" ~ "what is a pointer?").
+fn concept_matches(
+    query_lower: &str,
+    query_tokens: &std::collections::HashSet<String>,
+    name: &str,
+) -> bool {
+    if name.len() < 3 {
+        return false;
+    }
+    if query_lower.contains(&name.to_lowercase()) {
+        return true;
+    }
+    const STOP: &[&str] = &[
+        "chapter",
+        "appendix",
+        "introduction",
+        "the",
+        "and",
+        "for",
+        "with",
+    ];
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| t.len() >= 4 && !STOP.contains(t))
+        .any(|t| query_tokens.contains(t) || query_tokens.contains(&singular(t)))
+}
+
 pub fn route(query: &str, concepts: &[(i64, String)]) -> Routing {
     let lower = query.to_lowercase();
 
     let page_ref = page_reference(query);
 
+    let query_tokens: std::collections::HashSet<String> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| singular(w).to_string())
+        .collect();
     let mut concept_ids = Vec::new();
     let mut concept_names = Vec::new();
     for (id, name) in concepts {
-        if name.len() < 3 {
-            continue;
-        }
-        if lower.contains(&name.to_lowercase()) {
+        if concept_matches(&lower, &query_tokens, name) {
             concept_ids.push(*id);
             concept_names.push(name.clone());
         }
@@ -130,6 +170,15 @@ mod tests {
         );
         assert_eq!(page_reference("see p. 42").as_deref(), Some("42"));
         assert_eq!(page_reference("what is a pointer?"), None);
+    }
+
+    #[test]
+    fn heading_names_match_by_significant_token() {
+        let concepts = vec![(7, "Chapter 1 Pointers".to_string())];
+        let r = route("what is a pointer?", &concepts);
+        assert_eq!(r.concept_ids, vec![7]);
+        let r2 = route("how do i cook rice?", &concepts);
+        assert!(r2.concept_ids.is_empty(), "{r2:?}");
     }
 
     #[test]

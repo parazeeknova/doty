@@ -42,6 +42,7 @@ Usage:
   apos-book ingest <path> [--title T] [--author A]
   apos-book books                        list books
   apos-book book <id>                    show book + anchors
+  apos-book calibrate <id> <printed> <ord>  set printed->PDF offset from one known pair
   apos-book cursor <id> <label>          set reading position by printed label
   apos-book cursor <id> --ord <n>        set reading position by ordinal
   apos-book search <id> <query…> [--top N]
@@ -177,6 +178,24 @@ fn real_main() -> Result<()> {
             for (ord, label) in app.anchors(id)? {
                 println!("  ord {ord:<6} {label}");
             }
+            Ok(())
+        }
+        "calibrate" => {
+            let id: i64 = args
+                .first()
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("book id required"))?;
+            let printed: i64 = args
+                .get(1)
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("printed page required"))?;
+            let ord: u64 = args
+                .get(2)
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("pdf ordinal required"))?;
+            let app = open_app()?;
+            let offset = app.calibrate(id, printed, ord)?;
+            println!("offset {offset:+} (printed {printed} = ord {ord})");
             Ok(())
         }
         "cursor" => {

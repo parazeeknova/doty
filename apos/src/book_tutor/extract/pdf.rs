@@ -48,9 +48,36 @@ impl Extractor for PdfExtractor {
     }
 }
 
-fn folio_regex() -> Regex {
+fn folio_regex() -> &'static Regex {
     // printed folio: bare arabic or lowercase roman numeral on its own line
-    Regex::new(r"^\s*(\d{1,4}|[ivxlcdm]{1,7})\s*$").unwrap()
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^\s*(\d{1,4}|[ivxlcdm]{1,7})\s*$").unwrap())
+}
+
+fn toc_shape_re() -> &'static Regex {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^(\d+(\.\d+){0,2}\s+[A-Z]|Chapter\s+\d+\s+-|Appendix\s+[A-Z]\s+-)").unwrap()
+    })
+}
+
+fn toc_prefix_re() -> &'static Regex {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^(\d+(\.\d+)*\b|Chapter\b|Appendix\b|[A-Z][A-Za-z ]{2,30}\b)").unwrap()
+    })
+}
+
+fn roman_re() -> &'static Regex {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$").unwrap()
+    })
+}
+
+fn numbered_heading_re() -> &'static Regex {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^(\d+(?:\.\d+)*)\.?\s+[A-Z]").unwrap())
 }
 
 fn is_folio_line(text: &str, re: &Regex) -> Option<String> {
@@ -71,7 +98,7 @@ fn header_folio(text: &str) -> Option<String> {
     }
     let first = words[0].trim_matches(|c: char| !c.is_alphanumeric());
     let last = words[words.len() - 1].trim_matches(|c: char| !c.is_alphanumeric());
-    let roman_re = Regex::new(r"^m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$").unwrap();
+    let roman_re = roman_re();
     for token in [first, last] {
         let digits = !token.is_empty()
             && token.len() <= 4
@@ -116,7 +143,7 @@ impl PdfExtractor {
         let page_count = document.pages().len();
         let folio_re = folio_regex();
 
-        let mut pages_lines: Vec<Vec<(String, f32, bool, bool)>> = Vec::new();
+        let mut pages_lines: Vec<Vec<(String, f32, bool, bool, usize)>> = Vec::new();
         for i in 0..page_count {
             let page = document
                 .pages()
@@ -157,7 +184,7 @@ impl PdfExtractor {
 }
 
 #[cfg(feature = "book-tutor")]
-fn group_lines(mut cells: Vec<CharCell>) -> Vec<(String, f32, bool, bool)> {
+fn group_lines(mut cells: Vec<CharCell>) -> Vec<(String, f32, bool, bool, usize)> {
     // reading order: top of page first (pdfium y grows upward), then left->right
     cells.sort_by(|a, b| {
         b.y.partial_cmp(&a.y)
@@ -177,14 +204,27 @@ fn group_lines(mut cells: Vec<CharCell>) -> Vec<(String, f32, bool, bool)> {
         let size = row.iter().map(|c| c.size).fold(0f32, f32::max);
         let mono = row.iter().any(|c| c.mono);
         let bold = row.iter().filter(|c| c.bold).count() * 2 > row.len();
+        // column breaks: unusually large inter-glyph gaps (table cells)
+        let mut gaps: Vec<f32> = vec![0.0];
+        for pair in row.windows(2) {
+            gaps.push(pair[1].x - pair[0].right);
+        }
+        let segments = if mono {
+            1
+        } else {
+            1 + gaps.iter().filter(|g| **g > size * 1.1).count()
+        };
         let mut text = String::new();
         let mut prev: Option<&CharCell> = None;
-        for cell in &row {
+        for (idx, cell) in row.iter().enumerate() {
             if let Some(prev_cell) = prev {
                 // real inter-glyph gap from tight bounds, not origin delta:
                 // proportional letters vary too much for a size heuristic
-                let gap = cell.x - prev_cell.right;
-                if cell.mono && prev_cell.mono {
+                let gap = gaps[idx];
+                if !mono && segments >= 3 && gap > prev_cell.size * 1.1 {
+                    text = text.trim_end().to_string();
+                    text.push_str(" | ");
+                } else if cell.mono && prev_cell.mono {
                     let spaces = (gap / (prev_cell.size * 0.6)).round().clamp(0.0, 16.0) as usize;
                     for _ in 0..spaces.max(if gap > prev_cell.size * 0.2 { 1 } else { 0 }) {
                         if !text.is_empty() {
@@ -200,15 +240,52 @@ fn group_lines(mut cells: Vec<CharCell>) -> Vec<(String, f32, bool, bool)> {
         }
         let text = text.trim().to_string();
         if !text.is_empty() {
-            out.push((text, size, mono, bold));
+            out.push((text, size, mono, bold, segments));
         }
     }
     out
 }
 
-/// Shared assembly for the pdfium path: lines are (text, font size, mono, bold).
+/// Does a line look like a table-of-contents entry?
+/// (`3.7 Break and Continue  61`, dot leaders, `Chapter 5 - …  95`)
+fn toc_entry(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() || t.len() > 110 {
+        return false;
+    }
+    if t.contains("....") {
+        return true;
+    }
+    let Some(last) = t.split_whitespace().last() else {
+        return false;
+    };
+    let last_clean = last.trim_matches(|c: char| !c.is_alphanumeric());
+    let trailing_num = !last_clean.is_empty()
+        && last_clean.len() <= 4
+        && last_clean.chars().all(|c| c.is_ascii_digit());
+    // numberless TOCs (scans cropped of folios): sequential numbered
+    // heading shapes dominate the page
+    if toc_shape_re().is_match(t) {
+        return true;
+    }
+    if !trailing_num {
+        return false;
+    }
+    t.contains(" - ") || toc_prefix_re().is_match(t) || t.split_whitespace().count() >= 3
+}
+
+fn is_toc_page(texts: &[&str]) -> bool {
+    let nonempty: Vec<&&str> = texts.iter().filter(|t| !t.trim().is_empty()).collect();
+    if nonempty.len() < 5 {
+        return false;
+    }
+    let hits = nonempty.iter().filter(|t| toc_entry(t)).count();
+    hits >= 4 && (hits as f32 / nonempty.len() as f32) >= 0.35
+}
+
+/// Shared assembly for the pdfium path: lines are (text, font size, mono, bold, segments).
 fn assemble_pdf_book(
-    pages: Vec<Vec<(String, f32, bool, bool)>>,
+    pages: Vec<Vec<(String, f32, bool, bool, usize)>>,
     folio_re: &Regex,
 ) -> ExtractedBook {
     // body size = most common line size (char-weighted median approx)
@@ -231,8 +308,8 @@ fn assemble_pdf_book(
     let mut code_ord = 0u64;
     let mut code_label = String::new();
     let mut table_rows: Vec<String> = Vec::new();
-    let table_ord = 0u64;
-    let table_label = String::new();
+    let mut table_ord = 0u64;
+    let mut table_label = String::new();
 
     // Buffers are attributed to where they STARTED, not to the page
     // whose heading/code happens to flush them.
@@ -293,7 +370,28 @@ fn assemble_pdf_book(
             label: label.clone(),
         });
 
-        for (line_idx, (text, size, mono, bold)) in lines.iter().enumerate() {
+        let page_texts: Vec<&str> = lines.iter().map(|l| l.0.as_str()).collect();
+        if is_toc_page(&page_texts) {
+            // TOC pages are tables, not curriculum: no headings (they
+            // would pollute the concept graph), no prose paragraphs.
+            flush_para!();
+            flush_code!();
+            for (text, ..) in lines {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if table_rows.is_empty() {
+                    table_ord = ord;
+                    table_label = label.clone();
+                }
+                table_rows.push(trimmed.to_string());
+            }
+            flush_table!();
+            continue;
+        }
+
+        for (line_idx, (text, size, mono, bold, segments)) in lines.iter().enumerate() {
             let edge_folio = (line_idx < 2 || line_idx + 2 >= lines.len())
                 && ((is_folio_line(text, folio_re).is_some() && text.trim().len() <= 6)
                     || header_folio(text).is_some());
@@ -321,8 +419,17 @@ fn assemble_pdf_book(
                     code_label = label.clone();
                 }
                 code_lines.push(text.clone());
+            } else if *segments >= 3 && text.trim().len() <= 180 {
+                flush_para!();
+                flush_code!();
+                if table_rows.is_empty() {
+                    table_ord = ord;
+                    table_label = label.clone();
+                }
+                table_rows.push(text.clone());
             } else {
                 flush_code!();
+                flush_table!();
                 if paragraph.is_empty() {
                     para_ord = ord;
                     para_label = label.clone();
@@ -337,7 +444,7 @@ fn assemble_pdf_book(
         flush_table!();
     }
     flush_para!();
-    let _ = (table_ord, table_label);
+    flush_table!();
     book
 }
 
@@ -346,8 +453,7 @@ fn classify_heading(text: &str, ratio: f32, bold: bool) -> Option<u8> {
     if len == 0 || len > 140 || text.ends_with('.') && ratio < 1.2 {
         return None;
     }
-    let numbered = Regex::new(r"^(\d+(?:\.\d+)*)\.?\s+\S").unwrap();
-    if let Some(caps) = numbered.captures(text) {
+    if let Some(caps) = numbered_heading_re().captures(text) {
         let depth = caps[1].split('.').count() as u8;
         return Some(depth.min(3));
     }
@@ -398,6 +504,31 @@ impl PdfExtractor {
                 label: label.clone(),
             });
             let _ = &mut pages_map;
+
+            if is_toc_page(&lines) {
+                if !paragraph.trim().is_empty() {
+                    book.blocks.push(RawBlock {
+                        kind: BlockKind::Paragraph,
+                        text: std::mem::take(&mut paragraph),
+                        ord: para_ord,
+                        label: para_label.clone(),
+                    });
+                }
+                let rows: Vec<String> = lines
+                    .iter()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                if !rows.is_empty() {
+                    book.blocks.push(RawBlock {
+                        kind: BlockKind::Table,
+                        text: rows.join("\n"),
+                        ord,
+                        label: label.clone(),
+                    });
+                }
+                continue;
+            }
 
             for (line_idx, line) in lines.iter().enumerate() {
                 let trimmed = line.trim();
@@ -452,12 +583,12 @@ impl PdfExtractor {
 }
 
 fn classify_heading_loose(text: &str) -> Option<u8> {
-    let numbered = Regex::new(r"^(\d+(?:\.\d+)*)\.?\s+[A-Z]").unwrap();
-    if let Some(caps) = numbered.captures(text) {
+    if let Some(caps) = numbered_heading_re().captures(text) {
         let depth = caps[1].split('.').count() as u8;
         return Some(depth.min(3));
     }
-    let chapter = Regex::new(r"(?i)^chapter\s+\d+").unwrap();
+    static CHAPTER_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let chapter = CHAPTER_RE.get_or_init(|| Regex::new(r"(?i)^chapter\s+\d+").unwrap());
     if chapter.is_match(text) && text.len() < 90 {
         return Some(1);
     }
@@ -474,6 +605,52 @@ mod tests {
         assert_eq!(is_folio_line("42", &re).as_deref(), Some("42"));
         assert_eq!(is_folio_line("  xiv  ", &re).as_deref(), Some("xiv"));
         assert_eq!(is_folio_line("hello world", &re), None);
+    }
+
+    #[test]
+    fn toc_pages_are_detected() {
+        let toc = [
+            "1.1 Getting Started 12",
+            "1.2 Variables and Arithmetic 14",
+            "Chapter 2 - Types and Operators 36",
+            "3.7 Break and Continue 61",
+            "Appendix A - Reference Manual 191",
+            "",
+        ];
+        assert!(is_toc_page(&toc));
+        assert!(toc_entry("1.1 Getting Started 12"));
+        assert!(toc_entry("Some Title ................ 42"));
+        let prose = [
+            "This chapter introduces pointers and arrays in C.",
+            "The result is stored in the variable x.",
+            "We used printf in the previous chapter for output.",
+            "Another sentence with a number 42 in the middle of it all.",
+            "And a final ordinary line of body text follows here.",
+        ];
+        assert!(!is_toc_page(&prose));
+    }
+
+    #[cfg(feature = "book-tutor")]
+    #[test]
+    fn table_rows_get_segment_pipes() {
+        let cell = |x: f32, ch: char| CharCell {
+            x,
+            right: x + 4.0,
+            y: 100.0,
+            ch,
+            size: 10.0,
+            mono: false,
+            bold: false,
+        };
+        let mut cells = Vec::new();
+        // "a", then a wide column gap, "b", wide gap, "c"
+        cells.push(cell(0.0, 'a'));
+        cells.push(cell(30.0, 'b'));
+        cells.push(cell(60.0, 'c'));
+        let lines = group_lines(cells);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].4, 3, "segments: {:?}", lines[0]);
+        assert_eq!(lines[0].0, "a | b | c");
     }
 
     #[test]

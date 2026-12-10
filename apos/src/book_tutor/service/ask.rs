@@ -1,0 +1,476 @@
+//! Ask pipeline: route -> retrieve -> spoiler partition -> ladder ->
+//! generate -> verify (per-step) -> persist. Plus checkpoint grading:
+//! a learner's reply to the previous hint's checkpoint question updates
+//! BKT mastery and the ladder before the new question is answered.
+
+use std::collections::HashMap;
+use std::time::Instant;
+
+use anyhow::{Result, anyhow, ensure};
+use serde_json::json;
+
+use super::{App, AskResult};
+use crate::book_tutor::retrieve;
+use crate::book_tutor::store::ChunkRow;
+use crate::book_tutor::tutor::bkt::{BktParams, BktState};
+use crate::book_tutor::tutor::prompt;
+use crate::book_tutor::tutor::router::{Intent, Routing};
+use crate::book_tutor::tutor::verify::{Citation, Hint};
+use crate::book_tutor::tutor::{ExtractiveRuntime, GenRequest, TutorRuntime};
+
+impl App {
+    pub fn ask(
+        &self,
+        book_id: i64,
+        session_id: Option<i64>,
+        question: &str,
+        level_override: Option<u8>,
+        runtime_override: Option<&str>,
+    ) -> Result<AskResult> {
+        self.maybe_unload_idle();
+        ensure!(!question.trim().is_empty(), "question is empty");
+
+        // Phase 1: resolve book/session/routing under the store lock.
+        struct Phase1 {
+            session_id: i64,
+            cursor_ord: u64,
+            cursor_label: String,
+            routing: Routing,
+            spoiler: bool,
+            prefs: Vec<(String, String)>,
+            recent: Vec<(String, String)>,
+            stored_level: Option<u8>,
+            book_title: String,
+        }
+        let phase1 = {
+            let store = self.store();
+            let book = store.get_book(book_id)?;
+            let session_id = match session_id {
+                Some(id) => id,
+                None => {
+                    let title: String = question.chars().take(60).collect();
+                    store.new_session(book_id, &title)?
+                }
+            };
+            ensure!(
+                store
+                    .list_sessions(book_id)?
+                    .iter()
+                    .any(|(id, _, _)| *id == session_id)
+                    || session_id == 0,
+                "session {session_id} does not belong to book {book_id}"
+            );
+            let concepts = store.all_concept_names()?;
+            let mut routing = crate::book_tutor::tutor::router::route(question, &concepts);
+            let mut spoiler = false;
+            if let Some(page_ref) = routing.page_ref.clone() {
+                if let Some(ord) = store.resolve_anchor(book_id, &page_ref)? {
+                    if ord > book.current_ord {
+                        spoiler = true;
+                    }
+                }
+            }
+            if spoiler {
+                routing.intent = Intent::SpoilerRisk;
+            }
+            let cursor_label = store
+                .anchors(book_id)?
+                .into_iter()
+                .find(|(ord, _)| *ord == book.current_ord)
+                .map(|(_, label)| label)
+                .unwrap_or_else(|| book.current_ord.to_string());
+            let prefs_map = store.prefs()?;
+            let mut prefs: Vec<(String, String)> = prefs_map.into_iter().collect();
+            prefs.sort();
+            let concept_key = routing.concept_ids.first().copied().unwrap_or(0);
+            let stored_level = store.get_hint_level(session_id, concept_key)?;
+            Phase1 {
+                session_id,
+                cursor_ord: book.current_ord,
+                cursor_label,
+                routing,
+                spoiler,
+                prefs,
+                recent: store.recent_messages(session_id, 4)?,
+                stored_level,
+                book_title: book.title,
+            }
+        };
+
+        // A pending checkpoint from the previous hint grades this
+        // message first (when it reads as an answer, not a question),
+        // updating BKT + ladder before we pick this turn's level.
+        let graded = self.grade_pending(phase1.session_id, book_id, question)?;
+        let stored_level_now = if graded {
+            let store = self.store();
+            let key = phase1.routing.concept_ids.first().copied().unwrap_or(0);
+            store.get_hint_level(phase1.session_id, key)?
+        } else {
+            phase1.stored_level
+        };
+
+        let level = level_override
+            .unwrap_or_else(|| {
+                stored_level_now.unwrap_or(match phase1.routing.intent {
+                    Intent::ImplementationHint => 2,
+                    Intent::Summary => 2,
+                    _ => 1,
+                })
+            })
+            .min(5);
+
+        // Phase 2: retrieval + partition (embedder/reranker/store locks).
+        let (readable, signposts) = {
+            let store = self.store();
+            let partitioned = self.with_embedder(|embedder| {
+                self.with_reranker(|reranker| {
+                    let hits =
+                        retrieve::hybrid_search(&store, embedder, reranker, book_id, question, 5)?;
+                    retrieve::partition(&store, book_id, phase1.cursor_ord, hits)
+                })
+            })?;
+            (partitioned.readable, partitioned.horizon_signposts)
+        };
+
+        let signpost = signposts.first().cloned();
+        let concept_names = phase1.routing.concept_names.clone();
+
+        if readable.is_empty() {
+            // Nothing readable matches: signpost-only answer, no model call.
+            let hint = prompt::build_extractive_hint(0, &[], signpost.clone(), concept_names);
+            let rendered = crate::book_tutor::tutor::verify::render_hint(&hint);
+            self.persist_turn(
+                phase1.session_id,
+                book_id,
+                question,
+                &hint,
+                &rendered,
+                0,
+                "extractive",
+                &phase1.routing,
+                None,
+                phase1.spoiler,
+            )?;
+            return Ok(AskResult {
+                session_id: phase1.session_id,
+                hint,
+                rendered,
+                level: 0,
+                intent: format!("{:?}", phase1.routing.intent),
+                source: "extractive (signpost only)".to_string(),
+                rejected: None,
+                cursor_label: phase1.cursor_label,
+            });
+        }
+
+        // Phase 3: prompt + generation + verification.
+        let concepts_for_prompt = {
+            let store = self.store();
+            let mut rows = store.book_concepts(book_id)?;
+            rows.retain(|c| {
+                phase1.routing.concept_names.contains(&c.name)
+                    || c.introduced_ord <= phase1.cursor_ord
+            });
+            rows.truncate(8);
+            rows
+        };
+        let fallback = prompt::build_extractive_hint(
+            level,
+            &readable,
+            signpost.clone(),
+            concept_names.clone(),
+        );
+        let fallback_json = serde_json::to_string(&fallback)?;
+        let (system, user) = prompt::build_prompts(&prompt::PromptContext {
+            book_title: &phase1.book_title,
+            cursor_label: &phase1.cursor_label,
+            level,
+            question,
+            readable: &readable,
+            signposts: &signposts,
+            concepts: &concepts_for_prompt,
+            preferences: &phase1.prefs,
+            recent_turns: &phase1.recent,
+        });
+
+        enum Generated {
+            Text(String),
+            ExtractiveOnly,
+        }
+        let generated = match runtime_override {
+            Some("extractive") => Generated::ExtractiveOnly,
+            _ => {
+                let mut slot = self.tutor.lock().unwrap();
+                let req = GenRequest {
+                    system: system.clone(),
+                    user: user.clone(),
+                    json_schema: prompt::hint_schema(),
+                    fallback_json: fallback_json.clone(),
+                };
+                let result = slot.runtime.generate(&req);
+                slot.last_used = Instant::now();
+                match result {
+                    Ok(text) => Generated::Text(text),
+                    Err(_) => Generated::ExtractiveOnly,
+                }
+            }
+        };
+
+        let (mut hint, source, mut rejected): (Hint, String, Option<Vec<String>>) = match generated
+        {
+            Generated::ExtractiveOnly => (fallback.clone(), "extractive".to_string(), None),
+            Generated::Text(text) => {
+                // extractive runtime returns the fallback JSON verbatim
+                let is_fallback = text.trim() == fallback_json.trim();
+                match crate::book_tutor::tutor::verify::parse_hint(&text) {
+                    Ok(mut parsed) => {
+                        parsed.level_used = level;
+                        let readable_map: HashMap<i64, &ChunkRow> =
+                            readable.iter().map(|c| (c.id, c)).collect();
+                        let filtered = self.with_guard(|guard| {
+                            Ok(crate::book_tutor::tutor::verify::filter_verified_steps(
+                                &parsed,
+                                &readable_map,
+                                guard,
+                                self.cfg.guard_threshold,
+                            ))
+                        });
+                        match filtered {
+                            // keep individually verified steps; rejected
+                            // steps are dropped and recorded, never shown
+                            Ok((accepted, reasons)) if !accepted.is_empty() => {
+                                parsed.steps = accepted;
+                                (
+                                    parsed,
+                                    if is_fallback {
+                                        "extractive".to_string()
+                                    } else {
+                                        "llm".to_string()
+                                    },
+                                    if reasons.is_empty() {
+                                        None
+                                    } else {
+                                        Some(reasons)
+                                    },
+                                )
+                            }
+                            Ok((_, reasons)) => (
+                                fallback.clone(),
+                                "extractive-fallback".to_string(),
+                                Some(reasons),
+                            ),
+                            Err(err) => (
+                                fallback.clone(),
+                                "extractive-fallback".to_string(),
+                                Some(vec![format!("guard unavailable: {err}")]),
+                            ),
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "apos-book: unparseable tutor output ({err}); raw head: {}",
+                            text.chars()
+                                .take(400)
+                                .collect::<String>()
+                                .replace('\n', " ")
+                        );
+                        (
+                            fallback.clone(),
+                            "extractive-fallback".to_string(),
+                            Some(vec![format!("unparseable tutor output: {err}")]),
+                        )
+                    }
+                }
+            }
+        };
+        hint.level_used = level;
+        let rendered = crate::book_tutor::tutor::verify::render_hint(&hint);
+        if source == "extractive-fallback" {
+            rejected.get_or_insert_with(Vec::new);
+        }
+        self.persist_turn(
+            phase1.session_id,
+            book_id,
+            question,
+            &hint,
+            &rendered,
+            level,
+            &source,
+            &phase1.routing,
+            rejected.clone(),
+            phase1.spoiler,
+        )?;
+
+        Ok(AskResult {
+            session_id: phase1.session_id,
+            hint: hint.clone(),
+            rendered,
+            level,
+            intent: format!("{:?}", phase1.routing.intent),
+            source,
+            rejected,
+            cursor_label: phase1.cursor_label,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn persist_turn(
+        &self,
+        session_id: i64,
+        book_id: i64,
+        question: &str,
+        hint: &Hint,
+        rendered: &str,
+        level: u8,
+        source: &str,
+        routing: &Routing,
+        rejected: Option<Vec<String>>,
+        spoiler: bool,
+    ) -> Result<()> {
+        let store = self.store();
+        store.add_message(session_id, "user", question, "[]", None)?;
+        let citations_json = serde_json::to_string(
+            &hint
+                .steps
+                .iter()
+                .flat_map(|s| s.citations.clone())
+                .collect::<Vec<Citation>>(),
+        )?;
+        store.add_message(
+            session_id,
+            "assistant",
+            rendered,
+            &citations_json,
+            Some(level as i64),
+        )?;
+        let concept_key = routing.concept_ids.first().copied().unwrap_or(0);
+        store.set_hint_level(session_id, concept_key, level)?;
+        // arm the checkpoint for grading on the next user turn
+        let mut pending_concepts = routing.concept_ids.clone();
+        if pending_concepts.is_empty() {
+            for name in &hint.concepts {
+                if let Ok(id) = store.ensure_concept(name) {
+                    pending_concepts.push(id);
+                }
+            }
+            pending_concepts.truncate(3);
+        }
+        let mut chunk_ids: Vec<i64> = hint
+            .steps
+            .iter()
+            .flat_map(|s| s.citations.iter().map(|c| c.chunk_id))
+            .collect();
+        chunk_ids.dedup();
+        if level < 5
+            && !chunk_ids.is_empty()
+            && hint
+                .checkpoint_question
+                .as_deref()
+                .is_some_and(|q| !q.trim().is_empty())
+        {
+            store.set_pending_checkpoint(
+                session_id,
+                &pending_concepts,
+                &chunk_ids,
+                hint.checkpoint_question.as_deref().unwrap_or(""),
+            )?;
+        } else {
+            store.clear_pending_checkpoint(session_id)?;
+        }
+        if let Some(reasons) = &rejected {
+            store.record_event(
+                "hint.rejected",
+                Some(book_id),
+                routing.concept_ids.first().copied(),
+                &json!({"reasons": reasons, "level": level}).to_string(),
+            )?;
+        }
+        store.record_event(
+            "hint.given",
+            Some(book_id),
+            routing.concept_ids.first().copied(),
+            &json!({
+                "level": level, "intent": format!("{:?}", routing.intent),
+                "source": source, "spoiler_risk": spoiler,
+                "concepts": routing.concept_names,
+            })
+            .to_string(),
+        )?;
+        drop(store);
+        self.refresh_memory(book_id)
+    }
+
+    /// Grade a pending checkpoint answer with the guard: entailment of
+    /// the learner's own words by the cited chunk(s). A message that
+    /// reads as a new question (contains '?') skips grading instead.
+    /// Returns true when an observation was recorded.
+    pub fn grade_pending(&self, session_id: i64, book_id: i64, answer: &str) -> Result<bool> {
+        let Some((concept_ids, chunk_ids, _question)) =
+            self.store().get_pending_checkpoint(session_id)?
+        else {
+            return Ok(false);
+        };
+        if answer.contains('?') {
+            self.store().clear_pending_checkpoint(session_id)?;
+            self.store().record_event(
+                "checkpoint.skipped",
+                Some(book_id),
+                concept_ids.first().copied(),
+                &json!({"reason": "new question instead of an answer"}).to_string(),
+            )?;
+            return Ok(false);
+        }
+        let chunks: Vec<ChunkRow> = {
+            let store = self.store();
+            let mut found = Vec::new();
+            for id in &chunk_ids {
+                if let Ok(chunk) = store.chunk(*id) {
+                    found.push(chunk);
+                }
+            }
+            found
+        };
+        if chunks.is_empty() {
+            self.store().clear_pending_checkpoint(session_id)?;
+            return Ok(false);
+        }
+        let support = self.with_guard(|guard| {
+            let mut best = 0.0f32;
+            for chunk in &chunks {
+                best = best.max(guard.support(&chunk.text, answer)?);
+            }
+            Ok(best)
+        })?;
+        let correct = support >= 0.6 && answer.split_whitespace().count() >= 4;
+        let params = BktParams::default();
+        {
+            let store = self.store();
+            for concept_id in &concept_ids {
+                if *concept_id > 0 {
+                    let (stored_p, observations) = store.get_bkt(*concept_id)?;
+                    let mut state = BktState::from_stored(stored_p, observations, &params);
+                    state.observe(correct, &params);
+                    store.set_bkt(*concept_id, state.p_known, state.observations)?;
+                }
+                if !correct {
+                    if let Some(level) = store.get_hint_level(session_id, *concept_id)? {
+                        store.set_hint_level(
+                            session_id,
+                            *concept_id,
+                            prompt::next_level(level, prompt::AttemptOutcome::WrongAttempt),
+                        )?;
+                    }
+                }
+            }
+            store.record_event(
+                "mastery.auto",
+                Some(book_id),
+                concept_ids.first().copied(),
+                &json!({"correct": correct, "support": support, "answer": answer.chars().take(200).collect::<String>()})
+                    .to_string(),
+            )?;
+            store.clear_pending_checkpoint(session_id)?;
+        }
+        Ok(true)
+    }
+}

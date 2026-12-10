@@ -277,6 +277,65 @@ fn full_pdf_flow_ingest_search_ask_spoiler_cursor() {
 }
 
 #[test]
+fn checkpoint_grading_and_calibration() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path: PathBuf = dir.path().join("fixture.pdf");
+    std::fs::write(&pdf_path, kr_like_pdf()).unwrap();
+    let app = test_app(dir.path());
+    let report = app
+        .ingest(&pdf_path, Some("Fixture C"), Some("Test"))
+        .unwrap();
+    let book_id = report.book.id;
+
+    // first hint arms a checkpoint question about the pointer concept
+    let first = app
+        .ask(
+            book_id,
+            None,
+            "what is a pointer?",
+            None,
+            Some("extractive"),
+        )
+        .unwrap();
+    assert!(first.hint.checkpoint_question.is_some());
+
+    // answering it (statement, no '?') grades correct in test config
+    // (guard off => support 1.0) and moves the BKT posterior up
+    let before = app
+        .concepts(book_id)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name.contains("Pointer"))
+        .map(|c| c.p_known)
+        .unwrap_or(0.0);
+    let _second = app
+        .ask(
+            book_id,
+            Some(first.session_id),
+            "a pointer stores the address of an object",
+            None,
+            Some("extractive"),
+        )
+        .unwrap();
+    let after = app
+        .concepts(book_id)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name.contains("Pointer"))
+        .map(|c| c.p_known)
+        .unwrap_or(0.0);
+    assert!(
+        after > before,
+        "BKT should rise after a correct checkpoint: {before} -> {after}"
+    );
+
+    // calibration: printed 0 == ord 2 in this 2-page fixture
+    app.calibrate(book_id, 0, 2).unwrap();
+    let label = app.set_cursor_by_label(book_id, "0").unwrap();
+    assert_eq!(label, "2");
+}
+
+#[test]
 fn epub_ingest_and_ask() {
     let dir = tempfile::tempdir().unwrap();
     let epub_path = dir.path().join("fixture.epub");

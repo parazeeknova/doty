@@ -28,6 +28,8 @@ pub struct BookRow {
     pub current_ord: u64,
     pub anchor_count: i64,
     pub chunk_count: i64,
+    /// PDF ordinal minus printed folio (0 = uncalibrated).
+    pub offset: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +66,7 @@ CREATE TABLE IF NOT EXISTS books (
     source_path TEXT NOT NULL,
     content_hash TEXT NOT NULL UNIQUE,
     current_ord INTEGER NOT NULL DEFAULT 1,
+    offset INTEGER NOT NULL DEFAULT 0,
     imported_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS anchors (
@@ -142,6 +145,13 @@ CREATE TABLE IF NOT EXISTS preferences (
     value TEXT NOT NULL,
     source TEXT NOT NULL DEFAULT 'explicit'
 );
+CREATE TABLE IF NOT EXISTS pending_checkpoints (
+    session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    concept_ids_json TEXT NOT NULL,
+    chunk_ids_json TEXT NOT NULL,
+    question TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS hint_state (
     session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     concept_id INTEGER NOT NULL DEFAULT 0,
@@ -149,6 +159,24 @@ CREATE TABLE IF NOT EXISTS hint_state (
     PRIMARY KEY (session_id, concept_id)
 );
 "#;
+
+fn ensure_offset_column(conn: &Connection) -> Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(books)")?;
+    let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    let mut has_offset = false;
+    for col in cols {
+        if col? == "offset" {
+            has_offset = true;
+        }
+    }
+    if !has_offset {
+        conn.execute(
+            "ALTER TABLE books ADD COLUMN offset INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    Ok(())
+}
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -160,6 +188,7 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
+        ensure_offset_column(&conn)?;
         Ok(Self { conn })
     }
 
@@ -204,7 +233,8 @@ impl Store {
                 "SELECT b.id, b.title, b.author, b.format, b.source_path, b.content_hash,
                     b.current_ord,
                     (SELECT COUNT(*) FROM anchors a WHERE a.book_id = b.id),
-                    (SELECT COUNT(*) FROM chunks c WHERE c.book_id = b.id)
+                    (SELECT COUNT(*) FROM chunks c WHERE c.book_id = b.id),
+                    b.offset
              FROM books b WHERE b.id = ?1",
                 params![id],
                 row_to_book,
@@ -217,7 +247,8 @@ impl Store {
             "SELECT b.id, b.title, b.author, b.format, b.source_path, b.content_hash,
                     b.current_ord,
                     (SELECT COUNT(*) FROM anchors a WHERE a.book_id = b.id),
-                    (SELECT COUNT(*) FROM chunks c WHERE c.book_id = b.id)
+                    (SELECT COUNT(*) FROM chunks c WHERE c.book_id = b.id),
+                    b.offset
              FROM books b ORDER BY b.title",
         )?;
         let rows = stmt.query_map([], row_to_book)?;
@@ -244,6 +275,14 @@ impl Store {
         Ok(label)
     }
 
+    pub fn set_offset(&self, book_id: i64, offset: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE books SET offset = ?2 WHERE id = ?1",
+            params![book_id, offset],
+        )?;
+        Ok(())
+    }
+
     /// Resolve a user-supplied cursor label (printed folio like "120" or
     /// "xiv", PDF page number, or anchor label) to an ordinal.
     pub fn resolve_anchor(&self, book_id: i64, label: &str) -> Result<Option<u64>> {
@@ -257,14 +296,58 @@ impl Store {
         }
         if let Ok(n) = label.parse::<u64>() {
             // treat bare numbers as printed folio first (already tried via
-            // label), then as PDF position
+            // label), then as PDF position, then via calibration offset
             if self.conn.query_row(
                 "SELECT COUNT(*) FROM anchors WHERE book_id = ?1 AND ord = ?2",
                 params![book_id, n as i64],
                 |row| row.get::<_, i64>(0),
             )? > 0
             {
+                // ambiguous when offset != 0: the folio reading wins if
+                // calibration maps this printed page elsewhere
+                let offset: i64 = self.conn.query_row(
+                    "SELECT offset FROM books WHERE id = ?1",
+                    params![book_id],
+                    |row| row.get(0),
+                )?;
+                if offset != 0 {
+                    if let Ok(ord) = self.conn.query_row(
+                        "SELECT ord FROM anchors WHERE book_id = ?1 AND label = ?2",
+                        params![book_id, label],
+                        |row| row.get::<_, i64>(0),
+                    ) {
+                        return Ok(Some(ord as u64));
+                    }
+                    let target = n as i64 + offset;
+                    if target >= 1
+                        && self.conn.query_row(
+                            "SELECT COUNT(*) FROM anchors WHERE book_id = ?1 AND ord = ?2",
+                            params![book_id, target],
+                            |row| row.get::<_, i64>(0),
+                        )? > 0
+                    {
+                        return Ok(Some(target as u64));
+                    }
+                }
                 return Ok(Some(n));
+            }
+            // printed folio through calibration when no anchor carries it
+            let offset: i64 = self.conn.query_row(
+                "SELECT offset FROM books WHERE id = ?1",
+                params![book_id],
+                |row| row.get(0),
+            )?;
+            if offset != 0 {
+                let target = n as i64 + offset;
+                if target >= 1
+                    && self.conn.query_row(
+                        "SELECT COUNT(*) FROM anchors WHERE book_id = ?1 AND ord = ?2",
+                        params![book_id, target],
+                        |row| row.get::<_, i64>(0),
+                    )? > 0
+                {
+                    return Ok(Some(target as u64));
+                }
             }
         }
         Ok(None)
@@ -662,6 +745,62 @@ impl Store {
         )?;
         Ok(())
     }
+
+    pub fn set_pending_checkpoint(
+        &self,
+        session_id: i64,
+        concept_ids: &[i64],
+        chunk_ids: &[i64],
+        question: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO pending_checkpoints (session_id, concept_ids_json, chunk_ids_json, question)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(session_id) DO UPDATE SET concept_ids_json = excluded.concept_ids_json,
+                 chunk_ids_json = excluded.chunk_ids_json, question = excluded.question,
+                 created_at = datetime('now')",
+            params![
+                session_id,
+                serde_json::to_string(concept_ids)?,
+                serde_json::to_string(chunk_ids)?,
+                question
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_pending_checkpoint(
+        &self,
+        session_id: i64,
+    ) -> Result<Option<(Vec<i64>, Vec<i64>, String)>> {
+        let row = self.conn.query_row(
+            "SELECT concept_ids_json, chunk_ids_json, question FROM pending_checkpoints WHERE session_id = ?1",
+            params![session_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        );
+        match row {
+            Ok((concepts, chunks, question)) => Ok(Some((
+                serde_json::from_str(&concepts).unwrap_or_default(),
+                serde_json::from_str(&chunks).unwrap_or_default(),
+                question,
+            ))),
+            Err(_) => Ok(None),
+        }
+    }
+
+    pub fn clear_pending_checkpoint(&self, session_id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM pending_checkpoints WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        Ok(())
+    }
 }
 
 fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRow> {
@@ -675,6 +814,7 @@ fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRow> {
         current_ord: row.get::<_, i64>(6)? as u64,
         anchor_count: row.get(7)?,
         chunk_count: row.get(8)?,
+        offset: row.get(9)?,
     })
 }
 
@@ -696,6 +836,21 @@ fn row_to_chunk(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChunkRow> {
             (values, scale)
         }),
     })
+}
+
+/// Majority vote for the calibration offset (ord - printed) across
+/// anchors whose labels are bare numbers. Needs >= 3 agreeing anchors.
+pub fn majority_offset(anchors: &[(u64, String)]) -> Option<i64> {
+    let mut votes: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+    for (ord, label) in anchors {
+        if let Ok(printed) = label.trim().parse::<i64>() {
+            if printed > 0 {
+                *votes.entry(*ord as i64 - printed).or_default() += 1;
+            }
+        }
+    }
+    let (offset, count) = votes.into_iter().max_by_key(|(_, c)| *c)?;
+    (count >= 3 && offset != 0).then_some(offset)
 }
 
 /// Per-vector symmetric int8 quantization: max-abs -> 127.
@@ -730,6 +885,18 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn majority_offset_votes() {
+        let anchors = vec![
+            (114u64, "102".to_string()),
+            (115, "103".into()),
+            (116, "104".into()),
+            (200, "200".into()),
+        ];
+        assert_eq!(majority_offset(&anchors), Some(12));
+        assert_eq!(majority_offset(&anchors[..2]), None);
+    }
 
     #[test]
     fn quantize_roundtrip_keeps_direction() {

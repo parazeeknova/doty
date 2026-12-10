@@ -121,7 +121,7 @@ pub fn dispatch(app: &App, method: &str, params: &Value) -> std::result::Result<
                         .iter()
                         .map(|b| json!({
                             "id": b.id, "title": b.title, "author": b.author,
-                            "format": b.format, "current_ord": b.current_ord,
+                            "format": b.format, "current_ord": b.current_ord, "offset": b.offset,
                             "anchors": b.anchor_count, "chunks": b.chunk_count,
                         }))
                         .collect::<Vec<_>>()
@@ -148,6 +148,16 @@ pub fn dispatch(app: &App, method: &str, params: &Value) -> std::result::Result<
                     "parents": report.parents, "concepts": report.concepts,
                     "warnings": report.warnings, "seconds": report.seconds,
                 }))
+            }
+            "book.calibrate" => {
+                let book_id = param_i64(params, "book_id")?;
+                let printed = param_i64(params, "printed")?;
+                let ord = params
+                    .get("ord")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| anyhow!("missing integer param 'ord'"))?;
+                let offset = app.calibrate(book_id, printed, ord)?;
+                Ok(json!({"offset": offset}))
             }
             "cursor.set" => {
                 let book_id = param_i64(params, "book_id")?;
