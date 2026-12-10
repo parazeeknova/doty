@@ -41,6 +41,7 @@ build/
 voxtype_models/
 *.bin
 *.onnx
+target/
 
 result/
 squashfs-temp

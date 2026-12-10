@@ -1,12 +1,17 @@
 import QtQuick
+import QtQuick3D
 import "look.js" as Look
 
-// The taken-down book. Choreography ports gloss BookOpen.tsx keyframes:
-// the spine pulls out of the shelf, flies to centre turning through a
-// squashed edge-on angle (orthographic Rotation transform, width follows
-// cos(angle)) while its face crossfades spine -> front cover, then the
-// cover hinges open around its left edge to reveal the first page.
-// Closing reverses the flight back into the gap it came from.
+// The taken-down book, in real 3D (QtQuick3D). Choreography ports gloss
+// BookOpen.tsx: the book tips out of the shelf edge-on (spine toward the
+// viewer), swings to centre turning through front cover and page edges,
+// lands facing the viewer, then the front cover hinges 180 degrees around
+// the spine revealing the endpaper; the 2D details overlay fades in on the
+// right page. Closing reverses the flight back into the shelf gap.
+//
+// Camera calibration: at z=0, 1 world unit = 1 screen px (fov derived
+// from the view height at distance 1000), so the flight starts exactly
+// at the clicked spine's rect and scales up as it approaches.
 Item {
     id: root
 
@@ -16,60 +21,43 @@ Item {
     property bool busy: false
     property bool isOpen: false
 
-    property real flyAngle: 0
-    property real flyZ: 0
-    property bool vertical: false
-    property real spineFaceOpacity: 1
-    property real frontFaceOpacity: 0
-    property real coverAngle: 0
-    property real spreadOpacity: 0
-    property real spreadScale: 0.97
-    property real detailsOpacity: 0
-
-    readonly property real frontW: Math.max(220, Math.min(330, root.width * 0.42, root.height * 0.8 * 1.42))
-    readonly property real frontH: frontW / 1.42
-    readonly property real spreadW: Math.max(340, Math.min(560, root.width * 0.74, root.height * 0.86 / 0.6))
-    readonly property real spreadH: spreadW * 0.6
+    readonly property real startZ: -170
+    readonly property real coverW: Math.max(132, Math.min(215, root.width * 0.3))
+    readonly property real coverH: coverW * 1.42
+    readonly property real thick: look ? Math.max(16, Math.min(58, look.w / look.h * coverH)) : 28
+    readonly property real fovDeg: 2 * Math.atan(root.height / 2000) * 180 / Math.PI
     readonly property string ink: look ? (look.style === "foil" ? "#ecd391" : look.fg) : "#f6efe2"
+
+    property real bookX: 0
+    property real bookY: 0
+    property real bookZ: 0
+    property real bookRotY: 90
+    property real bookScale: 1
+    property real coverRotY: 0
+    property real detailsOpacity: 0
+    property real srcBX: 0
+    property real srcBY: 0
+    property real srcScale: 1
 
     signal readRequested(var book)
     signal closed
 
-    function frontX() {
-        return (root.width - frontW) / 2;
-    }
-    function frontY() {
-        return (root.height - frontH) / 2;
-    }
-
     function openBook(b, lk, rect) {
         book = b;
         look = lk;
-        // A sideways spine (tiling) starts turned 90 degrees and rotates
-        // upright during the flight; face geometry is the unrotated rect.
-        const zrot = rect.zrot || 0;
-        const faceW = zrot ? rect.h : rect.w;
-        const faceH = zrot ? rect.w : rect.h;
-        const faceX = rect.x + (rect.w - faceW) / 2;
-        const faceY = rect.y + (rect.h - faceH) / 2;
-        fly.x = faceX;
-        fly.y = faceY;
-        fly.width = faceW;
-        fly.height = faceH;
-        flyAngle = 0;
-        flyZ = zrot;
-        vertical = zrot !== 0;
-        spineFaceOpacity = 1;
-        frontFaceOpacity = 0;
-        coverAngle = 0;
-        spreadOpacity = 0;
-        spreadScale = 0.97;
+        const faceH = rect.zrot ? rect.w : rect.h;
+        const cx = rect.x + rect.w / 2;
+        const cy = rect.y + rect.h / 2;
+        srcBX = cx - root.width / 2;
+        srcBY = -(cy - root.height / 2);
+        srcScale = faceH / (coverH * 1000 / (1000 - startZ));
+        bookX = srcBX;
+        bookY = srcBY;
+        bookZ = startZ;
+        bookRotY = 90;
+        bookScale = srcScale;
+        coverRotY = 0;
         detailsOpacity = 0;
-        srcX = faceX;
-        srcY = faceY;
-        srcW = faceW;
-        srcH = faceH;
-        srcZ = zrot;
         visible = true;
         isOpen = true;
         busy = true;
@@ -80,21 +68,8 @@ Item {
         if (!isOpen || busy)
             return;
         busy = true;
-        fly.x = frontX();
-        fly.y = frontY();
-        fly.width = frontW;
-        fly.height = frontH;
-        flyZ = 0;
-        spineFaceOpacity = 0;
-        frontFaceOpacity = 0;
         exitAnim.restart();
     }
-
-    property real srcX: 0
-    property real srcY: 0
-    property real srcW: 0
-    property real srcH: 0
-    property real srcZ: 0
 
     visible: false
 
@@ -104,388 +79,429 @@ Item {
         onClicked: root.closeBook()
     }
 
-    // Opened spread: page under, details, then the hinged cover on top.
+    // --- Texture sources (rendered items, captured into 3D textures) ---
+
     Item {
-        id: spread
-        width: root.spreadW
-        height: root.spreadH
-        anchors.centerIn: parent
-        opacity: root.spreadOpacity
-        scale: root.spreadScale
-        transformOrigin: Item.Center
-
-        Rectangle {
-            anchors.fill: parent
-            color: "#ece3cb"
-            radius: 2
-            border.width: 1
-            border.color: "#b49c72"
-
-            Rectangle {
-                anchors.right: parent.right
-                width: 5
-                height: parent.height
-                color: Qt.rgba(0.45, 0.36, 0.2, 0.18)
-            }
-        }
-
-        // Endpaper revealed on the left page as the cover swings away.
-        Item {
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: parent.width * 0.44
-            opacity: Math.min(1, Math.max(0, (-root.coverAngle - 20) / 120))
-
-            // The rendered first page, when one was extracted.
-            Image {
-                anchors.fill: parent
-                anchors.margins: 14
-                visible: root.book && root.book.cover
-                source: root.book && root.book.cover ? "file://" + root.book.cover : ""
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-            }
-
-            Column {
-                visible: !(root.book && root.book.cover)
-                anchors.centerIn: parent
-                width: parent.width * 0.72
-                spacing: 8
-
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    text: root.book ? root.book.category : ""
-                    color: "#8a7c62"
-                    font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 11
-                }
-
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    text: root.book ? root.book.title : ""
-                    color: "#4a4234"
-                    font.family: "Noto Serif"
-                    font.pixelSize: 17
-                    wrapMode: Text.Wrap
-                }
-
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    visible: root.book && root.book.author !== ""
-                    text: root.book ? root.book.author : ""
-                    color: "#7a6c54"
-                    font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 10
-                }
-            }
-        }
-
-        Item {
-            id: details
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            anchors.margins: 20
-            width: parent.width * 0.44
-            opacity: root.detailsOpacity
-
-            Column {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                spacing: 8
-
-                Text {
-                    text: root.book ? root.book.category : ""
-                    color: "#7a6a4f"
-                    font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 11
-                }
-
-                Text {
-                    width: parent.width
-                    text: root.book ? root.book.title : ""
-                    color: "#26221c"
-                    font.family: "Noto Serif"
-                    font.pixelSize: 21
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 4
-                }
-
-                Text {
-                    visible: root.book && root.book.author !== ""
-                    width: parent.width
-                    text: root.book ? root.book.author : ""
-                    color: "#5a5040"
-                    font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 12
-                    wrapMode: Text.Wrap
-                }
-
-                Text {
-                    text: root.book ? ((root.book.pages > 0 ? root.book.pages + " pages" : "pages unknown") + " · " + Look.humanSize(root.book.sizeBytes)) : ""
-                    color: "#8a7c62"
-                    font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 11
-                }
-            }
-
-            Text {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: buttons.top
-                anchors.bottomMargin: 10
-                text: root.book ? root.book.path : ""
-                color: "#9a8a68"
-                font.family: "FiraCode Nerd Font"
-                font.pixelSize: 9
-                elide: Text.ElideLeft
-            }
-
-            Row {
-                id: buttons
-                anchors.left: parent.left
-                anchors.bottom: parent.bottom
-                spacing: 8
-
-                Rectangle {
-                    width: 76
-                    height: 26
-                    color: root.themeObj.accent
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: "Read"
-                        color: root.themeObj.bg
-                        font.family: "FiraCode Nerd Font"
-                        font.pixelSize: 12
-                        font.bold: true
-                    }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            root.readRequested(root.book);
-                            root.closeBook();
-                        }
-                    }
-                }
-
-                Item {
-                    width: 76
-                    height: 26
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: "Close"
-                        color: closeMouse.containsMouse ? "#26221c" : "#6a5f4a"
-                        font.family: "FiraCode Nerd Font"
-                        font.pixelSize: 12
-                    }
-
-                    MouseArea {
-                        id: closeMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.closeBook()
-                    }
-                }
-            }
-        }
-
-        Item {
-            id: coverPivot
-            x: 8
-            width: root.spreadW * 0.44
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            transformOrigin: Item.Left
-            transform: [
-                Rotation {
-                    axis.x: 0
-                    axis.y: 1
-                    axis.z: 0
-                    origin.x: 0
-                    origin.y: coverPivot.height / 2
-                    angle: root.coverAngle
-                }
-            ]
-            opacity: root.coverAngle < -95 ? Math.max(0, 1 - (Math.abs(root.coverAngle) - 95) / 35) : 1
-
-            Rectangle {
-                anchors.fill: parent
-                color: root.look ? root.look.color : "#5d5a55"
-                radius: 2
-                border.width: 1
-                border.color: Qt.rgba(0, 0, 0, 0.3)
-
-                Image {
-                    anchors.fill: parent
-                    visible: root.book && root.book.cover
-                    source: root.book && root.book.cover ? "file://" + root.book.cover : ""
-                    fillMode: Image.PreserveAspectCrop
-                    smooth: true
-                }
-
-                Rectangle {
-                    anchors.fill: parent
-                    color: "#000000"
-                    opacity: Math.abs(Math.sin(root.coverAngle * Math.PI / 180)) * 0.3
-                }
-
-                Text {
-                    visible: !(root.book && root.book.cover)
-                    x: 16
-                    y: 14
-                    text: root.book ? root.book.category : ""
-                    color: root.ink
-                    opacity: 0.8
-                    font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 11
-                }
-
-                Text {
-                    visible: !(root.book && root.book.cover)
-                    x: 16
-                    y: 58
-                    width: parent.width - 32
-                    text: root.book ? root.book.title : ""
-                    color: root.ink
-                    font.family: "Noto Serif"
-                    font.pixelSize: 20
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 5
-                }
-
-                Text {
-                    visible: !(root.book && root.book.cover)
-                    x: 16
-                    y: parent.height - 34
-                    width: parent.width - 32
-                    text: root.book ? root.book.author : ""
-                    color: root.ink
-                    opacity: 0.85
-                    font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 11
-                    elide: Text.ElideRight
-                }
-            }
-        }
-    }
-
-    // The flying book: spine face at the shelf, front cover at centre.
-    Item {
-        id: fly
-        transformOrigin: Item.Center
-        transform: [
-            Rotation {
-                axis.x: 0
-                axis.y: 0
-                axis.z: 1
-                origin.x: fly.width / 2
-                origin.y: fly.height / 2
-                angle: root.flyZ
-            },
-            Rotation {
-                axis.x: 0
-                axis.y: 1
-                axis.z: 0
-                origin.x: fly.width / 2
-                origin.y: fly.height / 2
-                angle: root.flyAngle
-            }
-        ]
+        id: spineTexItem
+        width: 90
+        height: 360
+        visible: false
+        layer.enabled: true
 
         Loader {
             anchors.fill: parent
             active: root.book !== null && root.look !== null
-            opacity: root.spineFaceOpacity
             sourceComponent: Component {
                 SpineFace {
                     book: root.book
                     look: root.look
                     themeObj: root.themeObj
-                    flipText: root.vertical
                 }
             }
         }
+    }
 
-        Item {
-            anchors.fill: parent
-            opacity: root.frontFaceOpacity
-
-            Rectangle {
-                anchors.fill: parent
-                color: root.look ? root.look.color : "#5d5a55"
-                radius: 2
-                border.width: 1
-                border.color: Qt.rgba(0, 0, 0, 0.3)
-
-                Image {
-                    anchors.fill: parent
-                    visible: root.book && root.book.cover
-                    source: root.book && root.book.cover ? "file://" + root.book.cover : ""
-                    fillMode: Image.PreserveAspectCrop
-                    smooth: true
-                }
-
-                Rectangle {
-                    anchors.right: parent.right
-                    width: 6
-                    height: parent.height
-                    color: "#e8e0c8"
-                    opacity: 0.9
-                }
-
-                Text {
-                    visible: !(root.book && root.book.cover)
-                    x: 18
-                    y: 16
-                    text: root.book ? root.book.category : ""
-                    color: root.ink
-                    opacity: 0.8
-                    font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 11
-                }
-
-                Text {
-                    visible: !(root.book && root.book.cover)
-                    x: 18
-                    y: 64
-                    width: parent.width - 42
-                    text: root.book ? root.book.title : ""
-                    color: root.ink
-                    font.family: "Noto Serif"
-                    font.pixelSize: 21
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 5
-                }
-
-                Text {
-                    visible: !(root.book && root.book.cover)
-                    x: 18
-                    y: parent.height - 38
-                    width: parent.width - 42
-                    text: root.book ? root.book.author : ""
-                    color: root.ink
-                    opacity: 0.85
-                    font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 12
-                    elide: Text.ElideRight
-                }
-            }
-        }
+    Item {
+        id: coverTexItem
+        width: 440
+        height: 625
+        visible: false
+        layer.enabled: true
 
         Rectangle {
             anchors.fill: parent
-            color: "#000000"
-            opacity: Math.abs(Math.sin(root.flyAngle * Math.PI / 180)) * 0.32 * Math.max(root.spineFaceOpacity, root.frontFaceOpacity)
+            color: root.look ? root.look.color : "#5d5a55"
+            visible: !(root.book && root.book.cover)
+
+            Text {
+                x: 30
+                y: 28
+                text: root.book ? root.book.category : ""
+                color: root.ink
+                opacity: 0.8
+                font.family: "FiraCode Nerd Font"
+                font.pixelSize: 20
+            }
+
+            Text {
+                x: 30
+                y: 90
+                width: parent.width - 60
+                text: root.book ? root.book.title : ""
+                color: root.ink
+                font.family: "Noto Serif"
+                font.pixelSize: 44
+                wrapMode: Text.Wrap
+                maximumLineCount: 6
+            }
+
+            Text {
+                x: 30
+                y: parent.height - 64
+                width: parent.width - 60
+                text: root.book ? root.book.author : ""
+                color: root.ink
+                opacity: 0.85
+                font.family: "FiraCode Nerd Font"
+                font.pixelSize: 20
+                elide: Text.ElideRight
+            }
+        }
+
+        Image {
+            anchors.fill: parent
+            visible: root.book && root.book.cover
+            source: root.book && root.book.cover ? "file://" + root.book.cover : ""
+            fillMode: Image.PreserveAspectCrop
+            smooth: true
+        }
+    }
+
+    Item {
+        id: endpaperTexItem
+        width: 440
+        height: 625
+        visible: false
+        layer.enabled: true
+
+        // Blank page: the 2D details overlay carries the text on this side.
+        Rectangle {
+            anchors.fill: parent
+            color: "#ece3cb"
+            border.width: 2
+            border.color: "#b49c72"
+        }
+    }
+
+    // Inside-cover texture, shown on the thin cube's back face after the
+    // cover swings open (cube back-face UVs read correctly from behind).
+    Item {
+        id: insideTexItem
+        width: 440
+        height: 625
+        visible: false
+        layer.enabled: true
+
+        Rectangle {
+            anchors.fill: parent
+            color: "#e2d5b8"
+            border.width: 2
+            border.color: "#a8905f"
+        }
+
+        Column {
+            anchors.centerIn: parent
+            width: parent.width * 0.72
+            spacing: 14
+
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: root.book ? root.book.title : ""
+                color: "#6a5c42"
+                font.family: "Noto Serif"
+                font.pixelSize: 32
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+
+    Item {
+        id: pageEdgeItem
+        width: 256
+        height: 256
+        visible: false
+        layer.enabled: true
+
+        Rectangle {
+            anchors.fill: parent
+            color: "#e9e1ca"
+        }
+
+        Canvas {
+            anchors.fill: parent
+            Component.onCompleted: requestPaint()
+
+            onPaint: {
+                const ctx = getContext("2d");
+                ctx.strokeStyle = "rgba(120,100,60,0.13)";
+                ctx.lineWidth = 1;
+                for (let y = 1; y < height; y += 4) {
+                    ctx.beginPath();
+                    ctx.moveTo(0, y);
+                    ctx.lineTo(width, y);
+                    ctx.stroke();
+                }
+            }
+        }
+    }
+
+    Texture {
+        id: spineTex
+        sourceItem: spineTexItem
+    }
+    Texture {
+        id: coverTex
+        sourceItem: coverTexItem
+    }
+    Texture {
+        id: endpaperTex
+        sourceItem: endpaperTexItem
+    }
+    Texture {
+        id: insideTex
+        sourceItem: insideTexItem
+    }
+    Texture {
+        id: pageEdgeTex
+        sourceItem: pageEdgeItem
+    }
+
+    // --- The 3D scene ---
+
+    View3D {
+        anchors.fill: parent
+        camera: cam
+        environment: SceneEnvironment {
+            backgroundMode: SceneEnvironment.Transparent
+            antialiasingMode: SceneEnvironment.MSAA
+            antialiasingQuality: SceneEnvironment.High
+        }
+
+        PerspectiveCamera {
+            id: cam
+            position: Qt.vector3d(0, 0, 1000)
+            fieldOfView: root.fovDeg
+            clipNear: 10
+            clipFar: 4000
+        }
+
+        DirectionalLight {
+            eulerRotation.x: -38
+            eulerRotation.y: -32
+            brightness: 1.15
+        }
+
+        DirectionalLight {
+            eulerRotation.x: -12
+            eulerRotation.y: 140
+            brightness: 0.35
+        }
+
+        Node {
+            id: book3d
+            position: Qt.vector3d(root.bookX, root.bookY, root.bookZ)
+            eulerRotation.y: root.bookRotY
+            scale: Qt.vector3d(root.bookScale, root.bookScale, root.bookScale)
+
+            Model {
+                source: "#Cube"
+                position: Qt.vector3d(1.5, 0, -1)
+                scale: Qt.vector3d((root.coverW - 3) / 100, (root.coverH - 3) / 100, (root.thick - 4) / 100)
+                materials: [
+                    PrincipledMaterial {
+                        baseColorMap: pageEdgeTex
+                        roughness: 1.0
+                    }
+                ]
+            }
+
+            Model {
+                source: "#Rectangle"
+                position: Qt.vector3d(1.5, 0, root.thick / 2 - 2.2)
+                scale: Qt.vector3d((root.coverW - 6) / 100, (root.coverH - 6) / 100, 1)
+                materials: [
+                    PrincipledMaterial {
+                        baseColorMap: endpaperTex
+                        roughness: 0.95
+                    }
+                ]
+            }
+
+            Model {
+                source: "#Cube"
+                position: Qt.vector3d(0, 0, -root.thick / 2 + 0.9)
+                scale: Qt.vector3d(root.coverW / 100, root.coverH / 100, 0.018)
+                materials: [
+                    PrincipledMaterial {
+                        baseColor: root.look ? Qt.darker(root.look.color, 1.3) : "#444444"
+                        roughness: 0.9
+                    }
+                ]
+            }
+
+            Model {
+                source: "#Rectangle"
+                position: Qt.vector3d(-root.coverW / 2 + 0.6, 0, 0)
+                eulerRotation.y: -90
+                scale: Qt.vector3d(root.thick / 100, root.coverH / 100, 1)
+                materials: [
+                    PrincipledMaterial {
+                        baseColorMap: spineTex
+                        roughness: 0.9
+                    }
+                ]
+            }
+
+            Node {
+                id: coverPivot
+                position: Qt.vector3d(-root.coverW / 2, 0, root.thick / 2 - 0.4)
+                eulerRotation.y: root.coverRotY
+
+                Model {
+                    source: "#Rectangle"
+                    position: Qt.vector3d(root.coverW / 2, 0, 1.6)
+                    scale: Qt.vector3d(root.coverW / 100, root.coverH / 100, 1)
+                    materials: [
+                        PrincipledMaterial {
+                            baseColorMap: coverTex
+                            roughness: 0.8
+                        }
+                    ]
+                }
+
+                Model {
+                    source: "#Cube"
+                    position: Qt.vector3d(root.coverW / 2, 0, -1.2)
+                    scale: Qt.vector3d(root.coverW / 100, root.coverH / 100, 0.012)
+                    materials: [
+                        PrincipledMaterial {
+                            baseColorMap: insideTex
+                            roughness: 0.95
+                        }
+                    ]
+                }
+
+                Model {
+                    source: "#Cube"
+                    position: Qt.vector3d(root.coverW / 2, 0, 0)
+                    scale: Qt.vector3d(root.coverW / 100, root.coverH / 100, 0.018)
+                    materials: [
+                        PrincipledMaterial {
+                            baseColor: root.look ? Qt.darker(root.look.color, 1.25) : "#444444"
+                            roughness: 0.9
+                        }
+                    ]
+                }
+            }
+        }
+    }
+
+    // Details on the right page, revealed as the cover opens.
+    Item {
+        id: details
+        anchors.centerIn: parent
+        anchors.horizontalCenterOffset: root.coverW * 0.5
+        width: root.coverW * 0.88
+        height: root.coverH * 0.86
+        opacity: root.detailsOpacity
+        visible: root.detailsOpacity > 0.02
+
+        Column {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            spacing: 8
+
+            Text {
+                text: root.book ? root.book.category : ""
+                color: "#7a6a4f"
+                font.family: "FiraCode Nerd Font"
+                font.pixelSize: 11
+            }
+
+            Text {
+                width: parent.width
+                text: root.book ? root.book.title : ""
+                color: "#26221c"
+                font.family: "Noto Serif"
+                font.pixelSize: root.coverW > 170 ? 21 : 17
+                wrapMode: Text.Wrap
+                maximumLineCount: 4
+            }
+
+            Text {
+                visible: root.book && root.book.author !== ""
+                width: parent.width
+                text: root.book ? root.book.author : ""
+                color: "#5a5040"
+                font.family: "FiraCode Nerd Font"
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+
+            Text {
+                text: root.book ? ((root.book.pages > 0 ? root.book.pages + " pages" : "pages unknown") + " · " + Look.humanSize(root.book.sizeBytes)) : ""
+                color: "#8a7c62"
+                font.family: "FiraCode Nerd Font"
+                font.pixelSize: 11
+            }
+        }
+
+        Text {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: buttons.top
+            anchors.bottomMargin: 10
+            text: root.book ? root.book.path : ""
+            color: "#9a8a68"
+            font.family: "FiraCode Nerd Font"
+            font.pixelSize: 9
+            elide: Text.ElideLeft
+        }
+
+        Row {
+            id: buttons
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
+            spacing: 8
+
+            Rectangle {
+                width: root.coverW > 170 ? 76 : 58
+                height: 26
+                color: root.themeObj.accent
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "Read"
+                    color: root.themeObj.bg
+                    font.family: "FiraCode Nerd Font"
+                    font.pixelSize: 12
+                    font.bold: true
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: root.detailsOpacity > 0.6
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        root.readRequested(root.book);
+                        root.closeBook();
+                    }
+                }
+            }
+
+            Item {
+                width: root.coverW > 170 ? 76 : 58
+                height: 26
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "Close"
+                    color: closeMouse.containsMouse ? "#26221c" : "#6a5f4a"
+                    font.family: "FiraCode Nerd Font"
+                    font.pixelSize: 12
+                }
+
+                MouseArea {
+                    id: closeMouse
+                    anchors.fill: parent
+                    enabled: root.detailsOpacity > 0.6
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.closeBook()
+                }
+            }
         }
     }
 
@@ -496,145 +512,122 @@ Item {
 
         ParallelAnimation {
             NumberAnimation {
-                target: fly
-                property: "x"
-                to: root.vertical ? root.srcX + 16 : root.srcX
-                duration: 160
-                easing.type: Easing.OutCubic
-            }
-            NumberAnimation {
-                target: fly
-                property: "y"
-                to: root.vertical ? root.srcY : root.srcY - 16
-                duration: 160
-                easing.type: Easing.OutCubic
-            }
-            NumberAnimation {
                 target: root
-                property: "flyAngle"
-                to: -34
-                duration: 160
-                easing.type: Easing.OutCubic
-            }
-        }
-
-        ParallelAnimation {
-            NumberAnimation {
-                target: fly
-                property: "x"
-                to: root.frontX()
-                duration: 680
-                easing.type: Easing.InOutCubic
-            }
-            NumberAnimation {
-                target: fly
-                property: "y"
-                to: root.frontY()
-                duration: 680
-                easing.type: Easing.InOutCubic
-            }
-            NumberAnimation {
-                target: fly
-                property: "width"
-                to: root.frontW
-                duration: 680
-                easing.type: Easing.InOutCubic
-            }
-            NumberAnimation {
-                target: fly
-                property: "height"
-                to: root.frontH
-                duration: 680
-                easing.type: Easing.InOutCubic
-            }
-            NumberAnimation {
-                target: root
-                property: "flyAngle"
-                to: 22
-                duration: 680
-                easing.type: Easing.InOutCubic
-            }
-            NumberAnimation {
-                target: root
-                property: "flyZ"
-                to: 0
-                duration: 680
-                easing.type: Easing.InOutCubic
-            }
-
-            SequentialAnimation {
-                PauseAnimation {
-                    duration: 360
-                }
-                NumberAnimation {
-                    target: root
-                    property: "spineFaceOpacity"
-                    to: 0
-                    duration: 200
-                }
-            }
-
-            SequentialAnimation {
-                PauseAnimation {
-                    duration: 340
-                }
-                NumberAnimation {
-                    target: root
-                    property: "frontFaceOpacity"
-                    to: 1
-                    duration: 240
-                }
-            }
-        }
-
-        PauseAnimation {
-            duration: 50
-        }
-
-        ParallelAnimation {
-            NumberAnimation {
-                target: root
-                property: "frontFaceOpacity"
-                to: 0
-                duration: 160
-            }
-            NumberAnimation {
-                target: root
-                property: "spreadOpacity"
-                to: 1
+                property: "bookZ"
+                to: -80
                 duration: 180
+                easing.type: Easing.OutCubic
             }
             NumberAnimation {
                 target: root
-                property: "spreadScale"
-                to: 1
-                duration: 600
+                property: "bookRotY"
+                to: 72
+                duration: 180
                 easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookScale"
+                to: root.srcScale * 1.05
+                duration: 180
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        ParallelAnimation {
+            NumberAnimation {
+                target: root
+                property: "bookX"
+                to: 0
+                duration: 720
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookY"
+                to: 0
+                duration: 720
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookZ"
+                to: 38
+                duration: 720
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookRotY"
+                to: -24
+                duration: 720
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookScale"
+                to: 1.03
+                duration: 720
+                easing.type: Easing.InOutCubic
+            }
+        }
+
+        ParallelAnimation {
+            NumberAnimation {
+                target: root
+                property: "bookRotY"
+                to: 0
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookZ"
+                to: 0
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookScale"
+                to: 1
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        ParallelAnimation {
+            NumberAnimation {
+                target: root
+                property: "bookX"
+                to: root.coverW * 0.5
+                duration: 640
+                easing.type: Easing.InOutCubic
             }
 
             SequentialAnimation {
                 PauseAnimation {
-                    duration: 120
+                    duration: 90
                 }
                 NumberAnimation {
                     target: root
-                    property: "coverAngle"
-                    to: -158
-                    duration: 620
+                    property: "coverRotY"
+                    to: -178
+                    duration: 640
                     easing.type: Easing.InOutCubic
                 }
             }
+        }
 
-            SequentialAnimation {
-                PauseAnimation {
-                    duration: 460
-                }
-                NumberAnimation {
-                    target: root
-                    property: "detailsOpacity"
-                    to: 1
-                    duration: 260
-                }
+        SequentialAnimation {
+            PauseAnimation {
+                duration: 350
+            }
+            NumberAnimation {
+                target: root
+                property: "detailsOpacity"
+                to: 1
+                duration: 300
             }
         }
     }
@@ -656,15 +649,16 @@ Item {
                 to: 0
                 duration: 180
             }
+
             SequentialAnimation {
                 PauseAnimation {
-                    duration: 80
+                    duration: 60
                 }
                 NumberAnimation {
                     target: root
-                    property: "coverAngle"
+                    property: "coverRotY"
                     to: 0
-                    duration: 480
+                    duration: 520
                     easing.type: Easing.InOutCubic
                 }
             }
@@ -673,89 +667,62 @@ Item {
         ParallelAnimation {
             NumberAnimation {
                 target: root
-                property: "spreadOpacity"
-                to: 0
-                duration: 180
+                property: "bookX"
+                to: root.srcBX
+                duration: 620
+                easing.type: Easing.InOutCubic
             }
-            SequentialAnimation {
-                PauseAnimation {
-                    duration: 40
-                }
-                NumberAnimation {
-                    target: root
-                    property: "frontFaceOpacity"
-                    to: 1
-                    duration: 200
-                }
+            NumberAnimation {
+                target: root
+                property: "bookY"
+                to: root.srcBY
+                duration: 620
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookZ"
+                to: -80
+                duration: 620
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookRotY"
+                to: 68
+                duration: 620
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookScale"
+                to: root.srcScale * 1.05
+                duration: 620
+                easing.type: Easing.InOutCubic
             }
         }
 
         ParallelAnimation {
             NumberAnimation {
-                target: fly
-                property: "x"
-                to: root.srcX
-                duration: 620
-                easing.type: Easing.InOutCubic
-            }
-            NumberAnimation {
-                target: fly
-                property: "y"
-                to: root.srcY
-                duration: 620
-                easing.type: Easing.InOutCubic
-            }
-            NumberAnimation {
-                target: fly
-                property: "width"
-                to: root.srcW
-                duration: 620
-                easing.type: Easing.InOutCubic
-            }
-            NumberAnimation {
-                target: fly
-                property: "height"
-                to: root.srcH
-                duration: 620
-                easing.type: Easing.InOutCubic
+                target: root
+                property: "bookZ"
+                to: root.startZ
+                duration: 200
+                easing.type: Easing.OutCubic
             }
             NumberAnimation {
                 target: root
-                property: "flyAngle"
-                to: 18
-                duration: 620
-                easing.type: Easing.InOutCubic
+                property: "bookRotY"
+                to: 90
+                duration: 200
+                easing.type: Easing.OutCubic
             }
             NumberAnimation {
                 target: root
-                property: "flyZ"
-                to: root.srcZ
-                duration: 620
-                easing.type: Easing.InOutCubic
-            }
-
-            SequentialAnimation {
-                PauseAnimation {
-                    duration: 380
-                }
-                NumberAnimation {
-                    target: root
-                    property: "spineFaceOpacity"
-                    to: 1
-                    duration: 220
-                }
-            }
-
-            SequentialAnimation {
-                PauseAnimation {
-                    duration: 420
-                }
-                NumberAnimation {
-                    target: root
-                    property: "frontFaceOpacity"
-                    to: 0
-                    duration: 180
-                }
+                property: "bookScale"
+                to: root.srcScale
+                duration: 200
+                easing.type: Easing.OutCubic
             }
         }
     }

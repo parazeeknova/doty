@@ -188,7 +188,9 @@
         hyprpicker
         hyprsunset
         hyprpaper
-        quickshell
+        (pkgs.quickshell.overrideAttrs (old: {
+          buildInputs = old.buildInputs ++ [ pkgs.qt6.qtquick3d ];
+        }))
         grim
         slurp
         swappy
