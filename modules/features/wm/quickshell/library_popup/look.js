@@ -225,10 +225,10 @@ function longestRunWidth(books) {
 const VCOLW = 190;
 
 // Tiling mode: the shelf turned 90 degrees. Books stack top to bottom in
-// columns (each spine rotated -90 so its title reads left to right, base
-// on a vertical plank at the column's right), wrapping to the next column
-// at maxColH. Placements carry the unrotated look; the delegate rotates
-// the spine into place. row holds the column index.
+// columns (each spine rotated +90, base on a vertical plank at the
+// column's left, wrapping to the next column at maxColH. The delegate
+// flips the face text so titles still read left to right. row holds the
+// column index.
 function layoutBooksVertical(books, maxColH) {
     const items = [];
     const labels = [];
@@ -252,7 +252,7 @@ function layoutBooksVertical(books, maxColH) {
             items.push({
                 book: book,
                 look: look,
-                x: PAD + col * VCOLW + VCOLW - PLANK_H - 12 - look.h,
+                x: PAD + col * VCOLW + PLANK_H + 3,
                 y: y,
                 row: col
             });

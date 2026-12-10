@@ -11,6 +11,9 @@ Item {
     required property var book
     required property var look
     required property var themeObj
+    // Vertical shelf: the whole spine is rotated +90, so the text host
+    // counter-rotates -90 and titles still read left to right.
+    property bool flipText: false
     readonly property string ink: look.style === "foil" ? "#ecd391" : look.fg
     readonly property string titleFamily: look.style === "sans" ? "FiraCode Nerd Font" : "Noto Serif"
 
@@ -154,7 +157,7 @@ Item {
                 width: labelPlate.height - 8
                 height: labelPlate.width - 6
                 anchors.centerIn: labelPlate
-                rotation: 90
+                rotation: root.flipText ? -90 : 90
                 ink: "#2a2520"
                 fam: "Noto Serif"
                 book: root.book
@@ -167,7 +170,7 @@ Item {
             width: root.height - 18
             height: root.width
             anchors.centerIn: parent
-            rotation: 90
+            rotation: root.flipText ? -90 : 90
             ink: root.ink
             fam: root.titleFamily
             book: root.book

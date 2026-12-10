@@ -11,9 +11,10 @@ Item {
     required property var themeObj
     property bool hiddenOnShelf: false
     property bool kbCurrent: false
-    // Vertical shelf: pull out to the left, away from the plank on the
-    // right, instead of lifting up.
+    // Vertical shelf: pull out to the right, away from the plank on the
+    // left, instead of lifting up. flipText counter-rotates the face text.
     property bool verticalMode: false
+    property bool flipText: false
     readonly property bool lifted: (mouse.containsMouse || kbCurrent) && !hiddenOnShelf
 
     signal clicked
@@ -24,7 +25,7 @@ Item {
     Item {
         id: inner
         anchors.fill: parent
-        x: root.verticalMode && root.lifted ? -12 : 0
+        x: root.verticalMode && root.lifted ? 12 : 0
         y: !root.verticalMode && root.lifted ? -12 : 0
 
         Behavior on x {
@@ -56,6 +57,7 @@ Item {
             book: root.book
             look: root.look
             themeObj: root.themeObj
+            flipText: root.flipText
             opacity: root.hiddenOnShelf ? 0 : 1
 
             Behavior on opacity {

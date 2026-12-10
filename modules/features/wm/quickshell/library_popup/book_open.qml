@@ -411,6 +411,7 @@ Item {
                     book: root.book
                     look: root.look
                     themeObj: root.themeObj
+                    flipText: root.vertical
                 }
             }
         }
@@ -497,7 +498,7 @@ Item {
             NumberAnimation {
                 target: fly
                 property: "x"
-                to: root.vertical ? root.srcX - 16 : root.srcX
+                to: root.vertical ? root.srcX + 16 : root.srcX
                 duration: 160
                 easing.type: Easing.OutCubic
             }

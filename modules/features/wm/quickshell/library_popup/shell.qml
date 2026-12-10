@@ -213,7 +213,7 @@ PanelWindow {
             y: pos.y,
             w: spine.width,
             h: spine.height,
-            zrot: floating ? 0 : -90
+            zrot: floating ? 0 : 90
         });
     }
 
@@ -425,13 +425,13 @@ PanelWindow {
                                 delegate: Item {
                                     required property var modelData
                                     required property int index
-                                    x: popup.floating ? Look.PAD : Look.PAD + index * Look.VCOLW + Look.VCOLW - Look.PLANK_H - 9
+                                    x: popup.floating ? Look.PAD : Look.PAD + index * Look.VCOLW
                                     y: popup.floating ? index * Look.PITCH + Look.AREA : 0
                                     width: popup.floating ? popup.shelfW - 2 * Look.PAD : Look.PLANK_H + 4
                                     height: popup.floating ? Look.PLANK_H + 4 : modelData
 
                                     Rectangle {
-                                        x: popup.floating ? 0 : 4
+                                        x: 0
                                         y: 0
                                         width: popup.floating ? parent.width : Look.PLANK_H
                                         height: popup.floating ? Look.PLANK_H : parent.height
@@ -453,7 +453,7 @@ PanelWindow {
                                     }
 
                                     Rectangle {
-                                        x: popup.floating ? 0 : 1
+                                        x: popup.floating ? 0 : Look.PLANK_H
                                         y: popup.floating ? Look.PLANK_H : 0
                                         width: popup.floating ? parent.width : 3
                                         height: popup.floating ? 3 : parent.height
@@ -502,8 +502,9 @@ PanelWindow {
 
                                     BookSpine {
                                         anchors.centerIn: parent
-                                        rotation: popup.floating ? 0 : -90
+                                        rotation: popup.floating ? 0 : 90
                                         verticalMode: !popup.floating
+                                        flipText: !popup.floating
                                         book: wrap.modelData.book
                                         look: wrap.modelData.look
                                         themeObj: systemTheme
