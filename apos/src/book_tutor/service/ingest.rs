@@ -96,7 +96,10 @@ impl App {
         let concept_count = {
             let store = self.store();
             store.replace_content(book_id, &anchors, &drafts, &embeddings)?;
-            self.build_concepts(&store, book_id, &extracted)?
+            let concepts = self.build_concepts(&store, book_id, &extracted)?;
+            drop(store);
+            self.invalidate_vectors(book_id);
+            concepts
         };
         {
             let store = self.store();
@@ -218,6 +221,7 @@ impl App {
                     }
                 }),
                 fallback_json: "{\"concepts\":[]}".to_string(),
+                temperature: 0.1,
             };
             let Ok(raw) = runtime.generate(&request) else {
                 continue;

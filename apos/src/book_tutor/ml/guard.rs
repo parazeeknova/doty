@@ -9,7 +9,7 @@
 use anyhow::{Result, anyhow};
 use ort::session::Session;
 use ort::value::Tensor;
-use tokenizers::{EncodeInput, PaddingParams, PaddingStrategy, Tokenizer, TruncationParams};
+use tokenizers::{EncodeInput, Tokenizer, TruncationParams};
 
 use crate::book_tutor::ml::ort_session;
 
@@ -33,10 +33,7 @@ impl OrtGuard {
         let mut tokenizer =
             Tokenizer::from_file(dir.join(crate::book_tutor::models::GUARD_TOKENIZER))
                 .map_err(|err| anyhow!(err))?;
-        tokenizer.with_padding(Some(PaddingParams {
-            strategy: PaddingStrategy::Fixed(MAX_TOKENS),
-            ..Default::default()
-        }));
+        // no fixed padding: support_window uses the actual pair length
         tokenizer
             .with_truncation(Some(TruncationParams {
                 max_length: MAX_TOKENS,
@@ -66,10 +63,11 @@ impl OrtGuard {
             .iter()
             .map(|v| i64::from(*v))
             .collect();
-        ids.resize(MAX_TOKENS, 0);
-        mask.resize(MAX_TOKENS, 0);
-        types.resize(MAX_TOKENS, 0);
-        let shape = [1usize, MAX_TOKENS];
+        let len = ids.len().min(MAX_TOKENS).max(1);
+        ids.truncate(len);
+        mask.truncate(len);
+        types.truncate(len);
+        let shape = [1usize, len];
         let inputs = ort::inputs![
             "input_ids" => Tensor::from_array((shape, ids))?,
             "attention_mask" => Tensor::from_array((shape, mask))?,

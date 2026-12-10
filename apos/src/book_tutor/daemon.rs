@@ -31,18 +31,18 @@ pub fn serve(app: Arc<App>) -> Result<()> {
     let listener =
         UnixListener::bind(&socket).with_context(|| format!("binding {}", socket.display()))?;
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
-    eprintln!("apos-book listening on {}", socket.display());
+    tracing::info!("listening on {}", socket.display());
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
                 let app = app.clone();
                 std::thread::spawn(move || {
                     if let Err(err) = handle_connection(stream, &app) {
-                        eprintln!("apos-book connection error: {err:#}");
+                        tracing::warn!("connection error: {err:#}");
                     }
                 });
             }
-            Err(err) => eprintln!("apos-book accept error: {err}"),
+            Err(err) => tracing::warn!("accept error: {err}"),
         }
     }
     Ok(())

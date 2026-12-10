@@ -53,6 +53,7 @@ Usage:
   apos-book assess <concept…> --correct|--wrong [--book N]
   apos-book concepts <id>          [--json on books/search/ask]
   apos-book extract-concepts <id>  LLM concept extraction for a book
+  apos-book bench <id> [--samples N] [--json]  throughput + recall self-benchmark
   apos-book gpu                          runtime + VRAM status
   apos-book rpc <method> '<json-params>' talk to a running daemon
 
@@ -90,6 +91,13 @@ fn take_switch(args: &mut Vec<String>, flag: &str) -> bool {
 }
 
 fn real_main() -> Result<()> {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_writer(std::io::stderr)
+        .try_init();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
         println!("{}", usage());
@@ -359,6 +367,47 @@ fn real_main() -> Result<()> {
             let app = open_app()?;
             let (p_known, status) = app.assess(&concept, correct, book_id)?;
             println!("{concept}: p={p_known:.2} ({status})");
+            Ok(())
+        }
+        "bench" => {
+            let id: i64 = args
+                .first()
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("book id required"))?;
+            let json = take_switch(&mut args, "--json");
+            let samples: usize = take_flag(&mut args, "--samples")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(64);
+            let app = open_app()?;
+            let report = app.bench(id, samples)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!("embedder: {}", report.embedder);
+                println!(
+                    "embed   {:>4} texts {:>7.1}s {:>8.1}/s",
+                    report.embed.items, report.embed.secs, report.embed.per_sec
+                );
+                println!(
+                    "rerank  {:>4} pairs {:>7.1}s {:>8.1}/s",
+                    report.rerank.items, report.rerank.secs, report.rerank.per_sec
+                );
+                match &report.guard {
+                    Some(g) => println!(
+                        "guard   {:>4} pairs {:>7.1}s {:>8.1}/s",
+                        g.items, g.secs, g.per_sec
+                    ),
+                    None => println!(
+                        "guard   skipped ({})",
+                        report.guard_skipped.as_deref().unwrap_or("")
+                    ),
+                }
+                println!("search  avg {:.0} ms (top-5, warm)", report.search_avg_ms);
+                println!(
+                    "recall  @5 {:.2}  @10 {:.2}  ({} chunk-derived queries)",
+                    report.recall_at_5, report.recall_at_10, report.recall_evaluated
+                );
+            }
             Ok(())
         }
         "extract-concepts" => {

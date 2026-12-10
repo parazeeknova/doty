@@ -4,11 +4,11 @@
 use anyhow::{Result, anyhow};
 use ort::session::Session;
 use ort::value::Tensor;
-use tokenizers::{EncodeInput, PaddingParams, PaddingStrategy, Tokenizer, TruncationParams};
+use tokenizers::{EncodeInput, Tokenizer, TruncationParams};
 
 use crate::book_tutor::ml::ort_session;
 
-const MAX_TOKENS: usize = 512;
+const MAX_TOKENS: usize = 320;
 
 pub trait Reranker: Send + Sync {
     fn score(&mut self, query: &str, docs: &[String]) -> Result<Vec<f32>>;
@@ -25,10 +25,7 @@ impl OrtReranker {
         let mut tokenizer =
             Tokenizer::from_file(dir.join(crate::book_tutor::models::RERANK_TOKENIZER))
                 .map_err(|err| anyhow!(err))?;
-        tokenizer.with_padding(Some(PaddingParams {
-            strategy: PaddingStrategy::Fixed(MAX_TOKENS),
-            ..Default::default()
-        }));
+        // padding is manual per batch (batch-longest) in score()
         tokenizer
             .with_truncation(Some(TruncationParams {
                 max_length: MAX_TOKENS,
@@ -56,20 +53,32 @@ impl Reranker for OrtReranker {
                 .tokenizer
                 .encode_batch(inputs, true)
                 .map_err(|err| anyhow!(err))?;
-            let mut ids = Vec::with_capacity(group.len() * MAX_TOKENS);
-            let mut mask = Vec::with_capacity(group.len() * MAX_TOKENS);
-            let mut types = Vec::with_capacity(group.len() * MAX_TOKENS);
+            let batch_max = encoded
+                .iter()
+                .map(|item| item.get_ids().len())
+                .max()
+                .unwrap_or(1)
+                .min(MAX_TOKENS);
+            let mut ids = Vec::with_capacity(group.len() * batch_max);
+            let mut mask = Vec::with_capacity(group.len() * batch_max);
+            let mut types = Vec::with_capacity(group.len() * batch_max);
             for item in &encoded {
-                ids.extend(item.get_ids().iter().map(|v| i64::from(*v)));
-                mask.extend(item.get_attention_mask().iter().map(|v| i64::from(*v)));
-                types.extend(item.get_type_ids().iter().map(|v| i64::from(*v)));
+                let len = item.get_ids().len().min(batch_max);
+                ids.extend(item.get_ids().iter().take(len).map(|v| i64::from(*v)));
+                mask.extend(
+                    item.get_attention_mask()
+                        .iter()
+                        .take(len)
+                        .map(|v| i64::from(*v)),
+                );
+                types.extend(item.get_type_ids().iter().take(len).map(|v| i64::from(*v)));
+                for _ in len..batch_max {
+                    ids.push(0);
+                    mask.push(0);
+                    types.push(0);
+                }
             }
-            while ids.len() < group.len() * MAX_TOKENS {
-                ids.push(0);
-                mask.push(0);
-                types.push(0);
-            }
-            let shape = [group.len(), MAX_TOKENS];
+            let shape = [group.len(), batch_max];
             let inputs = ort::inputs![
                 "input_ids" => Tensor::from_array((shape, ids))?,
                 "attention_mask" => Tensor::from_array((shape, mask))?,

@@ -327,7 +327,7 @@ pub fn download_verified(
         }
     }
 
-    eprintln!("Downloading {name} ({:.0} MB)", size as f64 / 1_000_000.0);
+    tracing::info!("downloading {name} ({:.0} MB)", size as f64 / 1_000_000.0);
     notify_model("Downloading book-tutor model", name);
     let partial = dir.join(format!(".{name}.download"));
     if partial

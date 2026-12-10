@@ -14,7 +14,7 @@ use crate::book_tutor::ml::ort_session;
 
 pub const EMBED_DIM: usize = 512;
 const FULL_DIM: usize = 768;
-const MAX_TOKENS: usize = 640;
+const MAX_TOKENS: usize = 448;
 const BATCH: usize = 32;
 
 pub trait Embedder: Send + Sync {

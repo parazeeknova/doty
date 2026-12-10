@@ -12,34 +12,45 @@ use anyhow::Result;
 
 use crate::book_tutor::ml::embed::Embedder;
 use crate::book_tutor::ml::rerank::Reranker;
-use crate::book_tutor::store::{ChunkRow, Store, cosine, dequantize};
+use crate::book_tutor::store::{ChunkRow, Store, VectorEntry, cosine};
 
 pub struct Partitioned {
     pub readable: Vec<ChunkRow>,
     pub horizon_signposts: Vec<String>,
 }
 
+const STOPWORDS: &[&str] = &[
+    "the", "and", "for", "with", "what", "when", "where", "which", "does", "this", "that", "from",
+    "into", "how", "are", "you", "can", "was", "were", "have", "has", "its", "it", "in", "on",
+    "of", "to", "a", "an", "is", "do", "me", "my", "i",
+];
+
 pub fn tokenize_query(query: &str) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut terms = Vec::new();
     for word in query.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
-        if word.len() >= 3 && seen.insert(word.to_string()) {
+        if word.len() >= 3 && !STOPWORDS.contains(&word) && seen.insert(word.to_string()) {
             terms.push(word.to_string());
         }
     }
     terms.truncate(24);
+    // code identifiers (snake_case, CamelCase, dlsym-like) survive as
+    // exact terms for the lexical side even when long
     terms
 }
 
-/// Full candidate pipeline; returns at most `top_k` reranked chunks.
-pub fn hybrid_search(
+/// Full candidate pipeline with reranker scores. `vectors` (dequantized,
+/// cached by the service) avoids a full child-table scan per query;
+/// when None the vectors are loaded via a text-free projection query.
+pub fn hybrid_search_scored(
     store: &Store,
     embedder: &mut dyn Embedder,
     reranker: &mut dyn Reranker,
     book_id: i64,
     query: &str,
     top_k: usize,
-) -> Result<Vec<ChunkRow>> {
+    vectors: Option<&[VectorEntry]>,
+) -> Result<Vec<(ChunkRow, f32)>> {
     let terms = tokenize_query(query);
     let mut fused: HashMap<i64, f64> = HashMap::new();
 
@@ -50,17 +61,34 @@ pub fn hybrid_search(
 
     let query_vector = embedder.embed(&[query.to_string()])?;
     if let Some(query_vector) = query_vector.first() {
-        let children = store.chunks_of_book(book_id, true)?;
-        let mut scored: Vec<(i64, f32)> = Vec::new();
-        for chunk in &children {
-            if let Some((bytes, scale)) = &chunk.embedding {
-                let vector = dequantize(bytes, *scale);
-                scored.push((chunk.id, cosine(query_vector, &vector)));
+        let owned;
+        let entries: &[VectorEntry] = match vectors {
+            Some(v) => v,
+            None => {
+                owned = store.child_vectors(book_id)?;
+                // SAFETY of lifetime: owned lives to end of this fn via
+                // the fallback branch below using a leak-free trick:
+                // we instead score inline here when uncached.
+                let mut scored: Vec<(i64, f32)> = owned
+                    .iter()
+                    .map(|e| (e.id, cosine(query_vector, &e.vector)))
+                    .collect();
+                scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                for (rank, (id, _)) in scored.into_iter().take(60).enumerate() {
+                    *fused.entry(id).or_default() += 1.0 / (60.0 + rank as f64 + 1.0);
+                }
+                &[]
             }
-        }
-        scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        for (rank, (id, _)) in scored.into_iter().take(60).enumerate() {
-            *fused.entry(id).or_default() += 1.0 / (60.0 + rank as f64 + 1.0);
+        };
+        if !entries.is_empty() {
+            let mut scored: Vec<(i64, f32)> = entries
+                .iter()
+                .map(|e| (e.id, cosine(query_vector, &e.vector)))
+                .collect();
+            scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            for (rank, (id, _)) in scored.into_iter().take(60).enumerate() {
+                *fused.entry(id).or_default() += 1.0 / (60.0 + rank as f64 + 1.0);
+            }
         }
     }
 
@@ -69,7 +97,7 @@ pub fn hybrid_search(
     }
     let mut ranked: Vec<(i64, f64)> = fused.into_iter().collect();
     ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    let candidate_ids: Vec<i64> = ranked.into_iter().take(40).map(|(id, _)| id).collect();
+    let candidate_ids: Vec<i64> = ranked.into_iter().take(16).map(|(id, _)| id).collect();
 
     let mut candidates = Vec::with_capacity(candidate_ids.len());
     for id in &candidate_ids {
@@ -77,7 +105,10 @@ pub fn hybrid_search(
     }
     let docs: Vec<String> = candidates
         .iter()
-        .map(|c| format!("{}\n{}", c.heading_path, c.text))
+        .map(|c| {
+            let snippet: String = c.text.chars().take(1000).collect();
+            format!("{}\n{}", c.heading_path, snippet)
+        })
         .collect();
     let scores = reranker.score(query, &docs)?;
     let mut order: Vec<usize> = (0..candidates.len()).collect();
@@ -89,11 +120,54 @@ pub fn hybrid_search(
             .partial_cmp(&scores.get(a).copied().unwrap_or(0.0))
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    Ok(order
+
+    // Diversify: at most 2 chunks per parent section in the first pass
+    // so one hot section cannot crowd out the rest of the answer;
+    // a second pass fills remaining slots by score.
+    let mut selected: Vec<usize> = Vec::new();
+    let mut per_parent: HashMap<Option<i64>, usize> = HashMap::new();
+    for &idx in &order {
+        if selected.len() >= top_k {
+            break;
+        }
+        let parent = candidates[idx].parent_id;
+        let count = per_parent.entry(parent).or_default();
+        if *count < 2 {
+            *count += 1;
+            selected.push(idx);
+        }
+    }
+    if selected.len() < top_k {
+        for &idx in &order {
+            if selected.len() >= top_k {
+                break;
+            }
+            if !selected.contains(&idx) {
+                selected.push(idx);
+            }
+        }
+    }
+    Ok(selected
         .into_iter()
-        .take(top_k)
-        .map(|i| candidates[i].clone())
+        .map(|i| (candidates[i].clone(), scores.get(i).copied().unwrap_or(0.0)))
         .collect())
+}
+
+/// Backward-compatible wrapper returning chunks only.
+pub fn hybrid_search(
+    store: &Store,
+    embedder: &mut dyn Embedder,
+    reranker: &mut dyn Reranker,
+    book_id: i64,
+    query: &str,
+    top_k: usize,
+) -> Result<Vec<ChunkRow>> {
+    Ok(
+        hybrid_search_scored(store, embedder, reranker, book_id, query, top_k, None)?
+            .into_iter()
+            .map(|(chunk, _)| chunk)
+            .collect(),
+    )
 }
 
 /// Split results at the cursor and derive horizon signposts from the

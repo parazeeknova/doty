@@ -5,11 +5,12 @@
 //! next use; model files auto-download through the unified store.
 
 pub mod ask;
+pub mod bench;
 pub mod ingest;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
@@ -22,7 +23,7 @@ use crate::book_tutor::ml::guard::{ConstGuard, Guard, OrtGuard};
 use crate::book_tutor::ml::rerank::{OrtReranker, OverlapReranker, Reranker};
 use crate::book_tutor::models;
 use crate::book_tutor::retrieve;
-use crate::book_tutor::store::{BookRow, ChunkRow, Store};
+use crate::book_tutor::store::{BookRow, ChunkRow, Store, VectorEntry};
 use crate::book_tutor::tutor::bkt::{BktParams, BktState};
 use crate::book_tutor::tutor::verify::Hint;
 use crate::book_tutor::tutor::{
@@ -131,6 +132,7 @@ pub struct App {
     reranker: Mutex<Option<Box<dyn Reranker>>>,
     guard: Mutex<Option<Box<dyn Guard>>>,
     tutor: Mutex<TutorSlot>,
+    vectors_cache: Mutex<HashMap<i64, Arc<Vec<VectorEntry>>>>,
     cpu_last_used: Mutex<Instant>,
 }
 
@@ -155,6 +157,11 @@ pub struct AskResult {
     pub source: String,
     pub rejected: Option<Vec<String>>,
     pub cursor_label: String,
+    /// Best reranker score among readable hits (abstention signal).
+    pub confidence: Option<f32>,
+    /// True when confidence was too low to trust generation and the
+    /// extractive path was forced.
+    pub abstained: bool,
 }
 
 impl App {
@@ -183,6 +190,7 @@ impl App {
                 runtime,
                 last_used: Instant::now(),
             }),
+            vectors_cache: Mutex::new(HashMap::new()),
             cpu_last_used: Mutex::new(Instant::now()),
         })
     }
@@ -196,7 +204,7 @@ impl App {
     }
 
     fn touch_cpu(&self) {
-        *self.cpu_last_used.lock().unwrap() = Instant::now();
+        *self.cpu_last_used.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
     }
 
     /// Drop idle GPU tutor and CPU sessions (watchdog). Safe to call
@@ -204,25 +212,25 @@ impl App {
     pub fn maybe_unload_idle(&self) {
         let now = Instant::now();
         if self.cfg.idle_unload_secs > 0 {
-            let mut slot = self.tutor.lock().unwrap();
+            let mut slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
             if now.duration_since(slot.last_used) > Duration::from_secs(self.cfg.idle_unload_secs) {
                 slot.runtime.unload();
                 slot.last_used = now;
             }
         }
         if self.cfg.cpu_idle_secs > 0
-            && now.duration_since(*self.cpu_last_used.lock().unwrap())
+            && now.duration_since(*self.cpu_last_used.lock().unwrap_or_else(|e| e.into_inner()))
                 > Duration::from_secs(self.cfg.cpu_idle_secs)
         {
-            *self.embedder.lock().unwrap() = None;
-            *self.reranker.lock().unwrap() = None;
-            *self.guard.lock().unwrap() = None;
+            *self.embedder.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *self.reranker.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *self.guard.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
     }
 
     fn with_embedder<R>(&self, f: impl FnOnce(&mut dyn Embedder) -> Result<R>) -> Result<R> {
         self.touch_cpu();
-        let mut slot = self.embedder.lock().unwrap();
+        let mut slot = self.embedder.lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_none() {
             let created: Box<dyn Embedder> = match self.cfg.embedder {
                 EmbedderChoice::Hash => Box::new(HashEmbedder::default()),
@@ -235,7 +243,7 @@ impl App {
 
     fn with_reranker<R>(&self, f: impl FnOnce(&mut dyn Reranker) -> Result<R>) -> Result<R> {
         self.touch_cpu();
-        let mut slot = self.reranker.lock().unwrap();
+        let mut slot = self.reranker.lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_none() {
             let created: Box<dyn Reranker> = match self.cfg.reranker {
                 ModelChoice::Ort => Box::new(OrtReranker::load(&self.cfg.paths.models_dir)?),
@@ -248,7 +256,7 @@ impl App {
 
     fn with_guard<R>(&self, f: impl FnOnce(&mut dyn Guard) -> Result<R>) -> Result<R> {
         self.touch_cpu();
-        let mut slot = self.guard.lock().unwrap();
+        let mut slot = self.guard.lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_none() {
             let created: Box<dyn Guard> = match self.cfg.guard {
                 ModelChoice::Ort => Box::new(OrtGuard::load(&self.cfg.paths.models_dir)?),
@@ -263,7 +271,7 @@ impl App {
     }
 
     fn store(&self) -> std::sync::MutexGuard<'_, Store> {
-        self.store.lock().unwrap()
+        self.store.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn refresh_memory(&self, book_id: i64) -> Result<()> {
@@ -275,21 +283,78 @@ impl App {
 
     // ---- ingest -------------------------------------------------------
 
+    /// Dequantized child vectors for a book, cached across queries and
+    /// invalidated on ingest. Falls back to a DB projection query.
+    pub fn cached_vectors(&self, book_id: i64) -> Result<Arc<Vec<VectorEntry>>> {
+        if let Some(hit) = self
+            .vectors_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&book_id)
+        {
+            return Ok(hit.clone());
+        }
+        let loaded = self.store().child_vectors(book_id)?;
+        let arc = Arc::new(loaded);
+        self.vectors_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(book_id, arc.clone());
+        Ok(arc)
+    }
+
+    pub fn invalidate_vectors(&self, book_id: i64) {
+        self.vectors_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&book_id);
+    }
+
     pub fn search(&self, book_id: i64, query: &str, top_k: usize) -> Result<Vec<ChunkRow>> {
         self.maybe_unload_idle();
+        let vectors = self.cached_vectors(book_id)?;
         let store = self.store();
         self.with_embedder(|embedder| {
             self.with_reranker(|reranker| {
-                retrieve::hybrid_search(&store, embedder, reranker, book_id, query, top_k)
+                let scored = retrieve::hybrid_search_scored(
+                    &store,
+                    embedder,
+                    reranker,
+                    book_id,
+                    query,
+                    top_k,
+                    Some(&vectors),
+                )?;
+                Ok(scored.into_iter().map(|(c, _)| c).collect())
             })
         })
     }
 
-    // ---- cursor / memory / mastery -------------------------------------
-
-    /// Run LLM concept extraction with the configured tutor runtime.
+    pub fn search_scored(
+        &self,
+        book_id: i64,
+        query: &str,
+        top_k: usize,
+    ) -> Result<Vec<(ChunkRow, f32)>> {
+        self.maybe_unload_idle();
+        let vectors = self.cached_vectors(book_id)?;
+        let store = self.store();
+        self.with_embedder(|embedder| {
+            self.with_reranker(|reranker| {
+                retrieve::hybrid_search_scored(
+                    &store,
+                    embedder,
+                    reranker,
+                    book_id,
+                    query,
+                    top_k,
+                    Some(&vectors),
+                )
+            })
+        })
+    }
     pub fn extract_concepts(&self, book_id: i64) -> Result<usize> {
-        let slot = self.tutor.lock().unwrap();
+        let slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
         self.extract_concepts_with(book_id, &*slot.runtime)
     }
 
@@ -425,7 +490,7 @@ impl App {
     pub fn gpu_status(&self) -> Value {
         self.maybe_unload_idle();
         let tutor_status = {
-            let slot = self.tutor.lock().unwrap();
+            let slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
             format!("{}: {}", slot.runtime.name(), slot.runtime.status())
         };
         let nvidia = std::process::Command::new("nvidia-smi")

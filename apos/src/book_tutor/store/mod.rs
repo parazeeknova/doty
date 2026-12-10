@@ -32,6 +32,13 @@ pub struct BookRow {
     pub offset: i64,
 }
 
+#[derive(Debug, Clone)]
+pub struct VectorEntry {
+    pub id: i64,
+    pub parent_id: Option<i64>,
+    pub vector: Vec<f32>,
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ChunkRow {
     pub id: i64,
@@ -184,6 +191,7 @@ impl Store {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -448,6 +456,34 @@ impl Store {
             params![id],
             row_to_chunk,
         ).map_err(|_| anyhow!("no chunk {id}"))
+    }
+
+    /// Dequantized child vectors (+ parent link) without chunk text:
+    /// the vector-scan path must not drag every chunk's text along.
+    pub fn child_vectors(&self, book_id: i64) -> Result<Vec<VectorEntry>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, parent_id, embedding, emb_scale FROM chunks
+             WHERE book_id = ?1 AND parent_id IS NOT NULL AND embedding IS NOT NULL ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![book_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, Vec<u8>>(2)?,
+                row.get::<_, f32>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, parent_id, bytes, scale) = row?;
+            let signed: Vec<i8> = bytes.iter().map(|b| *b as i8).collect();
+            out.push(VectorEntry {
+                id,
+                parent_id,
+                vector: dequantize(&signed, scale),
+            });
+        }
+        Ok(out)
     }
 
     pub fn chunks_of_book(&self, book_id: i64, children_only: bool) -> Result<Vec<ChunkRow>> {

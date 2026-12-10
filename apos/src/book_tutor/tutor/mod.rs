@@ -28,6 +28,7 @@ pub struct GenRequest {
     pub user: String,
     pub json_schema: Value,
     pub fallback_json: String,
+    pub temperature: f32,
 }
 
 pub trait TutorRuntime: Send + Sync {
@@ -102,7 +103,12 @@ impl MistralRsRuntime {
     }
 
     fn ensure_loaded(&self) -> Result<()> {
-        if self.model.lock().unwrap().is_some() {
+        if self
+            .model
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+        {
             return Ok(());
         }
         crate::book_tutor::models::install(&self.models_dir, "tutor")?;
@@ -121,7 +127,7 @@ impl MistralRsRuntime {
         .map_err(|_| {
             anyhow!("mistral.rs panicked while loading the GGUF (unsupported architecture?)")
         })??;
-        *self.model.lock().unwrap() = Some(model);
+        *self.model.lock().unwrap_or_else(|e| e.into_inner()) = Some(model);
         Ok(())
     }
 }
@@ -133,12 +139,12 @@ impl TutorRuntime for MistralRsRuntime {
         let system = req.system.clone();
         let user = req.user.clone();
         let schema = req.json_schema.clone();
-        let guard = self.model.lock().unwrap();
+        let guard = self.model.lock().unwrap_or_else(|e| e.into_inner());
         let model = guard.as_ref().expect("model just loaded");
         let request = mistralrs::RequestBuilder::new()
             .enable_thinking(false)
             .set_constraint(mistralrs::Constraint::JsonSchema(schema))
-            .set_sampler_temperature(0.2)
+            .set_sampler_temperature(req.temperature as f64)
             .set_sampler_max_len(2400)
             .add_message(mistralrs::TextMessageRole::System, system)
             .add_message(mistralrs::TextMessageRole::User, user);
@@ -156,11 +162,16 @@ impl TutorRuntime for MistralRsRuntime {
     }
 
     fn unload(&self) {
-        let _ = self.model.lock().unwrap().take();
+        let _ = self.model.lock().unwrap_or_else(|e| e.into_inner()).take();
     }
 
     fn status(&self) -> String {
-        if self.model.lock().unwrap().is_some() {
+        if self
+            .model
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+        {
             "loaded".to_string()
         } else {
             "stopped".to_string()
@@ -206,10 +217,14 @@ impl LlamaServerRuntime {
 
     fn ensure_started(&self) -> Result<String> {
         {
-            let guard = self.child.lock().unwrap();
-            if let Some(child) = guard.as_ref() {
-                let _ = child;
-                return Ok(format!("running port={}", self.port));
+            let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.is_some() {
+                let exited = matches!(guard.as_mut().unwrap().try_wait(), Ok(Some(_)));
+                if !exited {
+                    return Ok(format!("running port={}", self.port));
+                }
+                tracing::warn!("llama-server child exited; restarting");
+                guard.take();
             }
         }
         // never download 2.7 GB of weights for a binary that is not there
@@ -265,7 +280,7 @@ impl LlamaServerRuntime {
                 }
             }
         }
-        *self.child.lock().unwrap() = Some(child);
+        *self.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
         Ok(format!("running port={}", self.port))
     }
 }
@@ -275,7 +290,7 @@ impl TutorRuntime for LlamaServerRuntime {
         self.ensure_started()?;
         let body = json!({
             "model": "apos-book",
-            "temperature": 0.2,
+            "temperature": req.temperature,
             "max_tokens": 2400,
             "messages": [
                 {"role": "system", "content": req.system},
@@ -306,14 +321,19 @@ impl TutorRuntime for LlamaServerRuntime {
     }
 
     fn unload(&self) {
-        if let Some(mut child) = self.child.lock().unwrap().take() {
+        if let Some(mut child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = child.kill();
             let _ = child.wait();
         }
     }
 
     fn status(&self) -> String {
-        match self.child.lock().unwrap().as_ref() {
+        match self
+            .child
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             Some(child) => format!("running pid={} port={}", child.id(), self.port),
             None => "stopped".to_string(),
         }
@@ -430,6 +450,7 @@ mod tests {
             user: String::new(),
             json_schema: json!({}),
             fallback_json: "{\"level_used\":1,\"steps\":[]}".to_string(),
+            temperature: 0.2,
         };
         assert!(
             ExtractiveRuntime

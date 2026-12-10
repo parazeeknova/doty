@@ -120,17 +120,42 @@ impl App {
             .min(5);
 
         // Phase 2: retrieval + partition (embedder/reranker/store locks).
-        let (readable, signposts) = {
+        let vectors = self.cached_vectors(book_id)?;
+        let (readable, signposts, confidence) = {
             let store = self.store();
-            let partitioned = self.with_embedder(|embedder| {
+            let scored = self.with_embedder(|embedder| {
                 self.with_reranker(|reranker| {
-                    let hits =
-                        retrieve::hybrid_search(&store, embedder, reranker, book_id, question, 5)?;
-                    retrieve::partition(&store, book_id, phase1.cursor_ord, hits)
+                    retrieve::hybrid_search_scored(
+                        &store,
+                        embedder,
+                        reranker,
+                        book_id,
+                        question,
+                        5,
+                        Some(&vectors),
+                    )
                 })
             })?;
-            (partitioned.readable, partitioned.horizon_signposts)
+            let score_by_id: HashMap<i64, f32> =
+                scored.iter().map(|(c, score)| (c.id, *score)).collect();
+            let hits: Vec<ChunkRow> = scored.into_iter().map(|(c, _)| c).collect();
+            let partitioned = retrieve::partition(&store, book_id, phase1.cursor_ord, hits)?;
+            let confidence = partitioned
+                .readable
+                .iter()
+                .filter_map(|c| score_by_id.get(&c.id))
+                .copied()
+                .fold(None::<f32>, |best, score| {
+                    Some(best.map_or(score, |b: f32| b.max(score)))
+                });
+            (
+                partitioned.readable,
+                partitioned.horizon_signposts,
+                confidence,
+            )
         };
+        // Strict abstention: weak retrieval must not reach the LLM.
+        let abstained = confidence.map_or(true, |c| c < 0.35) && !readable.is_empty();
 
         let signpost = signposts.first().cloned();
         let concept_names = phase1.routing.concept_names.clone();
@@ -160,6 +185,8 @@ impl App {
                 source: "extractive (signpost only)".to_string(),
                 rejected: None,
                 cursor_label: phase1.cursor_label,
+                confidence,
+                abstained: false,
             });
         }
 
@@ -199,13 +226,15 @@ impl App {
         }
         let generated = match runtime_override {
             Some("extractive") => Generated::ExtractiveOnly,
+            _ if abstained => Generated::ExtractiveOnly,
             _ => {
-                let mut slot = self.tutor.lock().unwrap();
+                let mut slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
                 let req = GenRequest {
                     system: system.clone(),
                     user: user.clone(),
                     json_schema: prompt::hint_schema(),
                     fallback_json: fallback_json.clone(),
+                    temperature: 0.2,
                 };
                 let result = slot.runtime.generate(&req);
                 slot.last_used = Instant::now();
@@ -218,7 +247,15 @@ impl App {
 
         let (mut hint, source, mut rejected): (Hint, String, Option<Vec<String>>) = match generated
         {
-            Generated::ExtractiveOnly => (fallback.clone(), "extractive".to_string(), None),
+            Generated::ExtractiveOnly => (
+                fallback.clone(),
+                if abstained {
+                    "extractive (low confidence)".to_string()
+                } else {
+                    "extractive".to_string()
+                },
+                None,
+            ),
             Generated::Text(text) => {
                 // extractive runtime returns the fallback JSON verbatim
                 let is_fallback = text.trim() == fallback_json.trim();
@@ -244,9 +281,9 @@ impl App {
                                         accepted.iter().map(|s| s.text.clone()).collect();
                                     for step in &parsed.steps {
                                         if !kept.contains(&step.text) {
-                                            eprintln!(
-                                                "apos-book: dropped unverified step: {}",
-                                                step.text.chars().take(220).collect::<String>()
+                                            tracing::warn!(
+                                                dropped = %step.text.chars().take(220).collect::<String>(),
+                                                "dropped unverified step"
                                             );
                                         }
                                     }
@@ -268,9 +305,9 @@ impl App {
                             }
                             Ok((_, reasons)) => {
                                 for step in &parsed.steps {
-                                    eprintln!(
-                                        "apos-book: dropped unverified step: {}",
-                                        step.text.chars().take(220).collect::<String>()
+                                    tracing::warn!(
+                                        dropped = %step.text.chars().take(220).collect::<String>(),
+                                        "dropped unverified step"
                                     );
                                 }
                                 (
@@ -330,6 +367,8 @@ impl App {
             source,
             rejected,
             cursor_label: phase1.cursor_label,
+            confidence,
+            abstained,
         })
     }
 
