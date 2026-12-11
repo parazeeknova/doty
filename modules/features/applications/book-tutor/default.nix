@@ -35,7 +35,11 @@
           description = "Tutor generation runtime. llama-server manages the Qwen3.5-4B GGUF on the GPU on demand; extractive answers with verbatim book excerpts only.";
         };
         llamaCuda = lib.mkEnableOption "CUDA build of llama-server for the tutor runtime";
-        postTurnLlm = lib.mkEnableOption "post-turn memory classifier (0.8B router model) after each daemon chat turn";
+        postTurnLlm = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Post-turn memory classifier (0.8B router model) after each daemon chat turn.";
+        };
         idleUnloadSecs = lib.mkOption {
           type = lib.types.ints.unsigned;
           default = 300;

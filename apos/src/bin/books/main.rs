@@ -527,11 +527,35 @@ fn real_main() -> Result<()> {
                 .and_then(|s| s.parse().ok())
                 .ok_or_else(|| anyhow!("book id required"))?;
             let app = open_app()?;
-            for concept in app.concepts(id)? {
+            let graph = app.concept_graph();
+            let all = app.concepts(id)?;
+            let name_of: std::collections::HashMap<i64, String> =
+                all.iter().map(|c| (c.id, c.name.clone())).collect();
+            for concept in &all {
                 println!(
-                    "p. {:<8} {:<40} p_known={:.2} obs={}",
-                    concept.introduced_label, concept.name, concept.p_known, concept.observations
+                    "p. {:<8} {:<40} p_known={:.2} obs={} hints={}",
+                    concept.introduced_label,
+                    concept.name,
+                    concept.p_known,
+                    concept.observations,
+                    concept.hints_needed
                 );
+                let prereqs: Vec<String> = graph
+                    .iter()
+                    .filter(|(cid, _)| *cid == concept.id)
+                    .filter_map(|(_, pid)| name_of.get(pid).cloned())
+                    .collect();
+                let unlocks: Vec<String> = graph
+                    .iter()
+                    .filter(|(_, pid)| *pid == concept.id)
+                    .filter_map(|(cid, _)| name_of.get(cid).cloned())
+                    .collect();
+                if !prereqs.is_empty() {
+                    println!("           requires: {}", prereqs.join(", "));
+                }
+                if !unlocks.is_empty() {
+                    println!("           unlocks: {}", unlocks.join(", "));
+                }
             }
             Ok(())
         }

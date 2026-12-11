@@ -176,16 +176,18 @@ pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
         "Learner is currently at {} in this book.\n",
         ctx.cursor_label
     ));
+    // Master-memory slice under its deterministic budget.
+    let mut memory = String::new();
     if !ctx.preferences.is_empty() {
-        user.push_str("\nLearner preferences:\n");
+        memory.push_str("\nLearner preferences:\n");
         for (k, v) in ctx.preferences {
-            user.push_str(&format!("- {k}: {v}\n"));
+            memory.push_str(&format!("- {k}: {v}\n"));
         }
     }
     if !ctx.concepts.is_empty() {
-        user.push_str("\nConcept mastery (from the learner model):\n");
+        memory.push_str("\nConcept mastery (from the learner model):\n");
         for concept in ctx.concepts {
-            user.push_str(&format!(
+            memory.push_str(&format!(
                 "- {}: {} (introduced {})\n",
                 concept.name,
                 crate::book_tutor::tutor::bkt::BktState {
@@ -196,6 +198,9 @@ pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
                 concept.introduced_label
             ));
         }
+    }
+    if !memory.is_empty() {
+        user.push_str(&truncate_chars(&memory, MEMORY_TOKEN_BUDGET * 4));
     }
     if !ctx.session_summary.is_empty() {
         user.push_str(&format!(

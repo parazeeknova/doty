@@ -237,6 +237,7 @@ mod tests {
                 chapter_idx: 1,
                 char_start: 0,
                 char_end: 0,
+                summary: String::new(),
             },
             ChunkDraft {
                 ord_start: 1,
@@ -250,6 +251,7 @@ mod tests {
                 chapter_idx: 1,
                 char_start: 0,
                 char_end: 0,
+                summary: String::new(),
             },
             ChunkDraft {
                 ord_start: 2,
@@ -263,6 +265,7 @@ mod tests {
                 chapter_idx: 1,
                 char_start: 0,
                 char_end: 0,
+                summary: String::new(),
             },
             ChunkDraft {
                 ord_start: 2,
@@ -276,6 +279,7 @@ mod tests {
                 chapter_idx: 1,
                 char_start: 0,
                 char_end: 0,
+                summary: String::new(),
             },
         ];
         store
@@ -331,6 +335,7 @@ mod tests {
                 chapter_idx: 1,
                 char_start: 0,
                 char_end: 0,
+                summary: String::new(),
             })
             .collect();
         // simpler: re-store with parents fixed by matching ord/kind

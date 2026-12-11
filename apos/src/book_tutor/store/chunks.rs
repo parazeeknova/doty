@@ -27,6 +27,9 @@ pub struct ChunkDraft {
     /// Byte offsets within the parent section text (0..len for parents).
     pub char_start: usize,
     pub char_end: usize,
+    /// Deterministic extractive summary for parents (heading + first
+    /// sentence of each block, capped); empty for children.
+    pub summary: String,
 }
 
 fn word_count(text: &str) -> usize {
@@ -155,6 +158,23 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
             .collect::<Vec<_>>()
             .join("\n");
         let parent_len = parent_text.len();
+        let parent_summary = {
+            let mut summary = String::new();
+            if !heading_path.is_empty() {
+                summary.push_str(&heading_path);
+                summary.push_str(" — ");
+            }
+            for block in &section.blocks {
+                if let Some(first) = split_sentences(&block.1).into_iter().next() {
+                    summary.push_str(&first);
+                    summary.push(' ');
+                }
+                if summary.len() >= 700 {
+                    break;
+                }
+            }
+            summary.chars().take(800).collect::<String>()
+        };
         drafts.push(ChunkDraft {
             ord_start: section.ord_start,
             ord_end: section.ord_end,
@@ -167,6 +187,7 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
             chapter_idx: section.chapter_idx,
             char_start: 0,
             char_end: parent_len,
+            summary: parent_summary,
         });
 
         let mut buffer: Vec<(BlockKind, String, u64, String, usize)> = Vec::new();
@@ -203,6 +224,7 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
                 chapter_idx: section.chapter_idx,
                 char_start: first.4,
                 char_end: last.4 + last.1.len(),
+                summary: String::new(),
             });
             buffer.clear();
             *buffer_words = 0;
@@ -268,6 +290,7 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
                             chapter_idx: section.chapter_idx,
                             char_start: piece_start,
                             char_end: piece_end,
+                            summary: String::new(),
                         });
                     } else {
                         if buffer_words + piece_words > CHILD_MAX_WORDS {

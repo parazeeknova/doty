@@ -853,6 +853,11 @@ impl App {
         self.store().book_concepts(book_id)
     }
 
+    /// All prerequisite edges (concept_id, prereq_id), global registry.
+    pub fn concept_graph(&self) -> Vec<(i64, i64)> {
+        self.store().concept_edges().unwrap_or_default()
+    }
+
     pub fn sessions(&self, book_id: i64) -> Result<Vec<(i64, String, String)>> {
         self.store().list_sessions(book_id)
     }

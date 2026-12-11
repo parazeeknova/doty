@@ -389,7 +389,7 @@ pub fn dispatch_progress(
                     hits.iter()
                         .map(|c| json!({
                             "chunk_id": c.id, "label": c.label, "heading_path": c.heading_path,
-                            "kind": c.kind, "ord_start": c.ord_start, "ord_end": c.ord_end,
+                            "kind": c.kind, "ord_start": c.ord_start, "ord_end": c.ord_end, "chapter_idx": c.chapter_idx, "char_start": c.char_start, "char_end": c.char_end, "summary": c.summary,
                             "text": c.text,
                         }))
                         .collect::<Vec<_>>()
@@ -521,14 +521,42 @@ pub fn dispatch_progress(
             "concepts.list" => {
                 let book_id = param_i64(params, "book_id")?;
                 let concepts = app.concepts(book_id)?;
+                let edges = app.concept_graph();
+                let name_of: std::collections::HashMap<i64, String> =
+                    concepts.iter().map(|c| (c.id, c.name.clone())).collect();
+                let label_of: std::collections::HashMap<i64, String> = concepts
+                    .iter()
+                    .map(|c| (c.id, c.introduced_label.clone()))
+                    .collect();
                 Ok(json!(
                     concepts
                         .iter()
-                        .map(|c| json!({
-                            "id": c.id, "name": c.name, "introduced_ord": c.introduced_ord,
-                            "introduced_label": c.introduced_label, "p_known": c.p_known,
-                            "observations": c.observations,
-                        }))
+                        .map(|c| {
+                            let prereqs: Vec<String> = edges
+                                .iter()
+                                .filter(|(concept, _)| *concept == c.id)
+                                .filter_map(|(_, prereq)| name_of.get(prereq).cloned())
+                                .collect();
+                            let dependents: Vec<Value> = edges
+                                .iter()
+                                .filter(|(_, prereq)| *prereq == c.id)
+                                .filter_map(|(concept, _)| {
+                                    name_of.get(concept).map(|name| {
+                                        json!({"name": name, "introduced_label": label_of.get(concept).cloned().unwrap_or_default()})
+                                    })
+                                })
+                                .collect();
+                            json!({
+                                "id": c.id, "name": c.name, "introduced_ord": c.introduced_ord,
+                                "introduced_label": c.introduced_label, "p_known": c.p_known,
+                                "observations": c.observations,
+                                "hints_needed": c.hints_needed, "last_level": c.last_level,
+                                "misconception": c.misconception,
+                                "prerequisites": prereqs,
+                                "dependents": dependents,
+                                "dependent_chapters": dependents.iter().filter_map(|d| d["introduced_label"].as_str().map(str::to_string)).collect::<Vec<_>>(),
+                            })
+                        })
                         .collect::<Vec<_>>()
                 ))
             }

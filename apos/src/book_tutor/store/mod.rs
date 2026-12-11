@@ -57,6 +57,8 @@ pub struct ChunkRow {
     pub chapter_idx: i64,
     pub char_start: i64,
     pub char_end: i64,
+    /// Deterministic extractive summary (parents only; "" for children).
+    pub summary: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -103,6 +105,7 @@ CREATE TABLE IF NOT EXISTS chunks (
     text TEXT NOT NULL,
     embedding BLOB,
     emb_scale REAL,
+    summary TEXT NOT NULL DEFAULT '',
     chapter_idx INTEGER NOT NULL DEFAULT 0,
     char_start INTEGER NOT NULL DEFAULT 0,
     char_end INTEGER NOT NULL DEFAULT 0
@@ -498,8 +501,8 @@ impl Store {
                 _ => (None, None),
             };
             tx.execute(
-                "INSERT INTO chunks (book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end)
-                 VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                "INSERT INTO chunks (book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end, summary)
+                 VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     book_id,
                     draft.ord_start as i64,
@@ -512,7 +515,8 @@ impl Store {
                     scale,
                     draft.chapter_idx as i64,
                     draft.char_start as i64,
-                    draft.char_end as i64
+                    draft.char_end as i64,
+                    draft.summary
                 ],
             )?;
             ids.push(tx.last_insert_rowid());
@@ -537,7 +541,7 @@ impl Store {
 
     pub fn chunk(&self, id: i64) -> Result<ChunkRow> {
         self.conn.query_row(
-            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end
+            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end, summary
              FROM chunks WHERE id = ?1",
             params![id],
             row_to_chunk,
@@ -574,10 +578,10 @@ impl Store {
 
     pub fn chunks_of_book(&self, book_id: i64, children_only: bool) -> Result<Vec<ChunkRow>> {
         let sql = if children_only {
-            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end
+            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end, summary
              FROM chunks WHERE book_id = ?1 AND parent_id IS NOT NULL ORDER BY id"
         } else {
-            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end
+            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end, summary
              FROM chunks WHERE book_id = ?1 ORDER BY id"
         };
         let mut stmt = self.conn.prepare(sql)?;
@@ -1275,6 +1279,17 @@ impl Store {
         }
         Ok(out)
     }
+    pub fn concept_edges(&self) -> Result<Vec<(i64, i64)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT concept_id, prereq_id FROM concept_edges")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
 }
 
 fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRow> {
@@ -1313,6 +1328,7 @@ fn row_to_chunk(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChunkRow> {
         chapter_idx: row.get(11)?,
         char_start: row.get(12)?,
         char_end: row.get(13)?,
+        summary: row.get(14)?,
     })
 }
 

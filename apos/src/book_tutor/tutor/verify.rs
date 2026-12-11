@@ -219,6 +219,7 @@ mod tests {
             chapter_idx: 3,
             char_start: 0,
             char_end: 0,
+            summary: String::new(),
         }
     }
 
