@@ -250,9 +250,22 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
                     parent_index,
                 );
             }
+            if matches!(kind, BlockKind::Ocr | BlockKind::FigureCaption)
+                || buffer
+                    .first()
+                    .is_some_and(|b| matches!(b.0, BlockKind::Ocr | BlockKind::FigureCaption))
+            {
+                emit(
+                    &mut drafts,
+                    &mut buffer,
+                    &mut buffer_words,
+                    &heading_path,
+                    parent_index,
+                );
+            }
             let atomic = matches!(
                 kind,
-                BlockKind::Code | BlockKind::Table | BlockKind::FigureCaption
+                BlockKind::Code | BlockKind::Table | BlockKind::FigureCaption | BlockKind::Ocr
             );
             if atomic {
                 if !buffer.is_empty() && buffer_words + words > CHILD_MAX_WORDS {
@@ -370,6 +383,7 @@ pub fn kind_name(kind: &BlockKind) -> &'static str {
         BlockKind::Table => "table",
         BlockKind::ListItem => "list",
         BlockKind::FigureCaption => "figure",
+        BlockKind::Ocr => "ocr",
     }
 }
 

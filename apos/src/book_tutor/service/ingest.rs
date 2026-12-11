@@ -164,7 +164,7 @@ impl App {
             .count();
         if missing > 0 || unresolved_figures > 0 {
             extracted.warnings.push(format!(
-                "Partial extraction: {missing} of {} locations have no native text; {unresolved_figures} detected figure pages require review.",
+                "Partial extraction: {missing} of {} locations have no indexed text; {unresolved_figures} detected figure pages require review.",
                 extracted.anchors.len(),
             ));
         }

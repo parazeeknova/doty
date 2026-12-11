@@ -21,6 +21,19 @@ pub struct PdfExtractor {
     figures_dir: Option<PathBuf>,
 }
 
+#[cfg(feature = "book-tutor")]
+fn recognize_page(path: &Path) -> Result<String> {
+    let binary = std::env::var_os("APOS_BOOK_OCR").unwrap_or_else(|| "tesseract".into());
+    let language = std::env::var("APOS_BOOK_OCR_LANG").unwrap_or_else(|_| "eng".into());
+    let result = std::process::Command::new(binary)
+        .arg(path)
+        .args(["stdout", "-l", &language, "--psm", "3"])
+        .env("OMP_THREAD_LIMIT", "2")
+        .output()?;
+    anyhow::ensure!(result.status.success(), "OCR exited with {}", result.status);
+    Ok(String::from_utf8(result.stdout)?.trim().to_owned())
+}
+
 impl PdfExtractor {
     pub fn new(lib: Option<PathBuf>, figures_dir: Option<PathBuf>) -> Self {
         Self { lib, figures_dir }
@@ -184,6 +197,8 @@ impl PdfExtractor {
         let folio_re = folio_regex();
 
         let mut pages_lines: Vec<Vec<(String, f32, bool, bool, usize)>> = Vec::new();
+        let mut ocr_pages = Vec::new();
+        let mut ocr_warnings = Vec::new();
         let mut figures: Vec<(u64, usize, usize, usize, Option<PathBuf>)> = Vec::new();
         for i in 0..page_count {
             let page = document
@@ -234,14 +249,42 @@ impl PdfExtractor {
                     _ => {}
                 }
             }
-            if is_figure_page(images, forms, paths, text_chars) {
+            let has_figure = is_figure_page(images, forms, paths, text_chars);
+            let needs_ocr = text_chars < 40 && (images > 0 || forms > 0 || paths > 40);
+            if has_figure || needs_ocr {
                 let ord = i as u64 + 1;
                 let rendered = self.render_figure_page(&page, path, ord);
-                figures.push((ord, images, forms, paths, rendered));
+                if needs_ocr {
+                    match rendered.as_deref().map(recognize_page).transpose() {
+                        Ok(Some(text)) if !text.is_empty() => ocr_pages.push((ord, text)),
+                        Ok(_) => ocr_warnings.push(format!("PDF page {ord}: OCR produced no text")),
+                        Err(error) => {
+                            ocr_warnings.push(format!("PDF page {ord}: OCR failed ({error})"))
+                        }
+                    }
+                }
+                if has_figure {
+                    figures.push((ord, images, forms, paths, rendered));
+                }
             }
         }
 
         let mut book = assemble_pdf_book(pages_lines, &folio_re);
+        book.warnings.extend(ocr_warnings);
+        for (ord, text) in ocr_pages {
+            let label = book
+                .anchors
+                .iter()
+                .find(|a| a.ord == ord)
+                .map(|a| a.label.clone())
+                .unwrap_or_else(|| ord.to_string());
+            book.blocks.push(RawBlock {
+                kind: BlockKind::Ocr,
+                text,
+                ord,
+                label: format!("{label}, OCR"),
+            });
+        }
         for (ord, images, forms, paths, rendered) in figures {
             let label = book
                 .anchors

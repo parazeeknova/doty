@@ -24,6 +24,7 @@ pub enum BlockKind {
     Table,
     ListItem,
     FigureCaption,
+    Ocr,
 }
 
 #[derive(Debug, Clone, PartialEq)]

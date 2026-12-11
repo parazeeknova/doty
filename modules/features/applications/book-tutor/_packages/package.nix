@@ -84,6 +84,9 @@ buildApos {
             libnotify
           ])
           "--set-default"
+          "APOS_BOOK_OCR"
+          "${lib.getExe pkgs.tesseract}"
+          "--set-default"
           "APOS_BOOK_ORT"
           "${onnxruntime}/lib/libonnxruntime.so"
           "--set-default"
