@@ -145,11 +145,17 @@ Item {
         visible: false
         layer.enabled: true
 
-        SpineFace {
+        Loader {
             anchors.fill: parent
-            book: root.book ?? root.dummyBook
-            look: root.look ?? root.dummyLook
-            themeObj: root.themeObj
+            active: root.book !== null && root.look !== null
+            sourceComponent: Component {
+                SpineFace {
+                    book: root.book
+                    look: root.look
+                    themeObj: root.themeObj
+                    flipText: root.vertical
+                }
+            }
         }
     }
 
@@ -807,8 +813,33 @@ Item {
 
         onFinished: root.busy = false
 
-        // Vertical shelf: flip fully upright in place first, then fly.
-        // Shrinks slightly while turning so it does not tower over the shelf.
+        // Vertical shelf: slide horizontal to the centre first, then flip.
+        ParallelAnimation {
+            NumberAnimation {
+                target: root
+                property: "bookX"
+                to: root.vertical ? 0 : root.srcBX
+                duration: root.vertical ? 380 : 0
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookY"
+                to: root.vertical ? 0 : root.srcBY
+                duration: root.vertical ? 380 : 0
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookScale"
+                to: root.vertical ? root.srcScale * 1.15 : root.srcScale
+                duration: root.vertical ? 380 : 0
+                easing.type: Easing.InOutCubic
+            }
+        }
+
+        // Flip fully upright at the centre. Shrinks slightly while turning
+        // so it does not tower over the shelf.
         ParallelAnimation {
             NumberAnimation {
                 target: root
@@ -1034,14 +1065,14 @@ Item {
             NumberAnimation {
                 target: root
                 property: "bookX"
-                to: root.srcBX
+                to: root.vertical ? 0 : root.srcBX
                 duration: 620
                 easing.type: Easing.InOutCubic
             }
             NumberAnimation {
                 target: root
                 property: "bookY"
-                to: root.srcBY
+                to: root.vertical ? 0 : root.srcBY
                 duration: 620
                 easing.type: Easing.InOutCubic
             }
@@ -1075,38 +1106,7 @@ Item {
             }
         }
 
-        ParallelAnimation {
-            NumberAnimation {
-                target: root
-                property: "bookZ"
-                to: root.startZ
-                duration: 200
-                easing.type: Easing.OutCubic
-            }
-            NumberAnimation {
-                target: root
-                property: "bookRotY"
-                to: 90
-                duration: 200
-                easing.type: Easing.OutCubic
-            }
-            NumberAnimation {
-                target: root
-                property: "bookRotX"
-                to: 0
-                duration: 200
-                easing.type: Easing.OutCubic
-            }
-            NumberAnimation {
-                target: root
-                property: "bookScale"
-                to: root.srcScale
-                duration: 200
-                easing.type: Easing.OutCubic
-            }
-        }
-
-        // Vertical shelf: back in the slot, flip sideways to rest.
+        // Vertical shelf: at the centre, flip sideways before going home.
         ParallelAnimation {
             NumberAnimation {
                 target: root
@@ -1118,8 +1118,54 @@ Item {
             NumberAnimation {
                 target: root
                 property: "bookScale"
-                to: root.srcScale * 0.72
+                to: root.vertical ? root.srcScale * 0.72 : root.srcScale * 1.05
                 duration: root.vertical ? 300 : 0
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        // Slide horizontal home (vertical), or settle into the slot.
+        ParallelAnimation {
+            NumberAnimation {
+                target: root
+                property: "bookX"
+                to: root.srcBX
+                duration: root.vertical ? 380 : 200
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookY"
+                to: root.srcBY
+                duration: root.vertical ? 380 : 200
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookZ"
+                to: root.startZ
+                duration: root.vertical ? 380 : 200
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookRotY"
+                to: 90
+                duration: root.vertical ? 380 : 200
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookRotX"
+                to: 0
+                duration: root.vertical ? 380 : 200
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookScale"
+                to: root.srcScale
+                duration: root.vertical ? 380 : 200
                 easing.type: Easing.OutCubic
             }
         }
