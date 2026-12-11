@@ -98,6 +98,7 @@ Item {
 
             onPaint: {
                 const ctx = getContext("2d");
+                ctx.clearRect(0, 0, width, height);
                 ctx.strokeStyle = "rgba(255,255,255,0.035)";
                 ctx.lineWidth = 1;
                 for (let y = 1; y < height; y += 3) {

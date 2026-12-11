@@ -315,6 +315,7 @@ Item {
 
             onPaint: {
                 const ctx = getContext("2d");
+                ctx.clearRect(0, 0, width, height);
                 ctx.fillStyle = "rgba(122,102,66,0.16)";
                 for (let y = 8; y < height; y += 16) {
                     for (let x = 8; x < width; x += 16) {
@@ -419,6 +420,7 @@ Item {
 
             onPaint: {
                 const ctx = getContext("2d");
+                ctx.clearRect(0, 0, width, height);
                 ctx.strokeStyle = "rgba(120,100,60,0.13)";
                 ctx.lineWidth = 1;
                 for (let y = 1; y < height; y += 4) {
