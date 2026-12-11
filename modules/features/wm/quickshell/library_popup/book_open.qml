@@ -492,87 +492,41 @@ Item {
             brightness: 0.22
         }
 
+        // Flip pivot: Z rotation here happens in the screen plane around
+        // the book centre, independent of the book's own Y rotation. In
+        // vertical mode the book starts lying horizontal (-90, matching
+        // the shelf spine) and flips upright before the flight resumes.
         Node {
-            id: book3d
-            position: Qt.vector3d(root.bookX, root.bookY, root.bookZ)
-            eulerRotation.x: root.bookRotX
-            eulerRotation.y: root.bookRotY
+            id: flipNode
+            position: Qt.vector3d(root.bookX, root.bookY, 0)
             eulerRotation.z: root.bookRotZ
-            scale: Qt.vector3d(root.bookScale, root.bookScale, root.bookScale)
-
-            Model {
-                source: "#Cube"
-                position: Qt.vector3d(1.5, 0, -1)
-                scale: Qt.vector3d((root.coverW - 3) / 100, (root.coverH - 3) / 100, (root.thick - 4) / 100)
-                materials: [
-                    PrincipledMaterial {
-                        baseColorMap: pageEdgeTex
-                        roughness: 1.0
-                    }
-                ]
-            }
-
-            Model {
-                source: "#Rectangle"
-                position: Qt.vector3d(1.5, 0, root.thick / 2 - 2.2)
-                scale: Qt.vector3d((root.coverW - 6) / 100, (root.coverH - 6) / 100, 1)
-                materials: [
-                    PrincipledMaterial {
-                        baseColorMap: endpaperTex
-                        roughness: 0.95
-                    }
-                ]
-            }
-
-            Model {
-                source: "#Cube"
-                position: Qt.vector3d(0, 0, -root.thick / 2 + 0.9)
-                scale: Qt.vector3d(root.coverW / 100, root.coverH / 100, 0.018)
-                materials: [
-                    PrincipledMaterial {
-                        baseColor: root.look ? Qt.darker(root.look.color, 1.3) : "#444444"
-                        roughness: 0.9
-                    }
-                ]
-            }
-
-            Model {
-                source: "#Rectangle"
-                position: Qt.vector3d(-root.coverW / 2 + 0.6, 0, 0)
-                eulerRotation.y: -90
-                scale: Qt.vector3d(root.thick / 100, root.coverH / 100, 1)
-                materials: [
-                    PrincipledMaterial {
-                        baseColorMap: spineTex
-                        roughness: 0.9
-                    }
-                ]
-            }
 
             Node {
-                id: coverPivot
-                position: Qt.vector3d(-root.coverW / 2, 0, root.thick / 2 - 0.4)
-                eulerRotation.y: root.coverRotY
+                id: book3d
+                position: Qt.vector3d(0, 0, root.bookZ)
+                eulerRotation.x: root.bookRotX
+                eulerRotation.y: root.bookRotY
+                scale: Qt.vector3d(root.bookScale, root.bookScale, root.bookScale)
 
                 Model {
-                    source: "#Rectangle"
-                    position: Qt.vector3d(root.coverW / 2, 0, 1.6)
-                    scale: Qt.vector3d(root.coverW / 100, root.coverH / 100, 1)
+                    source: "#Cube"
+                    position: Qt.vector3d(1.5, 0, -1)
+                    scale: Qt.vector3d((root.coverW - 3) / 100, (root.coverH - 3) / 100, (root.thick - 4) / 100)
                     materials: [
                         PrincipledMaterial {
-                            baseColorMap: coverTex
-                            roughness: 0.8
+                            baseColorMap: pageEdgeTex
+                            roughness: 1.0
                         }
                     ]
                 }
 
                 Model {
-                    source: "#Cube"
-                    position: Qt.vector3d(root.coverW / 2, 0, -1.2)
-                    scale: Qt.vector3d(root.coverW / 100, root.coverH / 100, 0.012)
+                    source: "#Rectangle"
+                    position: Qt.vector3d(1.5, 0, root.thick / 2 - 2.2)
+                    scale: Qt.vector3d((root.coverW - 6) / 100, (root.coverH - 6) / 100, 1)
                     materials: [
                         PrincipledMaterial {
-                            baseColorMap: insideTex
+                            baseColorMap: endpaperTex
                             roughness: 0.95
                         }
                     ]
@@ -580,14 +534,69 @@ Item {
 
                 Model {
                     source: "#Cube"
-                    position: Qt.vector3d(root.coverW / 2, 0, 0)
+                    position: Qt.vector3d(0, 0, -root.thick / 2 + 0.9)
                     scale: Qt.vector3d(root.coverW / 100, root.coverH / 100, 0.018)
                     materials: [
                         PrincipledMaterial {
-                            baseColor: root.look ? Qt.darker(root.look.color, 1.25) : "#444444"
+                            baseColor: root.look ? Qt.darker(root.look.color, 1.3) : "#444444"
                             roughness: 0.9
                         }
                     ]
+                }
+
+                Model {
+                    source: "#Rectangle"
+                    position: Qt.vector3d(-root.coverW / 2 + 0.6, 0, 0)
+                    eulerRotation.y: -90
+                    scale: Qt.vector3d(root.thick / 100, root.coverH / 100, 1)
+                    materials: [
+                        PrincipledMaterial {
+                            baseColorMap: spineTex
+                            roughness: 0.9
+                        }
+                    ]
+                }
+
+                Node {
+                    id: coverPivot
+                    position: Qt.vector3d(-root.coverW / 2, 0, root.thick / 2 - 0.4)
+                    eulerRotation.y: root.coverRotY
+
+                    Model {
+                        source: "#Rectangle"
+                        position: Qt.vector3d(root.coverW / 2, 0, 1.6)
+                        scale: Qt.vector3d(root.coverW / 100, root.coverH / 100, 1)
+                        materials: [
+                            PrincipledMaterial {
+                                baseColorMap: coverTex
+                                roughness: 0.8
+                            }
+                        ]
+                    }
+
+                    Model {
+                        source: "#Cube"
+                        position: Qt.vector3d(root.coverW / 2, 0, -1.2)
+                        scale: Qt.vector3d(root.coverW / 100, root.coverH / 100, 0.012)
+                        materials: [
+                            PrincipledMaterial {
+                                baseColorMap: insideTex
+                                roughness: 0.95
+                            }
+                        ]
+                    }
+
+                    Model {
+                        source: "#Cube"
+                        position: Qt.vector3d(root.coverW / 2, 0, 0)
+                        scale: Qt.vector3d(root.coverW / 100, root.coverH / 100, 0.018)
+                        materials: [
+                            PrincipledMaterial {
+                                baseColor: root.look ? Qt.darker(root.look.color, 1.25) : "#444444"
+                                roughness: 0.9
+                            }
+                        ]
+                    }
                 }
             }
         }
