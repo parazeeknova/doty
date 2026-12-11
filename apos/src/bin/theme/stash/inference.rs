@@ -50,7 +50,6 @@ fn open_session(path: &Path, cuda: bool) -> Result<Session> {
         let provider = CUDA::default()
             .with_arena_extend_strategy(ArenaExtendStrategy::SameAsRequested)
             .with_conv_algorithm_search(ConvAlgorithmSearch::Heuristic)
-            .with_memory_limit(3_750 * 1024 * 1024)
             .build()
             .error_on_failure();
         builder = builder
@@ -377,9 +376,24 @@ pub fn camie(dir: &Path, paths: &[PathBuf]) -> Result<Vec<Anime>> {
         .collect()
 }
 
-pub fn pixai(dir: &Path, paths: &[PathBuf], cuda: bool) -> Result<Vec<Anime>> {
+pub fn pixai(dir: &Path, paths: &[PathBuf], gpu_ready: Option<&Path>) -> Result<Vec<Anime>> {
     models::install(dir, "pixai")?;
-    let mut session = open_session(&dir.join(models::PIXAI_MODEL), cuda)?;
+    let coordinator = apos::gpu::Coordinator::for_current_user();
+    let lease = if let Some(ready) = gpu_ready {
+        let _request = coordinator.request_stash()?;
+        let lease = loop {
+            crate::power::require_ac()?;
+            if let Some(lease) = coordinator.try_acquire_for_stash()? {
+                break lease;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        };
+        fs::write(ready, [])?;
+        Some(lease)
+    } else {
+        None
+    };
+    let mut session = open_session(&dir.join(models::PIXAI_MODEL), lease.is_some())?;
     let labels: Labels = serde_json::from_slice(&fs::read(dir.join(models::PIXAI_LABELS))?)?;
     ensure!(
         labels.tags.len()
@@ -390,42 +404,44 @@ pub fn pixai(dir: &Path, paths: &[PathBuf], cuda: bool) -> Result<Vec<Anime>> {
                 .sum::<usize>(),
         "invalid PixAI labels"
     );
-    paths
-        .iter()
-        .map(|path| {
-            let pixels = nchw(&padded(&load(path)?));
-            let out = session.run(
-                ort::inputs!["pixel_values" => Tensor::from_array(([1, 3, 1008, 1008], pixels))?],
-            )?;
-            let (_, probs) = out
-                .get("probs")
-                .context("PixAI output missing probs")?
-                .try_extract_tensor::<f32>()?;
-            ensure!(
-                probs.len() == labels.tags.len() && probs.iter().all(|v| v.is_finite()),
-                "invalid PixAI probabilities"
-            );
-            let mut offset = 0;
-            let mut result = Anime::default();
-            for (group, count) in &labels.tags_split {
-                let end = offset + count;
-                let threshold = labels
-                    .category_best_threshold
-                    .get(group)
-                    .copied()
-                    .unwrap_or(0.17);
-                let scores = labels.tags[offset..end]
-                    .iter()
-                    .zip(&probs[offset..end])
-                    .filter(|(_, score)| group == "rating" || **score >= threshold)
-                    .map(|(name, score)| (name.clone(), *score))
-                    .collect();
-                result.tags.insert(group.clone(), scores);
-                offset = end;
-            }
-            Ok(result)
-        })
-        .collect()
+    let mut tagged = Vec::with_capacity(paths.len());
+    for path in paths {
+        let pixels = nchw(&padded(&load(path)?));
+        let out = session.run(
+            ort::inputs!["pixel_values" => Tensor::from_array(([1, 3, 1008, 1008], pixels))?],
+        )?;
+        let (_, probs) = out
+            .get("probs")
+            .context("PixAI output missing probs")?
+            .try_extract_tensor::<f32>()?;
+        ensure!(
+            probs.len() == labels.tags.len() && probs.iter().all(|v| v.is_finite()),
+            "invalid PixAI probabilities"
+        );
+        let mut offset = 0;
+        let mut result = Anime::default();
+        for (group, count) in &labels.tags_split {
+            let end = offset + count;
+            let threshold = labels
+                .category_best_threshold
+                .get(group)
+                .copied()
+                .unwrap_or(0.17);
+            let scores = labels.tags[offset..end]
+                .iter()
+                .zip(&probs[offset..end])
+                .filter(|(_, score)| group == "rating" || **score >= threshold)
+                .map(|(name, score)| (name.clone(), *score))
+                .collect();
+            result.tags.insert(group.clone(), scores);
+            offset = end;
+        }
+        tagged.push(result);
+        if lease.is_some() && coordinator.tutor_requested()? {
+            break;
+        }
+    }
+    Ok(tagged)
 }
 
 pub fn marqo(dir: &Path, paths: &[PathBuf]) -> Result<Vec<f32>> {

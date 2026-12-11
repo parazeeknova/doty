@@ -1,7 +1,12 @@
 //! EPUB extraction: container.xml -> OPF spine -> XHTML block scan.
-//! Anchors are spine items (`ord` = spine position); the label is the
-//! first heading inside the item, so citations read as chapters, never
-//! as invented page numbers.
+//!
+//! Spine files are *not* pages. Dense reflowable EPUBs routinely pack a
+//! whole part, or a whole book, into a single XHTML file, so anchoring
+//! one page per spine item hands the tutor a 100k-word "page". We split
+//! each spine item into synthetic pages at part/chapter markers and at
+//! `PAGE_TARGET_WORDS`, then anchor those pages instead. Labels carry
+//! the part/chapter context (`PART I · III · 2`) or the first heading,
+//! never an invented printed page number.
 
 use std::io::{Cursor, Read};
 use std::path::Path;
@@ -10,6 +15,11 @@ use anyhow::{Context, Result, anyhow};
 use zip::ZipArchive;
 
 use super::{Anchor, BlockKind, ExtractedBook, Extractor, RawBlock, collapse_ws, decode_entities};
+
+/// Prose words per synthetic EPUB page. 850 keeps a page comfortably
+/// inside the tutor's grounded-passage budget while still feeling like
+/// a real page (roughly 3-4 printed pages of dense prose).
+const PAGE_TARGET_WORDS: usize = 850;
 
 pub struct EpubExtractor;
 
@@ -31,54 +41,297 @@ pub fn extract_epub(data: &[u8]) -> Result<ExtractedBook> {
         .unwrap_or_default();
     let opf = read_zip_string(&mut zip, &opf_path)?;
     let title = find_tag_text(&opf, "dc:title");
+    let author = find_tag_text(&opf, "dc:creator");
     let manifest = parse_items(&opf);
     let spine = parse_spine(&opf);
     if spine.is_empty() {
         return Err(anyhow!("EPUB spine is empty"));
     }
 
-    let mut book = ExtractedBook {
-        title,
-        ..Default::default()
-    };
-    for (idx, idref) in spine.iter().enumerate() {
+    let mut warnings = Vec::new();
+    let mut pages = PageAssembler::default();
+    for (spine_idx, idref) in spine.iter().enumerate() {
         let Some(href) = manifest.get(idref) else {
-            book.warnings
-                .push(format!("spine item {idref} missing from manifest"));
+            warnings.push(format!("spine item {idref} missing from manifest"));
             continue;
         };
         let item_path = join_href(&opf_dir, href);
         let Ok(xhtml) = read_zip_string(&mut zip, &item_path) else {
-            book.warnings
-                .push(format!("cannot read spine item {item_path}"));
+            warnings.push(format!("cannot read spine item {item_path}"));
             continue;
         };
         let blocks = scan_blocks(&xhtml);
-        let heading_label = blocks.iter().find_map(|(kind, text)| {
-            matches!(kind, BlockKind::Heading(1) | BlockKind::Heading(2)).then(|| text.clone())
-        });
-        let ord = idx as u64 + 1;
-        let label = heading_label.unwrap_or_else(|| format!("Section {}", idx + 1));
-        book.anchors.push(Anchor {
-            ord,
-            label: label.clone(),
-        });
+        if blocks.is_empty() {
+            // Cover/divider spine items: no anchor, no empty page.
+            continue;
+        }
+        // Headless books (e.g. Meditations) still need a stable label
+        // per spine item; without a heading, fall back to its position.
+        let fallback = blocks
+            .iter()
+            .find_map(|(kind, text)| matches!(kind, BlockKind::Heading(_)).then(|| text.clone()));
+        pages.begin_spine(spine_idx + 1, fallback);
         for (kind, text) in blocks {
             if text.is_empty() {
                 continue;
             }
+            match kind {
+                BlockKind::Heading(1 | 2) => {
+                    pages.set_part(text.clone());
+                    pages.add(kind, text);
+                }
+                BlockKind::Heading(_) => {
+                    pages.set_chapter(text.clone());
+                    pages.add(kind, text);
+                }
+                _ if is_chapter_marker(&kind, &text) => {
+                    // 1984 marks chapters with a standalone roman-numeral
+                    // paragraph. Promote it to a heading so the heading
+                    // path reads `PART I › III` without duplicating text.
+                    pages.set_chapter(text.clone());
+                    pages.add(BlockKind::Heading(3), text);
+                }
+                _ => pages.add_block(kind, text),
+            }
+        }
+        pages.end_spine_item();
+    }
+    pages.finish();
+
+    if pages.pages.is_empty() {
+        return Err(anyhow!("EPUB produced no text blocks"));
+    }
+    let mut book = ExtractedBook {
+        title,
+        author,
+        warnings,
+        split_chunks_at_anchor: true,
+        ..Default::default()
+    };
+    for (idx, page) in pages.pages.iter().enumerate() {
+        let ord = idx as u64 + 1;
+        let label = page.label();
+        book.anchors.push(Anchor {
+            ord,
+            label: label.clone(),
+        });
+        for (kind, text) in &page.blocks {
             book.blocks.push(RawBlock {
-                kind,
-                text,
+                kind: kind.clone(),
+                text: text.clone(),
                 ord,
                 label: label.clone(),
             });
         }
     }
-    if book.blocks.is_empty() {
-        return Err(anyhow!("EPUB produced no text blocks"));
-    }
     Ok(book)
+}
+
+#[derive(Debug)]
+struct PageGroup {
+    blocks: Vec<(BlockKind, String)>,
+    part: Option<String>,
+    chapter: Option<String>,
+    /// Label used when the book has no part/chapter headings at all.
+    fallback: Option<String>,
+    /// 0-based page index inside the current part/chapter. The first
+    /// page has no numeric suffix; later pages get ` · 2`, ` · 3`, …
+    page_no: u64,
+    words: usize,
+}
+
+impl PageGroup {
+    fn has_content(&self) -> bool {
+        self.blocks
+            .iter()
+            .any(|(kind, _)| !matches!(kind, BlockKind::Heading(_)))
+    }
+
+    fn label(&self) -> String {
+        let base = match (&self.part, &self.chapter) {
+            (Some(part), Some(chapter)) if !part.eq_ignore_ascii_case(chapter) => {
+                format!("{part} · {chapter}")
+            }
+            (Some(part), _) => part.clone(),
+            (None, Some(chapter)) => chapter.clone(),
+            (None, None) => self
+                .fallback
+                .clone()
+                .unwrap_or_else(|| "Section".to_string()),
+        };
+        if self.page_no > 0 {
+            format!("{base} · {}", self.page_no + 1)
+        } else {
+            base
+        }
+    }
+}
+
+#[derive(Default)]
+struct PageAssembler {
+    pages: Vec<PageGroup>,
+    current: Option<PageGroup>,
+    part: Option<String>,
+    chapter: Option<String>,
+    fallback: Option<String>,
+    page_no: u64,
+}
+
+impl PageAssembler {
+    /// Start a spine item: numbering is local to it, and `fallback`
+    /// labels files that carry no headings at all.
+    fn begin_spine(&mut self, index: usize, first_heading: Option<String>) {
+        self.flush();
+        self.fallback = first_heading.or_else(|| Some(format!("Section {index}")));
+        self.page_no = 0;
+    }
+
+    /// A level-1/2 heading starts a new part chapter. If the current
+    /// page has prose, close it; if it only holds headings (a title page
+    /// or a part opener), relabel that page instead of emitting an empty
+    /// one.
+    fn set_part(&mut self, text: String) {
+        if self.part.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        match self.current.as_mut() {
+            Some(page) if page.has_content() => self.flush(),
+            Some(page) => {
+                page.part = Some(text.clone());
+                page.chapter = None;
+                page.page_no = 0;
+            }
+            None => {}
+        }
+        self.part = Some(text);
+        self.chapter = None;
+        self.page_no = 0;
+    }
+
+    fn set_chapter(&mut self, text: String) {
+        if self.chapter.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        match self.current.as_mut() {
+            Some(page) if page.has_content() => self.flush(),
+            Some(page) => {
+                page.chapter = Some(text.clone());
+                page.page_no = 0;
+            }
+            None => {}
+        }
+        self.chapter = Some(text);
+        self.page_no = 0;
+    }
+
+    fn ensure_page(&mut self) {
+        if self.current.is_none() {
+            self.current = Some(PageGroup {
+                blocks: Vec::new(),
+                part: self.part.clone(),
+                chapter: self.chapter.clone(),
+                fallback: self.fallback.clone(),
+                page_no: self.page_no,
+                words: 0,
+            });
+        }
+    }
+
+    fn add(&mut self, kind: BlockKind, text: String) {
+        let words = word_count(&text);
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|page| page.words > 0 && page.words + words > PAGE_TARGET_WORDS)
+        {
+            self.flush();
+            self.page_no += 1;
+        }
+        self.ensure_page();
+        let page = self.current.as_mut().unwrap();
+        page.words += words;
+        page.blocks.push((kind, text));
+    }
+
+    fn add_block(&mut self, kind: BlockKind, text: String) {
+        // A single pathological paragraph must not swallow a page.
+        if matches!(kind, BlockKind::Paragraph | BlockKind::ListItem)
+            && word_count(&text) > PAGE_TARGET_WORDS
+        {
+            for piece in split_long_text(&text, PAGE_TARGET_WORDS) {
+                self.add(BlockKind::Paragraph, piece);
+            }
+        } else {
+            self.add(kind, text);
+        }
+    }
+
+    fn flush(&mut self) {
+        if let Some(page) = self.current.take() {
+            if !page.blocks.is_empty() {
+                self.pages.push(page);
+            }
+        }
+    }
+
+    /// A spine boundary is a page boundary; `begin_spine` restarts the
+    /// local page numbering.
+    fn end_spine_item(&mut self) {
+        self.flush();
+    }
+
+    fn finish(&mut self) {
+        self.flush();
+    }
+}
+
+fn word_count(text: &str) -> usize {
+    text.split_whitespace().count()
+}
+
+fn is_chapter_marker(kind: &BlockKind, text: &str) -> bool {
+    if !matches!(kind, BlockKind::Paragraph | BlockKind::ListItem) {
+        return false;
+    }
+    let text = text.trim();
+    (1..=7).contains(&text.len())
+        && text
+            .chars()
+            .all(|c| matches!(c, 'I' | 'V' | 'X' | 'L' | 'C' | 'D' | 'M'))
+}
+
+/// Split an oversized block at sentence boundaries, never mid-word.
+fn split_long_text(text: &str, max_words: usize) -> Vec<String> {
+    if word_count(text) <= max_words {
+        return vec![text.to_string()];
+    }
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut current_words = 0;
+    for sentence in text.split_inclusive(|c: char| matches!(c, '.' | '!' | '?')) {
+        let sentence = sentence.trim();
+        if sentence.is_empty() {
+            continue;
+        }
+        let words = word_count(sentence);
+        if current_words > 0 && current_words + words > max_words {
+            out.push(std::mem::take(&mut current).trim().to_string());
+            current_words = 0;
+        }
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(sentence);
+        current_words += words;
+        if current_words >= max_words {
+            out.push(std::mem::take(&mut current).trim().to_string());
+            current_words = 0;
+        }
+    }
+    if !current.trim().is_empty() {
+        out.push(current.trim().to_string());
+    }
+    out
 }
 
 fn read_zip_string(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<String> {
@@ -130,9 +383,8 @@ fn find_attribute(fragment: &str, attr: &str) -> Option<String> {
 
 fn find_tag_text(xml: &str, tag: &str) -> Option<String> {
     let open = format!("<{tag}");
-    let start = xml.find(&open)? + xml.find('>').map(|_| ()).map_or(0usize, |_| 0);
-    let _ = start;
-    let gt = xml[xml.find(&open)?..].find('>').unwrap() + xml.find(&open)?;
+    let start = xml.find(&open)?;
+    let gt = xml[start..].find('>')? + start;
     let text_start = gt + 1;
     let close = format!("</{tag}>");
     let end = xml[text_start..].find(&close)? + text_start;
@@ -423,7 +675,7 @@ mod tests {
             zip.start_file("META-INF/container.xml", opts).unwrap();
             zip.write_all(b"<?xml version=\"1.0\"?><container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>").unwrap();
             zip.start_file("OEBPS/content.opf", opts).unwrap();
-            zip.write_all(br#"<?xml version="1.0"?><package><metadata><dc:title>Synthetic Book</dc:title></metadata><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>"#).unwrap();
+            zip.write_all(br#"<?xml version="1.0"?><package><metadata><dc:title>Synthetic Book</dc:title><dc:creator>Ada Lovelace</dc:creator></metadata><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>"#).unwrap();
             zip.start_file("OEBPS/c1.xhtml", opts).unwrap();
             zip.write_all(b"<html><body><h1>Chapter One</h1><p>Pointers &amp; arrays.</p><pre>int *p;</pre></body></html>").unwrap();
             zip.start_file("OEBPS/c2.xhtml", opts).unwrap();
@@ -438,6 +690,8 @@ mod tests {
     fn epub_extracts_spine_anchors_and_blocks() {
         let book = extract_epub(&synthetic_epub()).unwrap();
         assert_eq!(book.title.as_deref(), Some("Synthetic Book"));
+        assert_eq!(book.author.as_deref(), Some("Ada Lovelace"));
+        assert!(book.split_chunks_at_anchor);
         assert_eq!(book.anchors.len(), 2);
         assert_eq!(book.anchors[0].label, "Chapter One");
         assert_eq!(book.anchors[1].label, "Memory");
@@ -457,6 +711,79 @@ mod tests {
                 label: "Memory".to_string(),
             }
         );
+    }
+
+    #[test]
+    fn epub_splits_dense_spine_items_into_pages() {
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buf);
+            let opts =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            zip.start_file("META-INF/container.xml", opts).unwrap();
+            zip.write_all(b"<?xml version=\"1.0\"?><container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>").unwrap();
+            zip.start_file("OEBPS/content.opf", opts).unwrap();
+            zip.write_all(br#"<?xml version="1.0"?><package><metadata><dc:title>Dense</dc:title></metadata><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#).unwrap();
+            let mut body = String::from("<html><body><h2>PART I</h2><p>I</p>");
+            let para = "word ".repeat(100);
+            for _ in 0..10 {
+                body.push_str("<p>");
+                body.push_str(&para);
+                body.push_str("</p>");
+            }
+            body.push_str("</body></html>");
+            zip.start_file("OEBPS/c1.xhtml", opts).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+            zip.finish().unwrap();
+        }
+        let book = extract_epub(&buf.into_inner()).unwrap();
+        assert_eq!(book.anchors.len(), 2, "{:?}", book.anchors);
+        assert_eq!(book.anchors[0].label, "PART I · I");
+        assert_eq!(book.anchors[1].label, "PART I · I · 2");
+        assert_eq!(book.blocks.first().unwrap().ord, 1);
+        assert_eq!(book.blocks.last().unwrap().ord, 2);
+        // The roman-numeral marker becomes a real heading block.
+        assert!(
+            book.blocks
+                .iter()
+                .any(|b| b.kind == BlockKind::Heading(3) && b.text == "I")
+        );
+        let words_on_page = |ord: u64| {
+            book.blocks
+                .iter()
+                .filter(|b| b.ord == ord)
+                .map(|b| b.text.split_whitespace().count())
+                .sum::<usize>()
+        };
+        assert!(words_on_page(1) > 700 && words_on_page(1) < 1000);
+        assert!(words_on_page(2) < 400);
+    }
+
+    #[test]
+    fn epub_labels_headless_spine_items_by_position() {
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buf);
+            let opts =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            zip.start_file("META-INF/container.xml", opts).unwrap();
+            zip.write_all(b"<?xml version=\"1.0\"?><container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>").unwrap();
+            zip.start_file("OEBPS/content.opf", opts).unwrap();
+            zip.write_all(br#"<?xml version="1.0"?><package><metadata><dc:title>Headless</dc:title></metadata><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>"#).unwrap();
+            zip.start_file("OEBPS/c1.xhtml", opts).unwrap();
+            zip.write_all(b"<html><body><p>First file, no headings at all.</p></body></html>")
+                .unwrap();
+            zip.start_file("OEBPS/c2.xhtml", opts).unwrap();
+            zip.write_all(b"<html><body><p>Second file, still no headings.</p></body></html>")
+                .unwrap();
+            zip.finish().unwrap();
+        }
+        let book = extract_epub(&buf.into_inner()).unwrap();
+        assert_eq!(book.anchors.len(), 2);
+        assert_eq!(book.anchors[0].label, "Section 1");
+        assert_eq!(book.anchors[1].label, "Section 2");
+        assert_eq!(book.blocks[0].ord, 1);
+        assert_eq!(book.blocks[1].ord, 2);
     }
 
     #[test]

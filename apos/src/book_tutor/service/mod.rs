@@ -12,7 +12,7 @@ pub mod ingest;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
@@ -66,6 +66,7 @@ pub struct AppConfig {
     pub cpu_idle_secs: u64,
     pub pdfium_lib: Option<PathBuf>,
     pub llama_server_bin: Option<PathBuf>,
+    pub llama_cuda: bool,
     /// Run the 0.8B post-turn memory classifier after each ask (daemon).
     pub post_turn_llm: bool,
 }
@@ -121,6 +122,10 @@ impl AppConfig {
             cpu_idle_secs: parse_u64("APOS_BOOK_CPU_IDLE_SECS", 600),
             pdfium_lib: std::env::var_os("APOS_BOOK_PDFIUM_LIB").map(PathBuf::from),
             llama_server_bin: std::env::var_os("APOS_BOOK_LLAMA_SERVER").map(PathBuf::from),
+            llama_cuda: env("APOS_BOOK_LLAMA_CUDA")
+                .map(|value| value != "0")
+                .or_else(|| file_cfg.get("llamaCuda").and_then(Value::as_bool))
+                .unwrap_or(true),
             post_turn_llm: env("APOS_BOOK_POST_TURN_LLM").is_some_and(|v| v == "1")
                 || file_cfg
                     .get("postTurnLlm")
@@ -141,6 +146,7 @@ impl AppConfig {
             cpu_idle_secs: 0,
             pdfium_lib: None,
             llama_server_bin: None,
+            llama_cuda: false,
             post_turn_llm: false,
         }
     }
@@ -149,6 +155,19 @@ impl AppConfig {
 struct TutorSlot {
     runtime: Box<dyn TutorRuntime>,
     last_used: Instant,
+}
+
+pub(crate) struct GpuWork<'a> {
+    app: &'a App,
+    lease: MutexGuard<'a, Option<crate::gpu::Lease>>,
+    request: Option<crate::gpu::Lease>,
+}
+
+impl Drop for GpuWork<'_> {
+    fn drop(&mut self) {
+        self.request.take();
+        self.app.yield_gpu(&mut self.lease);
+    }
 }
 
 pub struct App {
@@ -161,7 +180,8 @@ pub struct App {
     router_runtime: Mutex<Option<crate::book_tutor::tutor::LlamaServerRuntime>>,
     vision_runtime: Mutex<Option<crate::book_tutor::tutor::MistralVisionRuntime>>,
     vectors_cache: Mutex<HashMap<i64, Arc<Vec<VectorEntry>>>>,
-    gpu_lock: Mutex<()>,
+    gpu_lock: Mutex<Option<crate::gpu::Lease>>,
+    gpu: crate::gpu::Coordinator,
     gpu_state: Mutex<String>,
     started_at: Instant,
     cpu_last_used: Mutex<Instant>,
@@ -204,12 +224,15 @@ impl App {
             RuntimeChoice::MistralRs => {
                 Box::new(MistralRsRuntime::new(cfg.paths.models_dir.clone()))
             }
-            RuntimeChoice::LlamaServer => Box::new(LlamaServerRuntime::new(
-                cfg.paths.models_dir.clone(),
-                cfg.llama_server_bin
-                    .clone()
-                    .unwrap_or_else(|| PathBuf::from("llama-server")),
-            )),
+            RuntimeChoice::LlamaServer => Box::new(
+                LlamaServerRuntime::new(
+                    cfg.paths.models_dir.clone(),
+                    cfg.llama_server_bin
+                        .clone()
+                        .unwrap_or_else(|| PathBuf::from("llama-server")),
+                )
+                .with_gpu(cfg.llama_cuda),
+            ),
         };
         Ok(Self {
             cfg,
@@ -222,7 +245,8 @@ impl App {
                 last_used: Instant::now(),
             }),
             vectors_cache: Mutex::new(HashMap::new()),
-            gpu_lock: Mutex::new(()),
+            gpu_lock: Mutex::new(None),
+            gpu: crate::gpu::Coordinator::for_current_user(),
             gpu_state: Mutex::new("cold".to_string()),
             started_at: Instant::now(),
             router_runtime: Mutex::new(None),
@@ -250,14 +274,68 @@ impl App {
             .clone()
     }
 
-    pub(crate) fn lock_gpu(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.gpu_lock.lock().unwrap_or_else(|e| e.into_inner())
+    pub(crate) fn lock_gpu(&self) -> Result<GpuWork<'_>> {
+        self.lock_gpu_for(self.tutor_uses_gpu())
+    }
+
+    fn tutor_uses_gpu(&self) -> bool {
+        match self.cfg.runtime {
+            RuntimeChoice::LlamaServer => self.cfg.llama_cuda,
+            RuntimeChoice::MistralRs => cfg!(feature = "book-tutor-mistralrs-cuda"),
+            RuntimeChoice::Extractive => false,
+        }
+    }
+
+    fn lock_gpu_for(&self, uses_gpu: bool) -> Result<GpuWork<'_>> {
+        let request = uses_gpu.then(|| self.gpu.request_tutor()).transpose()?;
+        let mut lease = self.gpu_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if uses_gpu && lease.is_none() {
+            let acquired = self.gpu.acquire_for_tutor()?;
+            self.tutor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .runtime
+                .retain_gpu_lease(&acquired)?;
+            *lease = Some(acquired);
+        }
+        Ok(GpuWork {
+            app: self,
+            lease,
+            request,
+        })
+    }
+
+    fn yield_gpu(&self, lease: &mut Option<crate::gpu::Lease>) {
+        if lease.is_none() {
+            return;
+        }
+        let tutor_waiting = self.gpu.another_tutor_needs_device().unwrap_or(false);
+        let stash_waiting = self.gpu.stash_requested().unwrap_or(false)
+            && !self.gpu.tutor_requested().unwrap_or(true);
+        if tutor_waiting || stash_waiting {
+            let slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
+            slot.runtime.unload();
+            *lease = None;
+            self.set_gpu_state("cold");
+            let waiting_for = if tutor_waiting {
+                "Book Tutor"
+            } else {
+                "Wallpaper Stash"
+            };
+            tracing::info!(waiting_for, "released the idle GPU lease");
+        }
+    }
+
+    pub(crate) fn yield_idle_gpu(&self) {
+        if let Ok(mut lease) = self.gpu_lock.try_lock() {
+            self.yield_gpu(&mut lease);
+        }
     }
 
     /// Pre-load the tutor model (widget focus). Serialized with ask
     /// generation + concept extraction via the GPU slot lock.
     pub fn warm(&self) -> Result<String> {
-        let _gpu = self.lock_gpu();
+        let _gpu = self.lock_gpu()?;
         self.set_gpu_state("warming");
         let result = {
             let mut slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
@@ -294,11 +372,14 @@ impl App {
     /// from any request path; unload is a lock + kill/Destroy.
     pub fn maybe_unload_idle(&self) {
         let now = Instant::now();
-        if self.cfg.idle_unload_secs > 0 {
+        if self.cfg.idle_unload_secs > 0
+            && let Ok(mut lease) = self.gpu_lock.try_lock()
+        {
             let mut slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
-            if now.duration_since(slot.last_used) > Duration::from_secs(self.cfg.idle_unload_secs) {
+            if slot.last_used.elapsed() > Duration::from_secs(self.cfg.idle_unload_secs) {
                 let was_loaded = slot.runtime.status() != "stopped";
                 slot.runtime.unload();
+                *lease = None;
                 slot.last_used = now;
                 if was_loaded {
                     self.set_gpu_state("cold");
@@ -442,11 +523,13 @@ impl App {
         })
     }
     pub fn extract_concepts(&self, book_id: i64) -> Result<usize> {
-        let _gpu = self.lock_gpu();
+        let _gpu = self.lock_gpu()?;
         self.set_gpu_state("ingesting");
         let result = {
-            let slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
-            self.extract_concepts_with(book_id, &*slot.runtime)
+            let mut slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
+            let result = self.extract_concepts_with(book_id, &*slot.runtime);
+            slot.last_used = Instant::now();
+            result
         };
         self.set_gpu_state("cold");
         result
@@ -818,7 +901,15 @@ impl App {
             .ok_or_else(|| {
                 anyhow!("no rendered figure page for ord {ord} (ingest with pdfium renders them)")
             })?;
-        let _gpu = self.lock_gpu();
+        let vision_uses_gpu = cfg!(feature = "book-tutor-mistralrs-cuda");
+        let mut gpu = self.lock_gpu_for(vision_uses_gpu)?;
+        if vision_uses_gpu {
+            self.tutor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .runtime
+                .unload();
+        }
         self.set_gpu_state("ingesting");
         let transcription = {
             let mut slot = self
@@ -839,6 +930,10 @@ impl App {
             result
         };
         self.set_gpu_state("cold");
+        if vision_uses_gpu {
+            *gpu.lease = None;
+        }
+        drop(gpu);
         let transcription = transcription?;
         // fold into the figure chunk (if this book has one for the page)
         let updated = {

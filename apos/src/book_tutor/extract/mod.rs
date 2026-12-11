@@ -45,9 +45,15 @@ pub struct Anchor {
 #[derive(Debug, Clone, Default)]
 pub struct ExtractedBook {
     pub title: Option<String>,
+    pub author: Option<String>,
     pub anchors: Vec<Anchor>,
     pub blocks: Vec<RawBlock>,
     pub warnings: Vec<String>,
+    /// Set by extractors that already grouped blocks into page-sized
+    /// anchors (EPUB). The chunker must not merge blocks across `ord`
+    /// boundaries, otherwise a "page" expands back into a whole spine
+    /// item and blows the tutor's context budget.
+    pub split_chunks_at_anchor: bool,
 }
 
 pub trait Extractor: Send + Sync {

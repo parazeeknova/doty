@@ -9,11 +9,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
+use apos::wallpaper::Revision;
 use notify::event::{AccessKind, AccessMode, MetadataKind, ModifyKind};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use rusqlite::Connection;
 use serde::{Serialize, de::DeserializeOwned};
-use apos::wallpaper::Revision;
 
 use crate::Settings;
 use crate::duplicates::Fingerprint;
@@ -22,6 +22,8 @@ use crate::policy::{self, Anime, Classification, General};
 use crate::{index, inference, models, notices, power};
 
 const BATCH: usize = 64;
+// A large PixAI batch can exceed the worker deadline on the CPU.
+const PIXAI_CPU_BATCH: usize = 4;
 const SETTLE: Duration = Duration::from_secs(8);
 const BATCH_GRACE: Duration = Duration::from_secs(2);
 const IDLE: Duration = Duration::from_secs(60);
@@ -85,6 +87,7 @@ fn report_failure(observed: &mut BTreeMap<PathBuf, Observed>, paths: &[PathBuf],
     let mut fresh = false;
     for path in paths {
         if let Some(state) = observed.get_mut(path) {
+            state.retry = Some(Instant::now() + BACKOFF);
             fresh |= !state.reported_failure;
             state.reported_failure = true;
         }
@@ -174,13 +177,15 @@ fn run_worker<T: DeserializeOwned>(
     timeout: Duration,
 ) -> Result<T> {
     let result = work.join(format!("{stage}.json"));
-    let status = power::run(
+    let gpu_ready = result.with_extension("ready");
+    let status = power::run_when_ready(
         Command::new(std::env::current_exe()?)
             .args(["__worker", stage, if cuda { "cuda" } else { "cpu" }])
             .arg(&result)
             .args(args),
         timeout,
         stage,
+        || !cuda || gpu_ready.is_file(),
     )?;
     ensure!(status.success(), "{stage} worker returned {status}");
     Ok(serde_json::from_reader(File::open(result)?)?)
@@ -234,10 +239,17 @@ pub fn worker(settings: &Settings, args: &[String]) -> Result<()> {
             write_result(output, inference::text_embedding(&settings.models, query)?)
         }
         "siglip" => write_result(output, inference::siglip(&settings.models, &paths)?),
-        "pixai" => write_result(
-            output,
-            inference::pixai(&settings.models, &paths, args[1] == "cuda")?,
-        ),
+        "pixai" => {
+            let cuda = args[1] == "cuda";
+            write_result(
+                output,
+                inference::pixai(
+                    &settings.models,
+                    &paths,
+                    cuda.then(|| output.with_extension("ready")).as_deref(),
+                )?,
+            )
+        }
         "marqo" => write_result(output, inference::marqo(&settings.models, &paths)?),
         "camie" => write_result(output, inference::camie(&settings.models, &paths)?),
         stage => anyhow::bail!("unknown inference stage {stage}"),
@@ -458,14 +470,58 @@ fn process(
     };
     {
         let mut anime_jobs: Vec<_> = jobs.iter_mut().filter(|job| needs_anime(job)).collect();
-        let paths: Vec<_> = anime_jobs.iter().map(|job| job.preview.clone()).collect();
-        let results = match call_worker::<Anime>("pixai", &paths, settings.cuda, work.path()) {
-            Err(error) if settings.cuda && !error.is::<power::AcRequired>() && power::on_ac() => {
-                eprintln!("PixAI CUDA failed, retrying on the CPU: {error:#}");
+        let mut results = None;
+        if settings.cuda && !anime_jobs.is_empty() {
+            activity.stage("Waiting for GPU or tagging anime");
+            let paths: Vec<_> = anime_jobs.iter().map(|job| job.preview.clone()).collect();
+            let started = Instant::now();
+            let tagged = run_worker::<Vec<Anime>>(
+                "pixai",
+                true,
+                &paths,
+                work.path(),
+                Duration::from_secs(900),
+            )
+            .and_then(|tags| {
+                ensure!(
+                    !tags.is_empty() && tags.len() <= paths.len(),
+                    "pixai returned an unexpected result count"
+                );
+                eprintln!(
+                    "pixai CUDA processed {} image(s) in {:.2}s",
+                    tags.len(),
+                    started.elapsed().as_secs_f32()
+                );
+                Ok(tags)
+            });
+            match tagged {
+                Ok(tags) => results = Some(tags),
+                Err(error) if error.is::<power::AcRequired>() => return Err(error),
+                Err(error) => eprintln!("PixAI CUDA failed, retrying on the CPU: {error:#}"),
+            }
+        }
+        let results = match results {
+            Some(tags) => Ok(tags),
+            None => {
+                power::require_ac()?;
+                let paths: Vec<_> = anime_jobs
+                    .iter()
+                    .take(PIXAI_CPU_BATCH)
+                    .map(|job| job.preview.clone())
+                    .collect();
+                if !paths.is_empty() {
+                    activity.stage("Tagging anime on CPU");
+                }
                 call_worker("pixai", &paths, false, work.path())
             }
-            result => result,
         };
+        let attempted = results.as_ref().map_or(PIXAI_CPU_BATCH, Vec::len);
+        // Publish completed work before retrying the remainder in a fresh batch.
+        for job in anime_jobs.drain(attempted.min(anime_jobs.len())..) {
+            if let Some(state) = observed.get_mut(&job.source) {
+                state.retry = None;
+            }
+        }
         match results {
             Ok(results) => {
                 for (job, result) in anime_jobs.iter_mut().zip(results) {
@@ -670,6 +726,7 @@ pub fn watch(settings: &Settings, once: bool) -> Result<()> {
         }
     }
     let mut recovered = false;
+    let gpu = apos::gpu::Coordinator::for_current_user();
     let mut version = db.pragma_query_value(None, "data_version", |row| row.get::<_, i64>(0))?;
     loop {
         power::check_monitor()?;
@@ -730,6 +787,15 @@ pub fn watch(settings: &Settings, once: bool) -> Result<()> {
                 .filter(|&ready| ready > now);
         }
         if !candidates.is_empty() && batch_wait.is_none() {
+            if settings.cuda && gpu.tutor_requested().unwrap_or(false) {
+                let mut activity = crate::activity::Batch::new(settings, &candidates);
+                activity.stage("Waiting for Book Tutor");
+                while gpu.tutor_requested().unwrap_or(false) && power::on_ac() {
+                    power::check_monitor()?;
+                    let _ = receiver.recv_timeout(Duration::from_millis(250));
+                }
+                continue;
+            }
             let _lock = settings.lock()?;
             if !power::on_ac() {
                 continue;

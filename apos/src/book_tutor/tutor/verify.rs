@@ -279,7 +279,7 @@ pub fn verify_hint(
     }
 }
 
-pub fn render_hint(hint: &Hint) -> String {
+pub fn render_hint(hint: &Hint, pdf_pages: bool) -> String {
     let mut out = String::new();
     if let Some(signpost) = &hint.signpost {
         if !signpost.trim().is_empty() {
@@ -289,9 +289,14 @@ pub fn render_hint(hint: &Hint) -> String {
     for (i, step) in hint.steps.iter().enumerate() {
         out.push_str(&format!("{}. {}\n", i + 1, step.text.trim()));
         for citation in &step.citations {
+            let label = normalize_label(&citation.label);
+            let label = if pdf_pages {
+                format!("p. {label}")
+            } else {
+                label
+            };
             out.push_str(&format!(
-                "   [p. {} · \"{}\"]\n",
-                normalize_label(&citation.label),
+                "   [{label} · \"{}\"]\n",
                 truncate_quote(&citation.quote)
             ));
         }

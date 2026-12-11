@@ -12,6 +12,16 @@ use anyhow::Result;
 use crate::book_tutor::store::{BookRow, ConceptRow, Store};
 use crate::book_tutor::tutor::bkt::{BktParams, BktState};
 
+/// Location label for prose: PDFs cite printed folios (`p. 101`);
+/// EPUB anchors already carry their chapter/page name.
+fn loc_label(book: &BookRow, label: &str) -> String {
+    if book.format.eq_ignore_ascii_case("pdf") {
+        format!("p. {label}")
+    } else {
+        label.to_string()
+    }
+}
+
 pub fn render_master_memory(
     store: &Store,
     book: &BookRow,
@@ -51,7 +61,8 @@ pub fn render_master_memory(
             book.current_ord, book.current_ord
         ),
         &format!(
-            "- position: p. {cursor_label} (ordinal {})\n",
+            "- position: {} (ordinal {})\n",
+            loc_label(book, &cursor_label),
             book.current_ord
         ),
     );
@@ -77,9 +88,9 @@ pub fn render_master_memory(
         for concept in &concepts {
             let state = BktState::from_stored(concept.p_known, concept.observations, &params);
             out.push_str(&format!(
-                "| {} | p. {} | {:.2} | {} | {} | {} | {} |\n",
+                "| {} | {} | {:.2} | {} | {} | {} | {} |\n",
                 concept.name,
-                concept.introduced_label,
+                loc_label(book, &concept.introduced_label),
                 state.p_known,
                 state.status(),
                 state.observations,
@@ -120,7 +131,7 @@ pub fn render_master_memory(
                 let moved = last_ord.saturating_sub(*first_ord) as f64;
                 if span_days > 0.01 && moved > 0.0 {
                     out.push_str(&format!(
-                        "## Reading pace\n\n- {:.1} anchors/day over {} cursor moves (p. {} -> p. {})\n\n",
+                        "## Reading pace\n\n- {:.1} anchors/day over {} cursor moves (anchor {} -> {})\n\n",
                         moved / span_days,
                         cursor_events.len(),
                         first_ord,
@@ -207,9 +218,9 @@ pub fn render_study_notes(store: &Store, book: &BookRow) -> Result<String> {
         for concept in &concepts {
             let state = BktState::from_stored(concept.p_known, concept.observations, &params);
             out.push_str(&format!(
-                "- **{}** (p. {}) — {} ({:.2}), {} hints",
+                "- **{}** ({}) — {} ({:.2}), {} hints",
                 concept.name,
-                concept.introduced_label,
+                loc_label(book, &concept.introduced_label),
                 state.status(),
                 state.p_known,
                 concept.hints_needed
@@ -227,7 +238,7 @@ pub fn render_study_notes(store: &Store, book: &BookRow) -> Result<String> {
     } else {
         for (_id, _sid, label, quote, note) in &pins {
             out.push_str(&format!(
-                "- [p. {label}] \"{}\" {}",
+                "- [{label}] \"{}\" {}",
                 quote.chars().take(160).collect::<String>(),
                 note
             ));

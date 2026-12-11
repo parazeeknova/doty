@@ -161,7 +161,7 @@ pub fn fit_passages<'a>(chunks: &'a [ChunkRow], budget: usize) -> Vec<&'a ChunkR
 pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
     let system = format!(
         "You are a strict book tutor for \"{}\". You teach ONLY from the readable chunks supplied below; they are the entire allowed ground truth for this answer. Rules:\n\
-- Every step must cite at least one supplied chunk by its exact chunk_id and page label, quoting a verbatim substring of that chunk.\n\
+- Every step must cite at least one supplied chunk by its exact chunk_id and location label, quoting a verbatim substring of that chunk.\n\
 - Step text contains ONLY paraphrase of the cited chunk content, 1-2 sentences. Never mention chunk ids, page numbers, or phrases like 'as stated in...' inside step text; locations belong only in citations.\n\
 - Never use knowledge beyond the supplied chunks. If the topic is covered later in the book, set signpost to that later location and teach only the prerequisite material already read.\n\
 - Hint level {} of 5: {}\n\
@@ -233,7 +233,7 @@ pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
     user.push_str("\nReadable chunks (the only citable ground truth):\n");
     for chunk in fit_passages(ctx.readable, PASSAGE_TOKEN_BUDGET) {
         user.push_str(&format!(
-            "\n[chunk {} | p. {} | {}]\n{}\n",
+            "\n[chunk {} | {} | {}]\n{}\n",
             chunk.id, chunk.label, chunk.heading_path, chunk.text
         ));
     }

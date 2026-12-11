@@ -146,9 +146,18 @@ fn is_power_event(packet: &[u8]) -> bool {
 }
 
 pub fn run(command: &mut Command, timeout: Duration, stage: &str) -> Result<ExitStatus> {
+    run_when_ready(command, timeout, stage, || true)
+}
+
+pub fn run_when_ready(
+    command: &mut Command,
+    timeout: Duration,
+    stage: &str,
+    ready: impl Fn() -> bool,
+) -> Result<ExitStatus> {
     require_ac()?;
     let mut child = command.process_group(0).spawn()?;
-    wait(&mut child, timeout, stage, on_ac)
+    wait(&mut child, timeout, stage, on_ac, ready)
 }
 
 fn stop(child: &mut Child) {
@@ -162,8 +171,9 @@ fn wait(
     timeout: Duration,
     stage: &str,
     ac_online: impl Fn() -> bool,
+    ready: impl Fn() -> bool,
 ) -> Result<ExitStatus> {
-    let started = Instant::now();
+    let mut started = None;
     loop {
         // The listener refreshes this value on kernel events only.
         if !ac_online() {
@@ -178,7 +188,10 @@ fn wait(
                 return Err(error.into());
             }
         }
-        let elapsed = started.elapsed();
+        if started.is_none() && ready() {
+            started = Some(Instant::now());
+        }
+        let elapsed = started.map_or(Duration::ZERO, |start| start.elapsed());
         if elapsed >= timeout {
             stop(child);
             bail!("{stage} timed out");
@@ -206,11 +219,17 @@ mod tests {
     fn unplugging_terminates_and_reaps_the_worker() -> Result<()> {
         let mut child = Command::new("sleep").arg("30").process_group(0).spawn()?;
         let polls = Cell::new(0);
-        let result = wait(&mut child, Duration::from_secs(5), "test worker", || {
-            let poll = polls.get();
-            polls.set(poll + 1);
-            poll == 0
-        });
+        let result = wait(
+            &mut child,
+            Duration::from_secs(5),
+            "test worker",
+            || {
+                let poll = polls.get();
+                polls.set(poll + 1);
+                poll == 0
+            },
+            || false,
+        );
         assert!(result.unwrap_err().is::<AcRequired>());
         assert!(child.try_wait()?.is_some());
         Ok(())

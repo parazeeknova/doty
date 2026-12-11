@@ -211,6 +211,7 @@ pub fn partition(
     book_id: i64,
     cursor_ord: u64,
     mut hits: Vec<ChunkRow>,
+    pdf_pages: bool,
 ) -> Result<Partitioned> {
     let (readable, beyond): (Vec<_>, Vec<_>) =
         hits.drain(..).partition(|c| c.ord_end <= cursor_ord);
@@ -219,10 +220,17 @@ pub fn partition(
     let mut seen_headings = HashSet::new();
     // Relevant later sections first (from the ranked beyond-cursor
     // hits), then merely-next headings as filler.
+    let loc = |label: &str| {
+        if pdf_pages {
+            format!("p. {label}")
+        } else {
+            label.to_string()
+        }
+    };
     for chunk in &beyond {
         let title = last_heading(&chunk.heading_path);
         if !title.is_empty() && seen_headings.insert(title.clone()) {
-            signposts.push(format!("{} (from p. {})", title, chunk.label));
+            signposts.push(format!("{} (from {})", title, loc(&chunk.label)));
         }
         if signposts.len() >= 6 {
             break;
@@ -231,7 +239,7 @@ pub fn partition(
     for (heading_path, label) in store.section_signposts(book_id, cursor_ord, 64)? {
         let title = last_heading(&heading_path);
         if !title.is_empty() && seen_headings.insert(title.clone()) {
-            signposts.push(format!("{} (from p. {})", title, label));
+            signposts.push(format!("{} (from {})", title, loc(&label)));
         }
         if signposts.len() >= 6 {
             break;
@@ -333,7 +341,7 @@ mod tests {
     fn partition_hides_beyond_cursor_content() {
         let (store, book_id) = fixture();
         let children = store.chunks_of_book(book_id, true).unwrap();
-        let part = partition(&store, book_id, 1, children).unwrap();
+        let part = partition(&store, book_id, 1, children, true).unwrap();
         assert_eq!(part.readable.len(), 1);
         assert!(part.readable[0].text.contains("pointer"));
         assert!(

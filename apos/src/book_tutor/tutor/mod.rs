@@ -47,6 +47,9 @@ pub trait TutorRuntime: Send + Sync {
         Ok(text)
     }
     fn unload(&self) {}
+    fn retain_gpu_lease(&self, _lease: &crate::gpu::Lease) -> std::io::Result<()> {
+        Ok(())
+    }
     /// Pre-load the model without generating (widget focus pre-warm).
     fn warm(&self) -> Result<()> {
         Ok(())
@@ -323,6 +326,8 @@ pub struct LlamaServerRuntime {
     child: Mutex<Option<Child>>,
     /// models-store stage to load ("tutor" | "router").
     stage: &'static str,
+    gpu: bool,
+    gpu_lease: Mutex<Option<crate::gpu::Lease>>,
 }
 
 impl LlamaServerRuntime {
@@ -338,13 +343,21 @@ impl LlamaServerRuntime {
             port,
             child: Mutex::new(None),
             stage: "tutor",
+            gpu: true,
+            gpu_lease: Mutex::new(None),
         }
     }
 
     pub fn new_for_stage(models_dir: PathBuf, server_bin: PathBuf, stage: &'static str) -> Self {
         let mut runtime = Self::new(models_dir, server_bin);
         runtime.stage = stage;
+        runtime.gpu = false;
         runtime
+    }
+
+    pub fn with_gpu(mut self, gpu: bool) -> Self {
+        self.gpu = gpu;
+        self
     }
 
     fn binary_exists(&self) -> bool {
@@ -395,21 +408,32 @@ impl LlamaServerRuntime {
             }
             .into(),
             "--n-gpu-layers".into(),
-            if self.stage == "router" { "0" } else { "99" }.into(),
+            if self.gpu { "99" } else { "0" }.into(),
             "-np".into(),
             "1".into(),
         ];
+        if !self.gpu {
+            spawn_args.extend(["--device".into(), "none".into()]);
+        }
         if self.stage == "router" {
             // background classifier: stay off the foreground path's cores
             spawn_args.extend(["-t".into(), "4".into()]);
         }
-        let mut child = Command::new(&self.server_bin)
+        let mut command = Command::new(&self.server_bin);
+        command
             .args(&spawn_args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .with_context(|| {
+            .stderr(Stdio::null());
+        if let Some(lease) = self
+            .gpu_lease
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            lease.inherit_in(&mut command)?;
+        }
+        let mut child = command.spawn().with_context(|| {
                 format!(
                     "spawning {} (install llama-cpp or set APOS_BOOK_LLAMA_SERVER / runtime=extractive)",
                     self.server_bin.display()
@@ -423,6 +447,7 @@ impl LlamaServerRuntime {
                 _ => {
                     if Instant::now() > deadline {
                         let _ = child.kill();
+                        let _ = child.wait();
                         return Err(anyhow!("llama-server did not become healthy in 120s"));
                     }
                     if let Ok(Some(status)) = child.try_wait() {
@@ -434,6 +459,12 @@ impl LlamaServerRuntime {
         }
         *self.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
         Ok(format!("running port={}", self.port))
+    }
+}
+
+impl Drop for LlamaServerRuntime {
+    fn drop(&mut self) {
+        self.unload();
     }
 }
 
@@ -507,6 +538,17 @@ impl TutorRuntime for LlamaServerRuntime {
             let _ = child.kill();
             let _ = child.wait();
         }
+        self.gpu_lease
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+    }
+
+    fn retain_gpu_lease(&self, lease: &crate::gpu::Lease) -> std::io::Result<()> {
+        if self.gpu {
+            *self.gpu_lease.lock().unwrap_or_else(|e| e.into_inner()) = Some(lease.try_clone()?);
+        }
+        Ok(())
     }
 
     fn status(&self) -> String {

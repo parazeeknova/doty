@@ -54,6 +54,17 @@ impl App {
         emit("routing", serde_json::json!({}));
         self.maybe_unload_idle();
         ensure!(!question.trim().is_empty(), "question is empty");
+        let _gpu_priority = if self.tutor_uses_gpu() && runtime_override != Some("extractive") {
+            match self.gpu.request_tutor() {
+                Ok(request) => Some(request),
+                Err(error) => {
+                    tracing::warn!(%error, "could not announce Book Tutor GPU priority");
+                    None
+                }
+            }
+        } else {
+            None
+        };
 
         // Phase 1: resolve book/session/routing under the store lock.
         struct Phase1 {
@@ -68,10 +79,12 @@ impl App {
             stored_level: Option<u8>,
             book_title: String,
             domain: String,
+            is_pdf: bool,
         }
         let phase1 = {
             let store = self.store();
             let book = store.get_book(book_id)?;
+            let is_pdf = book.format.eq_ignore_ascii_case("pdf");
             let session_id = match session_id {
                 Some(id) => id,
                 None => {
@@ -123,6 +136,7 @@ impl App {
                 stored_level,
                 book_title: book.title,
                 domain: book.domain,
+                is_pdf,
             }
         };
 
@@ -171,7 +185,8 @@ impl App {
             let score_by_id: HashMap<i64, f32> =
                 scored.iter().map(|(c, score)| (c.id, *score)).collect();
             let hits: Vec<ChunkRow> = scored.into_iter().map(|(c, _)| c).collect();
-            let partitioned = retrieve::partition(&store, book_id, phase1.cursor_ord, hits)?;
+            let partitioned =
+                retrieve::partition(&store, book_id, phase1.cursor_ord, hits, phase1.is_pdf)?;
             let confidence = partitioned
                 .readable
                 .iter()
@@ -222,7 +237,7 @@ impl App {
         if readable.is_empty() {
             // Nothing readable matches: signpost-only answer, no model call.
             let hint = prompt::build_extractive_hint(0, &[], signpost.clone(), concept_names);
-            let rendered = crate::book_tutor::tutor::verify::render_hint(&hint);
+            let rendered = crate::book_tutor::tutor::verify::render_hint(&hint, phase1.is_pdf);
             self.persist_turn(
                 phase1.session_id,
                 book_id,
@@ -282,20 +297,6 @@ impl App {
         });
 
         emit("generating", serde_json::json!({"level": level}));
-        let tutor_loaded = {
-            let slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
-            slot.runtime.status() != "stopped"
-        };
-        let vram_low = !tutor_loaded
-            && !matches!(
-                self.cfg.runtime,
-                crate::book_tutor::service::RuntimeChoice::Extractive
-            )
-            && free_vram_mb().map_or(false, |free| free < 1200);
-        if vram_low {
-            tracing::warn!("free VRAM below 1200 MB; routing to extractive fallback");
-        }
-
         enum Generated {
             Text(String),
             ExtractiveOnly,
@@ -303,33 +304,44 @@ impl App {
         let generated = match runtime_override {
             Some("extractive") => Generated::ExtractiveOnly,
             _ if abstained => Generated::ExtractiveOnly,
-            _ if vram_low => Generated::ExtractiveOnly,
             _ => {
-                let _gpu_guard = self.lock_gpu();
-                self.set_gpu_state("warming");
-                let mut slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
-                let req = GenRequest {
-                    system: system.clone(),
-                    user: user.clone(),
-                    json_schema: prompt::hint_schema(),
-                    fallback_json: fallback_json.clone(),
-                    temperature: 0.2,
+                let generate = || -> Result<String> {
+                    let _gpu_guard = self.lock_gpu()?;
+                    let mut slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
+                    anyhow::ensure!(
+                        !self.tutor_uses_gpu()
+                            || slot.runtime.status() != "stopped"
+                            || !free_vram_mb().is_some_and(|free| free < 1200),
+                        "free VRAM below 1200 MB"
+                    );
+                    self.set_gpu_state("warming");
+                    let req = GenRequest {
+                        system: system.clone(),
+                        user: user.clone(),
+                        json_schema: prompt::hint_schema(),
+                        fallback_json: fallback_json.clone(),
+                        temperature: 0.2,
+                    };
+                    let result = if progress.is_some() {
+                        slot.runtime.generate_streaming(&req, &|delta: &str| {
+                            emit(
+                                "token",
+                                serde_json::json!({"text": delta, "unverified": true}),
+                            );
+                        })
+                    } else {
+                        slot.runtime.generate(&req)
+                    };
+                    slot.last_used = Instant::now();
+                    self.set_gpu_state(if result.is_ok() { "active" } else { "cold" });
+                    result
                 };
-                let result = if progress.is_some() {
-                    slot.runtime.generate_streaming(&req, &|delta: &str| {
-                        emit(
-                            "token",
-                            serde_json::json!({"text": delta, "unverified": true}),
-                        );
-                    })
-                } else {
-                    slot.runtime.generate(&req)
-                };
-                slot.last_used = Instant::now();
-                self.set_gpu_state(if result.is_ok() { "active" } else { "cold" });
-                match result {
+                match generate() {
                     Ok(text) => Generated::Text(text),
-                    Err(_) => Generated::ExtractiveOnly,
+                    Err(error) => {
+                        tracing::warn!(%error, "generation failed; using extractive fallback");
+                        Generated::ExtractiveOnly
+                    }
                 }
             }
         };
@@ -431,7 +443,7 @@ impl App {
             }
         };
         hint.level_used = level;
-        let rendered = crate::book_tutor::tutor::verify::render_hint(&hint);
+        let rendered = crate::book_tutor::tutor::verify::render_hint(&hint, phase1.is_pdf);
         if source == "extractive-fallback" {
             rejected.get_or_insert_with(Vec::new);
         }

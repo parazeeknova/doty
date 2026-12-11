@@ -89,6 +89,9 @@ buildApos {
           "--set-default"
           "APOS_BOOK_LLAMA_SERVER"
           "${lib.getExe' llamaServerPkg "llama-server"}"
+          "--set-default"
+          "APOS_BOOK_LLAMA_CUDA"
+          (if llamaCuda then "1" else "0")
         ]
         ++ lib.optionals (pdfiumLib != null) [
           "--set-default"

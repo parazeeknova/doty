@@ -82,7 +82,14 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
         }
     };
 
+    let mut last_ord = 0u64;
     for block in &book.blocks {
+        // Extractors with synthetic pages (EPUB) use `ord` as a hard page
+        // boundary. Never let a parent or child section straddle it.
+        if book.split_chunks_at_anchor && last_ord != 0 && block.ord != last_ord {
+            flush(&mut current, &mut sections);
+        }
+        last_ord = block.ord;
         match &block.kind {
             BlockKind::Heading(level) => {
                 let level = (*level as usize).max(1);
@@ -395,6 +402,27 @@ mod tests {
             .unwrap();
         assert_eq!(pointer_child.label, "2");
         assert_eq!(pointer_child.ord_start, 2);
+    }
+
+    #[test]
+    fn synthetic_page_anchors_never_span_chunks() {
+        let mut book = ExtractedBook::default();
+        book.split_chunks_at_anchor = true;
+        book.blocks = vec![
+            block(K::Heading(2), "PART I", 1, "PART I"),
+            block(K::Paragraph, "first page text", 1, "PART I"),
+            block(K::Paragraph, "second page text", 2, "PART I · 2"),
+            block(K::Paragraph, "more second page", 2, "PART I · 2"),
+        ];
+        let drafts = chunk_book(&book);
+        for draft in &drafts {
+            assert_eq!(
+                draft.ord_start, draft.ord_end,
+                "chunk crossed a synthetic page boundary: {draft:?}"
+            );
+        }
+        assert!(drafts.iter().any(|d| d.ord_start == 1));
+        assert!(drafts.iter().any(|d| d.ord_start == 2));
     }
 
     #[test]

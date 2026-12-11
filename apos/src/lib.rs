@@ -1,5 +1,7 @@
 #[cfg(feature = "book-tutor")]
 pub mod book_tutor;
+#[cfg(any(feature = "book-tutor", feature = "wallpaper-stash"))]
+pub mod gpu;
 mod power;
 mod storage;
 mod system;

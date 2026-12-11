@@ -125,11 +125,15 @@ impl App {
                     .unwrap_or_else(|| "Untitled".to_string())
                     .replace(['-', '_'], " ")
             });
+        let derived_author = author
+            .map(str::to_string)
+            .or_else(|| extracted.author.clone())
+            .unwrap_or_default();
         let book_id = {
             let store = self.store();
             store.upsert_book(
                 &derived_title,
-                author.unwrap_or(""),
+                &derived_author,
                 &format,
                 &path.to_string_lossy(),
                 &hash,

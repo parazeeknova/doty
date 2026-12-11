@@ -83,6 +83,17 @@ async fn run(app: Arc<App>) -> Result<()> {
             }
         });
     }
+    {
+        let watchdog_app = app.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(500));
+            loop {
+                tick.tick().await;
+                let app = watchdog_app.clone();
+                let _ = tokio::task::spawn_blocking(move || app.yield_idle_gpu()).await;
+            }
+        });
+    }
 
     loop {
         tokio::select! {

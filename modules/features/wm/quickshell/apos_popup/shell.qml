@@ -55,9 +55,9 @@ Scope {
                 if (data.sessionsByBook)
                     root.sessionsByBook = data.sessionsByBook;
                 if (data.previewOpen !== undefined)
-                    if (data.darkReader !== undefined)
-                        root.darkReader = data.darkReader;
-                root.previewOpen = data.previewOpen;
+                    root.previewOpen = data.previewOpen;
+                if (data.darkReader !== undefined)
+                    root.darkReader = data.darkReader;
             } catch (e) {}
         }
     }
@@ -96,6 +96,7 @@ Scope {
     // ---- books / cursor / preview ----
     property var books: []
     property var activeBook: null
+    property int pendingBookId: 0
     property string bookSource: ""
     property var anchorsList: []
     property int cursorOrd: 0
@@ -104,10 +105,23 @@ Scope {
     property int previewNonce: 0
     property int previewReqOrd: 0
     property bool previewReady: false
+    property string previewSource: ""
+    property bool previewLoading: false
+    property bool previewTextLoading: false
     property bool readerIsZathura: true
     property int sessionId: 0
     property var messages: []
     property bool stickBottom: true
+    property int loadToken: 0
+    property bool chatBusy: false
+    property var messagesByBook: ({})
+    property var highlightsByBook: ({})
+    property var scannedBooks: ({})
+    // Cache raw `book.page` payloads (not rendered HTML) so citation
+    // highlights and the locked horizon can be repainted without a
+    // second RPC when the session or cursor changes.
+    property var pageDataCache: ({})
+    property var pageTextCache: ({})
 
     // ---- ask / streaming state ----
     property bool asking: false
@@ -143,10 +157,14 @@ Scope {
     property bool previewHeld: false
     property int lastPreviewOrd: 0
     property var thumbsReady: ({})
-    property var thumbsDarkReady: ({})
+    property var thumbsFailed: ({})
     property var highlightChunks: ({})
     property var thumbQueue: []
+    property int thumbBusyBook: -1
     property int thumbBusyOrd: -1
+    property bool thumbScanBusy: false
+    property string textReqKey: ""
+    property string textProcKey: ""
 
     function setStatus(text, isError) {
         root.statusLine = text;
@@ -159,6 +177,31 @@ Scope {
         var title = String(book.title || "");
         var cut = title.replace(/\s*\([^)]*\)\s*$/, "");
         return cut.length > 0 ? cut : title;
+    }
+
+    function isPdfBook() {
+        return String(root.activeBook?.format || "").toLowerCase() === "pdf";
+    }
+
+    // PDF anchors are printed folios; EPUB anchors are already named
+    // chapters/pages (`PART I · III · 2`). Never slap a page prefix on
+    // an EPUB label.
+    function pageLabel(ord) {
+        var label = root.labelForOrd(ord);
+        return root.isPdfBook() ? "p. " + label : label;
+    }
+
+    function citationLabel(label) {
+        var clean = String(label || "").replace(/^p\.\s*/i, "");
+        return root.isPdfBook() ? "p. " + clean : clean;
+    }
+
+    function bookKey(bookId, ord) {
+        return String(bookId) + ":" + String(ord);
+    }
+
+    function escapeHtml(text) {
+        return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     }
 
     function normalizeLabel(label) {
@@ -392,33 +435,79 @@ Scope {
             root.books = Array.isArray(result) ? result : [];
             if (root.books.length === 0) {
                 root.activeBook = null;
-                root.setStatus("no ingested books · use + ingest or apos-book ingest <path>", false);
+                root.setStatus("no ingested books · use ingest or apos-book ingest <path>", false);
                 return;
             }
             var wanted = root.lastBookId;
             var pick = root.books.find(b => b.id === wanted) || root.books[0];
-            if (!root.activeBook || root.activeBook.id !== pick.id)
+            if (root.pendingBookId === pick.id)
+                return;
+            var stale = root.activeBook && pick.id === root.activeBook.id && pick.anchor_count !== undefined && root.anchorsList.length !== pick.anchor_count;
+            if (!root.activeBook || root.activeBook.id !== pick.id || stale)
                 root.loadBook(pick.id);
             else
                 root.activeBook = pick;
         });
     }
 
+    // Switching books is staged: the transcript and preview stay on
+    // screen (cached or dimmed) until the new book's data lands, so the
+    // drawer never flashes an empty shell between RPCs.
+    function clearBookCaches(bookId) {
+        var prefix = String(bookId) + ":";
+        var pages = Object.assign({}, root.pageDataCache);
+        var texts = Object.assign({}, root.pageTextCache);
+        var key;
+        for (key in pages) {
+            if (key.indexOf(prefix) === 0)
+                delete pages[key];
+        }
+        for (key in texts) {
+            if (key.indexOf(prefix) === 0)
+                delete texts[key];
+        }
+        root.pageDataCache = pages;
+        root.pageTextCache = texts;
+    }
+
     function loadBook(bookId) {
-        root.sessionId = 0;
-        root.highlightChunks = {};
-        root.messages = [];
+        var token = ++root.loadToken;
+        var previousBookId = root.activeBook ? root.activeBook.id : 0;
+        root.pendingBookId = bookId;
+        root.chatBusy = true;
+        root.thumbQueue = [];
         root.lastLevel = -1;
         root.pendingCheckpoint = false;
+        root.lastQuestion = "";
         root.focusQuote = "";
+        if (root.messagesByBook[bookId] !== undefined) {
+            root.messages = root.messagesByBook[bookId];
+            root.highlightChunks = root.highlightsByBook[bookId] || ({});
+            root.chatBusy = false;
+        }
         root.rpc(sockMain, "book.info", {
             "book_id": bookId
         }, function (result, err) {
+            if (token !== root.loadToken)
+                return;
+            root.pendingBookId = 0;
             if (err || !result) {
+                root.chatBusy = false;
                 root.setStatus("book: " + (err || "not found"), true);
                 return;
             }
             var row = root.books.find(b => b.id === bookId) || null;
+            var format = String(result.format || "").toLowerCase();
+            if (previousBookId === result.id && row && row.anchor_count !== undefined && row.anchor_count !== root.anchorsList.length)
+                root.clearBookCaches(result.id); // re-ingested: old ords moved
+            if (previousBookId !== result.id) {
+                // Never paint the previous book's page under the new
+                // book's label, even for the one or two frames before
+                // the cached/new render lands.
+                root.previewSource = "";
+                root.previewReady = false;
+                root.previewText = "";
+            }
             root.activeBook = {
                 "id": result.id,
                 "title": result.title,
@@ -430,40 +519,43 @@ Scope {
             };
             root.bookSource = String(result.source_path || "");
             root.anchorsList = Array.isArray(result.anchors) ? result.anchors : [];
-            root.thumbsReady = {};
-            root.thumbsDarkReady = {};
-            root.thumbQueue = [];
-            root.scanThumbs();
             root.lastBookId = bookId;
             root.saveState();
-            root.rpc(sockMain, "cursor.get", {
-                "book_id": bookId
-            }, function (cres, cerr) {
-                if (!cerr && cres) {
-                    root.cursorOrd = cres.ord;
-                    root.cursorLabel = String(cres.label);
-                } else {
-                    root.cursorOrd = result.current_ord;
-                    root.cursorLabel = root.labelForOrd(result.current_ord);
-                }
-                root.previewOrd = root.cursorOrd;
-                root.renderPreview();
-                root.loadSession(bookId);
-            });
+            // book.info already carries the cursor; no extra round trip.
+            root.cursorOrd = result.current_ord;
+            root.cursorLabel = root.labelForOrd(result.current_ord);
+            root.previewOrd = root.cursorOrd;
+            if (format === "pdf")
+                root.scanThumbs();
+            root.renderPreview();
+            root.loadSession(bookId, token);
         });
     }
 
-    function loadSession(bookId) {
+    function loadSession(bookId, token) {
+        root.chatBusy = true;
+        var remembered = root.sessionsByBook[bookId] || 0;
+        if (remembered > 0) {
+            root.fetchSession(bookId, remembered, token, null);
+            return;
+        }
+        root.listSessions(bookId, token);
+    }
+
+    function listSessions(bookId, token) {
         root.rpc(sockMain, "sessions.list", {
             "book_id": bookId
         }, function (result, err) {
+            if (token !== root.loadToken)
+                return;
             if (err) {
+                root.chatBusy = false;
                 root.setStatus("sessions: " + err, true);
                 return;
             }
             var list = Array.isArray(result) ? result : [];
             if (list.length === 0) {
-                root.sessionId = 0;
+                root.applySession(bookId, 0, [], token);
                 return;
             }
             // Newest first, remembered session prioritized; empty orphan
@@ -476,74 +568,105 @@ Scope {
                     return 1;
                 return b.id - a.id;
             });
-            root.trySession(bookId, ordered, 0);
+            root.pickSession(bookId, ordered, 0, token);
         });
     }
 
-    function trySession(bookId, ordered, idx) {
-        var chosen = ordered[idx];
+    function pickSession(bookId, ordered, idx, token) {
+        if (token !== root.loadToken)
+            return;
+        if (idx >= ordered.length) {
+            root.applySession(bookId, 0, [], token);
+            return;
+        }
+        root.fetchSession(bookId, ordered[idx].id, token, {
+            "ordered": ordered,
+            "idx": idx
+        });
+    }
+
+    function fetchSession(bookId, sessionId, token, fallback) {
         root.rpc(sockMain, "sessions.messages", {
-            "session_id": chosen.id
+            "session_id": sessionId
         }, function (mresult, merr) {
+            if (token !== root.loadToken)
+                return;
             if (merr || !Array.isArray(mresult)) {
-                root.sessionId = chosen.id;
+                if (fallback)
+                    root.pickSession(bookId, fallback.ordered, fallback.idx + 1, token);
+                else
+                    root.listSessions(bookId, token);
                 return;
             }
-            if (mresult.length === 0 && idx < ordered.length - 1) {
-                root.trySession(bookId, ordered, idx + 1);
+            if (mresult.length === 0 && fallback) {
+                root.pickSession(bookId, fallback.ordered, fallback.idx + 1, token);
                 return;
             }
-            root.sessionId = chosen.id;
-            root.sessionsByBook[bookId] = chosen.id;
+            root.applySession(bookId, sessionId, mresult, token);
+        });
+    }
+
+    function applySession(bookId, sessionId, rows, token) {
+        if (token !== root.loadToken)
+            return;
+        root.chatBusy = false;
+        root.sessionId = sessionId;
+        if (sessionId > 0) {
+            root.sessionsByBook[bookId] = sessionId;
             root.saveState();
-            var loaded = [];
-            for (var i = 0; i < mresult.length; i++) {
-                var m = mresult[i];
-                if (m.role === "user")
-                    loaded.push({
-                        "kind": "user",
-                        "body": String(m.body || "")
-                    });
-                else if (m.role === "assistant")
-                    loaded.push({
-                        "kind": "history",
-                        "body": String(m.body || ""),
-                        "citations": m.citations || [],
-                        "level": m.level !== undefined && m.level !== null ? m.level : -1
-                    });
+        }
+        var loaded = [];
+        for (var i = 0; i < rows.length; i++) {
+            var m = rows[i];
+            if (m.role === "user")
+                loaded.push({
+                    "kind": "user",
+                    "body": String(m.body || "")
+                });
+            else if (m.role === "assistant")
+                loaded.push({
+                    "kind": "history",
+                    "body": String(m.body || ""),
+                    "citations": m.citations || [],
+                    "level": m.level !== undefined && m.level !== null ? m.level : -1
+                });
+        }
+        var hl = {};
+        for (var hi2 = loaded.length - 1; hi2 >= 0; hi2--) {
+            var cites = loaded[hi2].citations || [];
+            if (loaded[hi2].kind === "history" && cites.length > 0) {
+                for (var ci = 0; ci < cites.length; ci++)
+                    hl[cites[ci].chunk_id] = true;
+                break;
             }
-            root.messages = loaded;
-            var hl = {};
-            for (var hi2 = loaded.length - 1; hi2 >= 0; hi2--) {
-                var cites = loaded[hi2].citations || [];
-                if (loaded[hi2].kind === "history" && cites.length > 0) {
-                    for (var ci = 0; ci < cites.length; ci++)
-                        hl[cites[ci].chunk_id] = true;
+        }
+        root.messages = loaded;
+        root.messagesByBook[bookId] = loaded;
+        root.highlightChunks = hl;
+        root.highlightsByBook[bookId] = hl;
+        root.pendingCheckpoint = false;
+        root.lastLevel = -1;
+        root.lastQuestion = "";
+        if (loaded.length > 0) {
+            var last = loaded[loaded.length - 1];
+            if (last.kind === "history" && last.level >= 0 && last.level < 5)
+                root.pendingCheckpoint = true;
+            for (var j = loaded.length - 1; j >= 0; j--) {
+                if (loaded[j].kind === "history") {
+                    root.lastLevel = loaded[j].level;
                     break;
                 }
             }
-            root.highlightChunks = hl;
-            if (String(root.activeBook?.format || "").toLowerCase() !== "pdf")
-                root.loadText();
-            if (loaded.length > 0) {
-                var last = loaded[loaded.length - 1];
-                if (last.kind === "history" && last.level >= 0 && last.level < 5)
-                    root.pendingCheckpoint = true;
-                for (var j = loaded.length - 1; j >= 0; j--) {
-                    if (loaded[j].kind === "history") {
-                        root.lastLevel = loaded[j].level;
-                        break;
-                    }
-                }
-                for (var k = loaded.length - 1; k >= 0; k--) {
-                    if (loaded[k].kind === "user") {
-                        root.lastQuestion = loaded[k].body;
-                        break;
-                    }
+            for (var k = loaded.length - 1; k >= 0; k--) {
+                if (loaded[k].kind === "user") {
+                    root.lastQuestion = loaded[k].body;
+                    break;
                 }
             }
-            root.scrollSoon();
-        });
+        }
+        if (root.activeBook && root.activeBook.id === bookId)
+            root.refreshPreviewText();
+        root.scrollSoon();
     }
 
     function newSession() {
@@ -561,13 +684,17 @@ Scope {
             root.sessionsByBook[root.activeBook.id] = result.session_id;
             root.saveState();
             root.messages = [];
+            root.messagesByBook[root.activeBook.id] = [];
             root.highlightChunks = {};
+            root.highlightsByBook[root.activeBook.id] = {};
             root.pendingCheckpoint = false;
             root.lastLevel = -1;
         });
     }
 
     function switchBook(bookId) {
+        if (root.pendingBookId === bookId)
+            return;
         if (!root.activeBook || root.activeBook.id !== bookId)
             root.loadBook(bookId);
     }
@@ -598,7 +725,7 @@ Scope {
     function jumpToLabel(label, quote) {
         var ord = root.ordForLabel(label);
         if (label)
-            root.focusQuoteLabel = root.normalizeLabel(label);
+            root.focusQuoteLabel = root.citationLabel(label);
         if (quote)
             root.focusQuote = String(quote);
         if (ord > 0) {
@@ -612,30 +739,50 @@ Scope {
     }
 
     function thumbCellW() {
-        return String(root.activeBook?.format || "").toLowerCase() === "pdf" ? 30 : 46;
+        return root.isPdfBook() ? 30 : 62;
     }
 
-    function thumbPath(ord) {
-        return root.pagesCacheDir + "/thumbs/b" + (root.activeBook ? root.activeBook.id : 0) + "-p" + ord + ".png";
+    // `PART I · III · 2` is too long for a filmstrip cell. Keep the
+    // deepest two segments (`III · 2`), which still tells the reader
+    // where in the book the page sits.
+    function shortPageLabel(label) {
+        var parts = String(label || "").split(" · ");
+        if (parts.length > 2)
+            parts = parts.slice(-2);
+        return parts.join(" · ");
+    }
+
+    function thumbPath(bookId, ord) {
+        return root.pagesCacheDir + "/thumbs/b" + bookId + "-p" + ord + ".png";
     }
 
     function darkCachePath(ord) {
         return root.previewCachePath(ord).replace(/\.png$/, "-dark.png");
     }
 
-    function thumbDarkPath(ord) {
-        return root.thumbPath(ord).replace(/\.png$/, "-dark.png");
-    }
-
     function queueThumbWindow() {
-        if (!root.activeBook || String(root.activeBook.format || "").toLowerCase() !== "pdf")
+        if (!root.activeBook || !root.isPdfBook())
             return;
-        var lo = Math.max(root.minOrd(), root.previewOrd - 11);
-        var hi = Math.min(root.maxOrd(), root.previewOrd + 11);
+        var bookId = root.activeBook.id;
+        var lo = Math.max(root.minOrd(), root.previewOrd - 7);
+        var hi = Math.min(root.maxOrd(), root.previewOrd + 7);
         for (var ord = lo; ord <= hi; ord++) {
-            var need = !root.thumbsReady[ord] || (root.darkReader && !root.thumbsDarkReady[ord]);
-            if (need && root.thumbQueue.indexOf(ord) < 0 && ord !== root.thumbBusyOrd)
-                root.thumbQueue.push(ord);
+            var key = root.bookKey(bookId, ord);
+            if (root.thumbsReady[key] || root.thumbsFailed[key])
+                continue;
+            var queued = false;
+            for (var qi = 0; qi < root.thumbQueue.length; qi++) {
+                if (root.thumbQueue[qi].book === bookId && root.thumbQueue[qi].ord === ord) {
+                    queued = true;
+                    break;
+                }
+            }
+            if (!queued && !(root.thumbBusyBook === bookId && root.thumbBusyOrd === ord))
+                root.thumbQueue.push({
+                    "book": bookId,
+                    "ord": ord,
+                    "source": root.bookSource
+                });
         }
         root.pumpThumbs();
     }
@@ -643,9 +790,15 @@ Scope {
     function pumpThumbs() {
         if (root.thumbBusyOrd >= 0 || root.thumbQueue.length === 0)
             return;
-        var ord = root.thumbQueue.shift();
-        root.thumbBusyOrd = ord;
-        thumbProc.command = ["sh", "-c", "pdftoppm -png -r 20 -f \"$1\" -l \"$1\" -singlefile \"$2\" \"$3\" && magick \"$3.png\" -negate -brightness-contrast 0,-13 \"$4\"", "sh", String(ord), root.bookSource, root.thumbPath(ord).replace(/\.png$/, ""), root.thumbDarkPath(ord)];
+        var job = root.thumbQueue.shift();
+        if (!root.activeBook || job.book !== root.activeBook.id) {
+            root.thumbQueue = [];
+            return;
+        }
+        root.thumbBusyBook = job.book;
+        root.thumbBusyOrd = job.ord;
+        var prefix = root.thumbPath(job.book, job.ord).replace(/\.png$/, "");
+        thumbProc.command = ["sh", "-c", "pdftoppm -png -r 20 -f \"$1\" -l \"$1\" -singlefile \"$2\" \"$3\"", "sh", String(job.ord), job.source, prefix];
         thumbProc.running = false;
         thumbProc.running = true;
     }
@@ -655,15 +808,21 @@ Scope {
 
         stdout: StdioCollector {}
         onExited: (code, status) => {
+            var book = root.thumbBusyBook;
             var ord = root.thumbBusyOrd;
+            root.thumbBusyBook = -1;
             root.thumbBusyOrd = -1;
-            if (code === 0 && ord >= 0) {
+            if (ord >= 0 && book >= 0) {
+                var key = root.bookKey(book, ord);
                 var copy = Object.assign({}, root.thumbsReady);
-                copy[ord] = true;
-                root.thumbsReady = copy;
-                var darkCopy = Object.assign({}, root.thumbsDarkReady);
-                darkCopy[ord] = true;
-                root.thumbsDarkReady = darkCopy;
+                if (code === 0) {
+                    copy[key] = true;
+                    root.thumbsReady = copy;
+                } else {
+                    var failed = Object.assign({}, root.thumbsFailed);
+                    failed[key] = true;
+                    root.thumbsFailed = failed;
+                }
             }
             root.pumpThumbs();
         }
@@ -674,45 +833,71 @@ Scope {
 
         stdout: StdioCollector {
             onStreamFinished: {
-                var ready = {};
-                var darkReady = {};
+                var ready = Object.assign({}, root.thumbsReady);
+                var failed = Object.assign({}, root.thumbsFailed);
                 var parts = String(text || "").split("\n");
                 for (var i = 0; i < parts.length; i++) {
-                    var dm = parts[i].match(/-p(\d+)-dark\.png$/);
-                    if (dm) {
-                        darkReady[parseInt(dm[1])] = true;
+                    var m = parts[i].match(/b(\d+)-p(\d+)(-dark)?\.png\s*$/);
+                    if (!m)
                         continue;
+                    var key = m[1] + ":" + m[2];
+                    if (m[3]) {
+                        // Legacy dark thumbnails are still valid images;
+                        // the strip uses the normal render for both modes.
+                        ready[key] = true;
+                        delete failed[key];
+                    } else {
+                        ready[key] = true;
+                        delete failed[key];
                     }
-                    var m = parts[i].match(/-p(\d+)\.png$/);
-                    if (m)
-                        ready[parseInt(m[1])] = true;
                 }
                 root.thumbsReady = ready;
-                root.thumbsDarkReady = darkReady;
+                root.thumbsFailed = failed;
+                root.thumbScanBusy = false;
                 root.queueThumbWindow();
             }
         }
     }
 
     function scanThumbs() {
-        if (!root.activeBook || String(root.activeBook.format || "").toLowerCase() !== "pdf")
+        if (!root.activeBook || !root.isPdfBook() || root.thumbScanBusy)
             return;
+        if (root.scannedBooks[root.activeBook.id])
+            return;
+        var copy = Object.assign({}, root.scannedBooks);
+        copy[root.activeBook.id] = true;
+        root.scannedBooks = copy;
+        root.thumbScanBusy = true;
         thumbScanProc.command = ["ls", root.pagesCacheDir + "/thumbs"];
         thumbScanProc.running = false;
         thumbScanProc.running = true;
     }
 
     function renderPreview() {
-        root.previewReady = false;
         root.previewFailed = false;
         root.previewReqOrd = root.previewOrd;
         root.queueThumbWindow();
-        if (root.previewTextMode || String(root.activeBook?.format || "").toLowerCase() !== "pdf")
+        // EPUB and text mode have no page raster to fetch.
+        if (!root.isPdfBook() || root.previewTextMode) {
+            root.previewLoading = false;
             root.loadText();
-        if (!root.activeBook || !root.bookSource || String(root.activeBook.format || "").toLowerCase() !== "pdf")
+            return;
+        }
+        root.previewLoading = true;
+        if (!root.activeBook || !root.bookSource)
             return;
         previewProbe.path = "file://" + (root.darkReader ? root.darkCachePath(root.previewOrd) : root.previewCachePath(root.previewOrd));
         previewProbe.reload();
+    }
+
+    function showPdfPage() {
+        if (root.previewReqOrd !== root.previewOrd || !root.activeBook)
+            return;
+        var path = "file://" + (root.darkReader ? root.darkCachePath(root.previewOrd) : root.previewCachePath(root.previewOrd));
+        root.previewSource = path + "?v=" + (root.previewNonce + 1);
+        root.previewReady = true;
+        root.previewLoading = false;
+        root.previewNonce += 1;
     }
 
     FileView {
@@ -723,8 +908,7 @@ Scope {
         onLoaded: {
             if (root.previewReqOrd !== root.previewOrd)
                 return;
-            root.previewReady = true;
-            root.previewNonce++;
+            root.showPdfPage();
         }
         onLoadFailed: {
             if (root.previewReqOrd !== root.previewOrd || !root.activeBook)
@@ -745,10 +929,10 @@ Scope {
             if (root.previewReqOrd !== root.previewOrd)
                 return;
             if (code === 0) {
-                root.previewReady = true;
-                root.previewNonce++;
+                root.showPdfPage();
             } else {
                 root.previewFailed = true;
+                root.previewLoading = false;
             }
         }
     }
@@ -757,8 +941,34 @@ Scope {
         id: textProc
 
         stdout: StdioCollector {
-            onStreamFinished: root.previewText = String(text || "").trim()
+            onStreamFinished: {
+                var key = root.textProcKey;
+                root.textProcKey = "";
+                if (!root.isPdfBook() || !root.activeBook)
+                    return;
+                if (key !== root.bookKey(root.activeBook.id, root.previewOrd))
+                    return;
+                var value = String(text || "").trim();
+                root.previewText = value;
+                root.previewTextLoading = false;
+                if (key !== "")
+                    root.pageTextCache[key] = value;
+            }
         }
+    }
+
+    // Repaint EPUB/DjVu text from the cached page payload. Highlights and
+    // the locked horizon are pure functions of the current session and
+    // cursor, so changing either must never refetch the page.
+    function refreshPreviewText() {
+        if (!root.activeBook || root.isPdfBook())
+            return;
+        var key = root.bookKey(root.activeBook.id, root.previewOrd);
+        var data = root.pageDataCache[key];
+        if (data === undefined)
+            return;
+        root.previewText = root.epubPreviewHtml(data);
+        root.previewTextLoading = false;
     }
 
     function loadText() {
@@ -767,24 +977,47 @@ Scope {
         var format = String(root.activeBook.format || "").toLowerCase();
         var ord = root.previewOrd;
         var bookId = root.activeBook.id;
+        var key = root.bookKey(bookId, ord);
+        root.textReqKey = key;
         if (format === "pdf") {
+            if (root.pageTextCache[key] !== undefined) {
+                root.previewText = root.pageTextCache[key];
+                root.previewTextLoading = false;
+                return;
+            }
+            root.previewTextLoading = true;
             if (!root.bookSource) {
                 root.previewText = "";
+                root.previewTextLoading = false;
                 return;
             }
             textProc.command = ["pdftotext", "-f", String(ord), "-l", String(ord), "-layout", root.bookSource, "-"];
+            root.textProcKey = key;
             textProc.running = false;
             textProc.running = true;
         } else {
+            var cached = root.pageDataCache[key];
+            if (cached !== undefined) {
+                root.previewText = root.epubPreviewHtml(cached);
+                root.previewTextLoading = false;
+                return;
+            }
+            root.previewTextLoading = true;
             root.rpc(sockMain, "book.page", {
                 "book_id": bookId,
                 "ord": ord
             }, function (result, err) {
-                if (err || !result || !result.blocks)
+                if (root.textReqKey !== key)
                     return;
+                if (err || !result || !result.blocks) {
+                    root.previewTextLoading = false;
+                    return;
+                }
+                root.pageDataCache[key] = result;
                 if (!root.activeBook || root.activeBook.id !== bookId || root.previewOrd !== ord)
                     return;
                 root.previewText = root.epubPreviewHtml(result);
+                root.previewTextLoading = false;
             });
         }
     }
@@ -810,6 +1043,8 @@ Scope {
 
     function appendMessage(msg) {
         root.messages = root.messages.concat([msg]);
+        if (root.activeBook)
+            root.messagesByBook[root.activeBook.id] = root.messages;
         root.stickBottom = true;
         root.scrollSoon();
     }
@@ -894,8 +1129,9 @@ Scope {
                     hl2[cites2[cj].chunk_id] = true;
             }
             root.highlightChunks = hl2;
-            if (String(root.activeBook?.format || "").toLowerCase() !== "pdf")
-                root.loadText();
+            if (root.activeBook)
+                root.highlightsByBook[root.activeBook.id] = hl2;
+            root.refreshPreviewText();
             root.appendMessage({
                 "kind": "live",
                 "hint": hint,
@@ -950,8 +1186,7 @@ Scope {
         var box = root.activeComposer;
         if (!box)
             return;
-        var label = root.labelForOrd(root.previewOrd);
-        var prefix = "About p. " + label + ": ";
+        var prefix = "About " + root.pageLabel(root.previewOrd) + ": ";
         box.text = box.text.trim() === "" ? prefix : box.text.replace(/\s+$/, "") + "\n" + prefix;
         box.forceActiveFocus();
         box.cursorPosition = box.text.length;
@@ -1090,9 +1325,10 @@ Scope {
         }
 
         function scrollPreview(pct: int): void {
-            if (root.activePageScroll) {
-                var maxY = Math.max(0, root.activePageScroll.contentHeight - root.activePageScroll.height);
-                root.activePageScroll.contentY = Math.max(0, Math.min(100, pct)) / 100 * maxY;
+            if (root.activePageScroll && root.activePageScroll.contentItem) {
+                var flick = root.activePageScroll.contentItem;
+                var maxY = Math.max(0, flick.contentHeight - flick.height);
+                flick.contentY = Math.max(0, Math.min(100, pct)) / 100 * maxY;
             }
         }
     }
@@ -1138,7 +1374,218 @@ Scope {
         onTriggered: root.renderPreview()
     }
 
+    Timer {
+        id: openSettle
+
+        interval: 220
+        onTriggered: {
+            if (!root.open)
+                return;
+            root.captureSelection(true);
+            root.warm();
+            root.pollGpu();
+        }
+    }
+
     // ---- reusable small controls (square, tonal; no lift, no glow) ----
+
+    // One drawn icon family for the whole drawer. Every mark lives on a
+    // 24-unit grid with the same round-cap stroke, so buttons, pager and
+    // status rows share a language instead of mixing font glyphs.
+    component AposIcon: Canvas {
+        id: icon
+
+        required property string name
+        property color color: theme.fg_light
+        property real strokeWidth: 1.7
+
+        implicitWidth: 14
+        implicitHeight: 14
+        antialiasing: true
+
+        onNameChanged: requestPaint()
+        onColorChanged: requestPaint()
+        onStrokeWidthChanged: requestPaint()
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        Component.onCompleted: requestPaint()
+
+        onPaint: {
+            var ctx = getContext("2d");
+            ctx.clearRect(0, 0, width, height);
+            var s = Math.min(width, height) / 24;
+            var ox = (width - 24 * s) / 2;
+            var oy = (height - 24 * s) / 2;
+            function X(v) {
+                return ox + v * s;
+            }
+            function Y(v) {
+                return oy + v * s;
+            }
+            function line(x1, y1, x2, y2) {
+                ctx.beginPath();
+                ctx.moveTo(X(x1), Y(y1));
+                ctx.lineTo(X(x2), Y(y2));
+                ctx.stroke();
+            }
+            function poly(points, close) {
+                ctx.beginPath();
+                ctx.moveTo(X(points[0][0]), Y(points[0][1]));
+                for (var i = 1; i < points.length; i++)
+                    ctx.lineTo(X(points[i][0]), Y(points[i][1]));
+                if (close)
+                    ctx.closePath();
+                ctx.stroke();
+            }
+            ctx.strokeStyle = icon.color;
+            ctx.fillStyle = icon.color;
+            ctx.lineWidth = Math.max(1, icon.strokeWidth * s);
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            switch (icon.name) {
+            case "left":
+                poly([[15, 4], [7, 12], [15, 20]]);
+                break;
+            case "right":
+                poly([[9, 4], [17, 12], [9, 20]]);
+                break;
+            case "up":
+                poly([[4, 15], [12, 7], [20, 15]]);
+                break;
+            case "down":
+                poly([[4, 9], [12, 17], [20, 9]]);
+                break;
+            case "external":
+                line(7, 17, 17, 7);
+                poly([[10, 7], [17, 7], [17, 14]]);
+                break;
+            case "send":
+                poly([[4, 11], [20, 4], [13, 20], [10, 13]], true);
+                line(10, 13, 20, 4);
+                break;
+            case "check":
+                poly([[5, 12], [10, 17], [19, 6]]);
+                break;
+            case "close":
+                line(6, 6, 18, 18);
+                line(18, 6, 6, 18);
+                break;
+            case "plus":
+                line(12, 5, 12, 19);
+                line(5, 12, 19, 12);
+                break;
+            case "book":
+                ctx.beginPath();
+                ctx.moveTo(X(4), Y(6));
+                ctx.bezierCurveTo(X(7), Y(5), X(10), Y(6), X(12), Y(8));
+                ctx.bezierCurveTo(X(14), Y(6), X(17), Y(5), X(20), Y(6));
+                ctx.lineTo(X(20), Y(18));
+                ctx.bezierCurveTo(X(17), Y(17), X(14), Y(18), X(12), Y(20));
+                ctx.bezierCurveTo(X(10), Y(18), X(7), Y(17), X(4), Y(18));
+                ctx.closePath();
+                ctx.stroke();
+                line(12, 8, 12, 20);
+                break;
+            case "text":
+                line(5, 7, 19, 7);
+                line(5, 12, 19, 12);
+                line(5, 17, 14, 17);
+                break;
+            case "image":
+                ctx.strokeRect(X(4), Y(5), 16 * s, 14 * s);
+                ctx.beginPath();
+                ctx.arc(X(9), Y(10), 1.4 * s, 0, Math.PI * 2);
+                ctx.stroke();
+                poly([[5, 17], [9, 13], [12, 16], [15, 13], [19, 16]]);
+                break;
+            case "doc":
+                ctx.strokeRect(X(5), Y(4), 14 * s, 16 * s);
+                line(9, 8, 15, 8);
+                line(9, 12, 15, 12);
+                line(9, 16, 13, 16);
+                break;
+            case "chat":
+                ctx.beginPath();
+                ctx.moveTo(X(5), Y(6));
+                ctx.lineTo(X(19), Y(6));
+                ctx.lineTo(X(19), Y(16));
+                ctx.lineTo(X(11), Y(16));
+                ctx.lineTo(X(7), Y(19));
+                ctx.lineTo(X(7), Y(16));
+                ctx.lineTo(X(5), Y(16));
+                ctx.closePath();
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(X(9.5), Y(11), 0.9 * s, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(X(14.5), Y(11), 0.9 * s, 0, Math.PI * 2);
+                ctx.fill();
+                break;
+            case "passage":
+                poly([[8, 6], [6, 6], [6, 18], [8, 18]]);
+                poly([[16, 6], [18, 6], [18, 18], [16, 18]]);
+                line(10, 9, 14, 9);
+                line(10, 12, 14, 12);
+                line(10, 15, 14, 15);
+                break;
+            case "contrast":
+                ctx.beginPath();
+                ctx.arc(X(12), Y(12), 7.5 * s, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(X(12), Y(12), 7.5 * s, -Math.PI / 2, Math.PI / 2);
+                ctx.closePath();
+                ctx.fill();
+                break;
+            case "cursor":
+                line(12, 5, 12, 19);
+                line(9, 5, 15, 5);
+                line(9, 19, 15, 19);
+                break;
+            default:
+                ctx.beginPath();
+                ctx.arc(X(12), Y(12), 3 * s, 0, Math.PI * 2);
+                ctx.stroke();
+                break;
+            }
+        }
+    }
+
+    component IconButton: Rectangle {
+        id: ibtn
+
+        required property string icon
+        property bool enabledState: true
+        property bool selected: false
+        property bool accentFill: false
+        signal clicked
+
+        implicitWidth: 24
+        implicitHeight: 22
+        radius: 0
+        color: !ibtn.enabledState ? "transparent" : (ibtn.accentFill ? (iHover.containsMouse ? Qt.alpha(theme.accent, 0.82) : theme.accent) : (ibtn.selected ? Qt.alpha(theme.accent, 0.16) : (iHover.containsMouse ? Qt.alpha(theme.accent, 0.14) : Qt.alpha(theme.accent, 0.05))))
+        border.width: 1
+        border.color: !ibtn.enabledState ? Qt.alpha(theme.secondary, 0.25) : Qt.alpha(theme.accent, ibtn.accentFill ? 0.85 : (ibtn.selected ? 0.55 : 0.28))
+
+        AposIcon {
+            anchors.centerIn: parent
+            name: ibtn.icon
+            width: 13
+            height: 13
+            color: !ibtn.enabledState ? theme.secondary : (ibtn.accentFill ? theme.bg_dark : (ibtn.selected ? theme.accent : theme.fg_light))
+        }
+
+        MouseArea {
+            id: iHover
+
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: ibtn.enabledState ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: if (ibtn.enabledState)
+                ibtn.clicked()
+        }
+    }
 
     component TextButton: Rectangle {
         id: btn
@@ -1147,14 +1594,17 @@ Scope {
         property bool enabledState: true
         property bool accentFill: false
         property bool plain: false
+        property bool selected: false
+        property string icon: ""
+        property string trailingIcon: ""
         signal clicked
 
-        implicitWidth: btnText.implicitWidth + (btn.plain ? 8 : 14)
+        implicitWidth: btnRow.implicitWidth + (btn.plain ? 10 : 16)
         implicitHeight: 24
         radius: 0
-        color: !btn.enabledState ? Qt.alpha(theme.bg_dark, 0.4) : (btn.accentFill ? (btnHover.containsMouse ? Qt.alpha(theme.accent, 0.82) : theme.accent) : (btn.plain ? (btnHover.containsMouse ? Qt.alpha(theme.accent, 0.12) : "transparent") : (btnHover.containsMouse ? Qt.alpha(theme.accent, 0.16) : Qt.alpha(theme.accent, 0.07))))
+        color: !btn.enabledState ? Qt.alpha(theme.bg_dark, 0.4) : (btn.accentFill ? (btnHover.containsMouse ? Qt.alpha(theme.accent, 0.82) : theme.accent) : (btn.plain ? (btnHover.containsMouse ? Qt.alpha(theme.accent, 0.12) : (btn.selected ? Qt.alpha(theme.accent, 0.1) : "transparent")) : (btnHover.containsMouse ? Qt.alpha(theme.accent, 0.16) : Qt.alpha(theme.accent, 0.07))))
         border.width: 1
-        border.color: btn.plain ? "transparent" : (btn.enabledState ? Qt.alpha(theme.accent, btn.accentFill ? 0.85 : 0.35) : Qt.alpha(theme.secondary, 0.3))
+        border.color: btn.plain && !btn.selected ? "transparent" : (btn.enabledState ? Qt.alpha(theme.accent, btn.accentFill ? 0.85 : (btn.selected ? 0.55 : 0.35)) : Qt.alpha(theme.secondary, 0.3))
 
         Behavior on color {
             ColorAnimation {
@@ -1162,15 +1612,40 @@ Scope {
             }
         }
 
-        Text {
-            id: btnText
+        Row {
+            id: btnRow
 
             anchors.centerIn: parent
-            text: btn.label
-            color: !btn.enabledState ? theme.secondary : (btn.accentFill ? theme.bg_dark : (btn.plain ? (btnHover.containsMouse ? theme.accent : theme.fg_light) : theme.accent))
-            font.family: root.fontName
-            font.pixelSize: 10
-            font.bold: btn.accentFill
+            spacing: 5
+
+            AposIcon {
+                visible: btn.icon !== ""
+                name: btn.icon
+                width: 12
+                height: 12
+                anchors.verticalCenter: parent.verticalCenter
+                color: btnText.color
+            }
+
+            Text {
+                id: btnText
+
+                anchors.verticalCenter: parent.verticalCenter
+                text: btn.label
+                color: !btn.enabledState ? theme.secondary : (btn.accentFill ? theme.bg_dark : ((btn.plain && !btn.selected) ? (btnHover.containsMouse ? theme.accent : theme.fg_light) : theme.accent))
+                font.family: root.fontName
+                font.pixelSize: 10
+                font.bold: btn.accentFill || btn.selected
+            }
+
+            AposIcon {
+                visible: btn.trailingIcon !== ""
+                name: btn.trailingIcon
+                width: 11
+                height: 11
+                anchors.verticalCenter: parent.verticalCenter
+                color: btnText.color
+            }
         }
 
         MouseArea {
@@ -1208,7 +1683,7 @@ Scope {
             id: chipText
 
             anchors.centerIn: parent
-            text: "[p. " + chip.label + "]"
+            text: "[" + root.citationLabel(chip.label) + "]"
             color: theme.accent
             font.family: root.fontName
             font.pixelSize: 10
@@ -1236,7 +1711,6 @@ Scope {
 
                 required property var modelData
                 property bool isClosing: false
-                property bool shown: false
                 property bool grabReady: false
                 readonly property int chatW: 432
                 readonly property int previewW: Math.max(400, Math.min(620, Math.round(((modelData?.height || 800) - (theme.floatingMode ? 23 : 4)) * 0.6)))
@@ -1247,10 +1721,14 @@ Scope {
 
                 function openPopup() {
                     exitAnim.stop();
+                    // Already open: just reclaim focus instead of replaying
+                    // the slide (SUPER+N can be hit twice).
+                    if (root.open && !isClosing && grabReady) {
+                        composer.forceActiveFocus();
+                        return;
+                    }
                     isClosing = false;
                     root.open = true;
-                    shown = true;
-                    visible = true;
                     animX = cardW;
                     animOpacity = 0;
                     introAnim.restart();
@@ -1258,14 +1736,15 @@ Scope {
                     root.activeFlick = chatFlick;
                     root.activePageScroll = pageScroll;
                     root.gpuState = root.connected ? root.gpuState : "offline";
-                    root.pollGpu();
-                    root.warm();
-                    root.captureSelection(true);
-                    composer.forceActiveFocus();
+                    // Clipboard, GPU poll and warm-up are deliberately
+                    // deferred until the intro settles: spawning them on
+                    // the same frames as the slide is what made the open
+                    // stutter.
+                    openSettle.restart();
                 }
 
                 function closePopup() {
-                    if (isClosing)
+                    if (isClosing || !root.open)
                         return;
                     isClosing = true;
                     grabReady = false;
@@ -1274,13 +1753,16 @@ Scope {
                 }
 
                 screen: modelData
-                visible: shown && root.open && modelData?.name === root.focusScreen
+                // The surface stays mapped (empty mask, no keyboard focus)
+                // after the first frame so toggling never waits on a
+                // layer-shell map round trip. Content is what animates.
+                visible: modelData?.name === root.focusScreen
                 color: "transparent"
                 exclusionMode: PanelWindow.ExclusionMode.Ignore
-                focusable: true
+                focusable: root.open
                 WlrLayershell.namespace: theme.floatingMode ? "quickshell-attached-top" : "quickshell-attached"
                 WlrLayershell.layer: WlrLayer.Top
-                WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+                WlrLayershell.keyboardFocus: root.open && !win.isClosing ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
                 implicitWidth: cardW + 1
                 implicitHeight: cardH + 1
 
@@ -1297,16 +1779,20 @@ Scope {
                 }
 
                 mask: Region {
-                    item: cardViewport
+                    item: (root.open || win.isClosing) ? cardViewport : closedMask
                 }
 
                 Component.onCompleted: {
-                    if (root.open && modelData?.name === root.focusScreen)
+                    if (root.open && modelData?.name === root.focusScreen) {
                         openPopup();
+                    } else {
+                        animX = cardW;
+                        animOpacity = 0;
+                    }
                 }
 
                 onBackingWindowVisibleChanged: {
-                    if (backingWindowVisible) {
+                    if (backingWindowVisible && root.open) {
                         root.activeComposer = composer;
                         root.activeFlick = chatFlick;
                         root.activePageScroll = pageScroll;
@@ -1328,7 +1814,7 @@ Scope {
                     function onRequestToggle() {
                         if (modelData?.name !== root.focusScreen)
                             return;
-                        if (visible && !isClosing)
+                        if (root.open && !isClosing)
                             closePopup();
                         else
                             openPopup();
@@ -1341,7 +1827,7 @@ Scope {
                     // Arm only after the intro settles and the surface is
                     // mapped: arming cold makes the grab clear instantly
                     // (focus has not landed yet) and the drawer self-closes.
-                    active: win.visible && win.grabReady && !win.isClosing
+                    active: root.open && win.grabReady && !win.isClosing
                     windows: [win]
                     onCleared: win.closePopup()
                 }
@@ -1349,7 +1835,11 @@ Scope {
                 ParallelAnimation {
                     id: introAnim
 
-                    onFinished: win.grabReady = true
+                    onFinished: {
+                        win.grabReady = true;
+                        if (root.open)
+                            composer.forceActiveFocus();
+                    }
 
                     NumberAnimation {
                         target: win
@@ -1410,10 +1900,9 @@ Scope {
                     onStopped: {
                         if (!win.isClosing)
                             return;
-                        win.visible = false;
-                        win.shown = false;
                         win.isClosing = false;
                         root.open = false;
+                        win.grabReady = false;
                     }
 
                     NumberAnimation {
@@ -1433,6 +1922,16 @@ Scope {
                         duration: 120
                         easing.type: Easing.InCubic
                     }
+                }
+
+                // Zero-size input region used while the drawer is closed:
+                // the surface stays mapped for instant opens, but every
+                // click passes through to the desktop.
+                Item {
+                    id: closedMask
+
+                    width: 0
+                    height: 0
                 }
 
                 Item {
@@ -1501,7 +2000,7 @@ Scope {
 
                                                 required property var modelData
                                                 required property int index
-                                                readonly property bool isActive: root.activeBook && root.activeBook.id === modelData.id
+                                                readonly property bool isActive: (root.pendingBookId || (root.activeBook ? root.activeBook.id : 0)) === modelData.id
 
                                                 implicitWidth: tabText.implicitWidth + 16
                                                 implicitHeight: 22
@@ -1583,33 +2082,40 @@ Scope {
 
                                         Image {
                                             anchors.fill: parent
-                                            source: root.previewNonce > 0 && root.previewReady && root.previewReqOrd === root.previewOrd ? "file://" + (root.darkReader ? root.darkCachePath(root.previewOrd) : root.previewCachePath(root.previewOrd)) + "?v=" + root.previewNonce : ""
+                                            source: root.isPdfBook() && !root.previewTextMode && root.previewSource !== "" ? root.previewSource : ""
                                             fillMode: Image.PreserveAspectFit
                                             asynchronous: true
-                                            cache: false
+                                            cache: true
                                             smooth: true
-                                            visible: !root.previewTextMode && String(root.activeBook?.format || "").toLowerCase() === "pdf"
+                                            opacity: root.previewLoading ? 0.55 : 1
+                                            visible: !root.previewTextMode && root.isPdfBook()
+
+                                            Behavior on opacity {
+                                                NumberAnimation {
+                                                    duration: 120
+                                                }
+                                            }
                                         }
 
                                         Text {
                                             anchors.centerIn: parent
                                             width: parent.width - 32
                                             horizontalAlignment: Text.AlignHCenter
-                                            text: String(root.activeBook?.format || "").toLowerCase() !== "pdf" ? "no page image for " + String(root.activeBook?.format || "this format") + "\nopen it in your reader instead" : (root.previewFailed ? "page render unavailable" : "rendering page…")
+                                            text: root.previewFailed ? "page render unavailable" : "rendering page…"
                                             color: theme.secondary
                                             font.family: root.fontName
                                             font.pixelSize: 10
                                             lineHeightMode: Text.ProportionalHeight
                                             lineHeight: 1.4
                                             wrapMode: Text.Wrap
-                                            visible: !root.previewReady && !root.previewTextMode && String(root.activeBook?.format || "").toLowerCase() === "pdf"
+                                            visible: root.isPdfBook() && !root.previewTextMode && root.previewSource === ""
                                         }
 
                                         Controls.ScrollView {
                                             id: pageScroll
                                             anchors.fill: parent
                                             anchors.margins: 10
-                                            visible: root.previewTextMode || String(root.activeBook?.format || "").toLowerCase() !== "pdf"
+                                            visible: root.previewTextMode || !root.isPdfBook()
 
                                             TextEdit {
                                                 id: pageText
@@ -1620,11 +2126,18 @@ Scope {
                                                 wrapMode: TextEdit.Wrap
                                                 textFormat: String(root.activeBook?.format || "").toLowerCase() === "pdf" ? TextEdit.PlainText : TextEdit.RichText
                                                 text: root.previewText
+                                                opacity: root.previewTextLoading ? 0.4 : 1
                                                 color: theme.fg
                                                 selectionColor: theme.accent
                                                 selectedTextColor: theme.bg
                                                 font.family: String(root.activeBook?.format || "").toLowerCase() === "pdf" ? root.fontName : "Noto Serif"
                                                 font.pixelSize: String(root.activeBook?.format || "").toLowerCase() === "pdf" ? 11 : 14
+
+                                                Behavior on opacity {
+                                                    NumberAnimation {
+                                                        duration: 120
+                                                    }
+                                                }
 
                                                 Timer {
                                                     id: selTimer
@@ -1638,30 +2151,11 @@ Scope {
                                                 }
 
                                                 onSelectedTextChanged: selTimer.restart()
-                                            }
-                                        }
 
-                                        Rectangle {
-                                            visible: String(root.activeBook?.format || "").toLowerCase() === "pdf"
-                                            anchors {
-                                                left: parent.left
-                                                bottom: parent.bottom
-                                                margins: 8
-                                            }
-                                            width: previewTag.implicitWidth + 10
-                                            height: 18
-                                            color: Qt.alpha(theme.bg_dark, 0.85)
-                                            border.width: 1
-                                            border.color: Qt.alpha(theme.accent, 0.35)
-
-                                            Text {
-                                                id: previewTag
-
-                                                anchors.centerIn: parent
-                                                text: String(root.activeBook?.format || "").toLowerCase() === "pdf" ? ("PDF " + root.previewOrd + (root.previewOrd !== root.cursorOrd ? " · cursor p. " + root.cursorLabel : "")) : ("p. " + root.labelForOrd(root.previewOrd) + (root.previewOrd !== root.cursorOrd ? " · cursor p. " + root.cursorLabel : ""))
-                                                color: theme.fg_light
-                                                font.family: root.fontName
-                                                font.pixelSize: 9
+                                                onTextChanged: {
+                                                    if (pageScroll.contentItem)
+                                                        pageScroll.contentItem.contentY = 0;
+                                                }
                                             }
                                         }
                                     }
@@ -1676,7 +2170,7 @@ Scope {
                                     spacing: 6
 
                                     Text {
-                                        text: "[p. " + root.focusQuoteLabel + "]"
+                                        text: "[" + root.citationLabel(root.focusQuoteLabel) + "]"
                                         color: theme.accent
                                         font.family: root.fontName
                                         font.pixelSize: 10
@@ -1697,47 +2191,67 @@ Scope {
                                     }
                                 }
 
+                                // Reader navigation sits on the exact center
+                                // line of the preview column; only the arrows
+                                // move, the label never shifts them.
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Layout.leftMargin: 8
                                     Layout.rightMargin: 8
                                     Layout.topMargin: 6
-                                    spacing: 6
+                                    spacing: 8
 
-                                    TextButton {
-                                        label: "‹"
-                                        implicitWidth: 24
-                                        implicitHeight: 20
+                                    Item {
+                                        Layout.fillWidth: true
+                                    }
+
+                                    IconButton {
+                                        icon: "left"
+                                        implicitWidth: 26
+                                        implicitHeight: 22
                                         enabledState: root.cursorOrd > root.minOrd()
                                         onClicked: root.setCursor(root.cursorOrd - 1)
                                     }
 
-                                    Text {
-                                        text: "p. " + root.labelForOrd(root.previewOrd)
-                                        color: theme.accent
-                                        font.family: root.fontName
-                                        font.pixelSize: 12
-                                        font.bold: true
+                                    Column {
+                                        Layout.preferredWidth: 250
+                                        spacing: 1
+
+                                        Text {
+                                            width: parent.width
+                                            horizontalAlignment: Text.AlignHCenter
+                                            text: root.pageLabel(root.previewOrd)
+                                            color: theme.accent
+                                            font.family: root.fontName
+                                            font.pixelSize: 12
+                                            font.bold: true
+                                            elide: Text.ElideRight
+                                            maximumLineCount: 1
+                                        }
+
+                                        Text {
+                                            width: parent.width
+                                            horizontalAlignment: Text.AlignHCenter
+                                            visible: root.previewOrd !== root.cursorOrd
+                                            text: "cursor " + root.citationLabel(root.cursorLabel)
+                                            color: theme.secondary
+                                            font.family: root.fontName
+                                            font.pixelSize: 9
+                                            elide: Text.ElideRight
+                                            maximumLineCount: 1
+                                        }
                                     }
 
-                                    TextButton {
-                                        label: "›"
-                                        implicitWidth: 24
-                                        implicitHeight: 20
+                                    IconButton {
+                                        icon: "right"
+                                        implicitWidth: 26
+                                        implicitHeight: 22
                                         enabledState: root.cursorOrd < root.maxOrd()
                                         onClicked: root.setCursor(root.cursorOrd + 1)
                                     }
 
                                     Item {
                                         Layout.fillWidth: true
-                                    }
-
-                                    Text {
-                                        visible: root.previewOrd !== root.cursorOrd
-                                        text: "cursor p. " + root.cursorLabel
-                                        color: theme.secondary
-                                        font.family: root.fontName
-                                        font.pixelSize: 10
                                     }
                                 }
 
@@ -1783,25 +2297,34 @@ Scope {
                                                     Image {
                                                         anchors.fill: parent
                                                         anchors.margins: 2
-                                                        visible: String(root.activeBook?.format || "").toLowerCase() === "pdf"
-                                                        source: root.darkReader ? (root.thumbsDarkReady[modelData.ord] ? "file://" + root.thumbDarkPath(modelData.ord) : "") : (root.thumbsReady[modelData.ord] ? "file://" + root.thumbPath(modelData.ord) : "")
+                                                        visible: root.isPdfBook()
+                                                        source: {
+                                                            if (!root.isPdfBook())
+                                                                return "";
+                                                            var key = root.bookKey(root.activeBook.id, modelData.ord);
+                                                            return root.thumbsReady[key] ? "file://" + root.thumbPath(root.activeBook.id, modelData.ord) : "";
+                                                        }
                                                         fillMode: Image.PreserveAspectFit
                                                         asynchronous: true
-                                                        cache: false
+                                                        cache: true
                                                         smooth: true
                                                     }
 
                                                     Text {
-                                                        visible: String(root.activeBook?.format || "").toLowerCase() !== "pdf"
+                                                        visible: !root.isPdfBook()
                                                         anchors.centerIn: parent
-                                                        width: parent.width - 4
+                                                        width: parent.width - 6
                                                         horizontalAlignment: Text.AlignHCenter
-                                                        text: String(modelData.label || modelData.ord)
-                                                        color: thumbItem.isPreview ? theme.fg : theme.fg_light
+                                                        text: root.shortPageLabel(modelData.label || modelData.ord)
+                                                        color: thumbItem.isPreview ? theme.fg : (thumbItem.isCursor ? theme.accent : theme.fg_light)
                                                         font.family: root.fontName
                                                         font.pixelSize: 8
+                                                        font.bold: thumbItem.isCursor
+                                                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                                        maximumLineCount: 3
                                                         elide: Text.ElideRight
-                                                        maximumLineCount: 1
+                                                        lineHeightMode: Text.ProportionalHeight
+                                                        lineHeight: 1.05
                                                     }
 
                                                     Rectangle {
@@ -1893,7 +2416,9 @@ Scope {
 
                                     TextButton {
                                         visible: root.readerIsZathura
-                                        label: root.darkReader ? "dark \u2713" : "dark"
+                                        label: "dark"
+                                        icon: "contrast"
+                                        selected: root.darkReader
                                         plain: true
                                         implicitHeight: 20
                                         onClicked: {
@@ -1904,15 +2429,17 @@ Scope {
                                     }
 
                                     TextButton {
-                                        label: "open in reader ↗"
+                                        label: "open in reader"
+                                        icon: "external"
                                         plain: true
                                         implicitHeight: 20
                                         onClicked: root.openInReader()
                                     }
 
                                     TextButton {
-                                        visible: String(root.activeBook?.format || "").toLowerCase() === "pdf"
+                                        visible: root.isPdfBook()
                                         label: root.previewTextMode ? "page" : "text"
+                                        icon: root.previewTextMode ? "image" : "text"
                                         plain: true
                                         implicitHeight: 20
                                         onClicked: {
@@ -1968,7 +2495,8 @@ Scope {
                                     }
 
                                     TextButton {
-                                        label: "+ ingest"
+                                        label: "ingest"
+                                        icon: "plus"
                                         plain: true
                                         implicitHeight: 20
                                         enabledState: root.connected && !root.asking && root.ingestId === 0
@@ -1976,7 +2504,8 @@ Scope {
                                     }
 
                                     TextButton {
-                                        label: root.previewOpen ? "▾ hide page" : "▸ show page"
+                                        label: root.previewOpen ? "hide page" : "show page"
+                                        icon: root.previewOpen ? "down" : "up"
                                         plain: true
                                         implicitHeight: 20
                                         onClicked: {
@@ -1989,6 +2518,7 @@ Scope {
 
                                     TextButton {
                                         label: "new chat"
+                                        icon: "chat"
                                         plain: true
                                         implicitHeight: 20
                                         enabledState: !root.asking
@@ -2021,6 +2551,16 @@ Scope {
                                     contentWidth: width
                                     contentHeight: chatColumn.implicitHeight + 8
                                     boundsBehavior: Flickable.StopAtBounds
+                                    // A staged switch keeps the previous
+                                    // transcript on screen but faded until
+                                    // the new session lands.
+                                    opacity: root.chatBusy ? 0.45 : 1
+
+                                    Behavior on opacity {
+                                        NumberAnimation {
+                                            duration: 140
+                                        }
+                                    }
                                     onContentYChanged: {
                                         root.stickBottom = contentY >= contentHeight - height - 48;
                                     }
@@ -2141,7 +2681,7 @@ Scope {
 
                                                                 delegate: Chip {
                                                                     required property var modelData
-                                                                    label: root.normalizeLabel(modelData.label)
+                                                                    label: String(modelData.label || "")
                                                                     quote: modelData.quote || ""
                                                                     onClicked: root.jumpToLabel(modelData.label, modelData.quote || "")
                                                                 }
@@ -2200,21 +2740,37 @@ Scope {
                                                             }
 
                                                             Rectangle {
-                                                                implicitWidth: srcText.implicitWidth + 10
+                                                                implicitWidth: srcRow.implicitWidth + 10
                                                                 implicitHeight: 18
                                                                 radius: 0
                                                                 color: Qt.alpha(theme.accent, 0.1)
                                                                 border.width: 1
                                                                 border.color: Qt.alpha(theme.accent, 0.35)
 
-                                                                Text {
-                                                                    id: srcText
+                                                                Row {
+                                                                    id: srcRow
 
                                                                     anchors.centerIn: parent
-                                                                    text: msgItem.modelData.abstained ? "verbatim · low confidence" : (String(msgItem.modelData.source || "") === "llm" ? "✓ grounded" : String(msgItem.modelData.source || ""))
-                                                                    color: theme.accent
-                                                                    font.family: root.fontName
-                                                                    font.pixelSize: 9
+                                                                    spacing: 4
+
+                                                                    AposIcon {
+                                                                        anchors.verticalCenter: parent.verticalCenter
+                                                                        visible: !msgItem.modelData.abstained && String(msgItem.modelData.source || "") === "llm"
+                                                                        name: "check"
+                                                                        width: 10
+                                                                        height: 10
+                                                                        color: theme.accent
+                                                                    }
+
+                                                                    Text {
+                                                                        id: srcText
+
+                                                                        anchors.verticalCenter: parent.verticalCenter
+                                                                        text: msgItem.modelData.abstained ? "verbatim · low confidence" : (String(msgItem.modelData.source || "") === "llm" ? "grounded" : String(msgItem.modelData.source || ""))
+                                                                        color: theme.accent
+                                                                        font.family: root.fontName
+                                                                        font.pixelSize: 9
+                                                                    }
                                                                 }
                                                             }
 
@@ -2243,7 +2799,7 @@ Scope {
 
                                                             Text {
                                                                 width: parent.width - 13
-                                                                text: "Beyond your page — " + root.mdToHtml(String(liveCol.hint.signpost || ""), false)
+                                                                text: "Beyond your page: " + root.mdToHtml(String(liveCol.hint.signpost || ""), false)
                                                                 textFormat: Text.RichText
                                                                 onLinkActivated: link => Qt.openUrlExternally(link)
                                                                 color: theme.fg_light
@@ -2312,7 +2868,7 @@ Scope {
 
                                                                         delegate: Chip {
                                                                             required property var modelData
-                                                                            label: root.normalizeLabel(modelData.label)
+                                                                            label: String(modelData.label || "")
                                                                             quote: modelData.quote || ""
                                                                             onClicked: root.jumpToLabel(modelData.label, modelData.quote || "")
                                                                         }
@@ -2373,7 +2929,7 @@ Scope {
                                                             Text {
                                                                 visible: (msgItem.modelData.rejected || []).length > 0
                                                                 Layout.maximumWidth: parent.width * 0.62
-                                                                text: msgItem.modelData.rejected && root.rejectedOpenFor === msgItem.index ? msgItem.modelData.rejected.join(" · ") : (msgItem.modelData.rejected && msgItem.modelData.rejected.length > 0 ? msgItem.modelData.rejected.length + " unverified step" + (msgItem.modelData.rejected.length > 1 ? "s" : "") + " dropped — click" : "")
+                                                                text: msgItem.modelData.rejected && root.rejectedOpenFor === msgItem.index ? msgItem.modelData.rejected.join(" · ") : (msgItem.modelData.rejected && msgItem.modelData.rejected.length > 0 ? msgItem.modelData.rejected.length + " unverified step" + (msgItem.modelData.rejected.length > 1 ? "s" : "") + " dropped · click" : "")
                                                                 color: theme.error
                                                                 font.family: root.fontName
                                                                 font.pixelSize: 10
@@ -2394,7 +2950,8 @@ Scope {
 
                                                             TextButton {
                                                                 visible: msgItem.isLast && msgItem.modelData.level >= 0 && msgItem.modelData.level < 5
-                                                                label: msgItem.modelData.level >= 4 ? "show full answer" : "deeper hint → L" + (msgItem.modelData.level + 1)
+                                                                label: msgItem.modelData.level >= 4 ? "show full answer" : "deeper hint · L" + (msgItem.modelData.level + 1)
+                                                                trailingIcon: msgItem.modelData.level >= 4 ? "" : "up"
                                                                 implicitHeight: 20
                                                                 enabledState: !root.asking
                                                                 onClicked: root.escalate()
@@ -2582,11 +3139,17 @@ Scope {
                                             elide: Text.ElideRight
                                         }
 
-                                        Text {
-                                            text: "✕"
-                                            color: theme.fg_light
-                                            font.family: root.fontName
-                                            font.pixelSize: 11
+                                        Item {
+                                            implicitWidth: 18
+                                            implicitHeight: 18
+
+                                            AposIcon {
+                                                anchors.centerIn: parent
+                                                name: "close"
+                                                width: 11
+                                                height: 11
+                                                color: theme.fg_light
+                                            }
 
                                             MouseArea {
                                                 anchors.fill: parent
@@ -2671,6 +3234,7 @@ Scope {
 
                                         TextButton {
                                             label: "ask about highlighted passage"
+                                            icon: "passage"
                                             plain: true
                                             implicitHeight: 24
                                             enabledState: !root.asking
@@ -2685,8 +3249,9 @@ Scope {
                                         }
 
                                         TextButton {
-                                            label: root.asking ? "asking…" : "Ask →"
-                                            implicitWidth: 72
+                                            label: root.asking ? "asking…" : "Ask"
+                                            trailingIcon: root.asking ? "" : "send"
+                                            implicitWidth: 74
                                             implicitHeight: 24
                                             accentFill: true
                                             enabledState: !root.asking && root.activeBook !== null && (composer.text.trim() !== "" || root.pendingSelection !== "")
@@ -2773,7 +3338,9 @@ Scope {
         for (var li = 0; li < rawLines.length; li++) {
             var line = rawLines[li].replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
             var trimmed = line.trim();
-            if (isHistory && trimmed.startsWith("[p.")) {
+            if (isHistory && /^\s*\[[^\]]*·\s*"/.test(trimmed)) {
+                if (!root.isPdfBook())
+                    line = line.replace(/^(\s*)\[p\.\s+/i, "$1[");
                 outLines.push('<font color="' + secondaryHex + '">' + line + "</font>");
                 continue;
             }
@@ -2811,12 +3378,12 @@ Scope {
 
     function historyCitations(body) {
         var out = [];
-        var re = /\[p\.\s*([^\s·\]]+)(?:\s*·\s*"([^"]*)")?\]/g;
+        var re = /\[(.+?)\s*·\s*"([^"]*)"\]/g;
         var m;
         var guard = 0;
         while ((m = re.exec(body)) !== null && guard++ < 24) {
             out.push({
-                "label": m[1],
+                "label": m[1].trim(),
                 "quote": m[2] || ""
             });
         }
