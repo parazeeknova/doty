@@ -143,3 +143,8 @@ type = "fetch"
 # Bump the tag when lennette ships a new ported patch set.
 [inputs.lennette-private]
 url = "https://releases.itssingularity.com/nix/releases/v0.18.28-build.57.04ed100/lennette-hyprland-flake.tar.gz"
+
+[inputs.epic-games-launcher]
+url = "https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncher-x86_64.deb"
+type = "fixed"
+unpack = "file"

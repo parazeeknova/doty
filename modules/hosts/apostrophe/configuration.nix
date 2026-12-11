@@ -67,6 +67,10 @@
         llamaCuda = true;
       };
 
+      # Steam + Epic, with sub-feature defaults on. The GameScope session
+      # stays off because greetd autologin is hardwired to Hyprland.
+      apos.gaming.enable = true;
+
       # -- Boot --
       boot.loader.timeout = 0;
       boot.loader.systemd-boot.enable = false;
