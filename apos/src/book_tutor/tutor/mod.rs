@@ -380,21 +380,31 @@ impl LlamaServerRuntime {
             .first()
             .ok_or_else(|| anyhow!("tutor model missing after install"))?
             .clone();
+        let mut spawn_args: Vec<String> = vec![
+            "-m".into(),
+            model.to_string_lossy().into_owned(),
+            "--host".into(),
+            "127.0.0.1".into(),
+            "--port".into(),
+            self.port.to_string(),
+            "-c".into(),
+            if self.stage == "router" {
+                "8192"
+            } else {
+                "16384"
+            }
+            .into(),
+            "--n-gpu-layers".into(),
+            if self.stage == "router" { "0" } else { "99" }.into(),
+            "-np".into(),
+            "1".into(),
+        ];
+        if self.stage == "router" {
+            // background classifier: stay off the foreground path's cores
+            spawn_args.extend(["-t".into(), "4".into()]);
+        }
         let mut child = Command::new(&self.server_bin)
-            .args([
-                "-m",
-                &model.to_string_lossy(),
-                "--host",
-                "127.0.0.1",
-                "--port",
-                &self.port.to_string(),
-                "-c",
-                if self.stage == "router" { "8192" } else { "16384" },
-                "--n-gpu-layers",
-                "99",
-                "-np",
-                "1",
-            ])
+            .args(&spawn_args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

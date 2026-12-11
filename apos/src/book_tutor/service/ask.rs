@@ -277,10 +277,16 @@ impl App {
         });
 
         emit("generating", serde_json::json!({"level": level}));
-        let vram_low = !matches!(
-            self.cfg.runtime,
-            crate::book_tutor::service::RuntimeChoice::Extractive
-        ) && free_vram_mb().map_or(false, |free| free < 1200);
+        let tutor_loaded = {
+            let slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
+            slot.runtime.status() != "stopped"
+        };
+        let vram_low = !tutor_loaded
+            && !matches!(
+                self.cfg.runtime,
+                crate::book_tutor::service::RuntimeChoice::Extractive
+            )
+            && free_vram_mb().map_or(false, |free| free < 1200);
         if vram_low {
             tracing::warn!("free VRAM below 1200 MB; routing to extractive fallback");
         }

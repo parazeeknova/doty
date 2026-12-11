@@ -39,6 +39,35 @@ pub fn tokenize_query(query: &str) -> Vec<String> {
     terms
 }
 
+/// Rerank snippet windowed around the first query-term hit instead
+/// of the chunk head: decisive content (e.g. printf precision rules
+/// deep in §7.2) must be inside the pair the reranker scores.
+pub fn snippet_around(text: &str, terms: &[String], max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let lower = text.to_lowercase();
+    let pos = terms
+        .iter()
+        .filter(|t| t.len() >= 4)
+        .filter_map(|t| lower.find(t.as_str()))
+        .min()
+        .unwrap_or(0);
+    let start_target = pos.saturating_sub(max_chars / 3);
+    let mut start = 0usize;
+    for (i, _) in text.char_indices() {
+        if i > start_target {
+            break;
+        }
+        start = i;
+    }
+    let mut end = (start + max_chars).min(text.len());
+    while end > start && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[start..end].to_string()
+}
+
 /// Full candidate pipeline with reranker scores. `vectors` (dequantized,
 /// cached by the service) avoids a full child-table scan per query;
 /// when None the vectors are loaded via a text-free projection query.
@@ -111,7 +140,7 @@ pub fn hybrid_search_scored(
     let docs: Vec<String> = candidates
         .iter()
         .map(|c| {
-            let snippet: String = c.text.chars().take(700).collect();
+            let snippet = snippet_around(&c.text, &terms, 700);
             format!("{}\n{}", c.heading_path, snippet)
         })
         .collect();
@@ -183,11 +212,22 @@ pub fn partition(
     cursor_ord: u64,
     mut hits: Vec<ChunkRow>,
 ) -> Result<Partitioned> {
-    let (readable, _beyond): (Vec<_>, Vec<_>) =
+    let (readable, beyond): (Vec<_>, Vec<_>) =
         hits.drain(..).partition(|c| c.ord_end <= cursor_ord);
 
     let mut signposts = Vec::new();
     let mut seen_headings = HashSet::new();
+    // Relevant later sections first (from the ranked beyond-cursor
+    // hits), then merely-next headings as filler.
+    for chunk in &beyond {
+        let title = last_heading(&chunk.heading_path);
+        if !title.is_empty() && seen_headings.insert(title.clone()) {
+            signposts.push(format!("{} (from p. {})", title, chunk.label));
+        }
+        if signposts.len() >= 6 {
+            break;
+        }
+    }
     for (heading_path, label) in store.section_signposts(book_id, cursor_ord, 64)? {
         let title = last_heading(&heading_path);
         if !title.is_empty() && seen_headings.insert(title.clone()) {

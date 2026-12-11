@@ -720,6 +720,9 @@ impl App {
         {
             let store = self.store();
             for item in items {
+                if applied >= 3 {
+                    break; // cap: one turn evidences at most a few concepts
+                }
                 let Some(name) = item["concept"].as_str() else {
                     continue;
                 };
@@ -770,7 +773,10 @@ impl App {
     /// Post-turn update via the 0.8B router model (llama-server).
     /// Serialized with tutor generation through the GPU slot lock.
     pub fn post_turn_llm_update(&self, session_id: i64, book_id: i64) -> Result<usize> {
-        let _gpu = self.lock_gpu();
+        // NOTE: no GPU slot lock here — the router runs on CPU
+        // (stage="router" forces 0 GPU layers) as a background task;
+        // taking the GPU lock made post-turn block foreground
+        // generation for tens of seconds (measured 66s ask).
         let mut slot = self
             .router_runtime
             .lock()
