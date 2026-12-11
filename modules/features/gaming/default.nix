@@ -37,6 +37,8 @@
         protontricks = boolOption "Install protontricks for Steam so Proton games can run winetricks commands.";
         mangohud = boolOption "Install MangoHud; use it with a Steam launch option like `mangohud %command%`.";
         gamemode = boolOption "Install GameMode; use it with a Steam launch option like `gamemoderun %command%`.";
+        wine = boolOption "Install Wine for standalone use outside Steam and Bottles: wineWow64Packages.staging (new WoW64 mode, 32-bit and 64-bit prefixes on x86_64) plus winetricks. Staging carries the experimental patches games usually need; swap to wineWow64Packages.stable in this file for the conservative build.";
+        bottles = boolOption "Install Bottles with the NixOS warning popup removed, and with the same Wine and winetricks inside its FHS (extraPkgs) so prefix dependencies and custom runners work without downloading a second Wine.";
         gamescopeSession = lib.mkOption {
           type = lib.types.bool;
           default = false;
@@ -85,7 +87,26 @@
 
         environment.systemPackages =
           lib.optionals cfg.mangohud [ pkgs.mangohud ]
-          ++ lib.optionals cfg.epicGamesLauncher [ packages.epic-games-launcher ];
+          ++ lib.optionals cfg.epicGamesLauncher [ packages.epic-games-launcher ]
+          ++ lib.optionals cfg.wine [
+            pkgs.wineWow64Packages.staging
+            pkgs.winetricks
+          ]
+          ++ lib.optionals cfg.bottles [
+            (pkgs.bottles.override {
+              removeWarningPopup = true;
+              # Bottles is FHS-wrapped in nixpkgs but ships without Wine
+              # or winetricks inside it. Putting both on the FHS PATH
+              # lets Bottles use the system Wine as a custom runner and
+              # resolve prefix dependencies via winetricks. Its own
+              # downloadable runners (Caffe, GE-Proton) still work and
+              # are managed from Bottles preferences.
+              extraPkgs = p: [
+                p.wineWow64Packages.staging
+                p.winetricks
+              ];
+            })
+          ];
       };
     };
 }

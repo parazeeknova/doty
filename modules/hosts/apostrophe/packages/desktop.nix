@@ -165,7 +165,7 @@
         phototonic
         qbittorrent-enhanced
 
-        (bottles.override { removeWarningPopup = true; })
+        # Bottles lives in the gaming module (apos.gaming.bottles).
 
         # -- Multi Media --
         freetube
