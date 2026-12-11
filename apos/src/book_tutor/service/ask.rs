@@ -190,7 +190,8 @@ impl App {
                 .into_iter()
                 .map(|(c, _)| c)
                 .filter(|chunk| {
-                    chunk.kind != "figure"
+                    chunk.ord_start == chunk.ord_end
+                        && chunk.kind != "figure"
                         && !chunk.text.contains("[figure/diagram on this page:")
                         && !chunk.text.contains("\nTranscription:\n")
                 })

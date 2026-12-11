@@ -16,6 +16,7 @@ use crate::book_tutor::store::ChunkRow;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Citation {
     pub chunk_id: i64,
+    #[serde(default)]
     pub label: String,
     pub quote: String,
 }
@@ -383,6 +384,10 @@ mod tests {
             ..good.clone()
         };
         assert!(verify_hint(&bad_quote, &readable, &mut ConstGuard(0.9), 0.6).is_err());
+
+        let mut empty = good.clone();
+        empty.steps[0].citations[0].quote = "  ".into();
+        assert!(verify_hint(&empty, &readable, &mut ConstGuard(0.9), 0.6).is_err());
 
         let beyond_cursor = Hint {
             steps: vec![HintStep {

@@ -774,6 +774,58 @@ impl Store {
         Ok(())
     }
 
+    pub fn forget_mastery(&self, name: &str) -> Result<bool> {
+        let norm = name.trim().to_lowercase();
+        let tx = self.conn.unchecked_transaction()?;
+        let id: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM concepts WHERE name_norm = ?1",
+                [norm],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(id) = id else { return Ok(false) };
+        tx.execute("DELETE FROM bkt WHERE concept_id = ?1", [id])?;
+        tx.execute("DELETE FROM hint_state WHERE concept_id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM pending_checkpoints
+             WHERE EXISTS (SELECT 1 FROM json_each(concept_ids_json) WHERE value = ?1)",
+            [id],
+        )?;
+        tx.execute(
+            "DELETE FROM events WHERE concept_id = ?1
+             AND kind IN ('mastery.assess', 'mastery.auto', 'memory.post_turn')",
+            [id],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn due_reviews(&self, book_id: i64) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "WITH review AS (
+                SELECT c.name, bc.introduced_label AS label,
+                    COALESCE(b.p_known, 0) AS mastery,
+                    COALESCE(
+                        julianday((SELECT max(e.ts) FROM events e WHERE e.concept_id = c.id
+                            AND e.kind IN ('mastery.assess', 'mastery.auto'))),
+                        julianday(books.imported_at)
+                    ) + CASE WHEN b.p_known >= 0.85 THEN 14
+                             WHEN b.p_known >= 0.65 THEN 7
+                             WHEN b.p_known >= 0.4 THEN 3 ELSE 1 END AS due
+                FROM book_concepts bc
+                JOIN books ON books.id = bc.book_id
+                JOIN concepts c ON c.id = bc.concept_id
+                LEFT JOIN bkt b ON b.concept_id = c.id
+                WHERE bc.book_id = ?1 AND bc.introduced_ord BETWEEN 1 AND books.current_ord
+            )
+            SELECT name, label FROM review WHERE due <= julianday('now')
+            ORDER BY due, mastery, name LIMIT 12",
+        )?;
+        let rows = stmt.query_map([book_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn add_prereq(&self, concept_id: i64, prereq_id: i64, source: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO concept_edges (concept_id, prereq_id, source) VALUES (?1, ?2, ?3)
@@ -1204,7 +1256,7 @@ impl Store {
     }
     pub fn edit_message(&self, message_id: i64, body: &str) -> Result<()> {
         let affected = self.conn.execute(
-            "UPDATE messages SET body = ?2 WHERE id = ?1",
+            "UPDATE messages SET body = ?2, citations_json = '[]', hint_level = NULL WHERE id = ?1",
             params![message_id, body],
         )?;
         if affected == 0 {
@@ -1284,7 +1336,8 @@ impl Store {
         use crate::book_tutor::tutor::verify::Citation;
 
         let mut result = Vec::new();
-        for (message_id, _, role, _, body) in self.search_messages(Some(book_id), question, 12)? {
+        let query = crate::book_tutor::retrieve::tokenize_query(question).join(" ");
+        for (message_id, _, role, _, body) in self.search_messages(Some(book_id), &query, 16)? {
             if role != "assistant" {
                 continue;
             }
@@ -1674,6 +1727,37 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_queue_uses_attempts_and_respects_reading_position() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::open(&dir.path().join("library.db"))?;
+        let book = store.upsert_book("Book", "", "pdf", "book.pdf", "hash", true)?;
+        store.replace_content(book, &[(1, "1".into()), (2, "2".into())], &[], &[])?;
+        store.conn.execute(
+            "UPDATE books SET imported_at = '2000-01-01' WHERE id = ?1",
+            [book],
+        )?;
+        let readable = store.ensure_concept("Replication")?;
+        let future = store.ensure_concept("Consensus")?;
+        store.link_book_concept(book, readable, 1, "1")?;
+        store.link_book_concept(book, future, 2, "2")?;
+        assert_eq!(
+            store.due_reviews(book)?,
+            vec![("Replication".into(), "1".into())]
+        );
+        store.record_event("mastery.assess", Some(book), Some(readable), "{}")?;
+        assert!(store.due_reviews(book)?.is_empty());
+        store.set_cursor(book, 2)?;
+        assert_eq!(
+            store.due_reviews(book)?,
+            vec![("Consensus".into(), "2".into())]
+        );
+        store.set_bkt(readable, 0.9, 3)?;
+        assert!(store.forget_mastery("Replication")?);
+        assert_eq!(store.get_bkt(readable)?.1, 0);
+        Ok(())
+    }
 
     #[test]
     fn delete_chat_removes_its_messages_and_search_index_for_the_owner_book() -> Result<()> {

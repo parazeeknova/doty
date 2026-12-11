@@ -51,6 +51,8 @@ Usage:
   apos-book memory <id>                  render MASTER_MEMORY.md
   apos-book pref list | pref set <k> <v>
   apos-book assess <concept…> --correct|--wrong [--book N]
+  apos-book forget-mastery <id> <concept…>
+  apos-book review <id>                  list concepts due for review
   apos-book concepts <id>          [--json on books/search/ask]
   apos-book extract-concepts <id>  LLM concept extraction for a book
   apos-book bench <id> [--samples N] [--json]  throughput + recall self-benchmark
@@ -469,6 +471,34 @@ fn real_main() -> Result<()> {
                         println!("{key} = {}", prefs[key]);
                     }
                 }
+            }
+            Ok(())
+        }
+        "forget-mastery" => {
+            let id = args
+                .first()
+                .ok_or_else(|| anyhow!("book ID required"))?
+                .parse::<i64>()?;
+            let concept = args[1..].join(" ");
+            ensure!(!concept.trim().is_empty(), "concept name required");
+            ensure!(
+                open_app()?.forget_mastery(id, &concept)?,
+                "unknown concept {concept}"
+            );
+            println!("Cleared learner mastery for {concept} across books.");
+            Ok(())
+        }
+        "review" => {
+            let id = args
+                .first()
+                .ok_or_else(|| anyhow!("book ID required"))?
+                .parse::<i64>()?;
+            let reviews = open_app()?.review_queue(id)?;
+            if reviews.is_empty() {
+                println!("No concepts are due for review.");
+            }
+            for (concept, label) in reviews {
+                println!("{concept} [{label}]");
             }
             Ok(())
         }

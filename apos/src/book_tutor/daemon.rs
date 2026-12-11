@@ -421,6 +421,15 @@ pub fn dispatch_progress(
                 let (ord, label) = app.cursor(book_id)?;
                 Ok(json!({"ord": ord, "label": label}))
             }
+            "book.reviews" => {
+                let book_id = param_i64(params, "book_id")?;
+                Ok(json!(
+                    app.review_queue(book_id)?
+                        .into_iter()
+                        .map(|(concept, label)| { json!({"concept": concept, "label": label}) })
+                        .collect::<Vec<_>>()
+                ))
+            }
             "chat.ask" => {
                 let book_id = param_i64(params, "book_id")?;
                 let session_id = params.get("session_id").and_then(Value::as_i64);

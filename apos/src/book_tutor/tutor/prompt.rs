@@ -61,7 +61,6 @@ pub fn hint_schema() -> Value {
         "additionalProperties": false,
         "properties": {
             "level_used": {"type": "integer", "minimum": 0, "maximum": 5},
-            "signpost": {"type": ["string", "null"]},
             "steps": {
                 "type": "array",
                 "items": {
@@ -75,20 +74,17 @@ pub fn hint_schema() -> Value {
                             "minItems": 1,
                             "items": {
                                 "type": "object",
-                                "required": ["chunk_id", "label", "quote"],
+                                "required": ["chunk_id", "quote"],
                                 "additionalProperties": false,
                                 "properties": {
                                     "chunk_id": {"type": "integer"},
-                                    "label": {"type": "string"},
                                     "quote": {"type": "string"}
                                 }
                             }
                         }
                     }
                 }
-            },
-            "checkpoint_question": {"type": ["string", "null"]},
-            "concepts": {"type": "array", "items": {"type": "string"}}
+            }
         }
     })
 }
@@ -161,13 +157,13 @@ pub fn fit_passages<'a>(chunks: &'a [ChunkRow], budget: usize) -> Vec<&'a ChunkR
 pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
     let system = format!(
         "You are a strict book tutor for \"{}\". You teach ONLY from the readable chunks supplied below; they are the entire allowed ground truth for this answer. Rules:\n\
-- Every step must cite at least one supplied chunk by its exact chunk_id and location label, quoting a verbatim substring of that chunk.\n\
+- Every step must cite at least one supplied chunk by its chunk_id. Copy a complete sentence or contiguous lines that directly support the step.\n\
 - Step text contains ONLY paraphrase of the cited chunk content, 1-2 sentences. Never mention chunk ids, page numbers, or phrases like 'as stated in...' inside step text; locations belong only in citations.\n\
 - In step text, use Markdown **bold** for key terms, *italics* for emphasis, and inline `code` for identifiers when useful. Keep citation quotes verbatim and put them only in the citations field.\n\
-- Never use knowledge beyond the supplied chunks. If the topic is covered later in the book, set signpost to that later location and teach only the prerequisite material already read.\n\
+- Use only the supplied passages. Return an empty list of steps if the passages do not answer the question.\n\
 - Hint level {} of 5: {}\n\
 - Domain mode: {}.\n\
-- Short, concrete steps. No filler. End with one checkpoint_question unless level is 5.\n\
+- Keep each step short and concrete. The tutor adds the checkpoint.\n\
 - Respond with ONLY the JSON object matching the schema.",
         ctx.book_title,
         ctx.level,

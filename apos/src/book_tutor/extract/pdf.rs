@@ -153,7 +153,6 @@ impl PdfExtractor {
     fn render_figure_page(
         &self,
         page: &pdfium_render::prelude::PdfPage<'_>,
-        _source: &Path,
         ord: u64,
     ) -> Option<PathBuf> {
         use pdfium_render::prelude::*;
@@ -169,15 +168,14 @@ impl PdfExtractor {
             .use_grayscale_rendering(true);
         let bitmap = page.render_with_config(&config).ok()?;
         let image = bitmap.as_image().ok()?;
-        // JPEG explicitly: the unified image build may lack a PNG encoder
-        if image
+        // Publish only a complete JPEG. An interrupted render must not
+        // leave an apparently valid cache entry for OCR or transcription.
+        let temporary = tempfile::NamedTempFile::new_in(dir).ok()?;
+        image
             .into_rgb8()
-            .save_with_format(&out, image::ImageFormat::Jpeg)
-            .is_err()
-        {
-            let _ = std::fs::remove_file(&out);
-            return None;
-        }
+            .save_with_format(temporary.path(), image::ImageFormat::Jpeg)
+            .ok()?;
+        temporary.persist(&out).ok()?;
         Some(out)
     }
 
@@ -253,7 +251,7 @@ impl PdfExtractor {
             let needs_ocr = text_chars < 40 && (images > 0 || forms > 0 || paths > 40);
             if has_figure || needs_ocr {
                 let ord = i as u64 + 1;
-                let rendered = self.render_figure_page(&page, path, ord);
+                let rendered = self.render_figure_page(&page, ord);
                 if needs_ocr {
                     match rendered.as_deref().map(recognize_page).transpose() {
                         Ok(Some(text)) if !text.is_empty() => ocr_pages.push((ord, text)),

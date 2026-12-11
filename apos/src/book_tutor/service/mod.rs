@@ -607,6 +607,22 @@ impl App {
         Ok((book.current_ord, label))
     }
 
+    pub fn forget_mastery(&self, book_id: i64, concept: &str) -> Result<bool> {
+        let found = {
+            let store = self.store();
+            store.get_book(book_id)?;
+            store.forget_mastery(concept)?
+        };
+        if found {
+            self.refresh_memory(book_id)?;
+        }
+        Ok(found)
+    }
+
+    pub fn review_queue(&self, book_id: i64) -> Result<Vec<(String, String)>> {
+        self.store().due_reviews(book_id)
+    }
+
     pub fn assess(
         &self,
         concept_name: &str,
@@ -617,8 +633,13 @@ impl App {
         let (p_known, status) = {
             let store = self.store();
             let concept_id = store.ensure_concept(concept_name)?;
-            if let Some(book_id) = book_id {
-                let _ = store.link_book_concept(book_id, concept_id, 0, "");
+            if let Some(book_id) = book_id
+                && !store
+                    .book_concepts(book_id)?
+                    .iter()
+                    .any(|concept| concept.id == concept_id)
+            {
+                store.link_book_concept(book_id, concept_id, 0, "")?;
             }
             let (stored_p, observations) = store.get_bkt(concept_id)?;
             let mut state = BktState::from_stored(stored_p, observations, &params);

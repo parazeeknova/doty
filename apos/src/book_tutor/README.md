@@ -16,7 +16,7 @@
 2. **Retrieve** combines FTS5, EmbeddingGemma and Ettin. It ranks readable passages separately from future ones. Future passages contribute only location metadata, and the literature policy suppresses future headings.
 3. **Teach** starts with a guided question and a page reference. Higher levels use book evidence for longer hints. Use `apos-book ask <id> --override <question>` to request a full worked answer.
 4. **Verify** checks citations against readable passages and scores generated claims against their quotes. The daemon sends progress events and returns the reviewed answer once it is ready. If retrieval or verification fails, the tutor can say it found insufficient evidence. Explicit extractive mode returns book excerpts.
-5. **Remember** uses local chats, relevant earlier explanations, preferences and concept mastery to assemble context. SQLite remains authoritative and generates `MASTER_MEMORY.md`.
+5. **Remember** uses local chats, relevant earlier explanations, preferences and concept mastery to assemble context. SQLite remains authoritative and generates `MASTER_MEMORY.md`. Use `apos-book review <id>` to see concepts due for review from the pages you have read. Use `apos-book assess` to record a correction and `apos-book forget-mastery <id> <concept>` to clear that concept’s mastery across books. The book ID selects the book used to regenerate the memory file.
 
 Reindex an older book with `apos-book ingest <path> --force` to enable the new embedding prefixes, token-aware chunking, and figure cache paths. The indexer preserves the reading cursor when its anchor still exists. A scan can contain OCR errors. Check the source image for exact wording.
 
