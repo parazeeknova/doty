@@ -4,6 +4,8 @@
     { pkgs, buildApos, ... }:
     {
       packages.apos-book = pkgs.callPackage ./_packages/package.nix { inherit buildApos; };
+      # NOTE: cudaComputeCap is a package-level arg (below) because the
+      # perSystem packages cannot see the host module options.
       packages.apos-book-cuda = pkgs.callPackage ./_packages/package.nix {
         inherit buildApos;
         llamaCuda = true;
@@ -29,6 +31,11 @@
     {
       options.apos.bookTutor = {
         enable = lib.mkEnableOption "the local book tutor daemon";
+        user = lib.mkOption {
+          type = lib.types.str;
+          default = "parazeeknova";
+          description = "User whose home-manager profile gets the daemon service and CLI. Matches the flake's single-user convention; override when reusing the module elsewhere.";
+        };
         runtime = lib.mkOption {
           type = lib.types.enum [
             "llama-server"
@@ -60,7 +67,7 @@
           llamaCuda = cfg.llamaCuda;
         };
 
-        home-manager.users.parazeeknova = {
+        home-manager.users.${cfg.user} = {
           home.packages = [ aposBook ];
           systemd.user.services.apos-book = {
             Unit = {

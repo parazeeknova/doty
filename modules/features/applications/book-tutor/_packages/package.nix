@@ -13,6 +13,10 @@
   llamaCuda ? false,
   mistralrsSupport ? false,
   mistralrsCuda ? false,
+  # CUDA compute capability for the mistral.rs CUDA build
+  # (75 = GTX 1660, 86 = RTX 3060, 89 = RTX 4070, 90 = H100).
+  # Only used when mistralrsCuda = true.
+  cudaComputeCap ? "86",
 }:
 let
   llamaServerPkg = if llamaCuda then llama-cpp.override { cudaSupport = true; } else llama-cpp;
@@ -64,7 +68,7 @@ buildApos {
     + lib.optionalString mistralrsCuda ''
       export CUDA_PATH="${pkgs.cudaPackages_12_8.cuda_nvcc}"
       export NVCC="${pkgs.cudaPackages_12_8.cuda_nvcc}/bin/nvcc"
-      export CUDA_COMPUTE_CAP="86"
+      export CUDA_COMPUTE_CAP="${cudaComputeCap}"
       export CPATH="${lib.getDev pkgs.cudaPackages_12_8.cuda_cudart}/include:${lib.getDev pkgs.cudaPackages_12_8.cuda_cccl}/include"
     '';
 
