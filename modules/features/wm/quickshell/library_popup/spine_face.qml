@@ -28,7 +28,7 @@ Item {
         Column {
             anchors.centerIn: parent
             width: parent.width
-            spacing: 1
+            spacing: 5
 
             Text {
                 width: parent.width
@@ -180,7 +180,7 @@ Item {
 
         SpineText {
             visible: root.look.style !== "label"
-            width: root.height - 18
+            width: root.height - 30
             height: root.width
             anchors.centerIn: parent
             rotation: root.flipText ? -90 : 90
