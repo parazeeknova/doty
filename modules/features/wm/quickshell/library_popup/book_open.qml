@@ -41,8 +41,8 @@ Item {
     property bool isOpen: false
 
     readonly property real startZ: -170
-    readonly property real coverW: Math.max(120, Math.min(215, root.width * 0.3, root.height * 0.44))
-    readonly property real coverH: coverW * 1.42
+    readonly property real coverH: Math.max(190, Math.min(430, root.height * 0.8))
+    readonly property real coverW: Math.min(coverH / 1.42, root.width * 0.42)
     readonly property real thick: look ? Math.max(16, Math.min(58, look.w / look.h * coverH)) : 28
     readonly property real fovDeg: 2 * Math.atan(root.height / 2000) * 180 / Math.PI
     readonly property string ink: look ? (look.style === "foil" ? "#ecd391" : look.fg) : "#f6efe2"
@@ -82,6 +82,9 @@ Item {
         visible = true;
         isOpen = true;
         busy = true;
+        // Force texture re-capture after bindings settle: sourceItem
+        // snapshots can freeze on the pre-book (dummy) frame.
+        recaptureTimer.restart();
         openAnim.restart();
     }
 
@@ -93,6 +96,21 @@ Item {
     }
 
     visible: false
+
+    Timer {
+        id: recaptureTimer
+        interval: 80
+        onTriggered: {
+            coverTex.sourceItem = null;
+            coverTex.sourceItem = coverTexItem;
+            spineTex.sourceItem = null;
+            spineTex.sourceItem = spineTexItem;
+            endpaperTex.sourceItem = null;
+            endpaperTex.sourceItem = endpaperTexItem;
+            insideTex.sourceItem = null;
+            insideTex.sourceItem = insideTexItem;
+        }
+    }
 
     MouseArea {
         anchors.fill: parent
@@ -127,49 +145,104 @@ Item {
         Rectangle {
             anchors.fill: parent
             color: root.look ? root.look.color : "#5d5a55"
-            visible: !(root.book && root.book.cover)
+        }
 
-            Text {
-                x: 30
-                y: 28
-                text: root.book ? root.book.category : ""
-                color: root.ink
-                opacity: 0.8
-                font.family: "FiraCode Nerd Font"
-                font.pixelSize: 20
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 16
+            color: "transparent"
+            border.width: 2
+            border.color: Qt.alpha(root.ink, 0.55)
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 23
+            color: "transparent"
+            border.width: 1
+            border.color: Qt.alpha(root.ink, 0.4)
+        }
+
+        // Matted first-page artwork, or a typographic plate when none exists.
+        Item {
+            x: 36
+            y: 34
+            width: parent.width - 72
+            height: 300
+
+            Rectangle {
+                anchors.fill: parent
+                color: "#efe8d8"
             }
 
-            Text {
-                x: 30
-                y: 90
-                width: parent.width - 60
-                text: root.book ? root.book.title : ""
-                color: root.ink
-                font.family: "Noto Serif"
-                font.pixelSize: 44
-                wrapMode: Text.Wrap
-                maximumLineCount: 6
+            Image {
+                anchors.fill: parent
+                anchors.margins: 10
+                source: root.book && root.book.cover ? "file://" + root.book.cover : ""
+                asynchronous: false
+                fillMode: Image.PreserveAspectFit
+                smooth: true
             }
 
-            Text {
-                x: 30
-                y: parent.height - 64
-                width: parent.width - 60
-                text: root.book ? root.book.author : ""
-                color: root.ink
-                opacity: 0.85
-                font.family: "FiraCode Nerd Font"
-                font.pixelSize: 20
-                elide: Text.ElideRight
+            Column {
+                anchors.centerIn: parent
+                width: parent.width * 0.8
+                spacing: 12
+                visible: !(root.book && root.book.cover)
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: root.book ? root.book.category : ""
+                    color: "#8a7c62"
+                    font.family: "FiraCode Nerd Font"
+                    font.pixelSize: 20
+                }
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: root.book ? root.book.title : ""
+                    color: "#4a4234"
+                    font.family: "Noto Serif"
+                    font.pixelSize: 40
+                    wrapMode: Text.Wrap
+                }
             }
         }
 
-        Image {
-            anchors.fill: parent
-            visible: root.book && root.book.cover
-            source: root.book && root.book.cover ? "file://" + root.book.cover : ""
-            fillMode: Image.PreserveAspectCrop
-            smooth: true
+        Text {
+            x: 30
+            y: 362
+            text: root.book && root.book.cover ? root.book.category : ""
+            color: root.ink
+            opacity: 0.85
+            font.family: "FiraCode Nerd Font"
+            font.pixelSize: 20
+        }
+
+        Text {
+            x: 30
+            y: 396
+            width: parent.width - 60
+            text: root.book && root.book.cover ? root.book.title : ""
+            color: root.ink
+            font.family: "Noto Serif"
+            font.pixelSize: 46
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
+        }
+
+        Text {
+            x: 30
+            y: parent.height - 62
+            width: parent.width - 60
+            text: root.book ? root.book.author : ""
+            color: root.ink
+            opacity: 0.9
+            font.family: "FiraCode Nerd Font"
+            font.pixelSize: 22
+            elide: Text.ElideRight
         }
     }
 
@@ -180,12 +253,12 @@ Item {
         visible: false
         layer.enabled: true
 
-        // Blank page: the 2D details overlay carries the text on this side.
+        // Dark reading page: the 2D details overlay carries the text.
         Rectangle {
             anchors.fill: parent
-            color: "#ece3cb"
+            color: root.themeObj.bg_dark
             border.width: 2
-            border.color: "#b49c72"
+            border.color: Qt.alpha(root.themeObj.fg, 0.25)
         }
     }
 
@@ -200,59 +273,84 @@ Item {
 
         Rectangle {
             anchors.fill: parent
-            color: "#e2d5b8"
-            border.width: 2
-            border.color: "#a8905f"
+            color: "#e7ddc4"
+        }
+
+        Canvas {
+            anchors.fill: parent
+            Component.onCompleted: requestPaint()
+
+            onPaint: {
+                const ctx = getContext("2d");
+                ctx.fillStyle = "rgba(122,102,66,0.16)";
+                for (let y = 8; y < height; y += 16) {
+                    for (let x = 8; x < width; x += 16) {
+                        ctx.beginPath();
+                        ctx.arc(x, y, 1.6, 0, 6.2832);
+                        ctx.fill();
+                    }
+                }
+            }
         }
 
         Rectangle {
-            anchors.fill: parent
-            anchors.margins: 18
-            color: "transparent"
-            border.width: 1
-            border.color: "#a8905f"
-        }
-
-        Column {
             anchors.centerIn: parent
-            width: parent.width * 0.72
-            spacing: 20
+            width: parent.width * 0.8
+            height: parent.height * 0.44
+            color: "#f4eedd"
+            border.width: 2
+            border.color: "#a8905f"
 
-            Text {
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                text: root.book ? root.book.category : ""
-                color: "#8a7c62"
-                font.family: "FiraCode Nerd Font"
-                font.pixelSize: 26
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 10
+                color: "transparent"
+                border.width: 1
+                border.color: "#a8905f"
             }
 
-            Text {
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                text: root.book ? root.book.title : ""
-                color: "#6a5c42"
-                font.family: "Noto Serif"
-                font.pixelSize: 54
-                wrapMode: Text.Wrap
-            }
+            Column {
+                anchors.centerIn: parent
+                width: parent.width * 0.86
+                spacing: 14
 
-            Text {
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                visible: root.book && root.book.author !== ""
-                text: root.book ? root.book.author : ""
-                color: "#7a6c54"
-                font.family: "FiraCode Nerd Font"
-                font.pixelSize: 24
-            }
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: root.book ? root.book.category : ""
+                    color: "#8a7c62"
+                    font.family: "FiraCode Nerd Font"
+                    font.pixelSize: 20
+                }
 
-            Text {
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                text: "◆"
-                color: "#a8905f"
-                font.pixelSize: 20
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: root.book ? root.book.title : ""
+                    color: "#6a5c42"
+                    font.family: "Noto Serif"
+                    font.pixelSize: 32
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                }
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    visible: root.book && root.book.author !== ""
+                    text: root.book ? root.book.author : ""
+                    color: "#7a6c54"
+                    font.family: "FiraCode Nerd Font"
+                    font.pixelSize: 19
+                }
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "◆"
+                    color: "#a8905f"
+                    font.pixelSize: 16
+                }
             }
         }
     }
@@ -468,7 +566,7 @@ Item {
 
             Text {
                 text: root.book ? root.book.category : ""
-                color: "#7a6a4f"
+                color: "#c9b896"
                 font.family: "FiraCode Nerd Font"
                 font.pixelSize: 11
             }
@@ -476,9 +574,9 @@ Item {
             Text {
                 width: parent.width
                 text: root.book ? root.book.title : ""
-                color: "#26221c"
+                color: "#f2ead8"
                 font.family: "Noto Serif"
-                font.pixelSize: root.coverW > 170 ? 21 : 17
+                font.pixelSize: root.coverW > 170 ? 21 : 14
                 wrapMode: Text.Wrap
                 maximumLineCount: 4
             }
@@ -487,7 +585,7 @@ Item {
                 visible: root.book && root.book.author !== ""
                 width: parent.width
                 text: root.book ? root.book.author : ""
-                color: "#5a5040"
+                color: "#d8cdb2"
                 font.family: "FiraCode Nerd Font"
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
@@ -496,30 +594,43 @@ Item {
             Text {
                 width: parent.width
                 text: root.book ? ((root.book.pages > 0 ? root.book.pages + " pages" : "pages unknown") + " · " + Look.humanSize(root.book.sizeBytes) + " · " + root.book.path) : ""
-                color: "#8a7c62"
+                color: "#9a8f78"
                 font.family: "FiraCode Nerd Font"
                 font.pixelSize: 11
                 elide: Text.ElideRight
             }
         }
 
-        Row {
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: buttons.top
+            anchors.bottomMargin: 14
+            height: 1
+            color: Qt.alpha(root.themeObj.fg, 0.18)
+        }
+
+        Item {
             id: buttons
             anchors.left: parent.left
+            anchors.right: parent.right
             anchors.bottom: parent.bottom
-            spacing: 8
+            height: 32
 
             Rectangle {
-                width: root.coverW > 170 ? 76 : 58
-                height: 26
-                color: root.themeObj.accent
+                anchors.left: parent.left
+                anchors.bottom: parent.bottom
+                width: parent.width * 0.62
+                height: 32
+                radius: 6
+                color: "#ece3cb"
 
                 Text {
                     anchors.centerIn: parent
-                    text: "Read"
-                    color: root.themeObj.bg
+                    text: root.coverW > 160 ? "Start reading" : "Read"
+                    color: "#26221c"
                     font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 12
+                    font.pixelSize: 11
                     font.bold: true
                 }
 
@@ -535,15 +646,18 @@ Item {
             }
 
             Item {
-                width: root.coverW > 170 ? 76 : 58
-                height: 26
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                width: parent.width * 0.34
+                height: 32
 
                 Text {
-                    anchors.centerIn: parent
-                    text: "Close"
-                    color: closeMouse.containsMouse ? "#26221c" : "#6a5f4a"
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.coverW > 160 ? "Put it back" : "Close"
+                    color: closeMouse.containsMouse ? "#f2ead8" : "#b8ab8d"
                     font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 12
+                    font.pixelSize: 11
                 }
 
                 MouseArea {
@@ -612,14 +726,14 @@ Item {
             NumberAnimation {
                 target: root
                 property: "bookRotY"
-                to: -24
+                to: 30
                 duration: 720
                 easing.type: Easing.InOutCubic
             }
             NumberAnimation {
                 target: root
                 property: "bookRotX"
-                to: -4
+                to: -6
                 duration: 720
                 easing.type: Easing.InOutCubic
             }
@@ -636,14 +750,14 @@ Item {
             NumberAnimation {
                 target: root
                 property: "bookRotY"
-                to: -14
+                to: 22
                 duration: 240
                 easing.type: Easing.OutCubic
             }
             NumberAnimation {
                 target: root
                 property: "bookRotX"
-                to: 6
+                to: -5
                 duration: 240
                 easing.type: Easing.OutCubic
             }
@@ -664,7 +778,7 @@ Item {
         }
 
         PauseAnimation {
-            duration: 200
+            duration: 350
         }
 
         ParallelAnimation {
@@ -672,6 +786,20 @@ Item {
                 target: root
                 property: "bookX"
                 to: root.coverW * 0.5
+                duration: 640
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookRotY"
+                to: 0
+                duration: 640
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookRotX"
+                to: 0
                 duration: 640
                 easing.type: Easing.InOutCubic
             }
@@ -719,6 +847,20 @@ Item {
                 property: "detailsOpacity"
                 to: 0
                 duration: 180
+            }
+            NumberAnimation {
+                target: root
+                property: "bookRotY"
+                to: 22
+                duration: 520
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookRotX"
+                to: -5
+                duration: 520
+                easing.type: Easing.InOutCubic
             }
 
             SequentialAnimation {
