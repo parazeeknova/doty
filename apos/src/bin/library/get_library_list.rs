@@ -247,7 +247,7 @@ fn xml_text(xml: &str, tag: &str) -> String {
     let Some(end) = xml[text_start..].find(&close) else {
         return String::new();
     };
-    clean_title(&xml[text_start..text_start + end])
+    clean_title(&decode_entities(&xml[text_start..text_start + end]))
 }
 
 fn xml_attr(tag: &str, attr: &str) -> String {
@@ -454,7 +454,7 @@ fn epub_info(
     (title, author, pages, minutes, cover, cover_color)
 }
 
-fn filename_title(path: &Path) -> String {
+fn filename_parts(path: &Path) -> (String, String) {
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -463,12 +463,18 @@ fn filename_title(path: &Path) -> String {
         .chars()
         .map(|c| if c == '_' || c == '-' { ' ' } else { c })
         .collect();
-    let title = clean_title(&spaced);
-    if title.is_empty() {
-        "Untitled".to_string()
-    } else {
-        title
+    let full = clean_title(&spaced);
+    if full.ends_with(')') {
+        if let Some(open) = full.rfind('(') {
+            let inside = full[open + 1..full.len() - 1].trim();
+            let is_year = inside.len() == 4 && inside.chars().all(|c| c.is_ascii_digit());
+            let has_alpha = inside.chars().any(|c| c.is_alphabetic());
+            if !inside.is_empty() && has_alpha && !is_year {
+                return (clean_title(&full[..open]), clean_title(inside));
+            }
+        }
     }
+    (full, String::new())
 }
 
 // Per-book metadata cache: parsing every EPUB (word counts) and PDF on
@@ -485,7 +491,34 @@ struct CachedMeta {
 }
 
 fn meta_cache_path() -> PathBuf {
-    cover_cache_dir().join("meta-cache.json")
+    cover_cache_dir().join("meta-cache-v2.json")
+}
+
+fn decode_entities(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
+// ISBN-like titles (Calibre often stores the ISBN as dc:title) are not
+// titles: reject so the filename fallback can provide the real name.
+fn looks_like_isbn(title: &str) -> bool {
+    let digits = title.chars().filter(|c| c.is_ascii_digit()).count();
+    let non_space = title.chars().filter(|c| !c.is_whitespace()).count();
+    digits >= 9 && non_space > 0 && digits * 4 >= non_space * 3
+}
+
+fn sort_key(title: &str) -> String {
+    let lower = title.trim().to_lowercase();
+    for article in ["the ", "a ", "an "] {
+        if let Some(rest) = lower.strip_prefix(article) {
+            return rest.trim_start().to_string();
+        }
+    }
+    lower
 }
 
 fn load_meta_cache() -> HashMap<String, CachedMeta> {
@@ -565,7 +598,7 @@ fn book_for(
         .map(|e| e.to_string_lossy().eq_ignore_ascii_case("epub"))
         .unwrap_or(false);
 
-    let (mut title, author, pages, mut minutes, cover, cover_color) = if is_epub {
+    let (mut title, mut author, pages, mut minutes, cover, cover_color) = if is_epub {
         let (t, a, p, m, c, cc) = epub_info(path, meta.len(), modified);
         (t, a, p, m, c, cc)
     } else {
@@ -589,8 +622,21 @@ fn book_for(
         let (c, cc) = cover_for(path, meta.len(), modified);
         (t, a, p, m, c, cc)
     };
-    if title.is_empty() {
-        title = filename_title(path);
+    // Filename fallback, with a trailing "(Author)" parenthetical split
+    // out: many files carry their only real title/author there (and some
+    // EPUBs store the ISBN as dc:title with creator "Unknown").
+    let (file_title, file_author) = filename_parts(path);
+    if title.is_empty() || looks_like_isbn(&title) {
+        title = file_title;
+    }
+    if author.is_empty() || author.eq_ignore_ascii_case("unknown") {
+        author = if !file_author.is_empty() {
+            file_author
+        } else if author.eq_ignore_ascii_case("unknown") {
+            String::new()
+        } else {
+            author
+        };
     }
     if minutes == 0 {
         minutes = (meta.len() / 90_000).clamp(3, 240) as u32;
@@ -711,6 +757,7 @@ fn main() {
         a.category
             .to_lowercase()
             .cmp(&b.category.to_lowercase())
+            .then_with(|| sort_key(&a.title).cmp(&sort_key(&b.title)))
             .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
             .then_with(|| a.id.cmp(&b.id))
     });
