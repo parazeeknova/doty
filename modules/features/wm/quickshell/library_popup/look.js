@@ -110,7 +110,8 @@ function lookFor(book) {
         light: light,
         style: style,
         w: w,
-        h: Math.round(136 + r() * 36),
+        // Tall and varied: each book keeps its own height.
+        h: Math.round(168 + r() * 58),
         minutes: minutes
     };
 }
@@ -125,10 +126,16 @@ const PITCH = AREA + PLANK_H + LABEL_H + 8;
 
 // Group books into contiguous category runs, wrap them onto planks.
 // Returns absolute placements plus one label per run (its first plank
-// segment), positioned under that plank.
+// segment), positioned under that plank. Shelf area/pitch derive from
+// the tallest book so every spine keeps its own height.
 function layoutBooks(books, innerWidth) {
     const items = [];
     const labels = [];
+    let maxH = 150;
+    for (let i = 0; i < books.length; i++)
+        maxH = Math.max(maxH, lookFor(books[i]).h);
+    const area = maxH + 10;
+    const pitch = area + PLANK_H + LABEL_H + 8;
     const right = innerWidth - PAD;
     let x = PAD;
     let row = 0;
@@ -152,7 +159,7 @@ function layoutBooks(books, innerWidth) {
                 book: book,
                 look: look,
                 x: x,
-                y: row * PITCH + AREA - look.h,
+                y: row * pitch + area - look.h,
                 row: row
             });
             x += look.w + GAP;
@@ -175,7 +182,7 @@ function layoutBooks(books, innerWidth) {
         }
     }
     labels.forEach(label => {
-        label.y = label.row * PITCH + AREA + PLANK_H + 5;
+        label.y = label.row * pitch + area + PLANK_H + 5;
         label.w = (label.text.length + String(label.count).length + 1) * 6.4 + 6;
     });
     // Labels on one plank keep a clear gap, as in gloss: push right along
@@ -200,7 +207,9 @@ function layoutBooks(books, innerWidth) {
         items: items,
         labels: labels,
         rows: rows,
-        contentHeight: rows ? rows * PITCH : 0
+        area: area,
+        pitch: pitch,
+        contentHeight: rows ? rows * pitch : 0
     };
 }
 
@@ -222,6 +231,7 @@ function longestRunWidth(books) {
     return best;
 }
 
+// Fallback only; the column width derives from the longest book.
 const VCOLW = 190;
 
 // Tiling mode: the shelf turned 90 degrees. Books stack top to bottom in
@@ -233,6 +243,10 @@ function layoutBooksVertical(books, maxColH) {
     const items = [];
     const labels = [];
     const colFills = [];
+    let maxH = 150;
+    for (let i = 0; i < books.length; i++)
+        maxH = Math.max(maxH, lookFor(books[i]).h);
+    const colW = maxH + PLANK_H + 18;
     let col = 0;
     let y = 0;
     let i = 0;
@@ -252,7 +266,7 @@ function layoutBooksVertical(books, maxColH) {
             items.push({
                 book: book,
                 look: look,
-                x: PAD + col * VCOLW + PLANK_H + 3,
+                x: PAD + col * colW + PLANK_H + 3,
                 y: y,
                 row: col
             });
@@ -264,7 +278,7 @@ function layoutBooksVertical(books, maxColH) {
         labels.push({
             text: category,
             count: runCount,
-            x: PAD + firstCol * VCOLW + 2,
+            x: PAD + firstCol * colW + 2,
             y: colFills[firstCol] + 5,
             row: firstCol
         });
@@ -281,7 +295,8 @@ function layoutBooksVertical(books, maxColH) {
         labels: labels,
         cols: cols,
         colFills: colFills,
-        contentWidth: cols ? 2 * PAD + cols * VCOLW : 0,
+        colW: colW,
+        contentWidth: cols ? 2 * PAD + cols * colW : 0,
         contentHeight: cols ? maxFill + 6 + LABEL_H + 8 : 0
     };
 }

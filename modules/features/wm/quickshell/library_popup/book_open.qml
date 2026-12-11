@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick3D
 import "look.js" as Look
 
@@ -18,6 +19,9 @@ Item {
     required property var themeObj
     property var book: null
     property var look: null
+    property var categories: []
+    property bool vertical: false
+    property bool favState: false
     // Placeholder spine painted before the first book opens, so the spine
     // texture item has content from the first layer capture.
     readonly property var dummyBook: ({
@@ -52,6 +56,7 @@ Item {
     property real bookZ: 0
     property real bookRotY: 90
     property real bookRotX: 0
+    property real bookRotZ: 0
     property real bookScale: 1
     property real coverRotY: 0
     property real detailsOpacity: 0
@@ -60,7 +65,18 @@ Item {
     property real srcScale: 1
 
     signal readRequested(var book)
+    signal favToggled(var book)
+    signal categoryChanged(var book, string category)
     signal closed
+
+    Connections {
+        target: root
+        function onBookChanged() {
+            favState = !!(root.book && root.book.favorite);
+            const idx = root.categories ? root.categories.indexOf(root.book ? root.book.category : "") : -1;
+            catCombo.currentIndex = Math.max(0, idx);
+        }
+    }
 
     function openBook(b, lk, rect) {
         book = b;
@@ -76,6 +92,8 @@ Item {
         bookZ = startZ;
         bookRotY = 90;
         bookRotX = 0;
+        vertical = !!rect.zrot;
+        bookRotZ = vertical ? -90 : 0;
         bookScale = srcScale;
         coverRotY = 0;
         detailsOpacity = 0;
@@ -293,10 +311,36 @@ Item {
             }
         }
 
+        // Cover art, matted, on the inside cover.
+        Item {
+            x: 44
+            y: 30
+            width: parent.width - 88
+            height: 252
+            visible: root.book && root.book.cover
+
+            Rectangle {
+                anchors.fill: parent
+                color: "#efe8d8"
+                border.width: 2
+                border.color: "#a8905f"
+            }
+
+            Image {
+                anchors.fill: parent
+                anchors.margins: 9
+                source: root.book && root.book.cover ? "file://" + root.book.cover : ""
+                asynchronous: false
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+            }
+        }
+
         Rectangle {
-            anchors.centerIn: parent
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: root.book && root.book.cover ? 304 : 175
             width: parent.width * 0.8
-            height: parent.height * 0.44
+            height: root.book && root.book.cover ? 255 : 275
             color: "#f4eedd"
             border.width: 2
             border.color: "#a8905f"
@@ -453,6 +497,7 @@ Item {
             position: Qt.vector3d(root.bookX, root.bookY, root.bookZ)
             eulerRotation.x: root.bookRotX
             eulerRotation.y: root.bookRotY
+            eulerRotation.z: root.bookRotZ
             scale: Qt.vector3d(root.bookScale, root.bookScale, root.bookScale)
 
             Model {
@@ -564,11 +609,119 @@ Item {
             anchors.top: parent.top
             spacing: 8
 
-            Text {
-                text: root.book ? root.book.category : ""
-                color: "#c9b896"
-                font.family: "FiraCode Nerd Font"
-                font.pixelSize: 11
+            Row {
+                width: parent.width
+                height: 30
+                spacing: 8
+
+                ComboBox {
+                    id: catCombo
+                    width: parent.width * 0.74
+                    height: 30
+                    model: root.categories
+                    font.family: "FiraCode Nerd Font"
+                    font.pixelSize: 11
+                    onActivated: index => {
+                        const c = textAt(index);
+                        if (c && root.book && c !== root.book.category)
+                            root.categoryChanged(root.book, c);
+                    }
+
+                    background: Rectangle {
+                        color: "#2a2b26"
+                        border.width: 1
+                        border.color: "#6a5f4a"
+                        radius: 0
+                    }
+
+                    contentItem: Text {
+                        leftPadding: 8
+                        rightPadding: 22
+                        text: catCombo.displayText
+                        color: "#e8dfc8"
+                        font.family: "FiraCode Nerd Font"
+                        font.pixelSize: 11
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                    }
+
+                    indicator: Text {
+                        x: catCombo.width - width - 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "▾"
+                        color: "#b8ab8d"
+                        font.pixelSize: 12
+                    }
+
+                    popup: Popup {
+                        y: catCombo.height
+                        width: catCombo.width
+                        implicitHeight: Math.min(contentItem.contentHeight + 2, 224)
+                        padding: 0
+
+                        background: Rectangle {
+                            color: "#23241f"
+                            border.width: 1
+                            border.color: "#6a5f4a"
+                            radius: 0
+                        }
+
+                        contentItem: ListView {
+                            clip: true
+                            implicitHeight: contentHeight
+                            model: catCombo.popup.visible ? catCombo.model : null
+                            currentIndex: catCombo.highlightedIndex
+
+                            ScrollIndicator.vertical: ScrollIndicator {}
+
+                            delegate: ItemDelegate {
+                                width: parent.width
+                                text: modelData
+                                font.family: "FiraCode Nerd Font"
+                                font.pixelSize: 11
+
+                                contentItem: Text {
+                                    leftPadding: 8
+                                    text: modelData
+                                    color: "#e8dfc8"
+                                    font.family: "FiraCode Nerd Font"
+                                    font.pixelSize: 11
+                                    verticalAlignment: Text.AlignVCenter
+                                    elide: Text.ElideRight
+                                }
+
+                                background: Rectangle {
+                                    color: parent.hovered || parent.highlighted ? Qt.rgba(0.85, 0.79, 0.53, 0.16) : "transparent"
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item {
+                    width: 30
+                    height: 30
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: root.favState ? "★" : "☆"
+                        color: root.favState ? root.themeObj.accent : "#8a7c62"
+                        font.family: "FiraCode Nerd Font"
+                        font.pixelSize: 17
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (!root.book)
+                                return;
+                            root.favState = !root.favState;
+                            root.book.favorite = root.favState;
+                            root.favToggled(root.book);
+                        }
+                    }
+                }
             }
 
             Text {
@@ -604,69 +757,37 @@ Item {
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: buttons.top
+            anchors.bottom: readBtn.top
             anchors.bottomMargin: 14
             height: 1
             color: Qt.alpha(root.themeObj.fg, 0.18)
         }
 
-        Item {
-            id: buttons
+        Rectangle {
+            id: readBtn
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: 32
+            height: 34
+            radius: 0
+            color: "#ece3cb"
 
-            Rectangle {
-                anchors.left: parent.left
-                anchors.bottom: parent.bottom
-                width: parent.width * 0.62
-                height: 32
-                radius: 6
-                color: "#ece3cb"
-
-                Text {
-                    anchors.centerIn: parent
-                    text: root.coverW > 160 ? "Start reading" : "Read"
-                    color: "#26221c"
-                    font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 11
-                    font.bold: true
-                }
-
-                MouseArea {
-                    anchors.fill: parent
-                    enabled: root.detailsOpacity > 0.6
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        root.readRequested(root.book);
-                        root.closeBook();
-                    }
-                }
+            Text {
+                anchors.centerIn: parent
+                text: "Start reading"
+                color: "#26221c"
+                font.family: "FiraCode Nerd Font"
+                font.pixelSize: 12
+                font.bold: true
             }
 
-            Item {
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                width: parent.width * 0.34
-                height: 32
-
-                Text {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.coverW > 160 ? "Put it back" : "Close"
-                    color: closeMouse.containsMouse ? "#f2ead8" : "#b8ab8d"
-                    font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 11
-                }
-
-                MouseArea {
-                    id: closeMouse
-                    anchors.fill: parent
-                    enabled: root.detailsOpacity > 0.6
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.closeBook()
+            MouseArea {
+                anchors.fill: parent
+                enabled: root.detailsOpacity > 0.6
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    root.readRequested(root.book);
+                    root.closeBook();
                 }
             }
         }
@@ -676,6 +797,29 @@ Item {
         id: openAnim
 
         onFinished: root.busy = false
+
+        // Vertical shelf: flip fully upright in place first, then fly.
+        // Shrinks slightly while turning so it does not tower over the shelf.
+        ParallelAnimation {
+            NumberAnimation {
+                target: root
+                property: "bookRotZ"
+                to: 0
+                duration: root.vertical ? 340 : 0
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookScale"
+                to: root.srcScale * 0.72
+                duration: root.vertical ? 340 : 0
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        PauseAnimation {
+            duration: root.vertical ? 40 : 0
+        }
 
         ParallelAnimation {
             NumberAnimation {
@@ -949,6 +1093,24 @@ Item {
                 property: "bookScale"
                 to: root.srcScale
                 duration: 200
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        // Vertical shelf: back in the slot, flip sideways to rest.
+        ParallelAnimation {
+            NumberAnimation {
+                target: root
+                property: "bookRotZ"
+                to: root.vertical ? -90 : 0
+                duration: root.vertical ? 300 : 0
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: root
+                property: "bookScale"
+                to: root.srcScale * 0.72
+                duration: root.vertical ? 300 : 0
                 easing.type: Easing.OutCubic
             }
         }

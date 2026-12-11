@@ -20,11 +20,12 @@ PanelWindow {
     readonly property string libraryDirShort: libraryDir.startsWith(homeDir) ? "~" + libraryDir.slice(homeDir.length) : libraryDir
     readonly property int screenW: screen?.width ?? 1280
     readonly property int screenH: screen?.height ?? 800
-    readonly property int maxCardW: Math.min(920, screenW - 48)
+    readonly property int maxCardW: Math.min(1180, screenW - 48)
     readonly property int maxCardH: screenH - 72
     // Width follows content (longest run floating, column count tiling),
     // capped at maxCardW; height follows shelf content, capped at maxCardH.
-    readonly property int cardWidth: floating ? Math.min(maxCardW, Math.max(480, Look.longestRunWidth(books) + 2 * Look.PAD + 2)) : Math.max(340, Math.min(460, screenW - 48, Math.max(340, shelfContentW)))
+    // Wide enough that the opened spread is not squeezed.
+    readonly property int cardWidth: floating ? Math.min(maxCardW, Math.max(640, Look.longestRunWidth(books) + 2 * Look.PAD + 2)) : Math.max(340, Math.min(640, screenW - 48, Math.max(480, shelfContentW)))
     readonly property int cardHeight: Math.max(300, Math.min(maxCardH, 28 + shelfContentH + 12))
     readonly property int shelfW: cardWidth - 2
     readonly property int maxColH: Math.max(280, screenH - 72 - 28 - 26)
@@ -37,6 +38,10 @@ PanelWindow {
     property var shelfColFills: []
     property int shelfContentH: 0
     property int shelfContentW: 0
+    property int shelfArea: 240
+    property int shelfPitch: 277
+    property int shelfColW: 240
+    property var categories: []
     property bool scanError: false
     property int kbIndex: 0
     property string openId: ""
@@ -135,13 +140,32 @@ PanelWindow {
             shelfCols = 0;
             shelfColFills = [];
             shelfContentW = 0;
+            shelfArea = result.area;
+            shelfPitch = result.pitch;
         } else {
             result = Look.layoutBooksVertical(books, maxColH);
             shelfRows = 0;
             shelfCols = result.cols;
             shelfColFills = result.colFills;
             shelfContentW = result.contentWidth;
+            shelfColW = result.colW;
         }
+        const seen = {};
+        const cats = [];
+        for (let i = 0; i < books.length; i++) {
+            if (!seen[books[i].category]) {
+                seen[books[i].category] = true;
+                cats.push(books[i].category);
+            }
+        }
+        cats.sort((a, b) => {
+            if (a === "Unsorted")
+                return 1;
+            if (b === "Unsorted")
+                return -1;
+            return a.toLowerCase() < b.toLowerCase() ? -1 : 1;
+        });
+        categories = cats;
         placed = result.items;
         shelfLabels = result.labels;
         shelfContentH = result.contentHeight;
@@ -170,9 +194,30 @@ PanelWindow {
         }
     }
 
+    readonly property string helperPath: Qt.resolvedUrl("get_library_list").toString().replace(/^file:\/\//, "")
+
+    Process {
+        id: favProc
+
+        stdout: StdioCollector {
+            onStreamFinished: popup.refresh()
+        }
+    }
+
+    Process {
+        id: moveProc
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                bookOpen.closeBook();
+                popup.refresh();
+            }
+        }
+    }
+
     Process {
         id: scanProc
-        command: [Qt.resolvedUrl("get_library_list").toString().replace(/^file:\/\//, ""), popup.libraryDir]
+        command: [popup.helperPath, popup.libraryDir]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
@@ -221,18 +266,18 @@ PanelWindow {
         if (kbIndex < 0 || kbIndex >= placed.length)
             return;
         if (!floating) {
-            const left = placed[kbIndex].row * Look.VCOLW + Look.PAD;
+            const left = placed[kbIndex].row * popup.shelfColW + Look.PAD;
             if (left < shelfFlick.contentX)
                 shelfFlick.contentX = Math.max(0, left - 8);
-            else if (left + Look.VCOLW > shelfFlick.contentX + shelfFlick.width)
-                shelfFlick.contentX = Math.min(Math.max(0, shelfFlick.contentWidth - shelfFlick.width), left - shelfFlick.width + Look.VCOLW + 8);
+            else if (left + popup.shelfColW > shelfFlick.contentX + shelfFlick.width)
+                shelfFlick.contentX = Math.min(Math.max(0, shelfFlick.contentWidth - shelfFlick.width), left - shelfFlick.width + popup.shelfColW + 8);
             return;
         }
-        const top = placed[kbIndex].row * Look.PITCH;
+        const top = placed[kbIndex].row * popup.shelfPitch;
         if (top < shelfFlick.contentY)
             shelfFlick.contentY = Math.max(0, top - 8);
-        else if (top + Look.PITCH > shelfFlick.contentY + shelfFlick.height)
-            shelfFlick.contentY = Math.min(shelfFlick.contentHeight - shelfFlick.height, top - shelfFlick.height + Look.PITCH + 8);
+        else if (top + popup.shelfPitch > shelfFlick.contentY + shelfFlick.height)
+            shelfFlick.contentY = Math.min(shelfFlick.contentHeight - shelfFlick.height, top - shelfFlick.height + popup.shelfPitch + 8);
     }
 
     HyprlandFocusGrab {
@@ -407,8 +452,8 @@ PanelWindow {
                             delegate: Item {
                                 required property var modelData
                                 required property int index
-                                x: popup.floating ? Look.PAD : Look.PAD + index * Look.VCOLW
-                                y: popup.floating ? index * Look.PITCH + Look.AREA : 0
+                                x: popup.floating ? Look.PAD : Look.PAD + index * popup.shelfColW
+                                y: popup.floating ? index * popup.shelfPitch + popup.shelfArea : 0
                                 width: popup.floating ? popup.shelfW - 2 * Look.PAD : Look.PLANK_H + 4
                                 height: popup.floating ? Look.PLANK_H + 4 : modelData
 
@@ -538,9 +583,9 @@ PanelWindow {
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
                                         if (popup.floating)
-                                            shelfScrollAnim.to = Math.max(0, modelData.row * Look.PITCH - 8);
+                                            shelfScrollAnim.to = Math.max(0, modelData.row * popup.shelfPitch - 8);
                                         else
-                                            shelfScrollAnim.to = Math.max(0, modelData.row * Look.VCOLW + Look.PAD - 8);
+                                            shelfScrollAnim.to = Math.max(0, modelData.row * popup.shelfColW + Look.PAD - 8);
                                         shelfScrollAnim.start();
                                     }
                                 }
@@ -582,7 +627,16 @@ PanelWindow {
                 id: bookOpen
                 anchors.fill: parent
                 themeObj: systemTheme
+                categories: popup.categories
                 onReadRequested: book => Quickshell.execDetached(["zathura", book.path])
+                onFavToggled: book => {
+                    favProc.command = [popup.helperPath, "fav", book.path, book.favorite ? "1" : "0"];
+                    favProc.running = true;
+                }
+                onCategoryChanged: (book, category) => {
+                    moveProc.command = [popup.helperPath, "move", book.path, popup.libraryDir, category];
+                    moveProc.running = true;
+                }
                 onClosed: {
                     popup.openId = "";
                     if (popup.pendingClose) {

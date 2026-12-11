@@ -135,6 +135,17 @@ Item {
             font.pixelSize: 8
         }
 
+        Text {
+            visible: root.book.favorite === true
+            x: parent.width - 15
+            y: 4
+            text: "★"
+            color: root.ink
+            opacity: 0.9
+            font.family: "FiraCode Nerd Font"
+            font.pixelSize: 10
+        }
+
         Rectangle {
             id: labelPlate
             visible: root.look.style === "label"

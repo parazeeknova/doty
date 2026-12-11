@@ -8,7 +8,7 @@
 // so a corrupt or metadata-less PDF still gets a spine.
 
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,6 +28,82 @@ struct Book {
     modified: u64,
     cover: Option<String>,
     cover_color: Option<String>,
+    favorite: bool,
+}
+
+fn favorites_path() -> PathBuf {
+    if let Some(state) = env::var_os("XDG_STATE_HOME") {
+        if !state.is_empty() {
+            return PathBuf::from(state).join("apos/library/favorites.json");
+        }
+    }
+    match env::var_os("HOME") {
+        Some(home) => PathBuf::from(home).join(".local/state/apos/library/favorites.json"),
+        None => PathBuf::from(".local/state/apos/library/favorites.json"),
+    }
+}
+
+fn load_favorites() -> HashSet<String> {
+    match fs::read_to_string(favorites_path()) {
+        Ok(text) => serde_json::from_str::<Vec<String>>(&text)
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
+        Err(_) => HashSet::new(),
+    }
+}
+
+fn save_favorites(favorites: &HashSet<String>) -> bool {
+    let path = favorites_path();
+    if let Some(parent) = path.parent()
+        && fs::create_dir_all(parent).is_err()
+    {
+        return false;
+    }
+    let mut list: Vec<String> = favorites.iter().cloned().collect();
+    list.sort();
+    let text = match serde_json::to_string_pretty(&list) {
+        Ok(text) => text,
+        Err(_) => return false,
+    };
+    fs::write(&path, text).is_ok()
+}
+
+// Moves a PDF into the category subfolder of the library root
+// ("Unsorted" means the root itself). Category is sanitised to a single
+// folder name so a stray path can never escape the root.
+fn move_book(path: &Path, root: &Path, category: &str) {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name.is_empty() || !path.starts_with(root) {
+        return;
+    }
+    let mut folder: String = category
+        .trim()
+        .chars()
+        .map(|c| if c == '/' || c == '\\' { '-' } else { c })
+        .collect();
+    if folder.is_empty()
+        || folder == "."
+        || folder == ".."
+        || folder.eq_ignore_ascii_case("unsorted")
+    {
+        folder = String::new();
+    }
+    let dir = if folder.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(&folder)
+    };
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let dest = dir.join(&name);
+    if dest != path {
+        let _ = fs::rename(path, &dest);
+    }
 }
 
 fn default_root() -> PathBuf {
@@ -156,7 +232,7 @@ fn filename_title(path: &Path) -> String {
     }
 }
 
-fn book_for(root: &Path, path: &Path) -> Option<Book> {
+fn book_for(root: &Path, path: &Path, favorites: &HashSet<String>) -> Option<Book> {
     let meta = fs::metadata(path).ok()?;
     let relative = path.strip_prefix(root).unwrap_or(path);
     let id = relative.to_string_lossy().replace('\\', "/");
@@ -189,10 +265,12 @@ fn book_for(root: &Path, path: &Path) -> Option<Book> {
         .unwrap_or(0);
 
     let (cover, cover_color) = cover_for(path, meta.len(), modified);
+    let path_text = path.to_string_lossy().into_owned();
+    let favorite = favorites.contains(&path_text);
 
     Some(Book {
         id,
-        path: path.to_string_lossy().into_owned(),
+        path: path_text,
         title,
         author,
         category,
@@ -201,10 +279,11 @@ fn book_for(root: &Path, path: &Path) -> Option<Book> {
         modified,
         cover,
         cover_color,
+        favorite,
     })
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<Book>) {
+fn walk(root: &Path, dir: &Path, favorites: &HashSet<String>, out: &mut Vec<Book>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -219,22 +298,36 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<Book>) {
             .map(|e| e.to_string_lossy().eq_ignore_ascii_case("pdf"))
             .unwrap_or(false);
         if file_type.is_dir() {
-            walk(root, &path, out);
-        } else if is_pdf && let Some(book) = book_for(root, &path) {
+            walk(root, &path, favorites, out);
+        } else if is_pdf && let Some(book) = book_for(root, &path, favorites) {
             out.push(book);
         }
     }
 }
 
 fn main() {
-    let root = env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(default_root);
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("fav") && args.len() >= 3 {
+        let mut favorites = load_favorites();
+        if args[2] == "1" {
+            favorites.insert(args[1].clone());
+        } else {
+            favorites.remove(&args[1]);
+        }
+        save_favorites(&favorites);
+        return;
+    }
+    if args.first().map(String::as_str) == Some("move") && args.len() >= 4 {
+        move_book(Path::new(&args[1]), Path::new(&args[2]), &args[3]);
+        return;
+    }
+
+    let root = args.first().map(PathBuf::from).unwrap_or_else(default_root);
+    let favorites = load_favorites();
 
     let mut books = Vec::new();
     if root.is_dir() {
-        walk(&root, &root, &mut books);
+        walk(&root, &root, &favorites, &mut books);
     }
     books.sort_by(|a, b| {
         a.category
