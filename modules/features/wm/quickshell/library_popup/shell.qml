@@ -57,6 +57,7 @@ PanelWindow {
     readonly property int maxColH: verticalMaxH
 
     property var books: []
+    property bool loaded: false
     property var placed: []
     property var shelfLabels: []
     property int shelfRows: 0
@@ -261,6 +262,7 @@ PanelWindow {
                     popup.scanError = true;
                     console.warn("Failed to parse library list: " + e);
                 }
+                popup.loaded = true;
                 popup.relayout();
             }
         }
@@ -459,7 +461,7 @@ PanelWindow {
                     Text {
                         Layout.maximumWidth: popup.floating ? 9999 : 200
                         Layout.minimumWidth: 0
-                        text: popup.scanError ? "scan failed" : (popup.books.length + (popup.books.length === 1 ? " book" : " books") + (popup.floating ? " · " + popup.libraryDirShort : ""))
+                        text: !popup.loaded ? "" : popup.scanError ? "scan failed" : (popup.books.length + (popup.books.length === 1 ? " book" : " books") + (popup.floating ? " · " + popup.libraryDirShort : ""))
                         color: popup.scanError ? systemTheme.error : systemTheme.secondary
                         font.family: popup.fontFamily
                         font.pixelSize: 10
@@ -639,7 +641,7 @@ PanelWindow {
 
                     Column {
                         anchors.centerIn: parent
-                        visible: popup.placed.length === 0
+                        visible: popup.loaded && popup.placed.length === 0
                         spacing: 6
 
                         Text {

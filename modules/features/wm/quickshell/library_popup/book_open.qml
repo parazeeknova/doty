@@ -373,7 +373,7 @@ Item {
                     color: "#6a5c42"
                     font.family: "Noto Serif"
                     font.pixelSize: 32
-                    lineHeight: 1.3
+                    lineHeight: 1.12
                     wrapMode: Text.Wrap
                     maximumLineCount: 3
                 }
@@ -739,7 +739,7 @@ Item {
                 color: "#f2ead8"
                 font.family: "Noto Serif"
                 font.pixelSize: root.coverW > 170 ? 19 : 13
-                lineHeight: 1.4
+                lineHeight: 1.08
                 wrapMode: Text.Wrap
                 maximumLineCount: 4
             }

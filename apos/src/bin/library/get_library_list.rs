@@ -12,7 +12,7 @@
 // ~/.local/state/apos/library/favorites.json), `move <path> <root>
 // <category>` files the book into a category subfolder.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
@@ -471,7 +471,48 @@ fn filename_title(path: &Path) -> String {
     }
 }
 
-fn book_for(root: &Path, path: &Path, favorites: &HashSet<String>) -> Option<Book> {
+// Per-book metadata cache: parsing every EPUB (word counts) and PDF on
+// each popup open took ~0.7s for 45 books. Keyed by path+size+mtime via
+// cover_key, so changed files re-parse automatically.
+#[derive(Serialize, Deserialize, Clone)]
+struct CachedMeta {
+    title: String,
+    author: String,
+    pages: u32,
+    minutes: u32,
+    cover: Option<String>,
+    cover_color: Option<String>,
+}
+
+fn meta_cache_path() -> PathBuf {
+    cover_cache_dir().join("meta-cache.json")
+}
+
+fn load_meta_cache() -> HashMap<String, CachedMeta> {
+    match fs::read_to_string(meta_cache_path()) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
+        Err(_) => HashMap::new(),
+    }
+}
+
+fn save_meta_cache(cache: &HashMap<String, CachedMeta>) {
+    let path = meta_cache_path();
+    if let Some(parent) = path.parent()
+        && fs::create_dir_all(parent).is_err()
+    {
+        return;
+    }
+    if let Ok(text) = serde_json::to_string(cache) {
+        let _ = fs::write(&path, text);
+    }
+}
+
+fn book_for(
+    root: &Path,
+    path: &Path,
+    favorites: &HashSet<String>,
+    cache: &HashMap<String, CachedMeta>,
+) -> Option<(Book, Option<(String, CachedMeta)>)> {
     let meta = fs::metadata(path).ok()?;
     let relative = path.strip_prefix(root).unwrap_or(path);
     let id = relative.to_string_lossy().replace('\\', "/");
@@ -488,6 +529,36 @@ fn book_for(root: &Path, path: &Path, favorites: &HashSet<String>) -> Option<Boo
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs())
         .unwrap_or(0);
+
+    let key = cover_key(path, meta.len(), modified);
+    let path_text = path.to_string_lossy().into_owned();
+    let favorite = favorites.contains(&path_text);
+    if let Some(hit) = cache.get(&key) {
+        let cover_ok = hit
+            .cover
+            .as_ref()
+            .map(|c| Path::new(c).exists())
+            .unwrap_or(true);
+        if cover_ok {
+            return Some((
+                Book {
+                    id,
+                    path: path_text,
+                    title: hit.title.clone(),
+                    author: hit.author.clone(),
+                    category,
+                    pages: hit.pages,
+                    minutes: hit.minutes,
+                    size_bytes: meta.len(),
+                    modified,
+                    cover: hit.cover.clone(),
+                    cover_color: hit.cover_color.clone(),
+                    favorite,
+                },
+                None,
+            ));
+        }
+    }
 
     let is_epub = path
         .extension()
@@ -524,10 +595,15 @@ fn book_for(root: &Path, path: &Path, favorites: &HashSet<String>) -> Option<Boo
     if minutes == 0 {
         minutes = (meta.len() / 90_000).clamp(3, 240) as u32;
     }
-    let path_text = path.to_string_lossy().into_owned();
-    let favorite = favorites.contains(&path_text);
-
-    Some(Book {
+    let entry = CachedMeta {
+        title: title.clone(),
+        author: author.clone(),
+        pages,
+        minutes,
+        cover: cover.clone(),
+        cover_color: cover_color.clone(),
+    };
+    let book = Book {
         id,
         path: path_text,
         title,
@@ -540,10 +616,11 @@ fn book_for(root: &Path, path: &Path, favorites: &HashSet<String>) -> Option<Boo
         cover,
         cover_color,
         favorite,
-    })
+    };
+    Some((book, Some((key, entry))))
 }
 
-fn walk(root: &Path, dir: &Path, favorites: &HashSet<String>, out: &mut Vec<Book>) {
+fn collect_paths(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -554,11 +631,10 @@ fn walk(root: &Path, dir: &Path, favorites: &HashSet<String>, out: &mut Vec<Book
             continue;
         };
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase());
-        let is_book = matches!(ext.as_deref(), Some("pdf") | Some("epub"));
         if file_type.is_dir() {
-            walk(root, &path, favorites, out);
-        } else if is_book && let Some(book) = book_for(root, &path, favorites) {
-            out.push(book);
+            collect_paths(&path, out);
+        } else if matches!(ext.as_deref(), Some("pdf") | Some("epub")) {
+            out.push(path);
         }
     }
 }
@@ -582,10 +658,54 @@ fn main() {
 
     let root = args.first().map(PathBuf::from).unwrap_or_else(default_root);
     let favorites = load_favorites();
+    let cache = load_meta_cache();
 
-    let mut books = Vec::new();
+    let mut paths = Vec::new();
     if root.is_dir() {
-        walk(&root, &root, &favorites, &mut books);
+        collect_paths(&root, &mut paths);
+    }
+
+    // Parse in parallel; the cache makes repeat scans near-instant.
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(8)
+        .max(1);
+    let chunk_size = paths.len().div_ceil(threads).max(1);
+    let mut books: Vec<Book> = Vec::new();
+    let mut fresh: HashMap<String, CachedMeta> = HashMap::new();
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for chunk in paths.chunks(chunk_size) {
+            let root_ref = &root;
+            let favorites_ref = &favorites;
+            let cache_ref = &cache;
+            handles.push(scope.spawn(move || {
+                let mut local_books: Vec<Book> = Vec::new();
+                let mut local_fresh: HashMap<String, CachedMeta> = HashMap::new();
+                for path in chunk {
+                    if let Some((book, entry)) = book_for(root_ref, path, favorites_ref, cache_ref)
+                    {
+                        if let Some((key, meta)) = entry {
+                            local_fresh.insert(key, meta);
+                        }
+                        local_books.push(book);
+                    }
+                }
+                (local_books, local_fresh)
+            }));
+        }
+        for handle in handles {
+            if let Ok((local_books, local_fresh)) = handle.join() {
+                fresh.extend(local_fresh);
+                books.extend(local_books);
+            }
+        }
+    });
+    if !fresh.is_empty() {
+        let mut merged = cache;
+        merged.extend(fresh);
+        save_meta_cache(&merged);
     }
     books.sort_by(|a, b| {
         a.category
