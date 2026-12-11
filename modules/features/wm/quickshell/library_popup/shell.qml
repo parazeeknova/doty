@@ -291,7 +291,9 @@ PanelWindow {
             y: pos.y,
             w: spine.width,
             h: spine.height,
-            zrot: floating ? 0 : 90
+            zrot: floating ? 0 : 90,
+            openW: popup.openCardWidth,
+            openH: popup.openCardHeight
         });
     }
 

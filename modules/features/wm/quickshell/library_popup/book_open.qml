@@ -63,6 +63,10 @@ Item {
     property real srcBX: 0
     property real srcBY: 0
     property real srcScale: 1
+    // Final bookX for the opened spread, computed in openBook from the
+    // predicted open card size. (Animation `to` values are captured when
+    // the whole sequence starts, when the card is still closed-width.)
+    property real finalBookX: 0
 
     signal readRequested(var book)
     signal favToggled(var book)
@@ -87,6 +91,9 @@ Item {
         srcBX = cx - root.width / 2;
         srcBY = -(cy - root.height / 2);
         srcScale = faceH / (coverH * 1000 / (1000 - startZ));
+        const predH = Math.max(190, Math.min(340, (rect.openH || root.height) - 96));
+        const predW = Math.min(predH / 1.42, (rect.openW || root.width) * 0.4);
+        finalBookX = predW * 0.5;
         bookX = srcBX;
         bookY = srcBY;
         bookZ = startZ;
@@ -959,7 +966,7 @@ Item {
             NumberAnimation {
                 target: root
                 property: "bookX"
-                to: root.coverW * 0.5
+                to: root.finalBookX
                 duration: 640
                 easing.type: Easing.InOutCubic
             }
