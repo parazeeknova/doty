@@ -509,6 +509,15 @@ hl.bind(
 	),
 	{ description = "Library" }
 )
+-- Apos Books chat drawer (resident: warm socket + GPU pre-warm on open).
+-- SUPER+N was free (SUPER+SHIFT+N is the notifications popup).
+hl.bind(
+	mainMod .. " + N",
+	hl.dsp.exec_cmd(
+		"quickshell -c apos_popup ipc call apos_popup toggle || env QS_LAYOUT_MODE=$(cat ~/.cache/hypr_layout_mode 2>/dev/null) quickshell --no-duplicate --config apos_popup"
+	),
+	{ description = "Apos Books" }
+)
 hl.bind(
 	mainMod .. " + ALT + L",
 	hl.dsp.exec_cmd(
