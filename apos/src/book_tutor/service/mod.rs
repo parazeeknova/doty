@@ -1003,7 +1003,19 @@ impl App {
 pub fn load_file_config() -> serde_json::Map<String, serde_json::Value> {
     let path = std::env::var_os("APOS_BOOK_CONFIG")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/etc/apostrophe-tutor/config.json"));
+        .unwrap_or_else(|| {
+            // Flat /etc file (nested etc paths do not always activate
+            // into the live farm); fall back to the user config dir.
+            let etc = PathBuf::from("/etc/apostrophe-tutor.json");
+            if etc.is_file() {
+                return etc;
+            }
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            match home {
+                Some(home) => home.join(".config/apostrophe-tutor/config.json"),
+                None => etc,
+            }
+        });
     let Ok(text) = std::fs::read_to_string(&path) else {
         return serde_json::Map::new();
     };

@@ -54,7 +54,7 @@
       config = lib.mkIf cfg.enable {
         # Declarative daemon config: the service reads this file for
         # defaults; environment variables still override for ad-hoc runs.
-        environment.etc."apostrophe-tutor/config.json".text = builtins.toJSON {
+        environment.etc."apostrophe-tutor.json".text = builtins.toJSON {
           runtime = cfg.runtime;
           idleUnloadSecs = cfg.idleUnloadSecs;
           llamaCuda = cfg.llamaCuda;
@@ -70,7 +70,7 @@
             Service = {
               ExecStart = "${lib.getExe aposBook} serve";
               Environment = [
-                "APOS_BOOK_CONFIG=/etc/apostrophe-tutor/config.json"
+                "APOS_BOOK_CONFIG=/etc/apostrophe-tutor.json"
                 "APOS_BOOK_RUNTIME=${cfg.runtime}"
                 "APOS_BOOK_IDLE_UNLOAD_SECS=${toString cfg.idleUnloadSecs}"
               ]
