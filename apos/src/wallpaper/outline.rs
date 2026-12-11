@@ -73,29 +73,28 @@ pub fn model_command() -> Option<PathBuf> {
     if let Some(command) = std::env::var_os("WALLPAPER_REMBG") {
         return Some(PathBuf::from(command));
     }
-    installed_model(&model_dir())
+    #[cfg(feature = "wallpaper-outline")]
+    {
+        native_weights(&model_dir())
+    }
+    #[cfg(not(feature = "wallpaper-outline"))]
+    None
 }
 
-fn weights_exist(dir: &Path) -> bool {
+#[cfg(feature = "wallpaper-outline")]
+fn native_weights(dir: &Path) -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("WALLPAPER_OUTLINE_WEIGHTS").map(PathBuf::from) {
+        return path.is_file().then_some(path);
+    }
     let filename = format!("{MODEL}.onnx");
-    let root = dir.join("models");
-    [root.join("models").join(MODEL), root].iter().any(|dir| {
-        dir.join(&filename)
-            .metadata()
-            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
-    })
-}
-
-fn installed_model(dir: &Path) -> Option<PathBuf> {
-    let executable = dir.join("venv/bin/rembg");
-    (dir.join("ready").is_file() && executable.is_file() && weights_exist(dir))
-        .then_some(executable)
+    let path = dir.join("models/models").join(MODEL).join(filename);
+    path.is_file().then_some(path)
 }
 
 pub fn install_model(automatic: bool) -> io::Result<()> {
     let dir = model_dir();
     let _lock = lock_install(&dir)?;
-    if installed_model(&dir).is_some() {
+    if model_command().is_some() {
         return Ok(());
     }
 
@@ -148,33 +147,10 @@ pub fn install_model(automatic: bool) -> io::Result<()> {
     result
 }
 
-fn download_model(dir: &Path) -> io::Result<()> {
-    let venv = dir.join("venv");
-    let python = std::env::var_os("WALLPAPER_MODEL_PYTHON").unwrap_or_else(|| "3.13".into());
-    run(Command::new("uv")
-        .args(["venv", "--allow-existing", "--python"])
-        .arg(python)
-        .arg(&venv))?;
-    run(Command::new("uv")
-        .args(["pip", "install", "--python"])
-        .arg(venv.join("bin/python"))
-        .arg("rembg[cpu,cli]==2.0.88"))?;
-
-    // Load once to download the weights and verify the runtime before enabling it.
-    let scratch = tempfile::tempdir_in(dir)?;
-    let image = scratch.path().join("check.png");
-    run(Command::new("magick")
-        .args(["-size", "32x32", "xc:black"])
-        .arg(&image))?;
-    infer(
-        &venv.join("bin/rembg"),
-        &image,
-        &scratch.path().join("mask.png"),
-    )?;
-    if !weights_exist(dir) {
-        return Err(io::Error::other("BiRefNet weights are missing after setup"));
-    }
-    fs::write(dir.join("ready"), [])
+fn download_model(_dir: &Path) -> io::Result<()> {
+    Err(io::Error::other(
+        "install the Nix-provisioned BiRefNet weights or set WALLPAPER_OUTLINE_WEIGHTS",
+    ))
 }
 
 fn run(command: &mut Command) -> io::Result<()> {
@@ -195,6 +171,10 @@ pub fn needs_outline(cache: &Path, source: &Path, revision: Revision) -> bool {
 }
 
 fn infer(rembg: &Path, image: &Path, mask: &Path) -> io::Result<()> {
+    #[cfg(feature = "wallpaper-outline")]
+    if rembg.extension().is_some_and(|ext| ext == "onnx") {
+        return infer_onnx(rembg, image, mask).map_err(|error| io::Error::other(error.to_string()));
+    }
     let dir = model_dir();
     let mut command = Command::new(rembg);
     command
@@ -222,6 +202,66 @@ fn infer(rembg: &Path, image: &Path, mask: &Path) -> io::Result<()> {
         command.env("LD_LIBRARY_PATH", library_path);
     }
     run(&mut command)
+}
+
+#[cfg(feature = "wallpaper-outline")]
+fn infer_onnx(weights: &Path, input: &Path, output: &Path) -> anyhow::Result<()> {
+    use image::imageops::FilterType;
+    use ort::{session::Session, value::Tensor};
+
+    let environment = if let Some(path) = std::env::var_os("WALLPAPER_OUTLINE_ORT") {
+        ort::init_from(PathBuf::from(path))?.build()?
+    } else {
+        ort::init().build()?
+    };
+    let mut session = Session::builder(&environment)?
+        .with_intra_threads(2)
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .commit_from_file(weights)?;
+    let image = image::open(input)?.into_rgb8();
+    let (width, height) = image.dimensions();
+    let resized = image::imageops::resize(&image, 1024, 1024, FilterType::Lanczos3);
+    let plane = 1024 * 1024;
+    let mut tensor = vec![0f32; 3 * plane];
+    let mean = [0.485, 0.456, 0.406];
+    let std = [0.229, 0.224, 0.225];
+    for (index, pixel) in resized.pixels().enumerate() {
+        for channel in 0..3 {
+            tensor[channel * plane + index] =
+                (f32::from(pixel[channel]) / 255.0 - mean[channel]) / std[channel];
+        }
+    }
+    let outputs = session.run(ort::inputs![Tensor::from_array((
+        [1usize, 3, 1024, 1024],
+        tensor
+    ))?])?;
+    let (shape, logits) = outputs[0].try_extract_tensor::<f32>()?;
+    anyhow::ensure!(
+        shape.len() == 4 && shape[2] > 0 && shape[3] > 0,
+        "invalid BiRefNet output shape"
+    );
+    let (h, w) = (u32::try_from(shape[2])?, u32::try_from(shape[3])?);
+    let values = logits
+        .get(..w as usize * h as usize)
+        .ok_or_else(|| anyhow::anyhow!("short BiRefNet output"))?;
+    let probabilities: Vec<_> = values.iter().map(|v| 1.0 / (1.0 + (-v).exp())).collect();
+    let min = probabilities.iter().copied().fold(f32::INFINITY, f32::min);
+    let max = probabilities
+        .iter()
+        .copied()
+        .fold(f32::NEG_INFINITY, f32::max);
+    anyhow::ensure!(
+        max.is_finite() && max > min,
+        "BiRefNet returned a constant mask"
+    );
+    let pixels = probabilities
+        .iter()
+        .map(|p| ((p - min) / (max - min) * 255.0) as u8)
+        .collect();
+    let mask =
+        image::GrayImage::from_raw(w, h, pixels).ok_or_else(|| anyhow::anyhow!("invalid mask"))?;
+    image::imageops::resize(&mask, width, height, FilterType::Lanczos3).save(output)?;
+    Ok(())
 }
 
 pub fn warm_outline(cache: &Path, source: &Path, rembg: &Path) -> io::Result<()> {

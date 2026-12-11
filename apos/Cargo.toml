@@ -1,6 +1,6 @@
 [package]
 name = "apos"
-version = "1.2.4"
+version = "1.2.5"
 edition = "2024"
 
 [workspace]
@@ -8,6 +8,7 @@ members = ["notifications/helpers"]
 resolver = "3"
 
 [features]
+wallpaper-outline = ["dep:anyhow", "dep:image", "dep:ort"]
 book-tutor = [
   "dep:anyhow",
   "dep:image",

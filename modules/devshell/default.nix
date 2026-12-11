@@ -369,7 +369,10 @@
             pkgs.makeWrapper
           ];
           buildInputs = [ pkgs.sqlite ];
-          buildFeatures = [ "library-list" ];
+          buildFeatures = [
+            "library-list"
+            "wallpaper-outline"
+          ];
           cargoBuildFlags = pkgs.lib.concatMap (bin: [
             "--bin"
             bin
@@ -398,6 +401,14 @@
                 ]
               }"
             wrapProgram "$out/libexec/apos/wallpaper_thumb_watcher" \
+              --set-default WALLPAPER_OUTLINE_ORT "${pkgs.onnxruntime}/lib/libonnxruntime.so" \
+              --set-default WALLPAPER_OUTLINE_WEIGHTS "${
+                pkgs.fetchurl {
+                  url = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx";
+                  sha256 = "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333";
+                  name = "birefnet-general-lite.onnx";
+                }
+              }" \
               --prefix PATH : "${
                 pkgs.lib.makeBinPath [
                   pkgs.lutgen
