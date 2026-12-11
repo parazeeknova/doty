@@ -71,17 +71,71 @@ function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
 }
 
-function shadesFor(category) {
+const POOL_KEYS = Object.keys(SHADES).filter(k => k !== "unsorted");
+
+function topicFor(category) {
     const name = (category || "").toLowerCase();
     if (name === "unsorted" || name === "")
-        return SHADES.unsorted;
+        return {
+            key: "unsorted",
+            shades: SHADES.unsorted
+        };
     if (SHADES[name])
-        return SHADES[name];
+        return {
+            key: name,
+            shades: SHADES[name]
+        };
     for (let i = 0; i < ALIASES.length; i++) {
         if (ALIASES[i][0].test(name))
-            return SHADES[ALIASES[i][1]];
+            return {
+                key: ALIASES[i][1],
+                shades: SHADES[ALIASES[i][1]]
+            };
     }
-    return POOL[hash(name) % POOL.length];
+    const key = POOL_KEYS[hash(name) % POOL_KEYS.length];
+    return {
+        key: key,
+        shades: SHADES[key]
+    };
+}
+
+function shadesFor(category) {
+    return topicFor(category).shades;
+}
+
+// Per-topic glyphs from FiraCode Nerd Font (Font Awesome set), matching
+// the icon font the rest of the shell uses.
+const GLYPHS = {
+    ai: "\uf2db",
+    programming: "\uf121",
+    infra: "\uf233",
+    data: "\uf080",
+    security: "\uf132",
+    tech: "\uf109",
+    design: "\uf1fc",
+    product: "\uf275",
+    startups: "\uf135",
+    business: "\uf0b1",
+    work: "\uf0f2",
+    economics: "\uf201",
+    money: "\uf155",
+    science: "\uf0c3",
+    health: "\uf004",
+    mind: "\uf0eb",
+    climate: "\uf06c",
+    philosophy: "\uf186",
+    history: "\uf19c",
+    politics: "\uf24e",
+    culture: "\uf001",
+    writing: "\uf040",
+    learning: "\uf19d",
+    living: "\uf015",
+    unsorted: "\uf128"
+};
+
+function glyphFor(category) {
+    const key = topicFor(category).key;
+    return GLYPHS[key] || GLYPHS.unsorted;
 }
 
 function minutesOf(book) {
@@ -111,6 +165,8 @@ function lookFor(book) {
         fg: light ? "#2a2520" : "#f6efe2",
         light: light,
         style: style,
+        topic: topicFor(book.category).key,
+        glyph: glyphFor(book.category),
         w: w,
         // Tall and varied: each book keeps its own height.
         h: Math.round(168 + r() * 58),
@@ -172,6 +228,7 @@ function layoutBooks(books, innerWidth) {
             firstEnd = x - GAP;
         labels.push({
             text: category,
+            glyph: glyphFor(category),
             count: runCount,
             cx: (firstStart + firstEnd) / 2,
             row: firstRow,
@@ -185,7 +242,7 @@ function layoutBooks(books, innerWidth) {
     }
     labels.forEach(label => {
         label.y = label.row * pitch + area + PLANK_H + 5;
-        label.w = (label.text.length + String(label.count).length + 1) * 6.4 + 6;
+        label.w = (label.text.length + String(label.count).length + 1) * 6.4 + 26;
     });
     // Labels on one plank keep a clear gap, as in gloss: push right along
     // the row, then clamp back inside the shelf edge.
@@ -270,6 +327,7 @@ function layoutBooksVertical(books) {
         }
         labels.push({
             text: category,
+            glyph: glyphFor(category),
             count: runCount,
             x: PAD + 2,
             y: colFills[0] + 5,

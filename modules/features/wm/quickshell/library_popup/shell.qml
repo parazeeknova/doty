@@ -772,6 +772,13 @@ PanelWindow {
                                     spacing: 6
 
                                     Text {
+                                        text: modelData.glyph || ""
+                                        color: systemTheme.accent
+                                        font.family: popup.fontFamily
+                                        font.pixelSize: 12
+                                    }
+
+                                    Text {
                                         text: modelData.text
                                         color: systemTheme.fg_light
                                         font.family: popup.fontFamily

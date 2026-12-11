@@ -166,7 +166,7 @@ checksum = "fca387cdc0a1f9c7a7c26556d584aa2d07fc529843082e4861003cde4ab914ed"
 
 [[package]]
 name = "apos"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "anyhow",
  "blake3",
@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "apos_notification_helpers"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "regex",
  "serde",

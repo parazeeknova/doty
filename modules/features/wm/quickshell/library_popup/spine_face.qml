@@ -59,45 +59,54 @@ Item {
         radius: 2
         border.width: 1
         border.color: Qt.rgba(0, 0, 0, 0.28)
+        clip: true
 
-        // Cloth edge shading: dark at both edges, one highlight line.
+        // Cloth light (gloss .spine::before): cylindrical shading with a
+        // highlight band near the left edge, plus a faint 3px weave.
         Rectangle {
-            x: 0
-            width: 3
-            height: parent.height
+            anchors.fill: parent
+            radius: 2
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop {
                     position: 0.0
-                    color: Qt.rgba(0, 0, 0, 0.26)
+                    color: Qt.rgba(0, 0, 0, 0.24)
                 }
                 GradientStop {
-                    position: 1.0
-                    color: Qt.rgba(0, 0, 0, 0.0)
+                    position: 0.15
+                    color: Qt.rgba(1, 1, 1, 0.13)
                 }
-            }
-        }
-        Rectangle {
-            anchors.right: parent.right
-            width: 4
-            height: parent.height
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
                 GradientStop {
-                    position: 0.0
+                    position: 0.32
+                    color: Qt.rgba(1, 1, 1, 0.04)
+                }
+                GradientStop {
+                    position: 0.58
                     color: Qt.rgba(0, 0, 0, 0.0)
                 }
                 GradientStop {
                     position: 1.0
-                    color: Qt.rgba(0, 0, 0, 0.22)
+                    color: Qt.rgba(0, 0, 0, 0.2)
                 }
             }
         }
-        Rectangle {
-            x: 3
-            width: 1
-            height: parent.height
-            color: Qt.rgba(1, 1, 1, 0.13)
+
+        Canvas {
+            anchors.fill: parent
+
+            Component.onCompleted: requestPaint()
+
+            onPaint: {
+                const ctx = getContext("2d");
+                ctx.strokeStyle = "rgba(255,255,255,0.035)";
+                ctx.lineWidth = 1;
+                for (let y = 1; y < height; y += 3) {
+                    ctx.beginPath();
+                    ctx.moveTo(0, y);
+                    ctx.lineTo(width, y);
+                    ctx.stroke();
+                }
+            }
         }
 
         Repeater {
@@ -117,13 +126,12 @@ Item {
         Text {
             visible: root.look.style === "sans"
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 5
-            text: (root.book.category || "?").charAt(0).toUpperCase()
+            y: 4
+            text: root.look.glyph || ""
             color: root.ink
-            opacity: 0.85
+            opacity: 0.9
             font.family: "FiraCode Nerd Font"
-            font.pixelSize: 9
-            font.bold: true
+            font.pixelSize: root.look.w >= 36 ? 15 : 12
         }
 
         Text {
@@ -188,6 +196,51 @@ Item {
             fam: root.titleFamily
             book: root.book
             look: root.look
+        }
+
+        // Hover glimmer: a soft diagonal light band sweeps the spine.
+        Rectangle {
+            id: sheen
+            x: -width
+            y: -root.height * 0.18
+            width: root.width * 0.55
+            height: root.height * 1.36
+            rotation: -18
+            transformOrigin: Item.Center
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop {
+                    position: 0.0
+                    color: Qt.rgba(1, 1, 1, 0.0)
+                }
+                GradientStop {
+                    position: 0.5
+                    color: Qt.rgba(1, 1, 1, 0.16)
+                }
+                GradientStop {
+                    position: 1.0
+                    color: Qt.rgba(1, 1, 1, 0.0)
+                }
+            }
+        }
+
+        NumberAnimation {
+            id: sheenAnim
+            target: sheen
+            property: "x"
+            from: -sheen.width
+            to: root.width
+            duration: 550
+            easing.type: Easing.OutCubic
+            running: false
+        }
+
+        Connections {
+            target: root
+            function onRevealedChanged() {
+                if (root.revealed)
+                    sheenAnim.restart();
+            }
         }
     }
 }
