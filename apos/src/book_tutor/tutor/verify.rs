@@ -170,7 +170,8 @@ pub fn filter_verified_steps(
                 continue;
             }
             any_citation_ran[i] = true;
-            let extractive = normalize_ws(&chunk.text).contains(&normalize_ws(&step.text));
+            let extractive = !step.text.trim().is_empty()
+                && normalize_ws(&citation.quote).contains(&normalize_ws(&step.text));
             if !extractive {
                 guard_jobs.push(GuardJob {
                     step_idx: i,

@@ -54,18 +54,6 @@ impl App {
         emit("routing", serde_json::json!({}));
         self.maybe_unload_idle();
         ensure!(!question.trim().is_empty(), "question is empty");
-        let _gpu_priority = if self.tutor_uses_gpu() && runtime_override != Some("extractive") {
-            match self.gpu.request_tutor() {
-                Ok(request) => Some(request),
-                Err(error) => {
-                    tracing::warn!(%error, "could not announce Book Tutor GPU priority");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-
         // Phase 1: resolve book/session/routing under the store lock.
         struct Phase1 {
             session_id: i64,
@@ -143,7 +131,7 @@ impl App {
         let stored_level_now = if graded {
             let store = self.store();
             let key = phase1.routing.concept_ids.first().copied().unwrap_or(0);
-            store.get_hint_level(phase1.session_id, key)?
+            store.get_hint_level(phase1.session_id, key)?.or(Some(2))
         } else {
             phase1.stored_level
         };
@@ -279,12 +267,12 @@ impl App {
                 evidence.label.clone()
             };
             let mut hint = prompt::build_extractive_hint(level, &[], signpost, concept_names);
-            hint.checkpoint_question = None;
             let guidance = if phase1.domain == "literature" {
                 "Reread the passage and identify one detail that supports your interpretation. What does it suggest?"
             } else {
                 "Reread the passage and identify the rule or constraint that applies. How would you use it in your first step?"
             };
+            hint.checkpoint_question = Some(guidance.to_string());
             let rendered = format!("{guidance} [{location}]");
             self.persist_turn(
                 phase1.session_id,
@@ -298,6 +286,18 @@ impl App {
                 None,
                 phase1.spoiler,
             )?;
+            if level == 1 {
+                let store = self.store();
+                let concepts = &phase1.routing.concept_ids;
+                let key = concepts.first().copied().unwrap_or(0);
+                store.set_hint_level(phase1.session_id, key, level)?;
+                store.set_pending_checkpoint(
+                    phase1.session_id,
+                    &[key],
+                    &[evidence.id],
+                    guidance,
+                )?;
+            }
             return Ok(AskResult {
                 session_id: phase1.session_id,
                 hint,
@@ -317,6 +317,14 @@ impl App {
             let store = self.store();
             let mut rows = store.book_concepts(book_id)?;
             rows.retain(|c| c.introduced_ord <= phase1.cursor_ord);
+            let dependencies = store.concept_edges()?;
+            rows.sort_by_key(|row| {
+                let required = dependencies.iter().any(|(target, prerequisite)| {
+                    *prerequisite == row.id && phase1.routing.concept_ids.contains(target)
+                });
+                let asked = phase1.routing.concept_ids.contains(&row.id);
+                (!required, !asked, row.introduced_ord, row.id)
+            });
             rows.truncate(8);
             rows
         };
@@ -351,16 +359,23 @@ impl App {
         }
         let generated = match runtime_override {
             Some("extractive") => Generated::ExtractiveOnly,
-            _ if abstained => Generated::ExtractiveOnly,
             _ => {
                 let generate = || -> Result<String> {
+                    let _priority = self
+                        .tutor_uses_gpu()
+                        .then(|| self.gpu.request_tutor())
+                        .transpose()?;
                     let _gpu_guard = self.lock_gpu()?;
                     let mut slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
+                    let required_vram = std::env::var("APOS_BOOK_MIN_FREE_VRAM_MIB")
+                        .ok()
+                        .and_then(|value| value.parse::<i64>().ok())
+                        .unwrap_or(3900);
                     anyhow::ensure!(
                         !self.tutor_uses_gpu()
                             || slot.runtime.status() != "stopped"
-                            || !free_vram_mb().is_some_and(|free| free < 1200),
-                        "free VRAM below 1200 MB"
+                            || !free_vram_mb().is_some_and(|free| free < required_vram),
+                        "free VRAM below {required_vram} MiB"
                     );
                     self.set_gpu_state("warming");
                     let req = GenRequest {
@@ -419,7 +434,10 @@ impl App {
                             }
                         }
                         let readable_map: HashMap<i64, &ChunkRow> =
-                            readable.iter().map(|c| (c.id, c)).collect();
+                            prompt::fit_passages(&readable, prompt::PASSAGE_TOKEN_BUDGET)
+                                .into_iter()
+                                .map(|c| (c.id, c))
+                                .collect();
                         let filtered = self.with_guard(|guard| {
                             Ok(crate::book_tutor::tutor::verify::filter_verified_steps(
                                 &parsed,
@@ -432,18 +450,6 @@ impl App {
                             // keep individually verified steps; rejected
                             // steps are dropped and recorded, never shown
                             Ok((accepted, reasons)) if !accepted.is_empty() => {
-                                if !reasons.is_empty() {
-                                    let kept: std::collections::HashSet<String> =
-                                        accepted.iter().map(|s| s.text.clone()).collect();
-                                    for step in &parsed.steps {
-                                        if !kept.contains(&step.text) {
-                                            tracing::warn!(
-                                                dropped = %step.text.chars().take(220).collect::<String>(),
-                                                "dropped unverified step"
-                                            );
-                                        }
-                                    }
-                                }
                                 parsed.steps = accepted;
                                 (
                                     parsed,
@@ -459,19 +465,11 @@ impl App {
                                     },
                                 )
                             }
-                            Ok((_, reasons)) => {
-                                for step in &parsed.steps {
-                                    tracing::warn!(
-                                        dropped = %step.text.chars().take(220).collect::<String>(),
-                                        "dropped unverified step"
-                                    );
-                                }
-                                (
-                                    fallback.clone(),
-                                    "extractive-fallback".to_string(),
-                                    Some(reasons),
-                                )
-                            }
+                            Ok((_, reasons)) => (
+                                fallback.clone(),
+                                "extractive-fallback".to_string(),
+                                Some(reasons),
+                            ),
                             Err(err) => (
                                 fallback.clone(),
                                 "extractive-fallback".to_string(),
@@ -479,20 +477,11 @@ impl App {
                             ),
                         }
                     }
-                    Err(err) => {
-                        eprintln!(
-                            "apos-book: unparseable tutor output ({err}); raw head: {}",
-                            text.chars()
-                                .take(400)
-                                .collect::<String>()
-                                .replace('\n', " ")
-                        );
-                        (
-                            fallback.clone(),
-                            "extractive-fallback".to_string(),
-                            Some(vec![format!("unparseable tutor output: {err}")]),
-                        )
-                    }
+                    Err(err) => (
+                        fallback.clone(),
+                        "extractive-fallback".to_string(),
+                        Some(vec![format!("unparseable tutor output: {err}")]),
+                    ),
                 }
             }
         };
@@ -696,7 +685,21 @@ impl App {
             }
             Ok(best)
         })?;
-        let correct = support >= 0.6 && answer.split_whitespace().count() >= 4;
+        let answer_terms = retrieve::tokenize_query(answer);
+        let rubric_matches = chunks.iter().any(|chunk| {
+            let text = chunk.text.to_lowercase();
+            answer_terms
+                .iter()
+                .filter(|term| text.contains(term.as_str()))
+                .take(2)
+                .count()
+                >= 2
+        });
+        let correct = support >= 0.65 && rubric_matches;
+        let assessable = answer_terms.len() >= 2 && (support <= 0.35 || correct);
+        if !assessable {
+            return Ok(false);
+        }
         let params = BktParams::default();
         {
             let store = self.store();

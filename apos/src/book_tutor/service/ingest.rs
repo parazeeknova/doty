@@ -300,8 +300,11 @@ impl App {
         };
         {
             let store = self.store();
-            if let Some((first_ord, _)) = anchors.first() {
-                let _ = store.set_cursor(book_id, *first_ord);
+            let prior_cursor = store.get_book(book_id)?.current_ord;
+            if !anchors.iter().any(|(ord, _)| *ord == prior_cursor)
+                && let Some((first_ord, _)) = anchors.first()
+            {
+                store.set_cursor(book_id, *first_ord)?;
             }
             // auto-calibrate printed->PDF offset from folio votes
             if let Some(offset) = majority_offset(&anchors) {
