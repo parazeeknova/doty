@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Hyprland
@@ -29,7 +30,7 @@ PanelWindow {
     // Vertical shelf is one scrollable column; its card height is capped
     // well below full screen so the popup stays a compact panel.
     readonly property int verticalMaxH: Math.min(maxCardH, Math.round(screenH * 0.62))
-    readonly property int shelfCardHeight: Math.max(170, Math.min(floating ? maxCardH : verticalMaxH, 28 + shelfContentH + 12))
+    readonly property int shelfCardHeight: Math.max(170, Math.min(floating ? maxCardH : verticalMaxH, 28 + 30 + shelfContentH + 12))
     readonly property real desiredCoverH: Math.min(340, maxCardH - 96)
     readonly property real desiredCoverW: desiredCoverH / 1.42
     readonly property int openCardWidth: Math.min(floating ? maxCardW : Math.min(720, screenW - 48), Math.max(shelfCardWidth, Math.round(2 * desiredCoverW) + 96))
@@ -57,6 +58,7 @@ PanelWindow {
     readonly property int maxColH: verticalMaxH
 
     property var books: []
+    property string query: ""
     property bool loaded: false
     property var placed: []
     property var shelfLabels: []
@@ -159,10 +161,18 @@ PanelWindow {
             scanProc.running = true;
     }
 
+    function filteredBooks() {
+        const q = query.trim().toLowerCase();
+        if (!q)
+            return books;
+        return books.filter(b => (b.title + " " + b.author + " " + b.category).toLowerCase().includes(q));
+    }
+
     function relayout() {
+        const list = filteredBooks();
         let result;
         if (floating) {
-            result = Look.layoutBooks(books, shelfW);
+            result = Look.layoutBooks(list, shelfW);
             shelfRows = result.rows;
             shelfCols = 0;
             shelfColFills = [];
@@ -170,7 +180,7 @@ PanelWindow {
             shelfArea = result.area;
             shelfPitch = result.pitch;
         } else {
-            result = Look.layoutBooksVertical(books);
+            result = Look.layoutBooksVertical(list);
             shelfRows = 0;
             shelfCols = result.cols;
             shelfColFills = result.colFills;
@@ -386,6 +396,12 @@ PanelWindow {
                 else
                     popup.closePopup();
             }
+            Keys.onPressed: event => {
+                if (event.text === "/" && !bookOpen.isOpen) {
+                    searchField.forceActiveFocus();
+                    event.accepted = true;
+                }
+            }
             Keys.onLeftPressed: {
                 if (!bookOpen.isOpen && popup.placed.length > 0) {
                     popup.kbIndex = Math.max(0, popup.kbIndex - 1);
@@ -461,11 +477,155 @@ PanelWindow {
                     Text {
                         Layout.maximumWidth: popup.floating ? 9999 : 200
                         Layout.minimumWidth: 0
-                        text: !popup.loaded ? "" : popup.scanError ? "scan failed" : (popup.books.length + (popup.books.length === 1 ? " book" : " books") + (popup.floating ? " · " + popup.libraryDirShort : ""))
+                        text: !popup.loaded ? "" : popup.scanError ? "scan failed" : popup.query.trim() !== "" ? (popup.placed.length + " of " + popup.books.length) : (popup.books.length + (popup.books.length === 1 ? " book" : " books") + (popup.floating ? " · " + popup.libraryDirShort : ""))
                         color: popup.scanError ? systemTheme.error : systemTheme.secondary
                         font.family: popup.fontFamily
                         font.pixelSize: 10
                         elide: Text.ElideRight
+                    }
+                }
+
+                Controls.TextField {
+                    id: searchField
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 26
+                    Layout.leftMargin: 8
+                    Layout.rightMargin: 8
+                    Layout.bottomMargin: 4
+                    selectByMouse: true
+                    hoverEnabled: true
+                    placeholderText: "Search library"
+                    placeholderTextColor: Qt.alpha(systemTheme.fg, 0.58)
+                    color: systemTheme.fg
+                    selectionColor: systemTheme.accent
+                    selectedTextColor: systemTheme.bg
+                    font.family: popup.fontFamily
+                    font.pixelSize: 11
+                    leftPadding: 21
+                    rightPadding: clearSearch.visible ? 23 : 4
+                    topPadding: 0
+                    bottomPadding: 1
+                    maximumLength: 240
+
+                    background: Item {
+                        Rectangle {
+                            anchors.fill: parent
+                            color: Qt.alpha(systemTheme.accent, searchField.activeFocus ? 0.085 : 0.025)
+
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: 160
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            anchors {
+                                left: parent.left
+                                right: parent.right
+                                bottom: parent.bottom
+                            }
+                            height: 1
+                            color: Qt.alpha(systemTheme.accent, 0.3)
+                        }
+
+                        Item {
+                            anchors {
+                                left: parent.left
+                                right: parent.right
+                                bottom: parent.bottom
+                            }
+                            height: 2
+                            clip: true
+
+                            Rectangle {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: searchField.activeFocus ? parent.width : 0
+                                height: 1
+                                y: 1
+                                color: Qt.alpha(systemTheme.accent, 0.75)
+
+                                Behavior on width {
+                                    NumberAnimation {
+                                        duration: 185
+                                        easing.type: Easing.OutCubic
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        anchors {
+                            left: parent.left
+                            leftMargin: 4
+                            verticalCenter: parent.verticalCenter
+                        }
+                        text: "\uf0139"
+                        color: systemTheme.accent
+                        font.family: popup.fontFamily
+                        font.pixelSize: 12
+                    }
+
+                    Item {
+                        id: clearSearch
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 22
+                        height: 22
+                        visible: searchField.text.length > 0
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "✕"
+                            color: systemTheme.fg_light
+                            font.family: popup.fontFamily
+                            font.pixelSize: 11
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                searchField.text = "";
+                                popup.query = "";
+                                popup.kbIndex = 0;
+                                popup.relayout();
+                                searchField.forceActiveFocus();
+                            }
+                        }
+                    }
+
+                    Keys.onEscapePressed: {
+                        if (searchField.text.length > 0) {
+                            searchField.text = "";
+                            popup.query = "";
+                            popup.kbIndex = 0;
+                            popup.relayout();
+                        } else {
+                            popup.closePopup();
+                        }
+                    }
+                    Keys.onDownPressed: {
+                        if (popup.placed.length > 0) {
+                            popup.kbIndex = Math.min(popup.placed.length - 1, popup.kbIndex + 1);
+                            popup.scrollCurrentIntoView();
+                        }
+                    }
+                    Keys.onUpPressed: {
+                        if (popup.placed.length > 0) {
+                            popup.kbIndex = Math.max(0, popup.kbIndex - 1);
+                            popup.scrollCurrentIntoView();
+                        }
+                    }
+                    onTextEdited: {
+                        popup.query = text;
+                        popup.kbIndex = 0;
+                        popup.relayout();
+                    }
+                    onAccepted: {
+                        if (popup.placed.length > 0)
+                            popup.openAt(popup.kbIndex);
                     }
                 }
 
@@ -645,7 +805,7 @@ PanelWindow {
                         spacing: 6
 
                         Text {
-                            text: "No books here yet"
+                            text: popup.query.trim() !== "" ? "No matches" : "No books here yet"
                             color: systemTheme.fg
                             font.family: popup.fontFamily
                             font.pixelSize: 14
@@ -654,7 +814,7 @@ PanelWindow {
                         Text {
                             width: 330
                             horizontalAlignment: Text.AlignHCenter
-                            text: "Drop PDFs or EPUBs into " + popup.libraryDirShort + ": folders become shelf categories"
+                            text: popup.query.trim() !== "" ? "Nothing matches \"" + popup.query.trim() + "\"" : "Drop PDFs or EPUBs into " + popup.libraryDirShort + ": folders become shelf categories"
                             color: systemTheme.fg_light
                             font.family: popup.fontFamily
                             font.pixelSize: 11
