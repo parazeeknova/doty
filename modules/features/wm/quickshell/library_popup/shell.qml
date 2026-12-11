@@ -561,7 +561,7 @@ PanelWindow {
                             leftMargin: 4
                             verticalCenter: parent.verticalCenter
                         }
-                        text: "\uf0139"
+                        text: "󰍉"
                         color: systemTheme.accent
                         font.family: popup.fontFamily
                         font.pixelSize: 12
