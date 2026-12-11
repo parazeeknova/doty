@@ -412,9 +412,15 @@ fn chat_memory_search_pin_branch_edit() {
     assert_eq!(pins[0].0, pin_id);
     assert_eq!(pins[0].2, chunk.label);
 
-    // branch the session
+    // branch the session (summary + ladder state carry over)
     let branch_id = app.branch_session(answer.session_id, None).unwrap();
     assert_ne!(branch_id, answer.session_id);
+    let source_summary = app.session_summary(answer.session_id).unwrap();
+    assert!(
+        !source_summary.is_empty(),
+        "summary should exist after an ask"
+    );
+    assert_eq!(app.session_summary(branch_id).unwrap(), source_summary);
     assert_eq!(
         app.session_messages(branch_id).unwrap().len(),
         app.session_messages(answer.session_id).unwrap().len()

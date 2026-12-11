@@ -1205,6 +1205,24 @@ impl Store {
         for (role, body, citations, level) in &copied {
             self.add_message(branch_id, role, body, citations, *level)?;
         }
+        // Carry conversation state so the branch continues seamlessly:
+        // rolling summary + per-concept ladder levels always; the
+        // pending checkpoint only on a full (untruncated) branch,
+        // since it belongs to the last copied message.
+        let summary = self.session_summary(session_id)?;
+        self.set_session_summary(branch_id, &summary)?;
+        self.conn.execute(
+            "INSERT INTO hint_state (session_id, concept_id, level)
+             SELECT ?1, concept_id, level FROM hint_state WHERE session_id = ?2",
+            params![branch_id, session_id],
+        )?;
+        if upto_message_id.is_none() {
+            self.conn.execute(
+                "INSERT INTO pending_checkpoints (session_id, concept_ids_json, chunk_ids_json, question)
+                 SELECT ?1, concept_ids_json, chunk_ids_json, question FROM pending_checkpoints WHERE session_id = ?2",
+                params![branch_id, session_id],
+            )?;
+        }
         Ok(branch_id)
     }
 

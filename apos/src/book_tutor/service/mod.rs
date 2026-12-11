@@ -988,6 +988,10 @@ impl App {
         self.store().pins(session_id)
     }
 
+    pub fn session_summary(&self, session_id: i64) -> Result<String> {
+        self.store().session_summary(session_id)
+    }
+
     pub fn branch_session(&self, session_id: i64, upto_message_id: Option<i64>) -> Result<i64> {
         self.store().branch_session(session_id, upto_message_id)
     }
