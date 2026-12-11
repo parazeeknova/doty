@@ -763,35 +763,43 @@ PanelWindow {
                                 id: labelItem
                                 required property var modelData
                                 width: labelRow.implicitWidth
-                                height: labelRow.implicitHeight
+                                height: labelRow.implicitHeight + 7
                                 x: modelData.x
                                 y: modelData.y
 
                                 Row {
                                     id: labelRow
-                                    spacing: 6
+                                    spacing: 7
 
                                     Text {
                                         text: modelData.glyph || ""
                                         color: systemTheme.accent
                                         font.family: popup.fontFamily
-                                        font.pixelSize: 12
+                                        font.pixelSize: 15
                                     }
 
                                     Text {
                                         text: modelData.text
-                                        color: systemTheme.fg_light
+                                        color: systemTheme.fg
                                         font.family: popup.fontFamily
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
+                                        font.weight: Font.Medium
                                     }
 
                                     Text {
                                         text: modelData.count
-                                        color: systemTheme.fg_light
-                                        opacity: 0.55
+                                        color: systemTheme.secondary
                                         font.family: popup.fontFamily
                                         font.pixelSize: 11
                                     }
+                                }
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: 1
+                                    color: Qt.alpha(systemTheme.accent, 0.35)
                                 }
 
                                 MouseArea {
