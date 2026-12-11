@@ -888,21 +888,31 @@ impl App {
     /// fold the transcription into its FigureCaption chunk (text +
     /// fresh embedding), so later questions can cite diagram content.
     pub fn transcribe_figure(&self, book_id: i64, ord: u64) -> Result<String> {
-        let pages_dir = self.cfg.paths.state_dir.join("pages");
-        let suffix = format!("-p{ord}.jpg");
-        let image_path = std::fs::read_dir(&pages_dir)
-            .map_err(|e| anyhow!("reading {}: {e}", pages_dir.display()))?
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .find(|p| {
-                p.extension().and_then(|x| x.to_str()) == Some("jpg")
-                    && p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.ends_with(&suffix))
-            })
-            .ok_or_else(|| {
-                anyhow!("no rendered figure page for ord {ord} (ingest with pdfium renders them)")
-            })?;
+        let book = self.store().get_book(book_id)?;
+        anyhow::ensure!(
+            self.store().figure_chunk(book_id, ord)?.is_some(),
+            "no indexed figure on this page"
+        );
+        let digest = book
+            .content_hash
+            .strip_prefix("blake3:")
+            .unwrap_or_default();
+        anyhow::ensure!(
+            digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
+            "invalid book hash"
+        );
+        let pages_dir = self
+            .cfg
+            .paths
+            .state_dir
+            .join("pages")
+            .join("v2")
+            .join(digest);
+        let image_path = pages_dir.join(format!("page-{ord}.jpg"));
+        anyhow::ensure!(
+            image_path.is_file(),
+            "no rendered figure for this book and page; reindex the book with --force"
+        );
         let vision_uses_gpu = cfg!(feature = "book-tutor-mistralrs-cuda");
         let mut gpu = self.lock_gpu_for(vision_uses_gpu)?;
         if vision_uses_gpu {
@@ -937,43 +947,13 @@ impl App {
         }
         drop(gpu);
         let transcription = transcription?;
-        // fold into the figure chunk (if this book has one for the page)
-        let updated = {
-            let store = self.store();
-            match store.figure_chunk(book_id, ord)? {
-                Some(chunk) => {
-                    let new_text = format!("{}\n\nTranscription:\n{transcription}", chunk.text);
-                    let embed_input = if chunk.heading_path.is_empty() {
-                        new_text.clone()
-                    } else {
-                        format!("{}\n{new_text}", chunk.heading_path)
-                    };
-                    drop(store);
-                    let vector: Option<Vec<f32>> = self
-                        .with_embedder(|embedder| embedder.embed(&[embed_input]))?
-                        .into_iter()
-                        .next();
-                    self.store()
-                        .update_chunk_text(chunk.id, &new_text, vector.as_deref())?;
-                    self.invalidate_vectors(book_id);
-                    true
-                }
-                None => false,
-            }
-        };
-        {
-            let store = self.store();
-            store.record_event(
-                "figure.transcribed",
-                Some(book_id),
-                None,
-                &json!({"ord": ord, "chars": transcription.len(), "chunk_updated": updated})
-                    .to_string(),
-            )?;
-        }
-        if updated {
-            self.refresh_memory(book_id)?;
-        }
+        // This interpretation is derived data. It must never become a book quote.
+        self.store().record_event(
+            "figure.transcribed",
+            Some(book_id),
+            None,
+            &json!({"ord": ord, "interpretation": transcription}).to_string(),
+        )?;
         Ok(transcription)
     }
 

@@ -126,7 +126,14 @@ impl App {
         let extractor = extractor_for(
             &path,
             self.cfg.pdfium_lib.clone(),
-            Some(self.cfg.paths.state_dir.join("pages")),
+            Some(
+                self.cfg
+                    .paths
+                    .state_dir
+                    .join("pages")
+                    .join("v2")
+                    .join(digest.to_string()),
+            ),
         )?;
         let extracted = extractor.extract(&path)?;
         ensure!(

@@ -158,7 +158,9 @@ pub fn filter_verified_steps(
                     chunk.label
                 ));
             }
-            if !normalize_ws(&chunk.text).contains(&normalize_ws(&citation.quote)) {
+            if citation.quote.trim().is_empty()
+                || !normalize_ws(&chunk.text).contains(&normalize_ws(&citation.quote))
+            {
                 errors.push(format!(
                     "step {} quote is not a substring of chunk {}",
                     i + 1,
@@ -173,7 +175,7 @@ pub fn filter_verified_steps(
                 guard_jobs.push(GuardJob {
                     step_idx: i,
                     chunk_id: citation.chunk_id,
-                    source: windowed_source(&chunk.text, &citation.quote),
+                    source: normalize_ws(&citation.quote),
                     claim: step.text.clone(),
                 });
             }
@@ -216,10 +218,20 @@ pub fn filter_verified_steps(
             .map(|j| (j.source.clone(), j.claim.clone()))
             .collect();
         match guard.support_batch(&pairs) {
-            Ok(scores) => guard_jobs
+            Ok(scores) if scores.len() == guard_jobs.len() => guard_jobs
                 .iter()
                 .zip(scores)
                 .map(|(j, score)| (j.step_idx, j.chunk_id, Ok(score)))
+                .collect(),
+            Ok(_) => guard_jobs
+                .iter()
+                .map(|j| {
+                    (
+                        j.step_idx,
+                        j.chunk_id,
+                        Err("guard score count mismatch".to_string()),
+                    )
+                })
                 .collect(),
             Err(err) => guard_jobs
                 .iter()

@@ -140,28 +140,13 @@ impl PdfExtractor {
     fn render_figure_page(
         &self,
         page: &pdfium_render::prelude::PdfPage<'_>,
-        source: &Path,
+        _source: &Path,
         ord: u64,
     ) -> Option<PathBuf> {
         use pdfium_render::prelude::*;
         let dir = self.figures_dir.as_ref()?;
         std::fs::create_dir_all(dir).ok()?;
-        let stem = source
-            .file_stem()
-            .map(|s| {
-                s.to_string_lossy()
-                    .chars()
-                    .map(|c| {
-                        if c.is_alphanumeric() || c == '-' || c == '_' {
-                            c
-                        } else {
-                            '_'
-                        }
-                    })
-                    .collect::<String>()
-            })
-            .unwrap_or_else(|| "book".to_string());
-        let out = dir.join(format!("{stem}-p{ord}.jpg"));
+        let out = dir.join(format!("page-{ord}.jpg"));
         if out.is_file() && out.metadata().is_ok_and(|m| m.len() > 0) {
             return Some(out);
         }

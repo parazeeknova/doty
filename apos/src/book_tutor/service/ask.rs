@@ -131,8 +131,8 @@ impl App {
                 routing,
                 spoiler,
                 prefs,
-                recent: store.recent_messages(session_id, 4)?,
-                session_summary: store.session_summary(session_id)?,
+                recent: Vec::new(),
+                session_summary: String::new(),
                 stored_level,
                 book_title: book.title,
                 domain: book.domain,
@@ -202,42 +202,25 @@ impl App {
             )
         };
         // Strict abstention: weak retrieval must not reach the LLM.
-        let abstained = confidence.map_or(true, |c| c < abstain_threshold) && !readable.is_empty();
+        let abstained = runtime_override != Some("extractive")
+            && confidence.is_none_or(|c| c < abstain_threshold);
 
-        // Parent expansion: a retrieved child's section parent (still
-        // inside the readable window) joins the context so the model
-        // sees section-level coherence, capped at 2 parents.
-        let readable = {
-            let store = self.store();
-            let mut expanded: Vec<ChunkRow> = Vec::new();
-            let mut seen_parents: std::collections::HashSet<i64> = std::collections::HashSet::new();
-            for chunk in &readable {
-                expanded.push(chunk.clone());
-                if let Some(parent_id) = chunk.parent_id {
-                    if seen_parents.len() < 2 && seen_parents.insert(parent_id) {
-                        if let Ok(parent) = store.chunk(parent_id) {
-                            // EPUB section parents can be huge (a whole
-                            // spine item); never let one blow the passage
-                            // budget - children already carry the context.
-                            if parent.ord_end <= phase1.cursor_ord
-                                && prompt::approx_tokens(&parent.text) <= 2000
-                            {
-                                expanded.push(parent);
-                            }
-                        }
-                    }
-                }
-            }
-            expanded
+        let signpost = if phase1.domain == "literature" {
+            None
+        } else {
+            signposts.first().cloned()
         };
-
-        let signpost = signposts.first().cloned();
         let concept_names = phase1.routing.concept_names.clone();
 
-        if readable.is_empty() {
+        if readable.is_empty() || phase1.spoiler || abstained {
             // Nothing readable matches: signpost-only answer, no model call.
-            let hint = prompt::build_extractive_hint(0, &[], signpost.clone(), concept_names);
-            let rendered = crate::book_tutor::tutor::verify::render_hint(&hint, phase1.is_pdf);
+            let mut hint = prompt::build_extractive_hint(0, &[], signpost.clone(), concept_names);
+            hint.checkpoint_question = None;
+            let rendered = if hint.signpost.is_some() {
+                crate::book_tutor::tutor::verify::render_hint(&hint, phase1.is_pdf)
+            } else {
+                "I couldn’t find enough evidence in the pages you’ve read.".to_string()
+            };
             self.persist_turn(
                 phase1.session_id,
                 book_id,
@@ -260,7 +243,7 @@ impl App {
                 rejected: None,
                 cursor_label: phase1.cursor_label,
                 confidence,
-                abstained: false,
+                abstained: true,
             });
         }
 
@@ -268,10 +251,7 @@ impl App {
         let concepts_for_prompt = {
             let store = self.store();
             let mut rows = store.book_concepts(book_id)?;
-            rows.retain(|c| {
-                phase1.routing.concept_names.contains(&c.name)
-                    || c.introduced_ord <= phase1.cursor_ord
-            });
+            rows.retain(|c| c.introduced_ord <= phase1.cursor_ord);
             rows.truncate(8);
             rows
         };
@@ -289,7 +269,7 @@ impl App {
             level,
             question,
             readable: &readable,
-            signposts: &signposts,
+            signposts: &[],
             concepts: &concepts_for_prompt,
             preferences: &phase1.prefs,
             recent_turns: &phase1.recent,
@@ -322,16 +302,7 @@ impl App {
                         fallback_json: fallback_json.clone(),
                         temperature: 0.2,
                     };
-                    let result = if progress.is_some() {
-                        slot.runtime.generate_streaming(&req, &|delta: &str| {
-                            emit(
-                                "token",
-                                serde_json::json!({"text": delta, "unverified": true}),
-                            );
-                        })
-                    } else {
-                        slot.runtime.generate(&req)
-                    };
+                    let result = slot.runtime.generate(&req);
                     slot.last_used = Instant::now();
                     self.set_gpu_state(if result.is_ok() { "active" } else { "cold" });
                     result
@@ -364,6 +335,18 @@ impl App {
                 match crate::book_tutor::tutor::verify::parse_hint(&text) {
                     Ok(mut parsed) => {
                         parsed.level_used = level;
+                        parsed.signpost = signpost.clone();
+                        parsed.checkpoint_question = fallback.checkpoint_question.clone();
+                        parsed.concepts = concept_names.clone();
+                        for step in &mut parsed.steps {
+                            for citation in &mut step.citations {
+                                if let Some(chunk) =
+                                    readable.iter().find(|c| c.id == citation.chunk_id)
+                                {
+                                    citation.label = chunk.label.clone();
+                                }
+                            }
+                        }
                         let readable_map: HashMap<i64, &ChunkRow> =
                             readable.iter().map(|c| (c.id, c)).collect();
                         let filtered = self.with_guard(|guard| {
@@ -443,7 +426,18 @@ impl App {
             }
         };
         hint.level_used = level;
-        let rendered = crate::book_tutor::tutor::verify::render_hint(&hint, phase1.is_pdf);
+        let abstained = !source.eq("llm")
+            && runtime_override != Some("extractive")
+            && self.cfg.runtime != super::RuntimeChoice::Extractive;
+        if abstained {
+            hint.steps.clear();
+            hint.checkpoint_question = None;
+        }
+        let rendered = if hint.steps.is_empty() && hint.signpost.is_none() {
+            "I couldn’t verify an answer from the pages you’ve read.".to_string()
+        } else {
+            crate::book_tutor::tutor::verify::render_hint(&hint, phase1.is_pdf)
+        };
         if source == "extractive-fallback" {
             rejected.get_or_insert_with(Vec::new);
         }
