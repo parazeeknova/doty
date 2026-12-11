@@ -55,3 +55,11 @@ pub fn accepted_inputs(session: &Session, offered: &[&str]) -> Vec<String> {
         .map(|name| name.to_string())
         .collect()
 }
+
+/// Half the logical cores (clamped 4..12): pipeline stages run
+/// sequentially, so each session may use the whole machine.
+pub fn default_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| (n.get() / 2).clamp(4, 12))
+        .unwrap_or(4)
+}

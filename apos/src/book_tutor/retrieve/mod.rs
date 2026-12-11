@@ -111,7 +111,7 @@ pub fn hybrid_search_scored(
     let docs: Vec<String> = candidates
         .iter()
         .map(|c| {
-            let snippet: String = c.text.chars().take(1000).collect();
+            let snippet: String = c.text.chars().take(700).collect();
             format!("{}\n{}", c.heading_path, snippet)
         })
         .collect();
@@ -187,15 +187,11 @@ pub fn partition(
         hits.drain(..).partition(|c| c.ord_end <= cursor_ord);
 
     let mut signposts = Vec::new();
-    let sections = store.chunks_of_book(book_id, false)?;
     let mut seen_headings = HashSet::new();
-    for chunk in &sections {
-        if chunk.parent_id.is_some() || chunk.ord_start <= cursor_ord {
-            continue;
-        }
-        let title = last_heading(&chunk.heading_path);
+    for (heading_path, label) in store.section_signposts(book_id, cursor_ord, 64)? {
+        let title = last_heading(&heading_path);
         if !title.is_empty() && seen_headings.insert(title.clone()) {
-            signposts.push(format!("{} (from p. {})", title, chunk.label));
+            signposts.push(format!("{} (from p. {})", title, label));
         }
         if signposts.len() >= 6 {
             break;

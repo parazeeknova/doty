@@ -88,15 +88,16 @@ impl App {
                         .unwrap_or(&c.text)
                         .trim()
                         .to_string();
-                    (c.text.clone(), sentence)
+                    (
+                        crate::book_tutor::tutor::verify::windowed_source(&c.text, &sentence),
+                        sentence,
+                    )
                 })
                 .collect();
             let started = Instant::now();
             let count = pairs.len();
             self.with_guard(|guard| {
-                for (source, claim) in &pairs {
-                    guard.support(source, claim)?;
-                }
+                let _ = guard.support_batch(&pairs)?;
                 Ok(())
             })?;
             let secs = started.elapsed().as_secs_f64();

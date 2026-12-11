@@ -80,7 +80,7 @@ in `models/mod.rs`:
 | stage | model | runs |
 |---|---|---|
 | embed | EmbeddingGemma-300M ONNX int8 (512-dim MRL, ≤448 tok) | CPU |
-| rerank | BGE-reranker-v2-m3 ONNX int8 (≤320 tok, snippet pairs) | CPU |
+| rerank | Ettin-68m ONNX quint8-AVX2 + Rust head (≤224 tok, snippet pairs) | CPU |
 | guard | hallucination-guard-base ONNX quantized | CPU |
 | tutor | Qwen3.5-4B Q4_K_M GGUF | GPU on demand |
 | router | Qwen3.5-0.8B Q4_K_M GGUF | post-turn classifier |
@@ -163,9 +163,11 @@ apos-book bench <id> --samples 64                # throughput + Recall@5/@10
 ```
 
 Measured on K&R (289 pp, RTX 3060 Laptop, release): ingest with
-real embeddings ~130-145s; embed 4.1 texts/s; rerank 4.0 pairs/s;
-guard 1.4 pairs/s; warm search ~4.0s; Recall@10 1.00 on
-chunk-derived queries. Both LLM runtimes live-verified on CPU
+real embeddings ~130s; embed 4.1 texts/s; rerank 22 pairs/s raw
+ONNX (Ettin-68m quint8, ~3x BGE-v2-m3 at equal sequence length);
+guard batched+windowed ~2 pairs/s; warm search ~1.1s; live ask
+~10s total (retrieval ~2s, generation ~70 tok/s on GPU,
+verification ~2s); Recall@10 1.00 on chunk-derived queries. Both LLM runtimes live-verified on CPU
 (same code paths on GPU via the CUDA llama-server build).
 Post-turn router live-verified (applied transitions on a real
 transcript); checkpoint grading live-verified.

@@ -1367,6 +1367,28 @@ impl Store {
         );
         Ok(())
     }
+    /// (heading_path, label) of parent sections beyond a cursor,
+    /// without dragging chunk text over the wire.
+    pub fn section_signposts(
+        &self,
+        book_id: i64,
+        after_ord: u64,
+        limit: usize,
+    ) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT heading_path, label FROM chunks
+             WHERE book_id = ?1 AND parent_id IS NULL AND ord_start > ?2
+             ORDER BY ord_start LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![book_id, after_ord as i64, limit as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
 }
 
 fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRow> {

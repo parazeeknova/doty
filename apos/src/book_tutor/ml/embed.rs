@@ -44,9 +44,7 @@ impl OrtEmbedder {
                 ..Default::default()
             }))
             .map_err(|err| anyhow!(err))?;
-        let threads = std::thread::available_parallelism()
-            .map(|n| (n.get() / 2).clamp(4, 12))
-            .unwrap_or(4);
+        let threads = ort_session::default_threads();
         let session =
             ort_session::session(&dir.join(crate::book_tutor::models::EMBED_GRAPH), threads)?;
         Ok(Self { session, tokenizer })

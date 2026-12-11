@@ -72,6 +72,40 @@ pub fn normalize_label(label: &str) -> String {
     trimmed.to_string()
 }
 
+/// Windowed source for the guard: ~1200 chars around the cited quote
+/// instead of the whole chunk. Entailment only needs local context,
+/// and sequence length dominates guard latency.
+pub fn windowed_source(chunk_text: &str, quote: &str) -> String {
+    const WINDOW: usize = 1200;
+    if chunk_text.len() <= WINDOW {
+        return chunk_text.to_string();
+    }
+    let needle: String = quote
+        .split_whitespace()
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    let lower = chunk_text.to_lowercase();
+    let pos = if needle.is_empty() {
+        0
+    } else {
+        lower.find(&needle).unwrap_or(0)
+    };
+    let start = pos.saturating_sub(400);
+    let start = chunk_text
+        .char_indices()
+        .map(|(i, _)| i)
+        .filter(|i| *i <= start)
+        .last()
+        .unwrap_or(0);
+    let mut end = (start + WINDOW).min(chunk_text.len());
+    while end > start && !chunk_text.is_char_boundary(end) {
+        end -= 1;
+    }
+    chunk_text[start..end].to_string()
+}
+
 /// Per-step verification: returns the individually grounded steps and
 /// every rejection reason. A step is kept only when all of its
 /// citations pass (window, label, verbatim quote, guard entailment) -
@@ -87,10 +121,22 @@ pub fn filter_verified_steps(
     if hint.steps.is_empty() && hint.level_used > 0 {
         errors.push("hint has no steps".to_string());
     }
+    // Phase A: deterministic gates per citation; collect guard jobs
+    // for citations that pass (extractive steps whose text is a
+    // verbatim substring of the chunk skip the guard entirely).
+    struct GuardJob {
+        step_idx: usize,
+        chunk_id: i64,
+        source: String,
+        claim: String,
+    }
+    let mut guard_jobs: Vec<GuardJob> = Vec::new();
+    let mut step_error_counts: Vec<usize> = vec![0; hint.steps.len()];
+    let mut any_citation_ran = vec![false; hint.steps.len()];
     for (i, step) in hint.steps.iter().enumerate() {
-        let step_errors_before = errors.len();
         if step.citations.is_empty() {
             errors.push(format!("step {} has no citations", i + 1));
+            step_error_counts[i] += 1;
             continue;
         }
         for citation in &step.citations {
@@ -118,18 +164,88 @@ pub fn filter_verified_steps(
                     i + 1,
                     citation.chunk_id
                 ));
+                step_error_counts[i] += 1;
                 continue;
             }
-            match guard.support(&chunk.text, &step.text) {
-                Ok(score) if score >= threshold => {}
-                Ok(score) => errors.push(format!(
-                    "step {} is not entailed by its chunk (guard {score:.2} < {threshold:.2})",
-                    i + 1
-                )),
-                Err(err) => errors.push(format!("step {} guard error: {err}", i + 1)),
+            any_citation_ran[i] = true;
+            let extractive = normalize_ws(&chunk.text).contains(&normalize_ws(&step.text));
+            if !extractive {
+                guard_jobs.push(GuardJob {
+                    step_idx: i,
+                    chunk_id: citation.chunk_id,
+                    source: windowed_source(&chunk.text, &citation.quote),
+                    claim: step.text.clone(),
+                });
             }
         }
-        if errors.len() == step_errors_before {
+        // other deterministic errors in this step (missing chunk,
+        // label mismatch) were counted inline above via errors.len()
+        // deltas re-derived below from step_error_counts + label checks
+        let _ = any_citation_ran;
+    }
+    // Recompute deterministic error totals per step from the errors
+    // vec is fragile; instead steps are accepted iff they accrued no
+    // errors in phase A (tracked by position) and pass the guard.
+    let det_error_steps: std::collections::HashSet<usize> = {
+        let mut set = std::collections::HashSet::new();
+        for (i, count) in step_error_counts.iter().enumerate() {
+            if *count > 0 {
+                set.insert(i);
+            }
+        }
+        // label-mismatch and missing-chunk errors pushed during phase A
+        // are attributed by re-scanning messages (stable prefixes)
+        for msg in &errors {
+            if let Some(rest) = msg.strip_prefix("step ") {
+                if let Some(num) = rest.split_whitespace().next() {
+                    if let Ok(n) = num.parse::<usize>() {
+                        set.insert(n - 1);
+                    }
+                }
+            }
+        }
+        set
+    };
+
+    // Phase B: one batched guard run for all surviving citations.
+    let guard_results: Vec<(usize, i64, Result<f32, String>)> = if guard_jobs.is_empty() {
+        Vec::new()
+    } else {
+        let pairs: Vec<(String, String)> = guard_jobs
+            .iter()
+            .map(|j| (j.source.clone(), j.claim.clone()))
+            .collect();
+        match guard.support_batch(&pairs) {
+            Ok(scores) => guard_jobs
+                .iter()
+                .zip(scores)
+                .map(|(j, score)| (j.step_idx, j.chunk_id, Ok(score)))
+                .collect(),
+            Err(err) => guard_jobs
+                .iter()
+                .map(|j| (j.step_idx, j.chunk_id, Err(err.to_string())))
+                .collect(),
+        }
+    };
+    let mut guard_failed_steps: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    for (step_idx, _chunk_id, result) in &guard_results {
+        match result {
+            Ok(score) if *score >= threshold => {}
+            Ok(score) => {
+                errors.push(format!(
+                    "step {} is not entailed by its chunk (guard {score:.2} < {threshold:.2})",
+                    step_idx + 1
+                ));
+                guard_failed_steps.insert(*step_idx);
+            }
+            Err(err) => {
+                errors.push(format!("step {} guard error: {err}", step_idx + 1));
+                guard_failed_steps.insert(*step_idx);
+            }
+        }
+    }
+    for (i, step) in hint.steps.iter().enumerate() {
+        if !det_error_steps.contains(&i) && !guard_failed_steps.contains(&i) {
             accepted.push(step.clone());
         }
     }

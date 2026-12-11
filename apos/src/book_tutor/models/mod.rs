@@ -33,7 +33,7 @@ pub struct ModelStage {
 }
 
 const EMBED_BASE: &str = "https://huggingface.co/onnx-community/embeddinggemma-300m-ONNX/resolve/5090578d9565bb06545b4552f76e6bc2c93e4a66";
-const RERANK_BASE: &str = "https://huggingface.co/onnx-community/bge-reranker-v2-m3-ONNX/resolve/6f5ff65298512715a1e669753bc754d2bc8f367b";
+const RERANK_BASE: &str = "https://huggingface.co/cross-encoder/ettin-reranker-68m-v1/resolve/d166fa88ddde3c42bc3ee92f7df476d941c8204a";
 const GUARD_BASE: &str = "https://huggingface.co/Horizon-Labs/hallucination-guard-base/resolve/f2b5fe364a78f7d4f171c08a534e998f98dc966f";
 const TUTOR_BASE: &str = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523";
 const ROUTER_BASE: &str = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0";
@@ -44,6 +44,9 @@ pub const EMBED_DATA: &str = "embed.onnx_data";
 pub const EMBED_TOKENIZER: &str = "embed-tokenizer.json";
 pub const RERANK_MODEL: &str = "rerank.onnx";
 pub const RERANK_TOKENIZER: &str = "rerank-tokenizer.json";
+pub const RERANK_HEAD2: &str = "rerank-head2.safetensors";
+pub const RERANK_HEAD3: &str = "rerank-head3.safetensors";
+pub const RERANK_HEAD4: &str = "rerank-head4.safetensors";
 pub const GUARD_MODEL: &str = "guard.onnx";
 pub const GUARD_TOKENIZER: &str = "guard-tokenizer.json";
 pub const TUTOR_GGUF: &str = "tutor-qwen3.5-4b-q4_k_m.gguf";
@@ -86,19 +89,46 @@ pub const STAGES: &[ModelStage] = &[
         remote_base: RERANK_BASE,
         files: &[
             (
-                "onnx/model_int8.onnx",
+                "onnx/model_quint8_avx2.onnx",
                 ModelFile {
                     local: RERANK_MODEL,
-                    size: 570_727_094,
-                    sha256: "912fc1215c2dbff6499700534bd8d31253af01573861abbfc43afd1fab6cce5d",
+                    size: 69_276_379,
+                    sha256: "32972293b8c229a906129aee4feb08fee3df993f9e5ed247179c94bcbbaae06a",
                 },
             ),
             (
                 "tokenizer.json",
                 ModelFile {
                     local: RERANK_TOKENIZER,
-                    size: 17_082_900,
-                    sha256: "8bf8afbfd11306bd872018c53bfdf2e160a56f8edbcf49933324404791c148d3",
+                    size: 3_583_327,
+                    sha256: "28c5e078e4c52aa37cf0e6de1a212878f3dbd58dd1c70466298efe0b6b86db35",
+                },
+            ),
+            // Classification head (CLS -> GELU dense -> LayerNorm ->
+            // linear): the ONNX export is encoder-only, so the head
+            // weights ship as three tiny safetensors and run in Rust.
+            (
+                "2_Dense/model.safetensors",
+                ModelFile {
+                    local: RERANK_HEAD2,
+                    size: 1_048_664,
+                    sha256: "ee9b8a9186fffb05cea0cd73e2ccfc8a4bf641c075d8f304e5c4e4f5fe0716d0",
+                },
+            ),
+            (
+                "3_LayerNorm/model.safetensors",
+                ModelFile {
+                    local: RERANK_HEAD3,
+                    size: 4_248,
+                    sha256: "3906f4be69408f4f370c7bfdc2de6ef825d4d1f4da4f01221d831336c0e3a91a",
+                },
+            ),
+            (
+                "4_Dense/model.safetensors",
+                ModelFile {
+                    local: RERANK_HEAD4,
+                    size: 2_196,
+                    sha256: "1a391820f020c8fc3efb1da894e1719cfdfb8a6c73d214f34f5b1802bac8b9dd",
                 },
             ),
         ],

@@ -151,10 +151,12 @@ impl App {
         emit("retrieving", serde_json::json!({}));
         // Phase 2: retrieval + partition (embedder/reranker/store locks).
         let vectors = self.cached_vectors(book_id)?;
+        let mut abstain_threshold = 0.35f32;
         let (readable, signposts, confidence) = {
             let store = self.store();
             let scored = self.with_embedder(|embedder| {
                 self.with_reranker(|reranker| {
+                    abstain_threshold = reranker.abstain_below();
                     retrieve::hybrid_search_scored(
                         &store,
                         embedder,
@@ -185,7 +187,7 @@ impl App {
             )
         };
         // Strict abstention: weak retrieval must not reach the LLM.
-        let abstained = confidence.map_or(true, |c| c < 0.35) && !readable.is_empty();
+        let abstained = confidence.map_or(true, |c| c < abstain_threshold) && !readable.is_empty();
 
         // Parent expansion: a retrieved child's section parent (still
         // inside the readable window) joins the context so the model
@@ -589,7 +591,10 @@ impl App {
         let support = self.with_guard(|guard| {
             let mut best = 0.0f32;
             for chunk in &chunks {
-                best = best.max(guard.support(&chunk.text, answer)?);
+                best = best.max(guard.support(
+                    &crate::book_tutor::tutor::verify::windowed_source(&chunk.text, answer),
+                    answer,
+                )?);
             }
             Ok(best)
         })?;
