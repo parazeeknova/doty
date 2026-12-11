@@ -329,7 +329,7 @@ function layoutBooksVertical(books) {
             text: category,
             glyph: glyphFor(category),
             count: runCount,
-            x: PAD + 2,
+            x: PAD + PLANK_H + 10,
             y: colFills[0] + 5,
             row: 0
         });
@@ -343,7 +343,8 @@ function layoutBooksVertical(books) {
         colFills: books.length ? colFills : [],
         colW: colW,
         contentWidth: cols ? 2 * PAD + colW : 0,
-        contentHeight: cols ? colFills[0] + 6 + LABEL_H + 8 : 0
+        // Extra room below the last label for the end bookend.
+        contentHeight: cols ? colFills[0] + 6 + LABEL_H + 8 + 64 : 0
     };
 }
 

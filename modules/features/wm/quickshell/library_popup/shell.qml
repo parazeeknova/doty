@@ -695,7 +695,21 @@ PanelWindow {
                                     height: popup.floating ? 3 : parent.height
                                     color: Qt.rgba(0, 0, 0, 0.3)
                                 }
+
+                                Bookend {
+                                    visible: popup.floating
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 8
+                                    y: Look.PLANK_H - 64
+                                }
                             }
+                        }
+
+                        Bookend {
+                            visible: !popup.floating && popup.placed.length > 0
+                            x: Look.PAD + Look.PLANK_H + 20
+                            y: (popup.shelfColFills.length ? popup.shelfColFills[0] : 0) + 18
+                            rotation: 90
                         }
 
                         Repeater {
@@ -775,7 +789,7 @@ PanelWindow {
                                         text: modelData.glyph || ""
                                         color: systemTheme.accent
                                         font.family: popup.fontFamily
-                                        font.pixelSize: 15
+                                        font.pixelSize: 12
                                     }
 
                                     Text {
