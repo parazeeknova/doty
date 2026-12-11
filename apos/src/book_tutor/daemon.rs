@@ -374,6 +374,8 @@ pub fn dispatch_progress(
                     "source": result.source,
                     "cursor_label": result.cursor_label,
                     "rejected": result.rejected,
+                    "confidence": result.confidence,
+                    "abstained": result.abstained,
                     "rendered": result.rendered,
                     "hint": result.hint,
                 }))
