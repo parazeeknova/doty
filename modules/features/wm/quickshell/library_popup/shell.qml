@@ -27,7 +27,7 @@ PanelWindow {
     // just enough for the spread (width and height), then shrinks back.
     readonly property int shelfCardWidth: floating ? Math.min(maxCardW, Math.max(books.length ? 300 : 420, Look.longestRunWidth(books) + 2 * Look.PAD + 2)) : Math.max(300, Math.min(720, screenW - 48, Math.max(books.length ? 300 : 420, shelfContentW)))
     readonly property int shelfCardHeight: Math.max(170, Math.min(maxCardH, 28 + shelfContentH + 12))
-    readonly property real desiredCoverH: Math.min(400, maxCardH - 96)
+    readonly property real desiredCoverH: Math.min(340, maxCardH - 96)
     readonly property real desiredCoverW: desiredCoverH / 1.42
     readonly property int openCardWidth: Math.min(floating ? maxCardW : Math.min(720, screenW - 48), Math.max(shelfCardWidth, Math.round(2 * desiredCoverW) + 96))
     readonly property int openCardHeight: Math.min(maxCardH, Math.max(shelfCardHeight, Math.round(desiredCoverH) + 96))
@@ -218,6 +218,13 @@ PanelWindow {
     }
 
     readonly property string helperPath: Qt.resolvedUrl("get_library_list").toString().replace(/^file:\/\//, "")
+    // Prefer a locally built helper (cargo release in the checkout) over
+    // the system runtime, which lags until the next system rebuild.
+    function helperCommand(args) {
+        const localBin = homeDir + "/apostrophe/apos/target/release/get_library_list";
+        const script = "BIN=\"" + localBin + "\"; [ -x \"$BIN\" ] || BIN=\"$1\"; shift; exec \"$BIN\" \"$@\"";
+        return ["bash", "-c", script, "sh", helperPath].concat(args);
+    }
 
     Process {
         id: favProc
@@ -240,7 +247,7 @@ PanelWindow {
 
     Process {
         id: scanProc
-        command: [popup.helperPath, popup.libraryDir]
+        command: popup.helperCommand([popup.libraryDir])
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
@@ -656,11 +663,11 @@ PanelWindow {
                 categories: popup.categories
                 onReadRequested: book => Quickshell.execDetached(["xdg-open", book.path])
                 onFavToggled: book => {
-                    favProc.command = [popup.helperPath, "fav", book.path, book.favorite ? "1" : "0"];
+                    favProc.command = popup.helperCommand(["fav", book.path, book.favorite ? "1" : "0"]);
                     favProc.running = true;
                 }
                 onCategoryChanged: (book, category) => {
-                    moveProc.command = [popup.helperPath, "move", book.path, popup.libraryDir, category];
+                    moveProc.command = popup.helperCommand(["move", book.path, popup.libraryDir, category]);
                     moveProc.running = true;
                 }
                 onClosed: {

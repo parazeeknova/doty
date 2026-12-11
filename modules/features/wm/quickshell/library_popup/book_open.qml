@@ -45,7 +45,7 @@ Item {
     property bool isOpen: false
 
     readonly property real startZ: -170
-    readonly property real coverH: Math.max(190, Math.min(400, root.height - 96))
+    readonly property real coverH: Math.max(190, Math.min(340, root.height - 96))
     readonly property real coverW: Math.min(coverH / 1.42, root.width * 0.4)
     readonly property real thick: look ? Math.max(16, Math.min(58, look.w / look.h * coverH)) : 28
     readonly property real fovDeg: 2 * Math.atan(root.height / 2000) * 180 / Math.PI
@@ -366,7 +366,7 @@ Item {
                     color: "#6a5c42"
                     font.family: "Noto Serif"
                     font.pixelSize: 32
-                    lineHeight: 1.2
+                    lineHeight: 1.3
                     wrapMode: Text.Wrap
                     maximumLineCount: 3
                 }
@@ -732,7 +732,7 @@ Item {
                 color: "#f2ead8"
                 font.family: "Noto Serif"
                 font.pixelSize: root.coverW > 170 ? 19 : 13
-                lineHeight: 1.25
+                lineHeight: 1.4
                 wrapMode: Text.Wrap
                 maximumLineCount: 4
             }
