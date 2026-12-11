@@ -664,7 +664,7 @@ PanelWindow {
                                 x: popup.floating ? Look.PAD : Look.PAD + index * popup.shelfColW
                                 y: popup.floating ? index * popup.shelfPitch + popup.shelfArea : 0
                                 width: popup.floating ? popup.shelfW - 2 * Look.PAD : Look.PLANK_H + 4
-                                height: popup.floating ? Look.PLANK_H + 4 : modelData
+                                height: popup.floating ? Look.PLANK_H + 4 : modelData + 30
 
                                 Rectangle {
                                     x: 0
@@ -707,9 +707,9 @@ PanelWindow {
 
                         Bookend {
                             visible: !popup.floating && popup.placed.length > 0
-                            x: Look.PAD + Look.PLANK_H + 23
-                            y: (popup.shelfColFills.length ? popup.shelfColFills[0] : 0) + 13
-                            rotation: 90
+                            x: Look.PAD + Look.PLANK_H + 3
+                            y: (popup.shelfColFills.length ? popup.shelfColFills[0] : 0) + 33
+                            rotation: 180
                         }
 
                         Repeater {
