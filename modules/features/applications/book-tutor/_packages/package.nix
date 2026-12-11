@@ -11,6 +11,8 @@
   curl,
   libnotify,
   llamaCuda ? false,
+  mistralrsSupport ? false,
+  mistralrsCuda ? false,
 }:
 let
   llamaServerPkg = if llamaCuda then llama-cpp.override { cudaSupport = true; } else llama-cpp;
@@ -21,7 +23,11 @@ buildApos {
   version = lib.trim (builtins.readFile ../../../../../VERSION);
   src = lib.cleanSource ../../../../../apos;
   cargoLock.lockFile = ../../../../../apos/Cargo.lock;
-  buildFeatures = [ "book-tutor" ];
+  buildFeatures = [
+    "book-tutor"
+  ]
+  ++ lib.optional mistralrsSupport "book-tutor-mistralrs"
+  ++ lib.optional mistralrsCuda "book-tutor-mistralrs-cuda";
   cargoBuildFlags = [
     "--bin"
     "apos-book"
@@ -37,15 +43,30 @@ buildApos {
     makeWrapper
     pkg-config
     libclang
-  ];
+  ]
+  # mistral.rs pulls aws-lc-sys (via hf-hub/rustls); build it bundled.
+  ++ lib.optional mistralrsSupport pkgs.cmake
+  ++ lib.optional mistralrsCuda pkgs.cudaPackages_12_8.cuda_nvcc
+  ++ lib.optional mistralrsCuda pkgs.cudaPackages_12_8.cuda_cudart
+  ++ lib.optional mistralrsCuda pkgs.cudaPackages_12_8.cuda_cccl;
   buildInputs = [ sqlite ];
 
   # pdfium-render binds libpdfium at runtime; point its build at the
   # nixpkgs pdfium when available, and the runtime at the same library.
-  preBuild = lib.optionalString (pdfiumLib != null) ''
-    export PDFIUM_LIB_DIR="${pdfiumLib}/lib"
-    export LIBCLANG_PATH="${lib.getLib libclang}/lib"
-  '';
+  preBuild =
+    lib.optionalString (pdfiumLib != null) ''
+      export PDFIUM_LIB_DIR="${pdfiumLib}/lib"
+      export LIBCLANG_PATH="${lib.getLib libclang}/lib"
+    ''
+    + lib.optionalString mistralrsSupport ''
+      unset AWS_LC_SYS_USE_SYSTEM
+    ''
+    + lib.optionalString mistralrsCuda ''
+      export CUDA_PATH="${pkgs.cudaPackages_12_8.cuda_nvcc}"
+      export NVCC="${pkgs.cudaPackages_12_8.cuda_nvcc}/bin/nvcc"
+      export CUDA_COMPUTE_CAP="86"
+      export CPATH="${lib.getDev pkgs.cudaPackages_12_8.cuda_cudart}/include:${lib.getDev pkgs.cudaPackages_12_8.cuda_cccl}/include"
+    '';
 
   postFixup = ''
     wrapProgram "$out/bin/apos-book" ${
@@ -69,6 +90,12 @@ buildApos {
           "--set-default"
           "APOS_BOOK_PDFIUM_LIB"
           "${pdfiumLib}/lib/libpdfium.so"
+        ]
+        ++ lib.optionals mistralrsCuda [
+          "--prefix"
+          "LD_LIBRARY_PATH"
+          ":"
+          "${lib.getLib pkgs.cudaPackages_12_8.cuda_nvcc}/lib:${lib.getLib pkgs.cudaPackages_12_8.cuda_cudart}/lib"
         ]
       )
     }

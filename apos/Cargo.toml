@@ -1,6 +1,6 @@
 [package]
 name = "apos"
-version = "0.7.4"
+version = "0.7.5"
 edition = "2024"
 
 [workspace]
@@ -24,6 +24,7 @@ book-tutor = [
   "dep:zip",
 ]
 book-tutor-mistralrs = ["book-tutor", "dep:mistralrs", "dep:tokio"]
+book-tutor-mistralrs-cuda = ["book-tutor-mistralrs", "mistralrs/cuda"]
 update-log = ["dep:console"]
 cursor-converter = ["dep:image", "image/ico"]
 webapp-tray = ["dep:ksni"]

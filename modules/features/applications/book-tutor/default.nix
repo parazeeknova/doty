@@ -7,6 +7,10 @@
       packages.apos-book-cuda = pkgs.callPackage ./_packages/package.nix {
         inherit buildApos;
         llamaCuda = true;
+        mistralrsSupport = true;
+        # mistralrsCuda stays off: mistralrs-quant's cudaforge build
+        # git-clones CUTLASS at build time, which the offline Nix
+        # sandbox cannot do. llama-server (CUDA) is the GPU path.
       };
     };
 
