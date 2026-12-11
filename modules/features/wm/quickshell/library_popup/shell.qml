@@ -21,12 +21,12 @@ PanelWindow {
     readonly property string libraryDirShort: libraryDir.startsWith(homeDir) ? "~" + libraryDir.slice(homeDir.length) : libraryDir
     readonly property int screenW: screen?.width ?? 1280
     readonly property int screenH: screen?.height ?? 800
-    readonly property int maxCardW: Math.min(1180, screenW - 48)
+    // Floating uses (nearly) the full screen width for the single
+    // shelf row; tiling caps itself at 720 below. While a book is open
+    // the card grows just enough for the spread, then shrinks back.
+    readonly property int maxCardW: screenW - 48
     readonly property int maxCardH: screenH - 72
-    // Shelf size hugs its content (longest run floating, column count
-    // tiling) with no dead space. While a book is open the card grows
-    // just enough for the spread (width and height), then shrinks back.
-    readonly property int shelfCardWidth: floating ? Math.min(maxCardW, Math.max(books.length ? 300 : 420, Look.longestRunWidth(books) + 2 * Look.PAD + 2)) : Math.max(300, Math.min(720, screenW - 48, Math.max(books.length ? 300 : 420, shelfContentW)))
+    readonly property int shelfCardWidth: floating ? maxCardW : Math.max(300, Math.min(720, screenW - 48, Math.max(books.length ? 300 : 420, shelfContentW)))
     // Vertical shelf is one scrollable column; its card height is capped
     // well below full screen so the popup stays a compact panel.
     readonly property int verticalMaxH: Math.min(maxCardH, Math.round(screenH * 0.62))
@@ -54,7 +54,6 @@ PanelWindow {
         }
     }
 
-    readonly property int shelfW: cardWidth - 2
     readonly property int maxColH: verticalMaxH
 
     property var books: []
@@ -62,7 +61,6 @@ PanelWindow {
     property bool loaded: false
     property var placed: []
     property var shelfLabels: []
-    property int shelfRows: 0
     property int shelfCols: 0
     property var shelfColFills: []
     property int shelfContentH: 0
@@ -175,16 +173,14 @@ PanelWindow {
         const list = filteredBooks();
         let result;
         if (floating) {
-            result = Look.layoutBooks(list, shelfW);
-            shelfRows = result.rows;
+            result = Look.layoutBooks(list);
             shelfCols = 0;
             shelfColFills = [];
-            shelfContentW = 0;
+            shelfContentW = result.contentWidth;
             shelfArea = result.area;
             shelfPitch = result.pitch;
         } else {
             result = Look.layoutBooksVertical(list);
-            shelfRows = 0;
             shelfCols = result.cols;
             shelfColFills = result.colFills;
             shelfContentW = result.contentWidth;
@@ -332,11 +328,12 @@ PanelWindow {
                 shelfFlick.contentY = Math.min(Math.max(0, shelfFlick.contentHeight - shelfFlick.height), top - shelfFlick.height + extent + 8);
             return;
         }
-        const top = placed[kbIndex].row * popup.shelfPitch;
-        if (top < shelfFlick.contentY)
-            shelfFlick.contentY = Math.max(0, top - 8);
-        else if (top + popup.shelfPitch > shelfFlick.contentY + shelfFlick.height)
-            shelfFlick.contentY = Math.min(shelfFlick.contentHeight - shelfFlick.height, top - shelfFlick.height + popup.shelfPitch + 8);
+        const left = placed[kbIndex].x;
+        const extent = placed[kbIndex].look.w;
+        if (left < shelfFlick.contentX)
+            shelfFlick.contentX = Math.max(0, left - 8);
+        else if (left + extent > shelfFlick.contentX + shelfFlick.width)
+            shelfFlick.contentX = Math.min(Math.max(0, shelfFlick.contentWidth - shelfFlick.width), left - shelfFlick.width + extent + 8);
     }
 
     HyprlandFocusGrab {
@@ -645,26 +642,31 @@ PanelWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
-                    contentWidth: popup.floating ? width : Math.max(popup.shelfContentW, width)
+                    contentWidth: popup.floating ? popup.shelfContentW : Math.max(popup.shelfContentW, width)
                     contentHeight: Math.max(popup.shelfContentH + 8, height)
-                    interactive: popup.shelfContentH + 8 > height
+                    interactive: popup.floating ? popup.shelfContentW > width : popup.shelfContentH + 8 > height
                     boundsBehavior: Flickable.StopAtBounds
 
                     Item {
                         id: shelfContent
-                        width: popup.floating ? shelfFlick.width : popup.shelfContentW
+                        width: popup.shelfContentW
                         height: popup.shelfContentH + 8
 
                         Repeater {
-                            model: popup.floating ? popup.shelfRows : popup.shelfColFills
+                            // Floating: one plank spanning the whole
+                            // single row (modelData = content width).
+                            model: popup.floating ? [popup.shelfContentW] : popup.shelfColFills
 
                             delegate: Item {
                                 required property var modelData
                                 required property int index
                                 x: popup.floating ? Look.PAD : Look.PAD + index * popup.shelfColW
-                                y: popup.floating ? index * popup.shelfPitch + popup.shelfArea : 0
-                                width: popup.floating ? popup.shelfW - 2 * Look.PAD : Look.PLANK_H + 4
-                                height: popup.floating ? Look.PLANK_H + 4 : modelData + 30
+                                y: popup.floating ? popup.shelfArea : 0
+                                width: popup.floating ? Math.max(0, modelData - 2 * Look.PAD) : Look.PLANK_H + 4
+                                // Vertical plank runs to the rotated bookend's
+                                // bottom edge (colFill+36), so the bar meets
+                                // the bookend's flat base along its full height.
+                                height: popup.floating ? Look.PLANK_H + 4 : modelData + 36
 
                                 Rectangle {
                                     x: 0
@@ -695,20 +697,25 @@ PanelWindow {
                                     height: popup.floating ? 3 : parent.height
                                     color: Qt.rgba(0, 0, 0, 0.3)
                                 }
-
-                                Bookend {
-                                    visible: popup.floating
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: 8
-                                    y: Look.PLANK_H - 76
-                                }
                             }
+                        }
+
+                        // Floating end bookend: caps the single row at
+                        // the content end, base flush with plank bottom.
+                        Bookend {
+                            visible: popup.floating && popup.placed.length > 0
+                            x: popup.shelfContentW - Look.PAD - 28
+                            y: popup.shelfArea + Look.PLANK_H - 64
                         }
 
                         Bookend {
                             visible: !popup.floating && popup.placed.length > 0
-                            x: Look.PAD + Look.PLANK_H + 23
-                            y: (popup.shelfColFills.length ? popup.shelfColFills[0] : 0) + 13
+                            // Rotated 90°: the flat base lands 31px left of
+                            // the item centre (x+14), so x-17 is the base;
+                            // +17 puts it flush with the plank edge. The
+                            // 24px-tall span starts 12px below the last book.
+                            x: Look.PAD + Look.PLANK_H + 17
+                            y: (popup.shelfColFills.length ? popup.shelfColFills[0] : 0) - 8
                             rotation: 90
                         }
 
@@ -776,13 +783,76 @@ PanelWindow {
                             delegate: Item {
                                 id: labelItem
                                 required property var modelData
-                                width: labelRow.implicitWidth
-                                height: labelRow.implicitHeight + 7
-                                x: modelData.x
-                                y: modelData.y
+                                width: labelRow.implicitWidth + 16
+                                height: labelRow.implicitHeight + 11
+                                // Floating: rotate -90° into a vertical strip
+                                // like a spine — visual left at modelData.x
+                                // (26px of row flow), bottom flush with the
+                                // plank bottom (modelData.y + LABEL_H).
+                                rotation: popup.floating ? -90 : 0
+                                x: popup.floating ? modelData.x + height / 2 - width / 2 : modelData.x
+                                y: popup.floating ? modelData.y + Look.LABEL_H - width / 2 - height / 2 : modelData.y
+
+                                // Raised plate in theme tones: tight offset
+                                // shadow, bg_light face, light top bevel and
+                                // dark bottom bevel for a pressed-metal read.
+                                // (No shadow on the rotated floating strip:
+                                // its offset would rotate with the plate.)
+                                Rectangle {
+                                    visible: !popup.floating
+                                    x: 1
+                                    y: 2
+                                    width: parent.width
+                                    height: parent.height
+                                    radius: 2
+                                    color: Qt.rgba(0, 0, 0, 0.35)
+                                }
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 2
+                                    color: Qt.alpha(systemTheme.bg_light, plateMouse.containsMouse ? 0.68 : 0.52)
+                                    border.width: 1
+                                    border.color: Qt.alpha(systemTheme.accent, 0.28)
+
+                                    Rectangle {
+                                        x: 2
+                                        y: 1
+                                        width: parent.width - 4
+                                        height: 1
+                                        color: Qt.alpha(systemTheme.fg, 0.2)
+                                    }
+
+                                    Rectangle {
+                                        x: 2
+                                        y: parent.height - 2
+                                        width: parent.width - 4
+                                        height: 1
+                                        color: Qt.rgba(0, 0, 0, 0.45)
+                                    }
+
+                                    Rectangle {
+                                        x: 1
+                                        y: 2
+                                        width: 1
+                                        height: parent.height - 4
+                                        color: Qt.alpha(systemTheme.fg, 0.1)
+                                    }
+
+                                    Rectangle {
+                                        x: parent.width - 2
+                                        y: 2
+                                        width: 1
+                                        height: parent.height - 4
+                                        color: Qt.rgba(0, 0, 0, 0.28)
+                                    }
+                                }
 
                                 Row {
                                     id: labelRow
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
                                     spacing: 7
 
                                     Text {
@@ -808,23 +878,19 @@ PanelWindow {
                                     }
                                 }
 
-                                Rectangle {
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.bottom: parent.bottom
-                                    height: 1
-                                    color: Qt.alpha(systemTheme.accent, 0.35)
-                                }
-
                                 MouseArea {
+                                    id: plateMouse
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        if (popup.floating)
-                                            shelfScrollAnim.to = Math.max(0, modelData.row * popup.shelfPitch - 8);
-                                        else
+                                        if (popup.floating) {
+                                            shelfScrollXAnim.to = Math.max(0, modelData.x - 8);
+                                            shelfScrollXAnim.start();
+                                        } else {
                                             shelfScrollAnim.to = Math.max(0, modelData.y - 30);
-                                        shelfScrollAnim.start();
+                                            shelfScrollAnim.start();
+                                        }
                                     }
                                 }
                             }
@@ -834,6 +900,14 @@ PanelWindow {
                             id: shelfScrollAnim
                             target: shelfFlick
                             property: "contentY"
+                            duration: 280
+                            easing.type: Easing.OutCubic
+                        }
+
+                        NumberAnimation {
+                            id: shelfScrollXAnim
+                            target: shelfFlick
+                            property: "contentX"
                             duration: 280
                             easing.type: Easing.OutCubic
                         }

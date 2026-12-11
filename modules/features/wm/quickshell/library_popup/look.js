@@ -176,17 +176,23 @@ function lookFor(book) {
 
 const PAD = 20;
 const GAP = 3;
-const GROUP_GAP = 26;
+// Gap between one category's last book and the next category's label.
+const GROUP_GAP = 14;
 const AREA = 178;
 const PLANK_H = 9;
-const LABEL_H = 20;
+// Category label plate height (row + padding, see shell.qml delegate).
+const LABEL_H = 26;
+// Gap between a label plate and its first book.
+const LABEL_GAP = 4;
 const PITCH = AREA + PLANK_H + LABEL_H + 8;
 
-// Group books into contiguous category runs, wrap them onto planks.
-// Returns absolute placements plus one label per run (its first plank
-// segment), positioned under that plank. Shelf area/pitch derive from
-// the tallest book so every spine keeps its own height.
-function layoutBooks(books, innerWidth) {
+// Floating shelf: ONE row, never wrapping (the card is wide and the
+// row scrolls horizontally). Each run keeps the tight tiling spacing:
+// a vertical label strip first on the plank (26px of row flow, text
+// rotated like a spine), its books after, GROUP_GAP between
+// categories. contentWidth leaves room for the end bookend
+// (12px gap + 28px canvas + PAD).
+function layoutBooks(books) {
     const items = [];
     const labels = [];
     let maxH = 150;
@@ -194,100 +200,51 @@ function layoutBooks(books, innerWidth) {
         maxH = Math.max(maxH, lookFor(books[i]).h);
     const area = maxH + 10;
     const pitch = area + PLANK_H + LABEL_H + 8;
-    const right = innerWidth - PAD;
     let x = PAD;
-    let row = 0;
+    let lastEnd = PAD;
     let i = 0;
     while (i < books.length) {
         const category = books[i].category;
         let runCount = 0;
-        const firstRow = row;
-        const firstStart = x;
-        let firstEnd = -1;
-        while (i < books.length && books[i].category === category) {
-            const book = books[i];
-            const look = lookFor(book);
-            if (x + look.w > right && x > PAD) {
-                if (firstEnd < 0)
-                    firstEnd = x - GAP;
-                row++;
-                x = PAD;
-            }
-            items.push({
-                book: book,
-                look: look,
-                x: x,
-                y: row * pitch + area - look.h,
-                row: row
-            });
-            x += look.w + GAP;
+        while (i + runCount < books.length && books[i + runCount].category === category)
             runCount++;
-            i++;
-        }
-        if (firstEnd < 0)
-            firstEnd = x - GAP;
         labels.push({
             text: category,
             glyph: glyphFor(category),
             count: runCount,
-            cx: (firstStart + firstEnd) / 2,
-            row: firstRow,
-            y: 0
+            x: x,
+            row: 0,
+            // y is the horizontal plate top; the delegate rotates the
+            // plate -90° and derives the plank bottom from it.
+            y: area + PLANK_H - LABEL_H
         });
+        x += LABEL_H + LABEL_GAP;
+        while (i < books.length && books[i].category === category) {
+            const book = books[i];
+            const look = lookFor(book);
+            items.push({
+                book: book,
+                look: look,
+                x: x,
+                y: area - look.h,
+                row: 0
+            });
+            lastEnd = x + look.w;
+            x = lastEnd + GAP;
+            i++;
+        }
         x += GROUP_GAP - GAP;
-        if (x > right) {
-            row++;
-            x = PAD;
-        }
     }
-    labels.forEach(label => {
-        label.y = label.row * pitch + area + PLANK_H + 5;
-        label.w = (label.text.length + String(label.count).length + 1) * 6.4 + 26;
-    });
-    // Labels on one plank keep a clear gap, as in gloss: push right along
-    // the row, then clamp back inside the shelf edge.
-    let prevRight = -Infinity;
-    let prevRow = -1;
-    labels.forEach(label => {
-        if (label.row !== prevRow) {
-            prevRight = -Infinity;
-            prevRow = label.row;
-        }
-        let left = clamp(label.cx - label.w / 2, PAD, Math.max(PAD, innerWidth - PAD - label.w));
-        if (left < prevRight + 18)
-            left = prevRight + 18;
-        if (left + label.w > innerWidth - PAD)
-            left = Math.max(PAD, innerWidth - PAD - label.w);
-        label.x = left;
-        prevRight = left + label.w;
-    });
-    const rows = books.length ? row + 1 : 0;
+    const rows = books.length ? 1 : 0;
     return {
         items: items,
         labels: labels,
         rows: rows,
         area: area,
         pitch: pitch,
-        contentHeight: rows ? rows * pitch : 0
+        contentHeight: rows ? pitch : 0,
+        contentWidth: rows ? lastEnd + 12 + 28 + PAD : 0
     };
-}
-
-// Width of the widest category run: the floating card sizes to this
-// (capped by the screen) instead of always taking the maximum width.
-function longestRunWidth(books) {
-    let best = 0;
-    let run = 0;
-    let current = null;
-    for (let i = 0; i < books.length; i++) {
-        if (books[i].category !== current) {
-            current = books[i].category;
-            run = 0;
-        }
-        run += lookFor(books[i]).w + GAP;
-        if (run - GAP > best)
-            best = run - GAP;
-    }
-    return best;
 }
 
 // Fallback only; the column width derives from the longest book.
@@ -309,7 +266,21 @@ function layoutBooksVertical(books) {
     let i = 0;
     while (i < books.length) {
         const category = books[i].category;
+        // Label first: plate at the head of the run (left edge flush
+        // with the plank), books below it.
         let runCount = 0;
+        while (i + runCount < books.length && books[i + runCount].category === category)
+            runCount++;
+        const labelY = y;
+        labels.push({
+            text: category,
+            glyph: glyphFor(category),
+            count: runCount,
+            x: PAD + PLANK_H,
+            y: labelY,
+            row: 0
+        });
+        y = labelY + LABEL_H + LABEL_GAP;
         while (i < books.length && books[i].category === category) {
             const book = books[i];
             const look = lookFor(book);
@@ -322,18 +293,10 @@ function layoutBooksVertical(books) {
             });
             y += look.w + GAP;
             colFills[0] = Math.max(colFills[0], y - GAP);
-            runCount++;
             i++;
         }
-        labels.push({
-            text: category,
-            glyph: glyphFor(category),
-            count: runCount,
-            x: PAD + PLANK_H + 10,
-            y: colFills[0] + 5,
-            row: 0
-        });
-        y += GROUP_GAP - GAP;
+        // Separator before the next run's label.
+        y = colFills[0] + GROUP_GAP;
     }
     const cols = books.length ? 1 : 0;
     return {
@@ -343,8 +306,9 @@ function layoutBooksVertical(books) {
         colFills: books.length ? colFills : [],
         colW: colW,
         contentWidth: cols ? 2 * PAD + colW : 0,
-        // Extra room below the last label for the end bookend.
-        contentHeight: cols ? colFills[0] + 6 + LABEL_H + 8 + 81 : 0
+        // Below the last book: 12px gap, the 24px-tall rotated
+        // bookend, 10px margin.
+        contentHeight: cols ? colFills[0] + 12 + 24 + 10 : 0
     };
 }
 
