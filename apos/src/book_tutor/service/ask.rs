@@ -201,7 +201,12 @@ impl App {
                 if let Some(parent_id) = chunk.parent_id {
                     if seen_parents.len() < 2 && seen_parents.insert(parent_id) {
                         if let Ok(parent) = store.chunk(parent_id) {
-                            if parent.ord_end <= phase1.cursor_ord {
+                            // EPUB section parents can be huge (a whole
+                            // spine item); never let one blow the passage
+                            // budget - children already carry the context.
+                            if parent.ord_end <= phase1.cursor_ord
+                                && prompt::approx_tokens(&parent.text) <= 2000
+                            {
                                 expanded.push(parent);
                             }
                         }

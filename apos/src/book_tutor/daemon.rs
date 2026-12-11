@@ -314,6 +314,14 @@ pub fn dispatch_progress(
                     "anchors": anchors.iter().map(|(ord, label)| json!({"ord": ord, "label": label})).collect::<Vec<_>>(),
                 }))
             }
+            "book.page" => {
+                let book_id = param_i64(params, "book_id")?;
+                let ord = params
+                    .get("ord")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| anyhow!("missing integer param 'ord'"))?;
+                Ok(app.page_text(book_id, ord)?)
+            }
             "book.ingest" => {
                 let path = Path::new(param_str(params, "path")?);
                 let report = app.ingest_with_progress(
@@ -468,7 +476,11 @@ pub fn dispatch_progress(
                 let messages = app.session_messages(session_id)?;
                 Ok(json!(messages
                     .iter()
-                    .map(|(role, body, level)| json!({"role": role, "body": body, "level": level}))
+                    .map(|(role, body, citations_json, level)| {
+                        let citations: Value =
+                            serde_json::from_str(citations_json).unwrap_or_else(|_| json!([]));
+                        json!({"role": role, "body": body, "level": level, "citations": citations})
+                    })
                     .collect::<Vec<_>>()))
             }
             "memory.inspect" => {

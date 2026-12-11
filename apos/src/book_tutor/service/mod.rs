@@ -938,6 +938,61 @@ impl App {
         self.store().anchors(book_id)
     }
 
+    /// Text blocks overlapping one reading position (`ord`): the page
+    /// preview source for formats without page images (EPUB spine
+    /// items, DjVu). Children preferred; parents only when no child
+    /// overlaps. Blocks are in reading order.
+    pub fn page_text(&self, book_id: i64, ord: u64) -> Result<Value> {
+        let book = self.book(book_id)?;
+        let anchors = self.anchors(book_id)?;
+        let label = anchors
+            .iter()
+            .find(|(o, _)| *o == ord)
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| ord.to_string());
+        let all = self.store().chunks_of_book(book_id, false)?;
+        let mut blocks: Vec<&ChunkRow> = all
+            .iter()
+            .filter(|c| c.parent_id.is_some() && c.ord_start <= ord && ord <= c.ord_end)
+            .collect();
+        if blocks.is_empty() {
+            blocks = all
+                .iter()
+                .filter(|c| c.ord_start <= ord && ord <= c.ord_end)
+                .collect();
+        }
+        if blocks.is_empty() {
+            // Front-matter spine items may hold no chunks; preview the
+            // next readable blocks instead of an empty pane.
+            blocks = all
+                .iter()
+                .filter(|c| c.parent_id.is_some() && c.ord_start >= ord)
+                .take(8)
+                .collect();
+        }
+        blocks.sort_by_key(|c| (c.ord_start, c.char_start));
+        Ok(json!({
+            "book_id": book_id,
+            "title": book.title,
+            "format": book.format,
+            "ord": ord,
+            "label": label,
+            "blocks": blocks
+                .iter()
+                .map(|c| json!({
+                    "chunk_id": c.id,
+                    "kind": c.kind,
+                    "heading_path": c.heading_path,
+                    "label": c.label,
+                    "ord_start": c.ord_start,
+                    "ord_end": c.ord_end,
+                    "char_start": c.char_start,
+                    "text": c.text,
+                }))
+                .collect::<Vec<_>>(),
+        }))
+    }
+
     pub fn concepts(&self, book_id: i64) -> Result<Vec<crate::book_tutor::store::ConceptRow>> {
         self.store().book_concepts(book_id)
     }
@@ -1002,7 +1057,10 @@ impl App {
         self.store().branch_session(session_id, upto_message_id)
     }
 
-    pub fn session_messages(&self, session_id: i64) -> Result<Vec<(String, String, Option<i64>)>> {
+    pub fn session_messages(
+        &self,
+        session_id: i64,
+    ) -> Result<Vec<(String, String, String, Option<i64>)>> {
         self.store().session_messages(session_id)
     }
 }

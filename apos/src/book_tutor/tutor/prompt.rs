@@ -146,7 +146,10 @@ pub fn fit_passages<'a>(chunks: &'a [ChunkRow], budget: usize) -> Vec<&'a ChunkR
     let mut out = Vec::new();
     for chunk in chunks {
         let cost = approx_tokens(&chunk.text) + approx_tokens(&chunk.heading_path) + 24;
-        if used + cost > budget && !out.is_empty() {
+        // A single oversized chunk (e.g. a giant EPUB section parent)
+        // is never admitted whole, even first: it would starve the
+        // 16k model context and crowd out every other passage.
+        if used + cost > budget && (!out.is_empty() || cost > budget) {
             continue;
         }
         used += cost;

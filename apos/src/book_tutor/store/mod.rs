@@ -797,12 +797,15 @@ impl Store {
         Ok(message_id)
     }
 
-    pub fn session_messages(&self, session_id: i64) -> Result<Vec<(String, String, Option<i64>)>> {
+    pub fn session_messages(
+        &self,
+        session_id: i64,
+    ) -> Result<Vec<(String, String, String, Option<i64>)>> {
         let mut stmt = self.conn.prepare(
-            "SELECT role, body, hint_level FROM messages WHERE session_id = ?1 ORDER BY id",
+            "SELECT role, body, citations_json, hint_level FROM messages WHERE session_id = ?1 ORDER BY id",
         )?;
         let rows = stmt.query_map(params![session_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?;
         let mut out = Vec::new();
         for row in rows {
