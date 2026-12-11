@@ -85,6 +85,8 @@ function shadesFor(category) {
 }
 
 function minutesOf(book) {
+    if (book.minutes > 0)
+        return clamp(book.minutes, 3, 900);
     if (book.pages > 0)
         return clamp(book.pages * 2, 3, 900);
     return clamp(Math.round((book.sizeBytes || 0) / 90000), 3, 240);

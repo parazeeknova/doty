@@ -1,6 +1,6 @@
 [package]
 name = "apos"
-version = "0.7.7"
+version = "0.7.8"
 edition = "2024"
 
 [workspace]
@@ -36,7 +36,7 @@ wallpaper-stash = [
   "dep:sha2",
   "dep:tokenizers",
 ]
-library-list = ["dep:lopdf", "dep:image"]
+library-list = ["dep:lopdf", "dep:image", "dep:zip"]
 
 [dependencies]
 console = { version = "0.16.6", optional = true }
@@ -47,6 +47,7 @@ ksni = { version = "0.3.8", default-features = false, features = [
 anyhow = { version = "1", optional = true }
 image = { version = "0.25", default-features = false, features = [
   "png",
+  "jpeg",
 ], optional = true }
 notify = { version = "9", optional = true }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = [

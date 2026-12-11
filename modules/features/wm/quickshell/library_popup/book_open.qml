@@ -45,8 +45,8 @@ Item {
     property bool isOpen: false
 
     readonly property real startZ: -170
-    readonly property real coverH: Math.max(210, Math.min(520, root.height * 0.86))
-    readonly property real coverW: Math.min(coverH / 1.42, root.width * 0.46)
+    readonly property real coverH: Math.max(190, Math.min(400, root.height - 96))
+    readonly property real coverW: Math.min(coverH / 1.42, root.width * 0.4)
     readonly property real thick: look ? Math.max(16, Math.min(58, look.w / look.h * coverH)) : 28
     readonly property real fovDeg: 2 * Math.atan(root.height / 2000) * 180 / Math.PI
     readonly property string ink: look ? (look.style === "foil" ? "#ecd391" : look.fg) : "#f6efe2"
@@ -366,6 +366,7 @@ Item {
                     color: "#6a5c42"
                     font.family: "Noto Serif"
                     font.pixelSize: 32
+                    lineHeight: 1.2
                     wrapMode: Text.Wrap
                     maximumLineCount: 3
                 }
@@ -608,7 +609,7 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            spacing: 8
+            spacing: 10
 
             Row {
                 width: parent.width
@@ -731,6 +732,7 @@ Item {
                 color: "#f2ead8"
                 font.family: "Noto Serif"
                 font.pixelSize: root.coverW > 170 ? 19 : 13
+                lineHeight: 1.25
                 wrapMode: Text.Wrap
                 maximumLineCount: 4
             }
@@ -751,6 +753,7 @@ Item {
                 color: "#9a8f78"
                 font.family: "FiraCode Nerd Font"
                 font.pixelSize: 10
+                lineHeight: 1.35
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
             }

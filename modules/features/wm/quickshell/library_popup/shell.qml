@@ -22,18 +22,28 @@ PanelWindow {
     readonly property int screenH: screen?.height ?? 800
     readonly property int maxCardW: Math.min(1180, screenW - 48)
     readonly property int maxCardH: screenH - 72
-    // Shelf width follows content (longest run floating, column count
-    // tiling), capped at maxCardW; height follows shelf content, capped
-    // at maxCardH. Starts compact: while a book is open the card grows
-    // just enough for the spread, then shrinks back on close.
-    readonly property int shelfCardWidth: floating ? Math.min(maxCardW, Math.max(books.length ? 560 : 420, Look.longestRunWidth(books) + 2 * Look.PAD + 2)) : Math.max(340, Math.min(720, screenW - 48, Math.max(books.length ? 440 : 420, shelfContentW)))
-    readonly property int cardHeight: Math.max(300, Math.min(maxCardH, 28 + shelfContentH + 12))
-    readonly property real desiredCoverW: Math.max(210, Math.min(520, cardHeight * 0.86)) / 1.42
-    readonly property int openCardWidth: Math.min(floating ? maxCardW : Math.min(720, screenW - 48), Math.max(shelfCardWidth, Math.round(2 * desiredCoverW) + 64))
+    // Shelf size hugs its content (longest run floating, column count
+    // tiling) with no dead space. While a book is open the card grows
+    // just enough for the spread (width and height), then shrinks back.
+    readonly property int shelfCardWidth: floating ? Math.min(maxCardW, Math.max(books.length ? 300 : 420, Look.longestRunWidth(books) + 2 * Look.PAD + 2)) : Math.max(300, Math.min(720, screenW - 48, Math.max(books.length ? 300 : 420, shelfContentW)))
+    readonly property int shelfCardHeight: Math.max(170, Math.min(maxCardH, 28 + shelfContentH + 12))
+    readonly property real desiredCoverH: Math.min(400, maxCardH - 96)
+    readonly property real desiredCoverW: desiredCoverH / 1.42
+    readonly property int openCardWidth: Math.min(floating ? maxCardW : Math.min(720, screenW - 48), Math.max(shelfCardWidth, Math.round(2 * desiredCoverW) + 96))
+    readonly property int openCardHeight: Math.min(maxCardH, Math.max(shelfCardHeight, Math.round(desiredCoverH) + 96))
     readonly property int targetCardWidth: bookOpen.isOpen ? openCardWidth : shelfCardWidth
+    readonly property int targetCardHeight: bookOpen.isOpen ? openCardHeight : shelfCardHeight
     property int cardWidth: targetCardWidth
+    property int cardHeight: targetCardHeight
 
     Behavior on cardWidth {
+        NumberAnimation {
+            duration: 420
+            easing.type: Easing.InOutCubic
+        }
+    }
+
+    Behavior on cardHeight {
         NumberAnimation {
             duration: 420
             easing.type: Easing.InOutCubic
@@ -387,7 +397,7 @@ PanelWindow {
             }
             Keys.onReturnPressed: {
                 if (bookOpen.isOpen) {
-                    Quickshell.execDetached(["zathura", bookOpen.book.path]);
+                    Quickshell.execDetached(["xdg-open", bookOpen.book.path]);
                     bookOpen.closeBook();
                 } else {
                     popup.openAt(popup.kbIndex);
@@ -395,7 +405,7 @@ PanelWindow {
             }
             Keys.onEnterPressed: {
                 if (bookOpen.isOpen) {
-                    Quickshell.execDetached(["zathura", bookOpen.book.path]);
+                    Quickshell.execDetached(["xdg-open", bookOpen.book.path]);
                     bookOpen.closeBook();
                 } else {
                     popup.openAt(popup.kbIndex);
@@ -436,7 +446,7 @@ PanelWindow {
                     Text {
                         Layout.maximumWidth: popup.floating ? 9999 : 200
                         Layout.minimumWidth: 0
-                        text: popup.scanError ? "scan failed" : (popup.books.length + (popup.books.length === 1 ? " PDF" : " PDFs") + (popup.floating ? " · " + popup.libraryDirShort : ""))
+                        text: popup.scanError ? "scan failed" : (popup.books.length + (popup.books.length === 1 ? " book" : " books") + (popup.floating ? " · " + popup.libraryDirShort : ""))
                         color: popup.scanError ? systemTheme.error : systemTheme.secondary
                         font.family: popup.fontFamily
                         font.pixelSize: 10
@@ -620,17 +630,20 @@ PanelWindow {
                         spacing: 6
 
                         Text {
-                            text: "No PDFs here yet"
+                            text: "No books here yet"
                             color: systemTheme.fg
                             font.family: popup.fontFamily
                             font.pixelSize: 14
                         }
 
                         Text {
-                            text: "Drop PDFs into " + popup.libraryDirShort + ": folders become shelf categories"
+                            width: 330
+                            horizontalAlignment: Text.AlignHCenter
+                            text: "Drop PDFs or EPUBs into " + popup.libraryDirShort + ": folders become shelf categories"
                             color: systemTheme.fg_light
                             font.family: popup.fontFamily
                             font.pixelSize: 11
+                            wrapMode: Text.Wrap
                         }
                     }
                 }
@@ -641,7 +654,7 @@ PanelWindow {
                 anchors.fill: parent
                 themeObj: systemTheme
                 categories: popup.categories
-                onReadRequested: book => Quickshell.execDetached(["zathura", book.path])
+                onReadRequested: book => Quickshell.execDetached(["xdg-open", book.path])
                 onFavToggled: book => {
                     favProc.command = [popup.helperPath, "fav", book.path, book.favorite ? "1" : "0"];
                     favProc.running = true;

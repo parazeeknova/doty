@@ -1,16 +1,22 @@
-// Lists the PDFs under a library root for the Quickshell library popup.
-// One JSON array on stdout: relative id, absolute path, title/author/pages
-// from the PDF Info dictionary (lopdf metadata-only load), category = the
-// top-level subfolder the file lives in ("Unsorted" at the root), file
-// size/mtime, plus the rendered first page (pdftoppm, cached under
+// Lists the books (PDF and EPUB) under a library root for the Quickshell
+// library popup. One JSON array on stdout: relative id, absolute path,
+// title/author/pages from the PDF Info dictionary (lopdf) or the EPUB
+// OPF metadata, category = the top-level subfolder ("Unsorted" at the
+// root), file size/mtime, reading minutes, plus cover art (first page
+// rendered via pdftoppm, or the EPUB manifest cover, cached under
 // ~/.cache/quickshell/library-covers) and its dominant non-white colour
 // for the spine cloth. Every failure degrades to filename-derived values
-// so a corrupt or metadata-less PDF still gets a spine.
+// so a corrupt or metadata-less book still gets a spine.
+//
+// Subcommands: `fav <path> <0|1>` toggles a favourite (state file under
+// ~/.local/state/apos/library/favorites.json), `move <path> <root>
+// <category>` files the book into a category subfolder.
 
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::UNIX_EPOCH;
@@ -24,6 +30,7 @@ struct Book {
     author: String,
     category: String,
     pages: u32,
+    minutes: u32,
     size_bytes: u64,
     modified: u64,
     cover: Option<String>,
@@ -215,6 +222,238 @@ fn cover_for(path: &Path, size_bytes: u64, modified: u64) -> (Option<String>, Op
     (Some(png.to_string_lossy().into_owned()), color)
 }
 
+fn cover_key(path: &Path, size_bytes: u64, modified: u64) -> String {
+    format!(
+        "{:016x}",
+        fnv_hash(&format!(
+            "{}:{}:{}",
+            path.to_string_lossy(),
+            size_bytes,
+            modified
+        ))
+    )
+}
+
+fn xml_text(xml: &str, tag: &str) -> String {
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let Some(start) = xml.find(&open) else {
+        return String::new();
+    };
+    let Some(gt) = xml[start..].find('>') else {
+        return String::new();
+    };
+    let text_start = start + gt + 1;
+    let Some(end) = xml[text_start..].find(&close) else {
+        return String::new();
+    };
+    clean_title(&xml[text_start..text_start + end])
+}
+
+fn xml_attr(tag: &str, attr: &str) -> String {
+    for quote in ['"', '\''] {
+        let needle = format!("{attr}={quote}");
+        if let Some(start) = tag.find(&needle) {
+            let value_start = start + needle.len();
+            if let Some(end) = tag[value_start..].find(quote) {
+                return tag[value_start..value_start + end].to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+fn xml_segment<'a>(xml: &'a str, tag: &str) -> &'a str {
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    match (xml.find(&open), xml.find(&close)) {
+        (Some(start), Some(end)) if end > start => &xml[start..end],
+        _ => "",
+    }
+}
+
+fn count_words(html: &str) -> u64 {
+    let mut cleaned = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ => {
+                if !in_tag {
+                    cleaned.push(ch);
+                }
+            }
+        }
+    }
+    cleaned.split_whitespace().count() as u64
+}
+
+struct ManifestItem {
+    id: String,
+    href: String,
+    media_type: String,
+    properties: String,
+}
+
+// EPUB metadata via the OPF package document: dc:title/dc:creator, spine
+// order as page count, word count over spine documents for reading
+// minutes, and the manifest cover image extracted to the cover cache.
+#[allow(clippy::type_complexity)]
+fn epub_info(
+    path: &Path,
+    size_bytes: u64,
+    modified: u64,
+) -> (String, String, u32, u32, Option<String>, Option<String>) {
+    let fallback = (String::new(), String::new(), 0u32, 0u32, None, None);
+    let Ok(file) = fs::File::open(path) else {
+        return fallback;
+    };
+    let mut archive = match zip::ZipArchive::new(file) {
+        Ok(archive) => archive,
+        Err(_) => return fallback,
+    };
+
+    let mut opf_path = "content.opf".to_string();
+    if let Ok(mut container) = archive.by_name("META-INF/container.xml") {
+        let mut text = String::new();
+        if container.read_to_string(&mut text).is_ok() {
+            let found = xml_attr(&text, "full-path");
+            if !found.is_empty() {
+                opf_path = found;
+            }
+        }
+    }
+    if archive.by_name(&opf_path).is_err() {
+        for index in 0..archive.len() {
+            if let Ok(entry) = archive.by_index(index)
+                && entry.name().to_lowercase().ends_with(".opf")
+            {
+                opf_path = entry.name().to_string();
+                break;
+            }
+        }
+    }
+    let opf_xml = {
+        let mut opf = match archive.by_name(&opf_path) {
+            Ok(opf) => opf,
+            Err(_) => return fallback,
+        };
+        let mut text = String::new();
+        if opf.read_to_string(&mut text).is_err() {
+            return fallback;
+        }
+        text
+    };
+
+    let mut title = xml_text(&opf_xml, "dc:title");
+    if title.is_empty() {
+        title = xml_text(&opf_xml, "title");
+    }
+    let mut author = xml_text(&opf_xml, "dc:creator");
+    if author.is_empty() {
+        author = xml_text(&opf_xml, "creator");
+    }
+
+    let opf_dir = match opf_path.rfind('/') {
+        Some(pos) => opf_path[..=pos].to_string(),
+        None => String::new(),
+    };
+    let resolve = |href: &str| -> String {
+        let decoded = href.replace("%20", " ");
+        let decoded = decoded.strip_prefix("./").unwrap_or(&decoded);
+        format!("{opf_dir}{decoded}")
+    };
+
+    let manifest_xml = xml_segment(&opf_xml, "manifest");
+    let mut items: Vec<ManifestItem> = Vec::new();
+    let mut rest = manifest_xml;
+    while let Some(start) = rest.find("<item") {
+        let tag = &rest[start..];
+        let Some(gt) = tag.find('>') else { break };
+        let tag = &tag[..=gt];
+        items.push(ManifestItem {
+            id: xml_attr(tag, "id"),
+            href: xml_attr(tag, "href"),
+            media_type: xml_attr(tag, "media-type"),
+            properties: xml_attr(tag, "properties"),
+        });
+        rest = &rest[start + gt + 1..];
+    }
+
+    let spine_xml = xml_segment(&opf_xml, "spine");
+    let mut spine_ids: Vec<String> = Vec::new();
+    let mut rest = spine_xml;
+    while let Some(start) = rest.find("<itemref") {
+        let tag = &rest[start..];
+        let Some(gt) = tag.find('>') else { break };
+        let idref = xml_attr(&tag[..=gt], "idref");
+        if !idref.is_empty() {
+            spine_ids.push(idref);
+        }
+        rest = &rest[start + gt + 1..];
+    }
+    let pages = spine_ids.len() as u32;
+
+    let mut words: u64 = 0;
+    for idref in &spine_ids {
+        if words > 400_000 {
+            break;
+        }
+        let Some(item) = items.iter().find(|item| &item.id == idref) else {
+            continue;
+        };
+        if let Ok(mut doc) = archive.by_name(&resolve(&item.href)) {
+            let mut text = String::new();
+            let mut limited = doc.by_ref().take(2_000_000);
+            if limited.read_to_string(&mut text).is_ok() {
+                words += count_words(&text);
+            }
+        }
+    }
+    let minutes = if words > 0 {
+        ((words / 230).clamp(3, 900)) as u32
+    } else {
+        0
+    };
+
+    // Cover: manifest cover-image first, else the first raster image.
+    let cover_item = items
+        .iter()
+        .find(|item| item.properties.contains("cover-image"))
+        .or_else(|| {
+            items
+                .iter()
+                .find(|item| item.media_type.starts_with("image/"))
+        });
+    let (mut cover, mut cover_color) = (None, None);
+    if let Some(item) = cover_item
+        && let Ok(mut entry) = archive.by_name(&resolve(&item.href))
+    {
+        let ext = match item.media_type.as_str() {
+            "image/png" => "png",
+            "image/gif" => "gif",
+            "image/webp" => "webp",
+            "image/svg+xml" => "svg",
+            _ => "jpg",
+        };
+        let dir = cover_cache_dir();
+        if fs::create_dir_all(&dir).is_ok() {
+            let dest = dir.join(format!("{}.{ext}", cover_key(path, size_bytes, modified)));
+            let mut bytes = Vec::new();
+            if entry.read_to_end(&mut bytes).is_ok()
+                && bytes.len() <= 10_000_000
+                && fs::write(&dest, &bytes).is_ok()
+            {
+                cover_color = dominant_color(&dest);
+                cover = Some(dest.to_string_lossy().into_owned());
+            }
+        }
+    }
+
+    (title, author, pages, minutes, cover, cover_color)
+}
+
 fn filename_title(path: &Path) -> String {
     let stem = path
         .file_stem()
@@ -243,20 +482,6 @@ fn book_for(root: &Path, path: &Path, favorites: &HashSet<String>) -> Option<Boo
         _ => "Unsorted".to_string(),
     };
 
-    let (mut title, mut author, mut pages) = (String::new(), String::new(), 0u32);
-    if let Ok(pdf) = lopdf::Document::load_metadata(path) {
-        if let Some(value) = pdf.title {
-            title = clean_title(&value);
-        }
-        if let Some(value) = pdf.author {
-            author = clean_title(&value);
-        }
-        pages = pdf.page_count;
-    }
-    if title.is_empty() {
-        title = filename_title(path);
-    }
-
     let modified = meta
         .modified()
         .ok()
@@ -264,7 +489,41 @@ fn book_for(root: &Path, path: &Path, favorites: &HashSet<String>) -> Option<Boo
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
-    let (cover, cover_color) = cover_for(path, meta.len(), modified);
+    let is_epub = path
+        .extension()
+        .map(|e| e.to_string_lossy().eq_ignore_ascii_case("epub"))
+        .unwrap_or(false);
+
+    let (mut title, author, pages, mut minutes, cover, cover_color) = if is_epub {
+        let (t, a, p, m, c, cc) = epub_info(path, meta.len(), modified);
+        (t, a, p, m, c, cc)
+    } else {
+        let mut t = String::new();
+        let mut a = String::new();
+        let mut p = 0u32;
+        if let Ok(pdf) = lopdf::Document::load_metadata(path) {
+            if let Some(value) = pdf.title {
+                t = clean_title(&value);
+            }
+            if let Some(value) = pdf.author {
+                a = clean_title(&value);
+            }
+            p = pdf.page_count;
+        }
+        let m = if p > 0 {
+            (u64::from(p) * 2).clamp(3, 900) as u32
+        } else {
+            (meta.len() / 90_000).clamp(3, 240) as u32
+        };
+        let (c, cc) = cover_for(path, meta.len(), modified);
+        (t, a, p, m, c, cc)
+    };
+    if title.is_empty() {
+        title = filename_title(path);
+    }
+    if minutes == 0 {
+        minutes = (meta.len() / 90_000).clamp(3, 240) as u32;
+    }
     let path_text = path.to_string_lossy().into_owned();
     let favorite = favorites.contains(&path_text);
 
@@ -275,6 +534,7 @@ fn book_for(root: &Path, path: &Path, favorites: &HashSet<String>) -> Option<Boo
         author,
         category,
         pages,
+        minutes,
         size_bytes: meta.len(),
         modified,
         cover,
@@ -293,13 +553,11 @@ fn walk(root: &Path, dir: &Path, favorites: &HashSet<String>, out: &mut Vec<Book
         let Ok(file_type) = fs::symlink_metadata(&path).map(|m| m.file_type()) else {
             continue;
         };
-        let is_pdf = path
-            .extension()
-            .map(|e| e.to_string_lossy().eq_ignore_ascii_case("pdf"))
-            .unwrap_or(false);
+        let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase());
+        let is_book = matches!(ext.as_deref(), Some("pdf") | Some("epub"));
         if file_type.is_dir() {
             walk(root, &path, favorites, out);
-        } else if is_pdf && let Some(book) = book_for(root, &path, favorites) {
+        } else if is_book && let Some(book) = book_for(root, &path, favorites) {
             out.push(book);
         }
     }
