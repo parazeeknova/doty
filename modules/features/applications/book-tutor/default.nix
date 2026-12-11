@@ -110,18 +110,6 @@
         # defaults; environment variables still override for ad-hoc runs.
         environment.etc."apostrophe-tutor.json".text = builtins.toJSON {
           runtime = cfg.runtime;
-          tutorGguf = lib.mkOption {
-            type = lib.types.nullOr lib.types.str;
-            default = null;
-            description = "Absolute path to a local instruction-tuned GGUF for llama-server.";
-          };
-          minFreeVramMiB = lib.mkOption {
-            type = lib.types.ints.unsigned;
-            default = 3900;
-            description = "Minimum free VRAM required to start a cold tutor.";
-          };
-          provisionModels = lib.mkEnableOption "Nix provisioning of pinned Book Tutor weights";
-          offline = lib.mkEnableOption "Book Tutor operation using only already verified local weights";
           idleUnloadSecs = cfg.idleUnloadSecs;
           llamaCuda = cfg.llamaCuda;
           postTurnLlm = cfg.postTurnLlm;
