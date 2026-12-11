@@ -145,8 +145,9 @@ fn real_main() -> Result<()> {
             let path = PathBuf::from(args.remove(0));
             let title = take_flag(&mut args, "--title");
             let author = take_flag(&mut args, "--author");
+            let force = take_switch(&mut args, "--force");
             let app = open_app()?;
-            let report = app.ingest(&path, title.as_deref(), author.as_deref())?;
+            let report = app.ingest_with(&path, title.as_deref(), author.as_deref(), force)?;
             println!("book #{}: {}", report.book.id, report.book.title);
             println!(
                 "anchors={} chunks={} ({} sections) concepts={} in {:.1}s",
@@ -302,6 +303,106 @@ fn real_main() -> Result<()> {
                 for reason in reasons {
                     eprintln!("  - {reason}");
                 }
+            }
+            Ok(())
+        }
+        "search-chats" => {
+            let json = take_switch(&mut args, "--json");
+            let book_id = take_flag(&mut args, "--book").and_then(|v| v.parse::<i64>().ok());
+            let query = args.join(" ");
+            ensure!(!query.trim().is_empty(), "search query required");
+            let app = open_app()?;
+            let hits = app.search_messages(book_id, &query)?;
+            if json {
+                let value: Vec<_> = hits
+                    .iter()
+                    .map(|(mid, sid, role, snippet, _body)| {
+                        serde_json::json!({"message_id": mid, "session_id": sid, "role": role, "snippet": snippet})
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&value)?);
+            } else {
+                for (mid, sid, role, snippet, _) in &hits {
+                    println!("[msg {mid} · session {sid} · {role}] {snippet}");
+                }
+            }
+            Ok(())
+        }
+        "edit-message" => {
+            let id: i64 = args
+                .first()
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("message id required"))?;
+            let body = args[1..].join(" ");
+            ensure!(!body.trim().is_empty(), "new body required");
+            let app = open_app()?;
+            app.edit_message(id, &body)?;
+            println!("message {id} updated");
+            Ok(())
+        }
+        "pin" => {
+            let session_id: i64 = args
+                .first()
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("session id required"))?;
+            let chunk_id: i64 = args
+                .get(1)
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("chunk id required"))?;
+            let note = take_flag(&mut args, "--note").unwrap_or_default();
+            let app = open_app()?;
+            let pin_id = app.pin_citation(session_id, chunk_id, None, &note)?;
+            println!("pin {pin_id} (session {session_id} · chunk {chunk_id})");
+            Ok(())
+        }
+        "pins" => {
+            let session_id: i64 = args
+                .first()
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("session id required"))?;
+            let app = open_app()?;
+            for (id, chunk_id, label, quote, note) in app.pins(session_id)? {
+                println!(
+                    "#{id} chunk {chunk_id} p. {label} \"{}\" {}",
+                    quote.chars().take(80).collect::<String>(),
+                    note
+                );
+            }
+            Ok(())
+        }
+        "unpin" => {
+            let id: i64 = args
+                .first()
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("pin id required"))?;
+            let app = open_app()?;
+            app.unpin(id)?;
+            println!("pin {id} removed");
+            Ok(())
+        }
+        "branch" => {
+            let session_id: i64 = args
+                .first()
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("session id required"))?;
+            let upto = take_flag(&mut args, "--upto").and_then(|v| v.parse::<i64>().ok());
+            let app = open_app()?;
+            let branch_id = app.branch_session(session_id, upto)?;
+            println!("branch session {branch_id} (from {session_id})");
+            Ok(())
+        }
+        "export-notes" => {
+            let id: i64 = args
+                .first()
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("book id required"))?;
+            let app = open_app()?;
+            let notes = app.export_notes(id)?;
+            if let Some(out) = take_flag(&mut args, "--out") {
+                std::fs::write(&out, &notes)?;
+                println!("wrote {out}");
+            } else {
+                print!("{notes}");
             }
             Ok(())
         }
