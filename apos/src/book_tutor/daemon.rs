@@ -121,7 +121,7 @@ pub fn dispatch(app: &App, method: &str, params: &Value) -> std::result::Result<
                         .iter()
                         .map(|b| json!({
                             "id": b.id, "title": b.title, "author": b.author,
-                            "format": b.format, "current_ord": b.current_ord, "offset": b.offset,
+                            "format": b.format, "current_ord": b.current_ord, "offset": b.offset, "domain": b.domain,
                             "anchors": b.anchor_count, "chunks": b.chunk_count,
                         }))
                         .collect::<Vec<_>>()
@@ -140,8 +140,15 @@ pub fn dispatch(app: &App, method: &str, params: &Value) -> std::result::Result<
             }
             "book.ingest" => {
                 let path = Path::new(param_str(params, "path")?);
-                let report =
-                    app.ingest(path, opt_str(params, "title"), opt_str(params, "author"))?;
+                let report = app.ingest_with(
+                    path,
+                    opt_str(params, "title"),
+                    opt_str(params, "author"),
+                    params
+                        .get("force")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                )?;
                 Ok(json!({
                     "book_id": report.book.id, "title": report.book.title,
                     "anchors": report.anchors, "chunks": report.chunks,

@@ -22,15 +22,48 @@ impl App {
         title: Option<&str>,
         author: Option<&str>,
     ) -> Result<IngestReport> {
+        self.ingest_with(path, title, author, false)
+    }
+
+    pub fn ingest_with(
+        &self,
+        path: &Path,
+        title: Option<&str>,
+        author: Option<&str>,
+        force: bool,
+    ) -> Result<IngestReport> {
         self.maybe_unload_idle();
         let started = Instant::now();
         ensure!(path.is_file(), "book file not found: {}", path.display());
-        let hash = models::sha256_file(path)?;
+        let hash = format!("blake3:{}", models::blake3_file(path)?);
         let format = path
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or_default()
             .to_lowercase();
+        // Dedup: same BLAKE3 identity already indexed -> return the
+        // existing book without re-extracting or re-embedding.
+        if !force {
+            let existing_book = self.store().book_by_hash(&hash)?;
+            if let Some(existing_id) = existing_book {
+                let (anchor_count, chunk_count, parent_count) = self.store().counts(existing_id)?;
+                if chunk_count > 0 {
+                    let book = self.store().get_book(existing_id)?;
+                    let concepts = self.store().book_concepts(existing_id)?.len();
+                    return Ok(IngestReport {
+                        book,
+                        anchors: anchor_count as usize,
+                        chunks: chunk_count as usize,
+                        parents: parent_count as usize,
+                        concepts,
+                        warnings: vec![
+                            "already indexed (BLAKE3 dedup); pass --force to reindex".to_string(),
+                        ],
+                        seconds: started.elapsed().as_secs_f64(),
+                    });
+                }
+            }
+        }
         let extractor = extractor_for(path, self.cfg.pdfium_lib.clone())?;
         let extracted = extractor.extract(path)?;
         ensure!(
@@ -61,12 +94,6 @@ impl App {
                 }
             })
             .collect();
-        let vectors = self.with_embedder(|embedder| embedder.embed(&child_texts))?;
-        let mut embeddings: Vec<Option<Vec<f32>>> = vec![None; drafts.len()];
-        for (position, vector) in child_positions.iter().zip(vectors) {
-            embeddings[*position] = Some(vector);
-        }
-
         let derived_title = title
             .map(str::to_string)
             .or_else(|| extracted.title.clone())
@@ -86,6 +113,42 @@ impl App {
                 &hash,
             )?
         };
+
+        // Job ledger: resumable progress per pipeline stage. Embedding
+        // runs in batches so a crash mid-ingest leaves an accurate
+        // done/total checkpoint instead of an opaque failure.
+        let job_id = {
+            let store = self.store();
+            let job = store.start_ingest_job(book_id, &hash, &format)?;
+            store.update_ingest_job(job, "embedding", 0, child_texts.len() as i64)?;
+            store.set_domain(book_id, &detect_domain(&extracted))?;
+            job
+        };
+        let mut embeddings: Vec<Option<Vec<f32>>> = vec![None; drafts.len()];
+        let batch_size = 64usize;
+        for (batch_start, batch) in child_texts.chunks(batch_size).enumerate() {
+            let vectors = self.with_embedder(|embedder| embedder.embed(batch))?;
+            for (offset_in_batch, vector) in vectors.into_iter().enumerate() {
+                let position = child_positions[batch_start * batch_size + offset_in_batch];
+                embeddings[position] = Some(vector);
+            }
+            let done = ((batch_start + 1) * batch_size).min(child_texts.len()) as i64;
+            if let Err(err) =
+                self.store()
+                    .update_ingest_job(job_id, "embedding", done, child_texts.len() as i64)
+            {
+                tracing::warn!("ingest job progress update failed: {err:#}");
+            }
+        }
+        {
+            let store = self.store();
+            let _ = store.update_ingest_job(
+                job_id,
+                "indexing",
+                child_texts.len() as i64,
+                child_texts.len() as i64,
+            );
+        }
 
         let anchors: Vec<(u64, String)> = extracted
             .anchors
@@ -128,6 +191,9 @@ impl App {
                 })
                 .to_string(),
             )?;
+        }
+        {
+            let _ = self.store().finish_ingest_job(job_id, "done", None);
         }
         self.refresh_memory(book_id)?;
         let book = self.store().get_book(book_id)?;
@@ -271,5 +337,71 @@ impl App {
             self.refresh_memory(book_id)?;
         }
         Ok(added)
+    }
+}
+
+/// Heuristic domain routing: code density + programming vocabulary vs
+/// narrative markers. Stored per book, overridable via `pref`.
+pub fn detect_domain(book: &crate::book_tutor::extract::ExtractedBook) -> &'static str {
+    let mut total_chars = 0usize;
+    let mut code_chars = 0usize;
+    let mut eng_hits = 0usize;
+    let mut lit_hits = 0usize;
+    const ENG: &[&str] = &[
+        "function",
+        "variable",
+        "algorithm",
+        "program",
+        "data",
+        "memory",
+        "pointer",
+        "array",
+        "compiler",
+        "interface",
+        "server",
+        "database",
+        "error",
+        "return",
+    ];
+    const LIT: &[&str] = &[
+        "said",
+        "whispered",
+        "heart",
+        "night",
+        "door",
+        "eyes",
+        "hands",
+        "watched",
+        "suddenly",
+        "silence",
+        "shadow",
+        "morning",
+    ];
+    for block in &book.blocks {
+        total_chars += block.text.len();
+        if matches!(block.kind, crate::book_tutor::extract::BlockKind::Code) {
+            code_chars += block.text.len();
+        }
+        let lower = block.text.to_lowercase();
+        for word in ENG {
+            if lower.contains(word) {
+                eng_hits += 1;
+            }
+        }
+        for word in LIT {
+            if lower.contains(word) {
+                lit_hits += 1;
+            }
+        }
+    }
+    let code_ratio = if total_chars > 0 {
+        code_chars as f64 / total_chars as f64
+    } else {
+        0.0
+    };
+    if code_ratio > 0.03 || eng_hits + 20 > lit_hits {
+        "engineering"
+    } else {
+        "literature"
     }
 }

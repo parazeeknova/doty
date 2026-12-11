@@ -30,6 +30,8 @@ pub struct BookRow {
     pub chunk_count: i64,
     /// PDF ordinal minus printed folio (0 = uncalibrated).
     pub offset: i64,
+    /// `engineering` | `literature` (ingest-detected, user-overridable).
+    pub domain: String,
 }
 
 #[derive(Debug, Clone)]
@@ -52,6 +54,9 @@ pub struct ChunkRow {
     pub text: String,
     /// (quantized int8 payload, dequantization scale); None for parents.
     pub embedding: Option<(Vec<i8>, f32)>,
+    pub chapter_idx: i64,
+    pub char_start: i64,
+    pub char_end: i64,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -62,6 +67,9 @@ pub struct ConceptRow {
     pub introduced_label: String,
     pub p_known: f64,
     pub observations: i64,
+    pub hints_needed: i64,
+    pub last_level: Option<i64>,
+    pub misconception: Option<String>,
 }
 
 const SCHEMA: &str = r#"
@@ -74,6 +82,7 @@ CREATE TABLE IF NOT EXISTS books (
     content_hash TEXT NOT NULL UNIQUE,
     current_ord INTEGER NOT NULL DEFAULT 1,
     offset INTEGER NOT NULL DEFAULT 0,
+    domain TEXT NOT NULL DEFAULT 'engineering',
     imported_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS anchors (
@@ -93,7 +102,10 @@ CREATE TABLE IF NOT EXISTS chunks (
     kind TEXT NOT NULL,
     text TEXT NOT NULL,
     embedding BLOB,
-    emb_scale REAL
+    emb_scale REAL,
+    chapter_idx INTEGER NOT NULL DEFAULT 0,
+    char_start INTEGER NOT NULL DEFAULT 0,
+    char_end INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_chunks_book_kind ON chunks(book_id, kind);
 CREATE INDEX IF NOT EXISTS idx_chunks_book_ord ON chunks(book_id, ord_start);
@@ -145,7 +157,23 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS bkt (
     concept_id INTEGER PRIMARY KEY REFERENCES concepts(id) ON DELETE CASCADE,
     p_known REAL NOT NULL,
-    observations INTEGER NOT NULL DEFAULT 0
+    observations INTEGER NOT NULL DEFAULT 0,
+    hints_needed INTEGER NOT NULL DEFAULT 0,
+    last_level INTEGER,
+    misconception TEXT
+);
+CREATE TABLE IF NOT EXISTS ingest_jobs (
+    id INTEGER PRIMARY KEY,
+    book_id INTEGER REFERENCES books(id) ON DELETE CASCADE,
+    content_hash TEXT NOT NULL,
+    format TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'running',
+    stage TEXT NOT NULL DEFAULT 'queued',
+    done_chunks INTEGER NOT NULL DEFAULT 0,
+    total_chunks INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    started_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS preferences (
     key TEXT PRIMARY KEY,
@@ -167,21 +195,52 @@ CREATE TABLE IF NOT EXISTS hint_state (
 );
 "#;
 
-fn ensure_offset_column(conn: &Connection) -> Result<()> {
-    let mut stmt = conn.prepare("PRAGMA table_info(books)")?;
+fn ensure_column(conn: &Connection, table: &str, column: &str, ddl: &str) -> Result<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
     let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
-    let mut has_offset = false;
     for col in cols {
-        if col? == "offset" {
-            has_offset = true;
+        if col? == column {
+            return Ok(());
         }
     }
-    if !has_offset {
-        conn.execute(
-            "ALTER TABLE books ADD COLUMN offset INTEGER NOT NULL DEFAULT 0",
-            [],
-        )?;
-    }
+    conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {ddl}"), [])?;
+    Ok(())
+}
+
+fn ensure_offset_column(conn: &Connection) -> Result<()> {
+    ensure_column(conn, "books", "offset", "offset INTEGER NOT NULL DEFAULT 0")?;
+    ensure_column(
+        conn,
+        "books",
+        "domain",
+        "domain TEXT NOT NULL DEFAULT 'engineering'",
+    )?;
+    ensure_column(
+        conn,
+        "chunks",
+        "chapter_idx",
+        "chapter_idx INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(
+        conn,
+        "chunks",
+        "char_start",
+        "char_start INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(
+        conn,
+        "chunks",
+        "char_end",
+        "char_end INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(
+        conn,
+        "bkt",
+        "hints_needed",
+        "hints_needed INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(conn, "bkt", "last_level", "last_level INTEGER")?;
+    ensure_column(conn, "bkt", "misconception", "misconception TEXT")?;
     Ok(())
 }
 
@@ -242,7 +301,7 @@ impl Store {
                     b.current_ord,
                     (SELECT COUNT(*) FROM anchors a WHERE a.book_id = b.id),
                     (SELECT COUNT(*) FROM chunks c WHERE c.book_id = b.id),
-                    b.offset
+                    b.offset, b.domain
              FROM books b WHERE b.id = ?1",
                 params![id],
                 row_to_book,
@@ -256,7 +315,7 @@ impl Store {
                     b.current_ord,
                     (SELECT COUNT(*) FROM anchors a WHERE a.book_id = b.id),
                     (SELECT COUNT(*) FROM chunks c WHERE c.book_id = b.id),
-                    b.offset
+                    b.offset, b.domain
              FROM books b ORDER BY b.title",
         )?;
         let rows = stmt.query_map([], row_to_book)?;
@@ -415,8 +474,8 @@ impl Store {
                 _ => (None, None),
             };
             tx.execute(
-                "INSERT INTO chunks (book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale)
-                 VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO chunks (book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end)
+                 VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     book_id,
                     draft.ord_start as i64,
@@ -426,7 +485,10 @@ impl Store {
                     draft.kind,
                     draft.text,
                     blob,
-                    scale
+                    scale,
+                    draft.chapter_idx as i64,
+                    draft.char_start as i64,
+                    draft.char_end as i64
                 ],
             )?;
             ids.push(tx.last_insert_rowid());
@@ -451,7 +513,7 @@ impl Store {
 
     pub fn chunk(&self, id: i64) -> Result<ChunkRow> {
         self.conn.query_row(
-            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale
+            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end
              FROM chunks WHERE id = ?1",
             params![id],
             row_to_chunk,
@@ -488,10 +550,10 @@ impl Store {
 
     pub fn chunks_of_book(&self, book_id: i64, children_only: bool) -> Result<Vec<ChunkRow>> {
         let sql = if children_only {
-            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale
+            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end
              FROM chunks WHERE book_id = ?1 AND parent_id IS NOT NULL ORDER BY id"
         } else {
-            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale
+            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end
              FROM chunks WHERE book_id = ?1 ORDER BY id"
         };
         let mut stmt = self.conn.prepare(sql)?;
@@ -575,7 +637,8 @@ impl Store {
     pub fn book_concepts(&self, book_id: i64) -> Result<Vec<ConceptRow>> {
         let mut stmt = self.conn.prepare(
             "SELECT c.id, c.name, bc.introduced_ord, bc.introduced_label,
-                    COALESCE(b.p_known, 0.0), COALESCE(b.observations, 0)
+                    COALESCE(b.p_known, 0.0), COALESCE(b.observations, 0),
+                    COALESCE(b.hints_needed, 0), b.last_level, b.misconception
              FROM book_concepts bc
              JOIN concepts c ON c.id = bc.concept_id
              LEFT JOIN bkt b ON b.concept_id = c.id
@@ -590,6 +653,9 @@ impl Store {
                 introduced_label: row.get(3)?,
                 p_known: row.get(4)?,
                 observations: row.get(5)?,
+                hints_needed: row.get(6)?,
+                last_level: row.get(7)?,
+                misconception: row.get(8)?,
             })
         })?;
         let mut out = Vec::new();
@@ -837,6 +903,108 @@ impl Store {
         )?;
         Ok(())
     }
+    pub fn book_by_hash(&self, hash: &str) -> Result<Option<i64>> {
+        let row = self.conn.query_row(
+            "SELECT id FROM books WHERE content_hash = ?1",
+            params![hash],
+            |row| row.get(0),
+        );
+        Ok(row.ok())
+    }
+
+    /// (anchors, chunks, parents) counts for dedup short-circuits.
+    pub fn counts(&self, book_id: i64) -> Result<(i64, i64, i64)> {
+        Ok((
+            self.conn.query_row(
+                "SELECT COUNT(*) FROM anchors WHERE book_id = ?1",
+                params![book_id],
+                |r| r.get(0),
+            )?,
+            self.conn.query_row(
+                "SELECT COUNT(*) FROM chunks WHERE book_id = ?1",
+                params![book_id],
+                |r| r.get(0),
+            )?,
+            self.conn.query_row(
+                "SELECT COUNT(*) FROM chunks WHERE book_id = ?1 AND parent_id IS NULL",
+                params![book_id],
+                |r| r.get(0),
+            )?,
+        ))
+    }
+
+    pub fn set_domain(&self, book_id: i64, domain: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE books SET domain = ?2 WHERE id = ?1",
+            params![book_id, domain],
+        )?;
+        Ok(())
+    }
+
+    pub fn start_ingest_job(&self, book_id: i64, hash: &str, format: &str) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO ingest_jobs (book_id, content_hash, format, status, stage) VALUES (?1, ?2, ?3, 'running', 'extracting')",
+            params![book_id, hash, format],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn update_ingest_job(&self, job_id: i64, stage: &str, done: i64, total: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE ingest_jobs SET stage = ?2, done_chunks = ?3, total_chunks = ?4, updated_at = datetime('now') WHERE id = ?1",
+            params![job_id, stage, done, total],
+        )?;
+        Ok(())
+    }
+
+    pub fn finish_ingest_job(&self, job_id: i64, status: &str, error: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE ingest_jobs SET status = ?2, error = ?3, updated_at = datetime('now') WHERE id = ?1",
+            params![job_id, status, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn ingest_jobs(&self, book_id: i64) -> Result<Vec<(i64, String, String, i64, i64)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, status, stage, done_chunks, total_chunks FROM ingest_jobs WHERE book_id = ?1 ORDER BY id DESC LIMIT 10",
+        )?;
+        let rows = stmt.query_map(params![book_id], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Record a hint outcome for the mastery ledger: bumps hints
+    /// needed, stamps the level, stores (wrong) or keeps (correct)
+    /// the misconception note.
+    pub fn record_hint_outcome(
+        &self,
+        concept_id: i64,
+        level: u8,
+        misconception: Option<&str>,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO bkt (concept_id, p_known, observations, hints_needed, last_level, misconception)
+             VALUES (?1, 0.1, 0, 1, ?2, ?3)
+             ON CONFLICT(concept_id) DO UPDATE SET
+                 hints_needed = bkt.hints_needed + 1,
+                 last_level = excluded.last_level,
+                 misconception = COALESCE(excluded.misconception, bkt.misconception)",
+            params![concept_id, level as i64, misconception],
+        )?;
+        Ok(())
+    }
 }
 
 fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRow> {
@@ -851,6 +1019,7 @@ fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRow> {
         anchor_count: row.get(7)?,
         chunk_count: row.get(8)?,
         offset: row.get(9)?,
+        domain: row.get(10)?,
     })
 }
 
@@ -871,6 +1040,9 @@ fn row_to_chunk(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChunkRow> {
             let values = bytes.iter().map(|b| *b as i8).collect();
             (values, scale)
         }),
+        chapter_idx: row.get(11)?,
+        char_start: row.get(12)?,
+        char_end: row.get(13)?,
     })
 }
 

@@ -8,6 +8,7 @@
 
 pub mod djvu;
 pub mod epub;
+pub mod markdown;
 #[allow(unused_imports)]
 pub mod pdf;
 
@@ -111,8 +112,9 @@ pub fn extractor_for(path: &Path, pdfium_lib: Option<PathBuf>) -> Result<Box<dyn
         "pdf" => Ok(Box::new(pdf::PdfExtractor::new(pdfium_lib))),
         "epub" => Ok(Box::new(epub::EpubExtractor)),
         "djvu" | "djv" => Ok(Box::new(djvu::DjvuExtractor)),
+        "md" | "markdown" => Ok(Box::new(markdown::MarkdownExtractor)),
         _ => Err(anyhow!(
-            "unsupported book format '.{ext}' (expected pdf, epub or djvu)"
+            "unsupported book format '.{ext}' (expected pdf, epub, djvu or markdown)"
         )),
     }
 }

@@ -41,6 +41,7 @@ impl App {
             recent: Vec<(String, String)>,
             stored_level: Option<u8>,
             book_title: String,
+            domain: String,
         }
         let phase1 = {
             let store = self.store();
@@ -94,6 +95,7 @@ impl App {
                 recent: store.recent_messages(session_id, 4)?,
                 stored_level,
                 book_title: book.title,
+                domain: book.domain,
             }
         };
 
@@ -209,6 +211,7 @@ impl App {
         );
         let fallback_json = serde_json::to_string(&fallback)?;
         let (system, user) = prompt::build_prompts(&prompt::PromptContext {
+            domain: &phase1.domain,
             book_title: &phase1.book_title,
             cursor_label: &phase1.cursor_label,
             level,
@@ -404,6 +407,11 @@ impl App {
         )?;
         let concept_key = routing.concept_ids.first().copied().unwrap_or(0);
         store.set_hint_level(session_id, concept_key, level)?;
+        for concept_id in &routing.concept_ids {
+            if *concept_id > 0 {
+                let _ = store.record_hint_outcome(*concept_id, level, None);
+            }
+        }
         // arm the checkpoint for grading on the next user turn
         let mut pending_concepts = routing.concept_ids.clone();
         if pending_concepts.is_empty() {
@@ -510,6 +518,16 @@ impl App {
                     let mut state = BktState::from_stored(stored_p, observations, &params);
                     state.observe(correct, &params);
                     store.set_bkt(*concept_id, state.p_known, state.observations)?;
+                    let misconception = if correct {
+                        None
+                    } else {
+                        Some(answer.chars().take(200).collect::<String>())
+                    };
+                    let _ = store.record_hint_outcome(
+                        *concept_id,
+                        store.get_hint_level(session_id, *concept_id)?.unwrap_or(2),
+                        misconception.as_deref(),
+                    );
                 }
                 if !correct {
                     if let Some(level) = store.get_hint_level(session_id, *concept_id)? {

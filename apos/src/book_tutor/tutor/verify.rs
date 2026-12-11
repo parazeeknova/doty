@@ -216,6 +216,9 @@ mod tests {
             kind: "paragraph".to_string(),
             text: "A binary search tree keeps keys ordered so lookup is logarithmic.".to_string(),
             embedding: None,
+            chapter_idx: 3,
+            char_start: 0,
+            char_end: 0,
         }
     }
 

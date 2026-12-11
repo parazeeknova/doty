@@ -444,3 +444,19 @@ mod tests {
         assert!(result.is_err());
     }
 }
+
+/// BLAKE3 hex digest of a file, streamed (book dedup identity).
+pub fn blake3_file(path: &Path) -> Result<String> {
+    use std::io::Read as _;
+    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().to_hex().to_string())
+}

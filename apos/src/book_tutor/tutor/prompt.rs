@@ -94,6 +94,7 @@ pub fn hint_schema() -> Value {
 }
 
 pub struct PromptContext<'a> {
+    pub domain: &'a str,
     pub book_title: &'a str,
     pub cursor_label: &'a str,
     pub level: u8,
@@ -105,6 +106,17 @@ pub struct PromptContext<'a> {
     pub recent_turns: &'a [(String, String)],
 }
 
+pub fn domain_policy(domain: &str) -> &'static str {
+    match domain {
+        "literature" => {
+            "LITERATURE mode: enforce strict narrative chronology. Teach only from already-read pages, name characters/motifs by their first appearance, and never reveal later plot events."
+        }
+        _ => {
+            "ENGINEERING mode: scaffold implementation in small verifiable steps; trace missing prerequisites back to already-read material before advancing."
+        }
+    }
+}
+
 pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
     let system = format!(
         "You are a strict book tutor for \"{}\". You teach ONLY from the readable chunks supplied below; they are the entire allowed ground truth for this answer. Rules:\n\
@@ -112,9 +124,11 @@ pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
 - Step text contains ONLY paraphrase of the cited chunk content, 1-2 sentences. Never mention chunk ids, page numbers, or phrases like 'as stated in...' inside step text; locations belong only in citations.\n\
 - Never use knowledge beyond the supplied chunks. If the topic is covered later in the book, set signpost to that later location and teach only the prerequisite material already read.\n\
 - Hint level {} of 5: {}\n\
+- Domain mode: {}.\n\
 - Short, concrete steps. No filler. End with one checkpoint_question unless level is 5.\n\
 - Respond with ONLY the JSON object matching the schema.",
         ctx.book_title,
+        domain_policy(ctx.domain),
         ctx.level,
         level_policy(ctx.level)
     );

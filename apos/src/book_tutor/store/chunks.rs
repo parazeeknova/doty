@@ -22,6 +22,11 @@ pub struct ChunkDraft {
     /// Index into the returned vec of the parent section chunk (None for parents).
     pub parent_index: Option<usize>,
     pub is_parent: bool,
+    /// 1-based chapter (level-1 heading) index; 0 before chapter 1.
+    pub chapter_idx: u64,
+    /// Byte offsets within the parent section text (0..len for parents).
+    pub char_start: usize,
+    pub char_end: usize,
 }
 
 fn word_count(text: &str) -> usize {
@@ -45,6 +50,7 @@ fn split_sentences(text: &str) -> Vec<String> {
 }
 
 struct Section {
+    chapter_idx: u64,
     heading_path: Vec<String>,
     ord_start: u64,
     ord_end: u64,
@@ -62,6 +68,7 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
     // 1. group blocks into sections split at headings and oversize
     let mut sections: Vec<Section> = Vec::new();
     let mut path: Vec<String> = Vec::new();
+    let mut chapter_counter: u64 = 0;
     let mut current: Option<Section> = None;
 
     let flush = |current: &mut Option<Section>, sections: &mut Vec<Section>| {
@@ -81,8 +88,12 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
                     path.push(String::new());
                 }
                 path.push(block.text.clone());
+                if level == 1 {
+                    chapter_counter += 1;
+                }
                 flush(&mut current, &mut sections);
                 current = Some(Section {
+                    chapter_idx: chapter_counter,
                     heading_path: path.clone(),
                     ord_start: block.ord,
                     ord_end: block.ord,
@@ -93,6 +104,7 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
             _ => {
                 if current.is_none() {
                     current = Some(Section {
+                        chapter_idx: chapter_counter,
                         heading_path: path.clone(),
                         ord_start: block.ord,
                         ord_end: block.ord,
@@ -126,6 +138,15 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
             .cloned()
             .collect::<Vec<_>>()
             .join(" › ");
+        let block_offsets: Vec<usize> = {
+            let mut offsets = Vec::with_capacity(section.blocks.len());
+            let mut acc = 0usize;
+            for (block_idx, block) in section.blocks.iter().enumerate() {
+                offsets.push(acc);
+                acc += block.1.len() + 1;
+            }
+            offsets
+        };
         let parent_index = drafts.len();
         let parent_text = section
             .blocks
@@ -133,6 +154,7 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
             .map(|b| b.1.as_str())
             .collect::<Vec<_>>()
             .join("\n");
+        let parent_len = parent_text.len();
         drafts.push(ChunkDraft {
             ord_start: section.ord_start,
             ord_end: section.ord_end,
@@ -142,12 +164,15 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
             text: parent_text,
             parent_index: None,
             is_parent: true,
+            chapter_idx: section.chapter_idx,
+            char_start: 0,
+            char_end: parent_len,
         });
 
-        let mut buffer: Vec<(BlockKind, String, u64, String)> = Vec::new();
+        let mut buffer: Vec<(BlockKind, String, u64, String, usize)> = Vec::new();
         let mut buffer_words = 0usize;
         let emit = |drafts: &mut Vec<ChunkDraft>,
-                    buffer: &mut Vec<(BlockKind, String, u64, String)>,
+                    buffer: &mut Vec<(BlockKind, String, u64, String, usize)>,
                     buffer_words: &mut usize,
                     heading_path: &str,
                     parent_index: usize| {
@@ -175,13 +200,17 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
                 text,
                 parent_index: Some(parent_index),
                 is_parent: false,
+                chapter_idx: section.chapter_idx,
+                char_start: first.4,
+                char_end: last.4 + last.1.len(),
             });
             buffer.clear();
             *buffer_words = 0;
         };
 
-        for block in &section.blocks {
+        for (block_idx, block) in section.blocks.iter().enumerate() {
             let (kind, text, _, _) = block;
+            let block_offset = block_offsets[block_idx];
             let words = word_count(text);
             let atomic = matches!(kind, BlockKind::Code | BlockKind::Table);
             if atomic {
@@ -194,7 +223,13 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
                         parent_index,
                     );
                 }
-                buffer.push(block.clone());
+                buffer.push((
+                    block.0.clone(),
+                    block.1.clone(),
+                    block.2,
+                    block.3.clone(),
+                    block_offset,
+                ));
                 buffer_words += words;
                 // oversize atomic blocks stay whole (code must never split)
                 if buffer_words >= CHILD_MAX_WORDS {
@@ -219,6 +254,8 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
                 for sentence_piece in split_sentences(text) {
                     let piece_words = word_count(&sentence_piece);
                     if piece_words > CHILD_MAX_WORDS {
+                        let piece_start = block_offset + text.find(&sentence_piece).unwrap_or(0);
+                        let piece_end = piece_start + sentence_piece.len();
                         drafts.push(ChunkDraft {
                             ord_start: block.2,
                             ord_end: block.2,
@@ -228,6 +265,9 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
                             text: sentence_piece,
                             parent_index: Some(parent_index),
                             is_parent: false,
+                            chapter_idx: section.chapter_idx,
+                            char_start: piece_start,
+                            char_end: piece_end,
                         });
                     } else {
                         if buffer_words + piece_words > CHILD_MAX_WORDS {
@@ -239,7 +279,13 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
                                 parent_index,
                             );
                         }
-                        buffer.push((kind.clone(), sentence_piece, block.2, block.3.clone()));
+                        buffer.push((
+                            kind.clone(),
+                            sentence_piece.clone(),
+                            block.2,
+                            block.3.clone(),
+                            block_offset + text.find(&sentence_piece).unwrap_or(0),
+                        ));
                         buffer_words += piece_words;
                     }
                 }
@@ -254,7 +300,13 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
                     parent_index,
                 );
             }
-            buffer.push(block.clone());
+            buffer.push((
+                block.0.clone(),
+                block.1.clone(),
+                block.2,
+                block.3.clone(),
+                block_offset,
+            ));
             buffer_words += words;
         }
         emit(

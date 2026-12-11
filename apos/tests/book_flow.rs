@@ -336,6 +336,36 @@ fn checkpoint_grading_and_calibration() {
 }
 
 #[test]
+fn markdown_ingest_and_dedup() {
+    let dir = tempfile::tempdir().unwrap();
+    let md_path = dir.path().join("notes.md");
+    std::fs::write(
+        &md_path,
+        "# Sorting Notes\n\nQuicksort partitions around a pivot.\n\n```rust\nfn qsort(a: &mut [i32]) {}\n```\n\n- arrays\n- recursion\n",
+    )
+    .unwrap();
+    let app = test_app(dir.path());
+    let first = app.ingest(&md_path, None, None).unwrap();
+    assert_eq!(first.book.title, "Sorting Notes");
+    assert_eq!(first.book.domain, "engineering");
+    let hits = app.search(first.book.id, "quicksort pivot", 3).unwrap();
+    assert!(hits.iter().any(|h| h.text.contains("pivot")), "{hits:?}");
+
+    // BLAKE3 dedup: identical bytes short-circuit to the same book
+    let second = app.ingest(&md_path, None, None).unwrap();
+    assert_eq!(second.book.id, first.book.id);
+    assert!(
+        second.warnings.iter().any(|w| w.contains("dedup")),
+        "{:?}",
+        second.warnings
+    );
+    // --force reindexes in place
+    let third = app.ingest_with(&md_path, None, None, true).unwrap();
+    assert_eq!(third.book.id, first.book.id);
+    assert!(!third.warnings.iter().any(|w| w.contains("dedup")));
+}
+
+#[test]
 fn epub_ingest_and_ask() {
     let dir = tempfile::tempdir().unwrap();
     let epub_path = dir.path().join("fixture.epub");

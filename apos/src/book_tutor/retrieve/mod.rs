@@ -234,6 +234,9 @@ mod tests {
                 text: "pointers intro".into(),
                 parent_index: None,
                 is_parent: true,
+                chapter_idx: 1,
+                char_start: 0,
+                char_end: 0,
             },
             ChunkDraft {
                 ord_start: 1,
@@ -244,6 +247,9 @@ mod tests {
                 text: "a pointer stores the address of an object".into(),
                 parent_index: Some(0),
                 is_parent: false,
+                chapter_idx: 1,
+                char_start: 0,
+                char_end: 0,
             },
             ChunkDraft {
                 ord_start: 2,
@@ -254,6 +260,9 @@ mod tests {
                 text: "structures intro".into(),
                 parent_index: None,
                 is_parent: true,
+                chapter_idx: 1,
+                char_start: 0,
+                char_end: 0,
             },
             ChunkDraft {
                 ord_start: 2,
@@ -264,6 +273,9 @@ mod tests {
                 text: "a struct groups related fields together".into(),
                 parent_index: Some(2),
                 is_parent: false,
+                chapter_idx: 1,
+                char_start: 0,
+                char_end: 0,
             },
         ];
         store
@@ -316,6 +328,9 @@ mod tests {
                 text: c.text.clone(),
                 parent_index: None, // rebuilt below; vectors aligned by child order instead
                 is_parent: c.parent_id.is_none(),
+                chapter_idx: 1,
+                char_start: 0,
+                char_end: 0,
             })
             .collect();
         // simpler: re-store with parents fixed by matching ord/kind

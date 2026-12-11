@@ -72,17 +72,19 @@ pub fn render_master_memory(
     if concepts.is_empty() {
         out.push_str("- (no concepts registered yet)\n\n");
     } else {
-        out.push_str("| concept | introduced | mastery | status | observations |\n");
-        out.push_str("|---|---|---|---|---|\n");
+        out.push_str("| concept | introduced | mastery | status | observations | hints | last misconception |\n");
+        out.push_str("|---|---|---|---|---|---|---|\n");
         for concept in &concepts {
             let state = BktState::from_stored(concept.p_known, concept.observations, &params);
             out.push_str(&format!(
-                "| {} | p. {} | {:.2} | {} | {} |\n",
+                "| {} | p. {} | {:.2} | {} | {} | {} | {} |\n",
                 concept.name,
                 concept.introduced_label,
                 state.p_known,
                 state.status(),
-                state.observations
+                state.observations,
+                concept.hints_needed,
+                concept.misconception.as_deref().unwrap_or("-")
             ));
         }
         out.push('\n');
