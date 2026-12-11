@@ -256,12 +256,14 @@ Item {
             x: 30
             y: 396
             width: parent.width - 60
+            height: 150
             text: root.book && root.book.cover ? root.book.title : ""
             color: root.ink
             font.family: "Noto Serif"
             font.pixelSize: 46
             wrapMode: Text.Wrap
             maximumLineCount: 3
+            clip: true
         }
 
         Text {
@@ -337,9 +339,9 @@ Item {
 
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
-            y: root.book && root.book.cover ? 315 : 175
+            y: root.book && root.book.cover ? 300 : 175
             width: parent.width * 0.8
-            height: root.book && root.book.cover ? 250 : 275
+            height: root.book && root.book.cover ? 285 : 275
             color: "#f4eedd"
             border.width: 2
             border.color: "#a8905f"
@@ -355,7 +357,7 @@ Item {
             Column {
                 anchors.centerIn: parent
                 width: parent.width * 0.86
-                spacing: 14
+                spacing: 10
 
                 Text {
                     width: parent.width
@@ -372,17 +374,17 @@ Item {
                     text: root.book ? root.book.title : ""
                     color: "#6a5c42"
                     font.family: "Noto Serif"
-                    font.pixelSize: 32
+                    font.pixelSize: 25
                     lineHeight: 1.12
                     wrapMode: Text.Wrap
                     maximumLineCount: 3
+                    clip: true
                 }
 
                 Text {
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
-                    visible: root.book && root.book.author !== ""
-                    text: root.book ? root.book.author : ""
+                    text: root.book ? (root.book.author || "") : ""
                     color: "#7a6c54"
                     font.family: "FiraCode Nerd Font"
                     font.pixelSize: 19
@@ -742,6 +744,7 @@ Item {
                 lineHeight: 1.08
                 wrapMode: Text.Wrap
                 maximumLineCount: 4
+                clip: true
             }
 
             Text {
