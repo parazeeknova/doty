@@ -45,8 +45,8 @@ Item {
     property bool isOpen: false
 
     readonly property real startZ: -170
-    readonly property real coverH: Math.max(190, Math.min(430, root.height * 0.8))
-    readonly property real coverW: Math.min(coverH / 1.42, root.width * 0.42)
+    readonly property real coverH: Math.max(210, Math.min(520, root.height * 0.86))
+    readonly property real coverW: Math.min(coverH / 1.42, root.width * 0.46)
     readonly property real thick: look ? Math.max(16, Math.min(58, look.w / look.h * coverH)) : 28
     readonly property real fovDeg: 2 * Math.atan(root.height / 2000) * 180 / Math.PI
     readonly property string ink: look ? (look.style === "foil" ? "#ecd391" : look.fg) : "#f6efe2"
@@ -317,13 +317,14 @@ Item {
             }
         }
 
-        // Cover art, matted, on the inside cover.
+        // Cover art, matted, on the inside cover. Opacity (not visible):
+        // visibility-gated items freeze out of layer texture captures.
         Item {
             x: 44
-            y: 30
+            y: 24
             width: parent.width - 88
-            height: 252
-            visible: root.book && root.book.cover
+            height: 300
+            opacity: root.book && root.book.cover ? 1 : 0
 
             Rectangle {
                 anchors.fill: parent
@@ -344,9 +345,9 @@ Item {
 
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
-            y: root.book && root.book.cover ? 304 : 175
+            y: root.book && root.book.cover ? 340 : 175
             width: parent.width * 0.8
-            height: root.book && root.book.cover ? 255 : 275
+            height: root.book && root.book.cover ? 250 : 275
             color: "#f4eedd"
             border.width: 2
             border.color: "#a8905f"
@@ -626,16 +627,16 @@ Item {
 
             Row {
                 width: parent.width
-                height: 30
+                height: 24
                 spacing: 8
 
                 ComboBox {
                     id: catCombo
                     width: parent.width * 0.74
-                    height: 30
+                    height: 24
                     model: root.categories
                     font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 11
+                    font.pixelSize: 10
                     onActivated: index => {
                         const c = textAt(index);
                         if (c && root.book && c !== root.book.category)
@@ -655,7 +656,7 @@ Item {
                         text: catCombo.displayText
                         color: "#e8dfc8"
                         font.family: "FiraCode Nerd Font"
-                        font.pixelSize: 11
+                        font.pixelSize: 10
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
                     }
@@ -693,14 +694,14 @@ Item {
                                 width: parent.width
                                 text: modelData
                                 font.family: "FiraCode Nerd Font"
-                                font.pixelSize: 11
+                                font.pixelSize: 10
 
                                 contentItem: Text {
                                     leftPadding: 8
                                     text: modelData
                                     color: "#e8dfc8"
                                     font.family: "FiraCode Nerd Font"
-                                    font.pixelSize: 11
+                                    font.pixelSize: 10
                                     verticalAlignment: Text.AlignVCenter
                                     elide: Text.ElideRight
                                 }
@@ -714,15 +715,15 @@ Item {
                 }
 
                 Item {
-                    width: 30
-                    height: 30
+                    width: 24
+                    height: 24
 
                     Text {
                         anchors.centerIn: parent
                         text: root.favState ? "★" : "☆"
                         color: root.favState ? root.themeObj.accent : "#8a7c62"
                         font.family: "FiraCode Nerd Font"
-                        font.pixelSize: 17
+                        font.pixelSize: 14
                     }
 
                     MouseArea {
@@ -744,7 +745,7 @@ Item {
                 text: root.book ? root.book.title : ""
                 color: "#f2ead8"
                 font.family: "Noto Serif"
-                font.pixelSize: root.coverW > 170 ? 21 : 14
+                font.pixelSize: root.coverW > 170 ? 19 : 13
                 wrapMode: Text.Wrap
                 maximumLineCount: 4
             }
@@ -764,8 +765,9 @@ Item {
                 text: root.book ? ((root.book.pages > 0 ? root.book.pages + " pages" : "pages unknown") + " · " + Look.humanSize(root.book.sizeBytes) + " · " + root.book.path) : ""
                 color: "#9a8f78"
                 font.family: "FiraCode Nerd Font"
-                font.pixelSize: 11
-                elide: Text.ElideRight
+                font.pixelSize: 10
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
             }
         }
 
@@ -783,7 +785,7 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: 34
+            height: 30
             radius: 0
             color: "#ece3cb"
 
@@ -792,7 +794,7 @@ Item {
                 text: "Start reading"
                 color: "#26221c"
                 font.family: "FiraCode Nerd Font"
-                font.pixelSize: 12
+                font.pixelSize: 11
                 font.bold: true
             }
 

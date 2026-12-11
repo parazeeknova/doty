@@ -25,7 +25,7 @@ PanelWindow {
     // Width follows content (longest run floating, column count tiling),
     // capped at maxCardW; height follows shelf content, capped at maxCardH.
     // Wide enough that the opened spread is not squeezed.
-    readonly property int cardWidth: floating ? Math.min(maxCardW, Math.max(640, Look.longestRunWidth(books) + 2 * Look.PAD + 2)) : Math.max(340, Math.min(640, screenW - 48, Math.max(480, shelfContentW)))
+    readonly property int cardWidth: floating ? Math.min(maxCardW, Math.max(760, Look.longestRunWidth(books) + 2 * Look.PAD + 2)) : Math.max(340, Math.min(720, screenW - 48, Math.max(600, shelfContentW)))
     readonly property int cardHeight: Math.max(300, Math.min(maxCardH, 28 + shelfContentH + 12))
     readonly property int shelfW: cardWidth - 2
     readonly property int maxColH: Math.max(280, screenH - 72 - 28 - 26)
