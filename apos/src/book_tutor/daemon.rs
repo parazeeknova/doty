@@ -470,14 +470,29 @@ pub fn dispatch_progress(
             }
             "memory.inspect" => {
                 let book_id = param_i64(params, "book_id")?;
-                let store_book = app.book(book_id)?;
-                let _ = store_book;
+                let book = app.book(book_id)?;
                 app.refresh_memory(book_id)?;
                 let markdown =
                     std::fs::read_to_string(app.paths().master_memory_path()).unwrap_or_default();
-                Ok(
-                    json!({"markdown": markdown, "path": app.paths().master_memory_path().to_string_lossy()}),
-                )
+                let concepts = app.concepts(book_id)?;
+                Ok(json!({
+                    "markdown": markdown,
+                    "path": app.paths().master_memory_path().to_string_lossy(),
+                    "state": {
+                        "book": {
+                            "id": book.id, "title": book.title, "author": book.author,
+                            "format": book.format, "domain": book.domain,
+                            "current_ord": book.current_ord, "offset": book.offset,
+                        },
+                        "preferences": app.prefs()?,
+                        "concepts": concepts.iter().map(|c| json!({
+                            "id": c.id, "name": c.name, "introduced_label": c.introduced_label,
+                            "p_known": c.p_known, "observations": c.observations,
+                            "hints_needed": c.hints_needed, "last_level": c.last_level,
+                            "misconception": c.misconception,
+                        })).collect::<Vec<_>>(),
+                    }
+                }))
             }
             "pref.set" => {
                 let key = param_str(params, "key")?;

@@ -121,7 +121,7 @@ impl MistralRsRuntime {
         {
             return Ok(());
         }
-        crate::book_tutor::models::install(&self.models_dir, self.stage)?;
+        crate::book_tutor::models::install(&self.models_dir, "tutor")?;
         let dir = self.models_dir.to_string_lossy().to_string();
         let file = crate::book_tutor::models::TUTOR_GGUF.to_string();
         // mistral.rs can panic (not error) on unsupported GGUF
