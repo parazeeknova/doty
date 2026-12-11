@@ -85,8 +85,11 @@ PanelWindow {
     property bool autoOpened: false
 
     screen: Quickshell.screens.find(candidate => candidate.name === launchScreen) ?? Quickshell.screens[0]
-    implicitWidth: floating ? screenW : cardWidth + 1
-    implicitHeight: floating ? cardHeight + 1 : screenH
+    // Constant surface size: the card grows/shrinks inside the window
+    // (masked to the card rect), so resize never goes through compositor
+    // surface reconfigures, which stepped visibly during animation.
+    implicitWidth: floating ? screenW : Math.min(720, screenW - 48) + 1
+    implicitHeight: screenH
     color: "transparent"
     anchors {
         left: true
@@ -218,6 +221,14 @@ PanelWindow {
         id: entranceTimer
         interval: 1000
         onTriggered: popup.entranceDone = true
+    }
+
+    // Spine fades back in shortly after the book lands, once the card
+    // shrink is under way, instead of popping against the moving card.
+    Timer {
+        id: restoreTimer
+        interval: 200
+        onTriggered: popup.openId = ""
     }
 
     Timer {
@@ -854,7 +865,7 @@ PanelWindow {
                     moveProc.running = true;
                 }
                 onClosed: {
-                    popup.openId = "";
+                    restoreTimer.restart();
                     if (popup.pendingClose) {
                         popup.pendingClose = false;
                         popup.closePopup();
