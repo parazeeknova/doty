@@ -26,7 +26,10 @@ PanelWindow {
     // tiling) with no dead space. While a book is open the card grows
     // just enough for the spread (width and height), then shrinks back.
     readonly property int shelfCardWidth: floating ? Math.min(maxCardW, Math.max(books.length ? 300 : 420, Look.longestRunWidth(books) + 2 * Look.PAD + 2)) : Math.max(300, Math.min(720, screenW - 48, Math.max(books.length ? 300 : 420, shelfContentW)))
-    readonly property int shelfCardHeight: Math.max(170, Math.min(maxCardH, 28 + shelfContentH + 12))
+    // Vertical shelf is one scrollable column; its card height is capped
+    // well below full screen so the popup stays a compact panel.
+    readonly property int verticalMaxH: Math.min(maxCardH, Math.round(screenH * 0.62))
+    readonly property int shelfCardHeight: Math.max(170, Math.min(floating ? maxCardH : verticalMaxH, 28 + shelfContentH + 12))
     readonly property real desiredCoverH: Math.min(340, maxCardH - 96)
     readonly property real desiredCoverW: desiredCoverH / 1.42
     readonly property int openCardWidth: Math.min(floating ? maxCardW : Math.min(720, screenW - 48), Math.max(shelfCardWidth, Math.round(2 * desiredCoverW) + 96))
@@ -51,7 +54,7 @@ PanelWindow {
     }
 
     readonly property int shelfW: cardWidth - 2
-    readonly property int maxColH: Math.max(280, screenH - 72 - 28 - 26)
+    readonly property int maxColH: verticalMaxH
 
     property var books: []
     property var placed: []
@@ -166,7 +169,7 @@ PanelWindow {
             shelfArea = result.area;
             shelfPitch = result.pitch;
         } else {
-            result = Look.layoutBooksVertical(books, maxColH);
+            result = Look.layoutBooksVertical(books);
             shelfRows = 0;
             shelfCols = result.cols;
             shelfColFills = result.colFills;
@@ -296,11 +299,12 @@ PanelWindow {
         if (kbIndex < 0 || kbIndex >= placed.length)
             return;
         if (!floating) {
-            const left = placed[kbIndex].row * popup.shelfColW + Look.PAD;
-            if (left < shelfFlick.contentX)
-                shelfFlick.contentX = Math.max(0, left - 8);
-            else if (left + popup.shelfColW > shelfFlick.contentX + shelfFlick.width)
-                shelfFlick.contentX = Math.min(Math.max(0, shelfFlick.contentWidth - shelfFlick.width), left - shelfFlick.width + popup.shelfColW + 8);
+            const top = placed[kbIndex].y;
+            const extent = placed[kbIndex].look.w;
+            if (top < shelfFlick.contentY)
+                shelfFlick.contentY = Math.max(0, top - 8);
+            else if (top + extent > shelfFlick.contentY + shelfFlick.height)
+                shelfFlick.contentY = Math.min(Math.max(0, shelfFlick.contentHeight - shelfFlick.height), top - shelfFlick.height + extent + 8);
             return;
         }
         const top = placed[kbIndex].row * popup.shelfPitch;
@@ -467,14 +471,14 @@ PanelWindow {
                     Layout.fillHeight: true
                     clip: true
                     contentWidth: popup.floating ? width : Math.max(popup.shelfContentW, width)
-                    contentHeight: popup.floating ? Math.max(popup.shelfContentH + 8, height) : height
-                    interactive: popup.floating ? popup.shelfContentH + 8 > height : popup.shelfContentW > width
+                    contentHeight: Math.max(popup.shelfContentH + 8, height)
+                    interactive: popup.shelfContentH + 8 > height
                     boundsBehavior: Flickable.StopAtBounds
 
                     Item {
                         id: shelfContent
                         width: popup.floating ? shelfFlick.width : popup.shelfContentW
-                        height: popup.floating ? popup.shelfContentH + 8 : shelfFlick.height
+                        height: popup.shelfContentH + 8
 
                         Repeater {
                             model: popup.floating ? popup.shelfRows : popup.shelfColFills
@@ -615,7 +619,7 @@ PanelWindow {
                                         if (popup.floating)
                                             shelfScrollAnim.to = Math.max(0, modelData.row * popup.shelfPitch - 8);
                                         else
-                                            shelfScrollAnim.to = Math.max(0, modelData.row * popup.shelfColW + Look.PAD - 8);
+                                            shelfScrollAnim.to = Math.max(0, modelData.y - 30);
                                         shelfScrollAnim.start();
                                     }
                                 }
@@ -625,7 +629,7 @@ PanelWindow {
                         NumberAnimation {
                             id: shelfScrollAnim
                             target: shelfFlick
-                            property: popup.floating ? "contentY" : "contentX"
+                            property: "contentY"
                             duration: 280
                             easing.type: Easing.OutCubic
                         }

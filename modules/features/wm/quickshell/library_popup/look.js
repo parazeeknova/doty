@@ -236,70 +236,56 @@ function longestRunWidth(books) {
 // Fallback only; the column width derives from the longest book.
 const VCOLW = 190;
 
-// Tiling mode: the shelf turned 90 degrees. Books stack top to bottom in
-// columns (each spine rotated +90, base on a vertical plank at the
-// column's left, wrapping to the next column at maxColH. The delegate
-// flips the face text so titles still read left to right. row holds the
-// column index.
-function layoutBooksVertical(books, maxColH) {
+// Tiling mode: the shelf turned 90 degrees. Books stack top to bottom
+// in a single column (each spine rotated +90, base on a vertical plank
+// at the left); the column scrolls vertically instead of wrapping.
+// The delegate flips the face text so titles still read left to right.
+function layoutBooksVertical(books) {
     const items = [];
     const labels = [];
-    const colFills = [];
+    const colFills = [0];
     let maxH = 150;
     for (let i = 0; i < books.length; i++)
         maxH = Math.max(maxH, lookFor(books[i]).h);
     const colW = maxH + PLANK_H + 18;
-    let col = 0;
     let y = 0;
     let i = 0;
     while (i < books.length) {
         const category = books[i].category;
         let runCount = 0;
-        const firstCol = col;
         while (i < books.length && books[i].category === category) {
             const book = books[i];
             const look = lookFor(book);
-            if (y > 0 && y + look.w > maxColH) {
-                col++;
-                y = 0;
-            }
-            while (colFills.length <= col)
-                colFills.push(0);
             items.push({
                 book: book,
                 look: look,
-                x: PAD + col * colW + PLANK_H + 3,
+                x: PAD + PLANK_H + 3,
                 y: y,
-                row: col
+                row: 0
             });
             y += look.w + GAP;
-            colFills[col] = Math.max(colFills[col], y - GAP);
+            colFills[0] = Math.max(colFills[0], y - GAP);
             runCount++;
             i++;
         }
         labels.push({
             text: category,
             count: runCount,
-            x: PAD + firstCol * colW + 2,
-            y: colFills[firstCol] + 5,
-            row: firstCol
+            x: PAD + 2,
+            y: colFills[0] + 5,
+            row: 0
         });
         y += GROUP_GAP - GAP;
-        if (y > maxColH) {
-            col++;
-            y = 0;
-        }
     }
-    const cols = colFills.length;
-    const maxFill = cols ? Math.max.apply(null, colFills) : 0;
+    const cols = books.length ? 1 : 0;
     return {
         items: items,
         labels: labels,
         cols: cols,
-        colFills: colFills,
+        colFills: books.length ? colFills : [],
         colW: colW,
-        contentWidth: cols ? 2 * PAD + cols * colW : 0,
-        contentHeight: cols ? maxFill + 6 + LABEL_H + 8 : 0
+        contentWidth: cols ? 2 * PAD + colW : 0,
+        contentHeight: cols ? colFills[0] + 6 + LABEL_H + 8 : 0
     };
 }
 
