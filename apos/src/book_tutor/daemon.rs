@@ -163,7 +163,8 @@ async fn handle_connection(stream: tokio::net::UnixStream, app: Arc<App>) -> Res
                 dispatch_progress(&app2, &method2, &params2, Some(&progress))
             });
             drop(tx);
-            let mut finished: Option<std::result::Result<Value, String>> = None;
+            // definitely assigned before every break out of the loop
+            let finished: Option<std::result::Result<Value, String>>;
             loop {
                 tokio::select! {
                     maybe = rx.recv() => {
