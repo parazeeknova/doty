@@ -18,6 +18,10 @@ Item {
     property bool revealed: false
     readonly property string ink: look.style === "foil" ? "#ecd391" : look.fg
     readonly property string titleFamily: look.style === "sans" ? "FiraCode Nerd Font" : "Noto Serif"
+    // Short titles (1-2 words) get a small patch plate sized to their
+    // text instead of the default long label plate.
+    readonly property bool patchy: (book.title || "").trim().split(/\s+/).filter(w => w.length > 0).length <= 2
+    readonly property real patchH: Math.max(52, Math.min(96, (book.title || "").length * 6.5 + 26))
 
     component SpineText: Item {
         required property string ink
@@ -159,9 +163,9 @@ Item {
             id: labelPlate
             visible: root.look.style === "label"
             x: 4
-            y: root.height * 0.16
+            y: root.patchy ? (root.height - root.patchH) / 2 : root.height * 0.16
             width: root.width - 8
-            height: Math.min(root.height * 0.54, 96)
+            height: root.patchy ? root.patchH : Math.min(root.height * 0.54, 96)
             color: "#ece1c8"
             radius: 1
             border.width: 1
