@@ -317,35 +317,20 @@ Item {
             }
         }
 
-        // Cover art, matted, on the inside cover. Opacity (not visible):
-        // visibility-gated items freeze out of layer texture captures.
-        Item {
-            x: 44
-            y: 24
-            width: parent.width - 88
-            height: 300
-            opacity: root.book && root.book.cover ? 1 : 0
-
-            Rectangle {
-                anchors.fill: parent
-                color: "#efe8d8"
-                border.width: 2
-                border.color: "#a8905f"
-            }
-
-            Image {
-                anchors.fill: parent
-                anchors.margins: 9
-                source: root.book && root.book.cover ? "file://" + root.book.cover : ""
-                asynchronous: false
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-            }
+        // Cover art as the full-bleed inside-cover background; the title
+        // card below sits above it. Source-gated only (no visibility
+        // binding, which freezes out of layer texture captures).
+        Image {
+            anchors.fill: parent
+            source: root.book && root.book.cover ? "file://" + root.book.cover : ""
+            asynchronous: false
+            fillMode: Image.PreserveAspectCrop
+            smooth: true
         }
 
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
-            y: root.book && root.book.cover ? 340 : 175
+            y: root.book && root.book.cover ? 315 : 175
             width: parent.width * 0.8
             height: root.book && root.book.cover ? 250 : 275
             color: "#f4eedd"
@@ -632,11 +617,11 @@ Item {
 
                 ComboBox {
                     id: catCombo
-                    width: parent.width * 0.74
-                    height: 24
+                    width: parent.width * 0.7
+                    height: 20
                     model: root.categories
                     font.family: "FiraCode Nerd Font"
-                    font.pixelSize: 10
+                    font.pixelSize: 9
                     onActivated: index => {
                         const c = textAt(index);
                         if (c && root.book && c !== root.book.category)
@@ -651,12 +636,12 @@ Item {
                     }
 
                     contentItem: Text {
-                        leftPadding: 8
-                        rightPadding: 22
+                        leftPadding: 7
+                        rightPadding: 20
                         text: catCombo.displayText
                         color: "#e8dfc8"
                         font.family: "FiraCode Nerd Font"
-                        font.pixelSize: 10
+                        font.pixelSize: 9
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
                     }
@@ -723,7 +708,7 @@ Item {
                         text: root.favState ? "★" : "☆"
                         color: root.favState ? root.themeObj.accent : "#8a7c62"
                         font.family: "FiraCode Nerd Font"
-                        font.pixelSize: 14
+                        font.pixelSize: 20
                     }
 
                     MouseArea {
@@ -762,7 +747,7 @@ Item {
 
             Text {
                 width: parent.width
-                text: root.book ? ((root.book.pages > 0 ? root.book.pages + " pages" : "pages unknown") + " · " + Look.humanSize(root.book.sizeBytes) + " · " + root.book.path) : ""
+                text: root.book ? ((root.book.pages > 0 ? root.book.pages + " pages" : "pages unknown") + " · " + Look.humanSize(root.book.sizeBytes)) : ""
                 color: "#9a8f78"
                 font.family: "FiraCode Nerd Font"
                 font.pixelSize: 10
