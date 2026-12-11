@@ -1303,9 +1303,13 @@ impl Store {
         Ok(out)
     }
     pub fn figure_chunk(&self, book_id: i64, ord: u64) -> Result<Option<ChunkRow>> {
+        // Figure blocks merge into surrounding paragraph chunks during
+        // chunking, so match the figure marker text in child chunks
+        // whose page span covers the requested page.
         let row = self.conn.query_row(
             "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end, summary
-             FROM chunks WHERE book_id = ?1 AND kind = 'figure' AND ord_start <= ?2 AND ord_end >= ?2 ORDER BY id LIMIT 1",
+             FROM chunks WHERE book_id = ?1 AND parent_id IS NOT NULL AND ord_start <= ?2 AND ord_end >= ?2
+               AND (kind = 'figure' OR text LIKE '%[figure/diagram on this page:%') ORDER BY id LIMIT 1",
             params![book_id, ord as i64],
             row_to_chunk,
         );
