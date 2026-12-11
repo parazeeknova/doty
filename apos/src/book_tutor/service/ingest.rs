@@ -8,7 +8,7 @@ use std::time::Instant;
 use anyhow::{Result, ensure};
 use serde_json::json;
 
-use super::{App, IngestReport};
+use super::{App, IngestReport, ProgressFn};
 use crate::book_tutor::extract::{BlockKind, extractor_for};
 use crate::book_tutor::models;
 use crate::book_tutor::store::chunks;
@@ -32,6 +32,24 @@ impl App {
         author: Option<&str>,
         force: bool,
     ) -> Result<IngestReport> {
+        self.ingest_with_progress(path, title, author, force, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn ingest_with_progress(
+        &self,
+        path: &Path,
+        title: Option<&str>,
+        author: Option<&str>,
+        force: bool,
+        progress: Option<ProgressFn<'_>>,
+    ) -> Result<IngestReport> {
+        let emit = |stage: &str, data: serde_json::Value| {
+            if let Some(f) = progress {
+                f(stage, data);
+            }
+        };
+        emit("extracting", serde_json::json!({}));
         self.maybe_unload_idle();
         let started = Instant::now();
         ensure!(path.is_file(), "book file not found: {}", path.display());
@@ -133,6 +151,10 @@ impl App {
                 embeddings[position] = Some(vector);
             }
             let done = ((batch_start + 1) * batch_size).min(child_texts.len()) as i64;
+            emit(
+                "embedding",
+                serde_json::json!({"done": done, "total": child_texts.len()}),
+            );
             if let Err(err) =
                 self.store()
                     .update_ingest_job(job_id, "embedding", done, child_texts.len() as i64)
@@ -142,6 +164,7 @@ impl App {
         }
         {
             let store = self.store();
+            emit("indexing", serde_json::json!({}));
             let _ = store.update_ingest_job(
                 job_id,
                 "indexing",

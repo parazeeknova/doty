@@ -1,68 +1,136 @@
-//! Unix-socket JSON-RPC daemon.
+//! Unix-socket JSON-RPC daemon (tokio).
 //!
 //! One JSON object per line in each direction:
 //! request  `{"id":1,"method":"chat.ask","params":{...}}`
 //! response `{"id":1,"result":{...}}` or `{"id":1,"error":{"message":...}}`
 //!
-//! The socket lives in `$XDG_RUNTIME_DIR/apos-book.sock` (0600). The
-//! Quickshell frontend (next milestone) and the `apos-book rpc`
-//! subcommand both speak this protocol; the CLI otherwise talks to the
-//! library directly.
+//! Long operations (`chat.ask`, `book.ingest`) accept `"stream": true`:
+//! progress arrives as `{"id":..,"event":"progress","stage":"embedding",
+//! "data":{...}}` lines followed by the single final response. Staged
+//! tokens are never streamed unverified; progress is phase-level only.
+//!
+//! Sockets: `$XDG_RUNTIME_DIR/apostrophe-tutor.sock` (primary, 0600)
+//! plus the legacy alias `apos-book.sock`. A background watchdog
+//! unloads the GPU tutor after the idle timeout even when no requests
+//! arrive, returning VRAM to the OS. Blocking model work runs on
+//! `spawn_blocking` so one slow query never stalls the accept loop,
+//! and a panicking dispatch becomes an error response, not a crash.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Write as _};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
-use crate::book_tutor::service::App;
+use crate::book_tutor::service::{App, ProgressFn};
 
 pub fn serve(app: Arc<App>) -> Result<()> {
-    let socket = app.paths().socket_path();
-    if let Some(parent) = socket.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    if socket.exists() {
-        std::fs::remove_file(&socket)?;
-    }
-    let listener =
-        UnixListener::bind(&socket).with_context(|| format!("binding {}", socket.display()))?;
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
-    tracing::info!("listening on {}", socket.display());
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
-                let app = app.clone();
-                std::thread::spawn(move || {
-                    if let Err(err) = handle_connection(stream, &app) {
-                        tracing::warn!("connection error: {err:#}");
-                    }
-                });
-            }
-            Err(err) => tracing::warn!("accept error: {err}"),
-        }
-    }
-    Ok(())
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("building tokio runtime")?;
+    runtime.block_on(run(app))
 }
 
-fn handle_connection(stream: UnixStream, app: &App) -> Result<()> {
-    let mut writer = stream.try_clone()?;
-    let reader = BufReader::new(stream);
-    for line in reader.lines() {
-        let line = line?;
+async fn bind_socket(path: &Path) -> Result<tokio::net::UnixListener> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    let listener = tokio::net::UnixListener::bind(path)
+        .with_context(|| format!("binding {}", path.display()))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+async fn run(app: Arc<App>) -> Result<()> {
+    let primary_path: PathBuf = app.paths().socket_path();
+    let alias_path: PathBuf = app.paths().socket_alias_path();
+    let primary = bind_socket(&primary_path).await?;
+    let alias = if alias_path != primary_path {
+        match bind_socket(&alias_path).await {
+            Ok(listener) => Some(listener),
+            Err(err) => {
+                tracing::warn!("alias socket unavailable: {err:#}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    tracing::info!(
+        "listening on {} (alias {})",
+        primary_path.display(),
+        alias_path.display()
+    );
+
+    // GPU/CPU watchdog: proactive unload, not just on-next-request.
+    {
+        let watchdog_app = app.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(10));
+            loop {
+                tick.tick().await;
+                let a = watchdog_app.clone();
+                let _ = tokio::task::spawn_blocking(move || a.maybe_unload_idle()).await;
+            }
+        });
+    }
+
+    loop {
+        tokio::select! {
+            res = primary.accept() => {
+                match res {
+                    Ok((stream, _)) => {
+                        let app = app.clone();
+                        tokio::spawn(async move {
+                            if let Err(err) = handle_connection(stream, app).await {
+                                tracing::warn!("connection error: {err:#}");
+                            }
+                        });
+                    }
+                    Err(err) => tracing::warn!("accept error: {err}"),
+                }
+            }
+            res = async { match &alias { Some(l) => l.accept().await, None => std::future::pending().await } } => {
+                match res {
+                    Ok((stream, _)) => {
+                        let app = app.clone();
+                        tokio::spawn(async move {
+                            if let Err(err) = handle_connection(stream, app).await {
+                                tracing::warn!("connection error: {err:#}");
+                            }
+                        });
+                    }
+                    Err(err) => tracing::warn!("alias accept error: {err}"),
+                }
+            }
+        }
+    }
+}
+
+async fn handle_connection(stream: tokio::net::UnixStream, app: Arc<App>) -> Result<()> {
+    let (reader, mut writer) = stream.into_split();
+    let mut lines = tokio::io::BufReader::new(reader).lines();
+    while let Some(line) = lines.next_line().await? {
         if line.trim().is_empty() {
             continue;
         }
         let request: Value = match serde_json::from_str(&line) {
             Ok(value) => value,
             Err(err) => {
-                write_response(
+                write_json_line(
                     &mut writer,
-                    json!({"id": null, "error": {"message": format!("bad JSON: {err}")}}),
-                )?;
+                    &json!({"id": null, "error": {"message": format!("bad JSON: {err}")}}),
+                )
+                .await?;
                 continue;
             }
         };
@@ -73,19 +141,87 @@ fn handle_connection(stream: UnixStream, app: &App) -> Result<()> {
             .unwrap_or_default()
             .to_string();
         let params = request.get("params").cloned().unwrap_or(json!({}));
-        let response = match dispatch(app, &method, &params) {
-            Ok(result) => json!({"id": id, "result": result}),
-            Err(message) => json!({"id": id, "error": {"message": message}}),
-        };
-        write_response(&mut writer, response)?;
+        let streaming = params
+            .get("stream")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            && matches!(method.as_str(), "chat.ask" | "book.ingest");
+
+        if streaming {
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<Value>(64);
+            let progress_tx = tx.clone();
+            let app2 = app.clone();
+            let method2 = method.clone();
+            let params2 = params.clone();
+            let id2 = id.clone();
+            let mut join = tokio::task::spawn_blocking(move || {
+                let progress = move |stage: &str, data: Value| {
+                    let _ = progress_tx.blocking_send(
+                        json!({"id": id2, "event": "progress", "stage": stage, "data": data}),
+                    );
+                };
+                dispatch_progress(&app2, &method2, &params2, Some(&progress))
+            });
+            drop(tx);
+            let mut finished: Option<std::result::Result<Value, String>> = None;
+            loop {
+                tokio::select! {
+                    maybe = rx.recv() => {
+                        match maybe {
+                            Some(event) => write_json_line(&mut writer, &event).await?,
+                            None => {
+                                // producer finished; fall through to join
+                                match &mut join {
+                                    j => match j.await {
+                                        Ok(r) => { finished = Some(r); break; }
+                                        Err(e) => { finished = Some(Err(format!("daemon task panicked: {e}"))); break; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    res = &mut join => {
+                        match res {
+                            Ok(r) => finished = Some(r),
+                            Err(e) => finished = Some(Err(format!("daemon task panicked: {e}"))),
+                        }
+                        break;
+                    }
+                }
+            }
+            let response = match finished {
+                Some(Ok(result)) => json!({"id": id, "result": result}),
+                Some(Err(message)) => json!({"id": id, "error": {"message": message}}),
+                None => json!({"id": id, "error": {"message": "internal: no result"}}),
+            };
+            write_json_line(&mut writer, &response).await?;
+        } else {
+            let app2 = app.clone();
+            let method2 = method.clone();
+            let params2 = params.clone();
+            let joined = tokio::task::spawn_blocking(move || {
+                dispatch_progress(&app2, &method2, &params2, None)
+            })
+            .await;
+            let response = match joined {
+                Ok(Ok(result)) => json!({"id": id, "result": result}),
+                Ok(Err(message)) => json!({"id": id, "error": {"message": message}}),
+                Err(e) => {
+                    json!({"id": id, "error": {"message": format!("daemon task panicked: {e}")}})
+                }
+            };
+            write_json_line(&mut writer, &response).await?;
+        }
     }
     Ok(())
 }
 
-fn write_response(writer: &mut impl Write, value: Value) -> Result<()> {
-    writer.write_all(value.to_string().as_bytes())?;
-    writer.write_all(b"\n")?;
-    writer.flush()?;
+type WriteHalf = tokio::net::unix::OwnedWriteHalf;
+
+async fn write_json_line(writer: &mut WriteHalf, value: &Value) -> Result<()> {
+    writer.write_all(value.to_string().as_bytes()).await?;
+    writer.write_all(b"\n").await?;
+    writer.flush().await?;
     Ok(())
 }
 
@@ -108,6 +244,15 @@ fn opt_str<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 pub fn dispatch(app: &App, method: &str, params: &Value) -> std::result::Result<Value, String> {
+    dispatch_progress(app, method, params, None)
+}
+
+pub fn dispatch_progress(
+    app: &App,
+    method: &str,
+    params: &Value,
+    progress: Option<ProgressFn<'_>>,
+) -> std::result::Result<Value, String> {
     let run = |app: &App| -> Result<Value> {
         match method {
             "ping" => Ok(json!({
@@ -140,7 +285,7 @@ pub fn dispatch(app: &App, method: &str, params: &Value) -> std::result::Result<
             }
             "book.ingest" => {
                 let path = Path::new(param_str(params, "path")?);
-                let report = app.ingest_with(
+                let report = app.ingest_with_progress(
                     path,
                     opt_str(params, "title"),
                     opt_str(params, "author"),
@@ -148,6 +293,7 @@ pub fn dispatch(app: &App, method: &str, params: &Value) -> std::result::Result<
                         .get("force")
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
+                    progress,
                 )?;
                 Ok(json!({
                     "book_id": report.book.id, "title": report.book.title,
@@ -189,7 +335,8 @@ pub fn dispatch(app: &App, method: &str, params: &Value) -> std::result::Result<
                 let message = param_str(params, "message")?;
                 let level = params.get("level").and_then(Value::as_u64).map(|v| v as u8);
                 let runtime = opt_str(params, "runtime");
-                let result = app.ask(book_id, session_id, message, level, runtime)?;
+                let result =
+                    app.ask_with_progress(book_id, session_id, message, level, runtime, progress)?;
                 Ok(json!({
                     "session_id": result.session_id,
                     "level": result.level,
@@ -355,6 +502,11 @@ pub fn dispatch(app: &App, method: &str, params: &Value) -> std::result::Result<
                 app.download_models(stage)?;
                 Ok(json!({"ok": true, "stage": stage}))
             }
+            "daemon.status" => Ok(app.daemon_status()),
+            "daemon.warm" => {
+                let state = app.warm()?;
+                Ok(json!({"ok": true, "state": state}))
+            }
             "gpu.status" => Ok(app.gpu_status()),
             _ => Err(anyhow!("unknown method '{method}'")),
         }
@@ -363,7 +515,7 @@ pub fn dispatch(app: &App, method: &str, params: &Value) -> std::result::Result<
 }
 
 /// One-shot RPC client used by `apos-book rpc` (and later by Quickshell
-/// through the CLI). Reads exactly one response line.
+/// through the CLI). Skips progress events, returns the final result.
 pub fn rpc(socket: &Path, method: &str, params: Value) -> Result<Value> {
     let mut stream = UnixStream::connect(socket)
         .with_context(|| format!("connecting to {}", socket.display()))?;
@@ -372,17 +524,24 @@ pub fn rpc(socket: &Path, method: &str, params: Value) -> Result<Value> {
     stream.write_all(b"\n")?;
     stream.flush()?;
     let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    use std::io::BufRead as _;
-    reader.read_line(&mut line)?;
-    let response: Value = serde_json::from_str(line.trim()).context("parsing daemon response")?;
-    if let Some(err) = response.get("error") {
-        return Err(anyhow!(
-            "{}",
-            err.get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("daemon error")
-        ));
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            return Err(anyhow!("daemon closed the connection without a response"));
+        }
+        let response: Value =
+            serde_json::from_str(line.trim()).context("parsing daemon response")?;
+        if response.get("event").is_some() {
+            continue; // progress event; keep reading until the result
+        }
+        if let Some(err) = response.get("error") {
+            return Err(anyhow!(
+                "{}",
+                err.get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("daemon error")
+            ));
+        }
+        return Ok(response.get("result").cloned().unwrap_or(Value::Null));
     }
-    Ok(response.get("result").cloned().unwrap_or(Value::Null))
 }

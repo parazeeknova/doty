@@ -34,6 +34,10 @@ pub struct GenRequest {
 pub trait TutorRuntime: Send + Sync {
     fn generate(&self, req: &GenRequest) -> Result<String>;
     fn unload(&self) {}
+    /// Pre-load the model without generating (widget focus pre-warm).
+    fn warm(&self) -> Result<()> {
+        Ok(())
+    }
     fn status(&self) -> String {
         "stopped".to_string()
     }
@@ -71,6 +75,12 @@ impl MistralRsRuntime {
 
 #[cfg(not(feature = "book-tutor-mistralrs"))]
 impl TutorRuntime for MistralRsRuntime {
+    fn warm(&self) -> Result<()> {
+        Err(anyhow!(
+            "mistral.rs runtime is not compiled in; rebuild with --features book-tutor-mistralrs or use runtime=llama-server"
+        ))
+    }
+
     fn generate(&self, _req: &GenRequest) -> Result<String> {
         Err(anyhow!(
             "mistral.rs runtime is not compiled in; rebuild with --features book-tutor-mistralrs or use runtime=llama-server"
@@ -119,6 +129,11 @@ impl MistralRsRuntime {
         let model = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.runtime.block_on(async {
                 mistralrs::GgufModelBuilder::new(dir, vec![file])
+                    .with_paged_attn(
+                        mistralrs::PagedAttentionMetaBuilder::default()
+                            .build()
+                            .map_err(|e| anyhow!("paged attention: {e}"))?,
+                    )
                     .build()
                     .await
                     .map_err(|e| anyhow!("loading GGUF with mistral.rs: {e}"))
@@ -134,6 +149,10 @@ impl MistralRsRuntime {
 
 #[cfg(feature = "book-tutor-mistralrs")]
 impl TutorRuntime for MistralRsRuntime {
+    fn warm(&self) -> Result<()> {
+        self.ensure_loaded()
+    }
+
     fn generate(&self, req: &GenRequest) -> Result<String> {
         self.ensure_loaded()?;
         let system = req.system.clone();
@@ -286,6 +305,11 @@ impl LlamaServerRuntime {
 }
 
 impl TutorRuntime for LlamaServerRuntime {
+    fn warm(&self) -> Result<()> {
+        self.ensure_started()?;
+        Ok(())
+    }
+
     fn generate(&self, req: &GenRequest) -> Result<String> {
         self.ensure_started()?;
         let body = json!({

@@ -4,6 +4,8 @@
 //! dropped after idle timeouts (the VRAM/RAM watchdog) and rebuilt on
 //! next use; model files auto-download through the unified store.
 
+pub type ProgressFn<'a> = &'a (dyn Fn(&str, serde_json::Value) + Send + Sync);
+
 pub mod ask;
 pub mod bench;
 pub mod ingest;
@@ -69,7 +71,16 @@ pub struct AppConfig {
 impl AppConfig {
     pub fn from_env(paths: BookPaths) -> Self {
         let env = |key: &str| std::env::var(key).ok();
-        let runtime = match env("APOS_BOOK_RUNTIME").as_deref() {
+        // Declarative config file (Nix-generated in /etc) supplies
+        // defaults; environment variables override it for ad-hoc runs.
+        let file_cfg = load_file_config();
+        let runtime_name = env("APOS_BOOK_RUNTIME").or_else(|| {
+            file_cfg
+                .get("runtime")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        });
+        let runtime = match runtime_name.as_deref() {
             Some("extractive") => RuntimeChoice::Extractive,
             Some("mistralrs") => RuntimeChoice::MistralRs,
             _ => RuntimeChoice::LlamaServer,
@@ -97,7 +108,14 @@ impl AppConfig {
             guard_threshold: env("APOS_BOOK_GUARD_THRESHOLD")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0.55),
-            idle_unload_secs: parse_u64("APOS_BOOK_IDLE_UNLOAD_SECS", 300),
+            idle_unload_secs: env("APOS_BOOK_IDLE_UNLOAD_SECS")
+                .and_then(|v| v.parse().ok())
+                .or_else(|| {
+                    file_cfg
+                        .get("idleUnloadSecs")
+                        .and_then(serde_json::Value::as_u64)
+                })
+                .unwrap_or(300),
             cpu_idle_secs: parse_u64("APOS_BOOK_CPU_IDLE_SECS", 600),
             pdfium_lib: std::env::var_os("APOS_BOOK_PDFIUM_LIB").map(PathBuf::from),
             llama_server_bin: std::env::var_os("APOS_BOOK_LLAMA_SERVER").map(PathBuf::from),
@@ -133,6 +151,9 @@ pub struct App {
     guard: Mutex<Option<Box<dyn Guard>>>,
     tutor: Mutex<TutorSlot>,
     vectors_cache: Mutex<HashMap<i64, Arc<Vec<VectorEntry>>>>,
+    gpu_lock: Mutex<()>,
+    gpu_state: Mutex<String>,
+    started_at: Instant,
     cpu_last_used: Mutex<Instant>,
 }
 
@@ -191,6 +212,9 @@ impl App {
                 last_used: Instant::now(),
             }),
             vectors_cache: Mutex::new(HashMap::new()),
+            gpu_lock: Mutex::new(()),
+            gpu_state: Mutex::new("cold".to_string()),
+            started_at: Instant::now(),
             cpu_last_used: Mutex::new(Instant::now()),
         })
     }
@@ -201,6 +225,53 @@ impl App {
 
     pub fn paths(&self) -> &BookPaths {
         &self.cfg.paths
+    }
+
+    pub fn set_gpu_state(&self, state: &str) {
+        *self.gpu_state.lock().unwrap_or_else(|e| e.into_inner()) = state.to_string();
+    }
+
+    pub fn gpu_state(&self) -> String {
+        self.gpu_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub(crate) fn lock_gpu(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.gpu_lock.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Pre-load the tutor model (widget focus). Serialized with ask
+    /// generation + concept extraction via the GPU slot lock.
+    pub fn warm(&self) -> Result<String> {
+        let _gpu = self.lock_gpu();
+        self.set_gpu_state("warming");
+        let result = {
+            let mut slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
+            let warmed = slot.runtime.warm();
+            slot.last_used = Instant::now();
+            warmed
+        };
+        match result {
+            Ok(()) => {
+                self.set_gpu_state("active");
+                Ok(self.gpu_state())
+            }
+            Err(err) => {
+                self.set_gpu_state("cold");
+                Err(err)
+            }
+        }
+    }
+
+    pub fn daemon_status(&self) -> Value {
+        let mut status = self.gpu_status();
+        status["state"] = json!(self.gpu_state());
+        status["uptime_secs"] = json!(self.started_at.elapsed().as_secs());
+        status["socket"] = json!(self.cfg.paths.socket_path().to_string_lossy());
+        status["socket_alias"] = json!(self.cfg.paths.socket_alias_path().to_string_lossy());
+        status
     }
 
     fn touch_cpu(&self) {
@@ -214,8 +285,13 @@ impl App {
         if self.cfg.idle_unload_secs > 0 {
             let mut slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
             if now.duration_since(slot.last_used) > Duration::from_secs(self.cfg.idle_unload_secs) {
+                let was_loaded = slot.runtime.status() != "stopped";
                 slot.runtime.unload();
                 slot.last_used = now;
+                if was_loaded {
+                    self.set_gpu_state("cold");
+                    tracing::info!("gpu tutor unloaded after idle timeout (VRAM returned)");
+                }
             }
         }
         if self.cfg.cpu_idle_secs > 0
@@ -354,8 +430,14 @@ impl App {
         })
     }
     pub fn extract_concepts(&self, book_id: i64) -> Result<usize> {
-        let slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
-        self.extract_concepts_with(book_id, &*slot.runtime)
+        let _gpu = self.lock_gpu();
+        self.set_gpu_state("ingesting");
+        let result = {
+            let slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
+            self.extract_concepts_with(book_id, &*slot.runtime)
+        };
+        self.set_gpu_state("cold");
+        result
     }
 
     /// Calibrate printed-page -> PDF-ordinal offset from one known
@@ -505,6 +587,8 @@ impl App {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         json!({
+            "state": self.gpu_state(),
+            "free_vram_mb": free_vram_mb(),
             "runtime": format!("{:?}", self.cfg.runtime),
             "tutor": tutor_status,
             "nvidia": nvidia,
@@ -582,6 +666,31 @@ impl App {
     pub fn session_messages(&self, session_id: i64) -> Result<Vec<(String, String, Option<i64>)>> {
         self.store().session_messages(session_id)
     }
+}
+
+/// Declarative config (Nix-generated JSON): path from
+/// APOS_BOOK_CONFIG, default /etc/apostrophe-tutor/config.json.
+/// Missing/unparsable files yield an empty config (env defaults apply).
+pub fn load_file_config() -> serde_json::Map<String, serde_json::Value> {
+    let path = std::env::var_os("APOS_BOOK_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/etc/apostrophe-tutor/config.json"));
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return serde_json::Map::new();
+    };
+    serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+/// Free VRAM in MiB via nvidia-smi, None when unavailable.
+pub fn free_vram_mb() -> Option<i64> {
+    let out = std::process::Command::new("nvidia-smi")
+        .args(["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
+        .output()
+        .ok()?;
+    String::from_utf8(out.stdout).ok()?.trim().parse().ok()
 }
 
 impl std::fmt::Debug for RuntimeChoice {

@@ -43,6 +43,14 @@
       };
 
       config = lib.mkIf cfg.enable {
+        # Declarative daemon config: the service reads this file for
+        # defaults; environment variables still override for ad-hoc runs.
+        environment.etc."apostrophe-tutor/config.json".text = builtins.toJSON {
+          runtime = cfg.runtime;
+          idleUnloadSecs = cfg.idleUnloadSecs;
+          llamaCuda = cfg.llamaCuda;
+        };
+
         home-manager.users.parazeeknova = {
           home.packages = [ aposBook ];
           systemd.user.services.apos-book = {
@@ -53,6 +61,7 @@
             Service = {
               ExecStart = "${lib.getExe aposBook} serve";
               Environment = [
+                "APOS_BOOK_CONFIG=/etc/apostrophe-tutor/config.json"
                 "APOS_BOOK_RUNTIME=${cfg.runtime}"
                 "APOS_BOOK_IDLE_UNLOAD_SECS=${toString cfg.idleUnloadSecs}"
               ];

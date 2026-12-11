@@ -493,6 +493,25 @@ fn daemon_rpc_round_trip() {
     )
     .unwrap();
     assert!(asked["rendered"].as_str().unwrap().contains("[p. 1"));
+    // streaming mode: progress events precede the same final result
+    let streamed = daemon::rpc(
+        &socket,
+        "chat.ask",
+        json!({"book_id": book_id, "message": "what is a pointer?", "runtime": "extractive", "stream": true}),
+    )
+    .unwrap();
+    assert!(streamed["rendered"].as_str().unwrap().contains("[p. 1"));
+    // daemon status exposes the GPU watchdog state machine
+    let status = daemon::rpc(&socket, "daemon.status", json!({})).unwrap();
+    assert!(status["state"].is_string(), "{status}");
+    assert!(
+        status["socket"]
+            .as_str()
+            .unwrap()
+            .contains("apostrophe-tutor.sock")
+    );
+    let warm = daemon::rpc(&socket, "daemon.warm", json!({})).unwrap();
+    assert_eq!(warm["ok"], true);
     let err = daemon::rpc(&socket, "no.such.method", json!({}));
     assert!(err.is_err());
 }

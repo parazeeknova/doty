@@ -9,7 +9,7 @@ use std::time::Instant;
 use anyhow::{Result, ensure};
 use serde_json::json;
 
-use super::{App, AskResult};
+use super::{App, AskResult, ProgressFn, free_vram_mb};
 use crate::book_tutor::retrieve;
 use crate::book_tutor::store::ChunkRow;
 use crate::book_tutor::tutor::GenRequest;
@@ -27,6 +27,31 @@ impl App {
         level_override: Option<u8>,
         runtime_override: Option<&str>,
     ) -> Result<AskResult> {
+        self.ask_with_progress(
+            book_id,
+            session_id,
+            question,
+            level_override,
+            runtime_override,
+            None,
+        )
+    }
+
+    pub fn ask_with_progress(
+        &self,
+        book_id: i64,
+        session_id: Option<i64>,
+        question: &str,
+        level_override: Option<u8>,
+        runtime_override: Option<&str>,
+        progress: Option<ProgressFn<'_>>,
+    ) -> Result<AskResult> {
+        let emit = |stage: &str, data: serde_json::Value| {
+            if let Some(f) = progress {
+                f(stage, data);
+            }
+        };
+        emit("routing", serde_json::json!({}));
         self.maybe_unload_idle();
         ensure!(!question.trim().is_empty(), "question is empty");
 
@@ -123,6 +148,7 @@ impl App {
             })
             .min(5);
 
+        emit("retrieving", serde_json::json!({}));
         // Phase 2: retrieval + partition (embedder/reranker/store locks).
         let vectors = self.cached_vectors(book_id)?;
         let (readable, signposts, confidence) = {
@@ -248,6 +274,15 @@ impl App {
             session_summary: &phase1.session_summary,
         });
 
+        emit("generating", serde_json::json!({"level": level}));
+        let vram_low = !matches!(
+            self.cfg.runtime,
+            crate::book_tutor::service::RuntimeChoice::Extractive
+        ) && free_vram_mb().map_or(false, |free| free < 1200);
+        if vram_low {
+            tracing::warn!("free VRAM below 1200 MB; routing to extractive fallback");
+        }
+
         enum Generated {
             Text(String),
             ExtractiveOnly,
@@ -255,7 +290,10 @@ impl App {
         let generated = match runtime_override {
             Some("extractive") => Generated::ExtractiveOnly,
             _ if abstained => Generated::ExtractiveOnly,
+            _ if vram_low => Generated::ExtractiveOnly,
             _ => {
+                let _gpu_guard = self.lock_gpu();
+                self.set_gpu_state("warming");
                 let mut slot = self.tutor.lock().unwrap_or_else(|e| e.into_inner());
                 let req = GenRequest {
                     system: system.clone(),
@@ -266,6 +304,7 @@ impl App {
                 };
                 let result = slot.runtime.generate(&req);
                 slot.last_used = Instant::now();
+                self.set_gpu_state(if result.is_ok() { "active" } else { "cold" });
                 match result {
                     Ok(text) => Generated::Text(text),
                     Err(_) => Generated::ExtractiveOnly,
@@ -273,6 +312,7 @@ impl App {
             }
         };
 
+        emit("verifying", serde_json::json!({}));
         let (mut hint, source, mut rejected): (Hint, String, Option<Vec<String>>) = match generated
         {
             Generated::ExtractiveOnly => (

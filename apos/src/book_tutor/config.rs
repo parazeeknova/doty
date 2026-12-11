@@ -55,6 +55,12 @@ impl BookPaths {
     }
 
     pub fn socket_path(&self) -> PathBuf {
+        self.runtime_dir.join("apostrophe-tutor.sock")
+    }
+
+    /// Legacy alias bound alongside the primary socket so older
+    /// scripts/clients keep working.
+    pub fn socket_alias_path(&self) -> PathBuf {
         self.runtime_dir.join("apos-book.sock")
     }
 
@@ -87,6 +93,10 @@ mod tests {
         );
         assert_eq!(
             paths.socket_path(),
+            PathBuf::from("/run/user/1000/apostrophe-tutor.sock")
+        );
+        assert_eq!(
+            paths.socket_alias_path(),
             PathBuf::from("/run/user/1000/apos-book.sock")
         );
         assert_eq!(

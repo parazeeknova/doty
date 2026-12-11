@@ -1,6 +1,6 @@
 [package]
 name = "apos"
-version = "0.5.9"
+version = "0.6.0"
 edition = "2024"
 
 [workspace]
@@ -17,6 +17,7 @@ book-tutor = [
   "dep:regex",
   "dep:sha2",
   "dep:tokenizers",
+  "dep:tokio",
   "dep:tracing",
   "dep:tracing-subscriber",
   "dep:zip",
@@ -77,7 +78,14 @@ tracing-subscriber = { version = "0.3", features = [
 # mistral.rs from git master: crates.io 0.8.x does not know the Qwen3.5
 # GGUF architecture (`qwen35`) and panics on load; master supports it.
 mistralrs = { git = "https://github.com/EricLBuehler/mistral.rs", rev = "3de766de0d2742f8362eef532d76f2be354bf9aa", optional = true, default-features = false }
-tokio = { version = "1", features = ["rt", "time"], optional = true }
+tokio = { version = "1", features = [
+  "macros",
+  "rt-multi-thread",
+  "net",
+  "io-util",
+  "sync",
+  "time",
+], optional = true }
 
 [lib]
 name = "apos"
