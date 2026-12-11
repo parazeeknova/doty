@@ -307,14 +307,20 @@ pub fn dispatch_progress(
                 "version": env!("CARGO_PKG_VERSION"),
             })),
             "books.list" => {
-                let books = app.active_books()?;
+                let indexed = params.get("indexed").and_then(Value::as_bool) == Some(true);
+                let books = if indexed {
+                    app.books()?
+                } else {
+                    app.active_books()?
+                };
                 Ok(json!(
                     books
                         .iter()
+                        .filter(|b| !indexed || b.anchor_count > 0 && b.chunk_count > 0)
                         .map(|b| json!({
                             "id": b.id, "title": b.title, "author": b.author,
                             "format": b.format, "current_ord": b.current_ord, "offset": b.offset, "domain": b.domain,
-                            "anchors": b.anchor_count, "chunks": b.chunk_count,
+                            "anchors": b.anchor_count, "chunks": b.chunk_count, "source_path": b.source_path,
                         }))
                         .collect::<Vec<_>>()
                 ))
@@ -336,7 +342,11 @@ pub fn dispatch_progress(
                     .get("ord")
                     .and_then(Value::as_u64)
                     .ok_or_else(|| anyhow!("missing integer param 'ord'"))?;
-                Ok(app.page_text(book_id, ord)?)
+                if params.get("rich").and_then(Value::as_bool) == Some(true) {
+                    app.reader_page(book_id, ord)
+                } else {
+                    app.page_text(book_id, ord)
+                }
             }
             "book.page_previews" => {
                 let book_id = param_i64(params, "book_id")?;

@@ -3,3 +3,4 @@ BookSpine 1.0 book_spine.qml
 SpineFace 1.0 spine_face.qml
 BookOpen 1.0 book_open.qml
 Bookend 1.0 bookend.qml
+Shelf3D 1.0 shelf_3d.qml

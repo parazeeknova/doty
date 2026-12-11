@@ -8,13 +8,17 @@
 //! the part/chapter context (`PART I · III · 2`) or the first heading,
 //! never an invented printed page number.
 
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek};
+use std::ops::Range;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
 use zip::ZipArchive;
 
 use super::{Anchor, BlockKind, ExtractedBook, Extractor, RawBlock, collapse_ws, decode_entities};
+
+mod reader;
+pub use reader::Reader;
 
 /// Prose words per synthetic EPUB page. 850 keeps a page comfortably
 /// inside the tutor's grounded-passage budget while still feeling like
@@ -32,75 +36,7 @@ impl Extractor for EpubExtractor {
 
 pub fn extract_epub(data: &[u8]) -> Result<ExtractedBook> {
     let mut zip = ZipArchive::new(Cursor::new(data)).context("opening EPUB zip")?;
-    let container = read_zip_string(&mut zip, "META-INF/container.xml")?;
-    let opf_path = find_attribute(&container, "full-path")
-        .ok_or_else(|| anyhow!("META-INF/container.xml has no rootfile full-path"))?;
-    let opf_dir = Path::new(&opf_path)
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_default();
-    let opf = read_zip_string(&mut zip, &opf_path)?;
-    let title = find_tag_text(&opf, "dc:title");
-    let author = find_tag_text(&opf, "dc:creator");
-    let manifest = parse_items(&opf);
-    let spine = parse_spine(&opf);
-    if spine.is_empty() {
-        return Err(anyhow!("EPUB spine is empty"));
-    }
-
-    let mut warnings = Vec::new();
-    let mut pages = PageAssembler::default();
-    for (spine_idx, idref) in spine.iter().enumerate() {
-        let Some(href) = manifest.get(idref) else {
-            warnings.push(format!("spine item {idref} missing from manifest"));
-            continue;
-        };
-        let item_path = join_href(&opf_dir, href);
-        let Ok(xhtml) = read_zip_string(&mut zip, &item_path) else {
-            warnings.push(format!("cannot read spine item {item_path}"));
-            continue;
-        };
-        let blocks = scan_blocks(&xhtml);
-        if blocks.is_empty() {
-            // Cover/divider spine items: no anchor, no empty page.
-            continue;
-        }
-        // Headless books (e.g. Meditations) still need a stable label
-        // per spine item; without a heading, fall back to its position.
-        let fallback = blocks
-            .iter()
-            .find_map(|(kind, text)| matches!(kind, BlockKind::Heading(_)).then(|| text.clone()));
-        pages.begin_spine(spine_idx + 1, fallback);
-        for (kind, text) in blocks {
-            if text.is_empty() {
-                continue;
-            }
-            match kind {
-                BlockKind::Heading(1 | 2) => {
-                    pages.set_part(text.clone());
-                    pages.add(kind, text);
-                }
-                BlockKind::Heading(_) => {
-                    pages.set_chapter(text.clone());
-                    pages.add(kind, text);
-                }
-                _ if is_chapter_marker(&kind, &text) => {
-                    // 1984 marks chapters with a standalone roman-numeral
-                    // paragraph. Promote it to a heading so the heading
-                    // path reads `PART I › III` without duplicating text.
-                    pages.set_chapter(text.clone());
-                    pages.add(BlockKind::Heading(3), text);
-                }
-                _ => pages.add_block(kind, text),
-            }
-        }
-        pages.end_spine_item();
-    }
-    pages.finish();
-
-    if pages.pages.is_empty() {
-        return Err(anyhow!("EPUB produced no text blocks"));
-    }
+    let (title, author, pages, warnings) = assemble(&mut zip)?;
     let mut book = ExtractedBook {
         title,
         author,
@@ -108,7 +44,7 @@ pub fn extract_epub(data: &[u8]) -> Result<ExtractedBook> {
         split_chunks_at_anchor: true,
         ..Default::default()
     };
-    for (idx, page) in pages.pages.iter().enumerate() {
+    for (idx, page) in pages.iter().enumerate() {
         let ord = idx as u64 + 1;
         let label = page.label();
         book.anchors.push(Anchor {
@@ -127,8 +63,115 @@ pub fn extract_epub(data: &[u8]) -> Result<ExtractedBook> {
     Ok(book)
 }
 
+type Assembly = (Option<String>, Option<String>, Vec<PageGroup>, Vec<String>);
+
+fn assemble<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Assembly> {
+    let container = read_zip_string(zip, "META-INF/container.xml")?;
+    let opf_path = find_attribute(&container, "full-path")
+        .ok_or_else(|| anyhow!("META-INF/container.xml has no rootfile full-path"))?;
+    let opf_dir = Path::new(&opf_path)
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_default();
+    let opf = read_zip_string(zip, &opf_path)?;
+    let title = find_tag_text(&opf, "dc:title");
+    let author = find_tag_text(&opf, "dc:creator");
+    let manifest = parse_items(&opf);
+    let spine = parse_spine(&opf);
+    if spine.is_empty() {
+        return Err(anyhow!("EPUB spine is empty"));
+    }
+
+    let mut warnings = Vec::new();
+    let mut pages = PageAssembler::default();
+    for (spine_idx, idref) in spine.iter().enumerate() {
+        let Some(href) = manifest.get(idref) else {
+            warnings.push(format!("spine item {idref} missing from manifest"));
+            continue;
+        };
+        let item_path = join_href(&opf_dir, href);
+        let Ok(xhtml) = read_zip_string(zip, &item_path) else {
+            warnings.push(format!("cannot read spine item {item_path}"));
+            continue;
+        };
+        let blocks = scan_blocks(&xhtml);
+        if blocks.is_empty() {
+            // Cover/divider spine items: no anchor, no empty page.
+            continue;
+        }
+        // Headless books (e.g. Meditations) still need a stable label
+        // per spine item; without a heading, fall back to its position.
+        let fallback = blocks.iter().find_map(|block| {
+            matches!(block.kind, BlockKind::Heading(_)).then(|| block.text.clone())
+        });
+        let first_page = pages.pages.len();
+        pages.begin_spine(spine_idx + 1, fallback);
+        for ScannedBlock { kind, text, range } in blocks {
+            if text.is_empty() {
+                continue;
+            }
+            match kind {
+                BlockKind::Heading(1 | 2) => {
+                    pages.set_part(text.clone());
+                    pages.add(kind, text, range);
+                }
+                BlockKind::Heading(_) => {
+                    pages.set_chapter(text.clone());
+                    pages.add(kind, text, range);
+                }
+                _ if is_chapter_marker(&kind, &text) => {
+                    // 1984 marks chapters with a standalone roman-numeral
+                    // paragraph. Promote it to a heading so the heading
+                    // path reads `PART I › III` without duplicating text.
+                    pages.set_chapter(text.clone());
+                    pages.add(BlockKind::Heading(3), text, range);
+                }
+                _ => pages.add_block(kind, text, range),
+            }
+        }
+        pages.end_spine_item();
+        let spine_pages = &mut pages.pages[first_page..];
+        let body_start = xhtml
+            .find("<body")
+            .and_then(|start| find_tag_end(&xhtml[start..]).map(|end| start + end + 1))
+            .unwrap_or(0);
+        let body_end = xhtml.rfind("</body").unwrap_or(xhtml.len());
+        for idx in 0..spine_pages.len() {
+            let (previous, rest) = spine_pages.split_at_mut(idx);
+            let (page, next) = rest.split_first_mut().unwrap();
+            page.source.clone_from(&item_path);
+            let overlaps_previous = previous
+                .last()
+                .is_some_and(|p| p.last_block_end > page.range.start);
+            let overlaps_next = next
+                .first()
+                .is_some_and(|p| page.last_block_end > p.range.start);
+            if overlaps_previous || overlaps_next {
+                page.range.end = page.range.start;
+                continue;
+            }
+            page.range.start = if idx == 0 {
+                body_start.min(page.range.start)
+            } else {
+                page.range.start
+            };
+            page.range.end = next
+                .first()
+                .map_or(body_end.max(page.last_block_end), |p| p.range.start);
+        }
+    }
+
+    if pages.pages.is_empty() {
+        return Err(anyhow!("EPUB produced no text blocks"));
+    }
+    Ok((title, author, pages.pages, warnings))
+}
+
 #[derive(Debug)]
 struct PageGroup {
+    source: String,
+    range: Range<usize>,
+    last_block_end: usize,
     blocks: Vec<(BlockKind, String)>,
     part: Option<String>,
     chapter: Option<String>,
@@ -227,6 +270,9 @@ impl PageAssembler {
     fn ensure_page(&mut self) {
         if self.current.is_none() {
             self.current = Some(PageGroup {
+                source: String::new(),
+                range: 0..0,
+                last_block_end: 0,
                 blocks: Vec::new(),
                 part: self.part.clone(),
                 chapter: self.chapter.clone(),
@@ -237,7 +283,7 @@ impl PageAssembler {
         }
     }
 
-    fn add(&mut self, kind: BlockKind, text: String) {
+    fn add(&mut self, kind: BlockKind, text: String, range: Range<usize>) {
         let words = word_count(&text);
         if self
             .current
@@ -249,20 +295,24 @@ impl PageAssembler {
         }
         self.ensure_page();
         let page = self.current.as_mut().unwrap();
+        if page.blocks.is_empty() {
+            page.range.start = range.start;
+        }
+        page.last_block_end = range.end;
         page.words += words;
         page.blocks.push((kind, text));
     }
 
-    fn add_block(&mut self, kind: BlockKind, text: String) {
+    fn add_block(&mut self, kind: BlockKind, text: String, range: Range<usize>) {
         // A single pathological paragraph must not swallow a page.
         if matches!(kind, BlockKind::Paragraph | BlockKind::ListItem)
             && word_count(&text) > PAGE_TARGET_WORDS
         {
             for piece in split_long_text(&text, PAGE_TARGET_WORDS) {
-                self.add(BlockKind::Paragraph, piece);
+                self.add(BlockKind::Paragraph, piece, range.clone());
             }
         } else {
-            self.add(kind, text);
+            self.add(kind, text, range);
         }
     }
 
@@ -277,10 +327,6 @@ impl PageAssembler {
     /// A spine boundary is a page boundary; `begin_spine` restarts the
     /// local page numbering.
     fn end_spine_item(&mut self) {
-        self.flush();
-    }
-
-    fn finish(&mut self) {
         self.flush();
     }
 }
@@ -334,7 +380,7 @@ fn split_long_text(text: &str, max_words: usize) -> Vec<String> {
     out
 }
 
-fn read_zip_string(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<String> {
+fn read_zip_string<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Result<String> {
     let mut file = zip
         .by_name(name)
         .with_context(|| format!("EPUB entry {name} missing"))?;
@@ -450,7 +496,14 @@ fn all_tags(xml: &str, name: &str) -> Vec<String> {
     out
 }
 
+struct ScannedBlock {
+    kind: BlockKind,
+    text: String,
+    range: Range<usize>,
+}
+
 struct Collector {
+    start: usize,
     kind: BlockKind,
     depth: usize,
     text: String,
@@ -473,11 +526,13 @@ fn block_kind(tag: &str) -> Option<BlockKind> {
 
 /// Scan XHTML into blocks. Inline markup is stripped; nested block tags
 /// increment a depth counter so a `<p>` inside an `<li>` stays one block.
-pub fn scan_blocks(xhtml: &str) -> Vec<(BlockKind, String)> {
+fn scan_blocks(xhtml: &str) -> Vec<ScannedBlock> {
     let mut blocks = Vec::new();
     let mut current: Option<Collector> = None;
     let mut tokens = Tokenizer::new(xhtml);
-    while let Some(token) = tokens.next() {
+    while !tokens.rest.is_empty() {
+        let start = xhtml.len() - tokens.rest.len();
+        let Some(token) = tokens.next() else { break };
         match token {
             Token::Text(text) => {
                 if let Some(c) = &mut current {
@@ -488,6 +543,7 @@ pub fn scan_blocks(xhtml: &str) -> Vec<(BlockKind, String)> {
                 name,
                 closing,
                 self_closing,
+                ..
             } => {
                 if name == "br" || name == "hr" {
                     if let Some(c) = &mut current {
@@ -515,7 +571,7 @@ pub fn scan_blocks(xhtml: &str) -> Vec<(BlockKind, String)> {
                         if let Some(c) = &mut current {
                             if c.depth == 0 {
                                 let finished = current.take().unwrap();
-                                push_block(&mut blocks, finished);
+                                push_block(&mut blocks, finished, xhtml.len() - tokens.rest.len());
                             } else {
                                 c.depth -= 1;
                             }
@@ -529,6 +585,7 @@ pub fn scan_blocks(xhtml: &str) -> Vec<(BlockKind, String)> {
                 match (&mut current, kind) {
                     (None, Some(kind)) => {
                         current = Some(Collector {
+                            start,
                             kind,
                             depth: 0,
                             text: String::new(),
@@ -549,12 +606,12 @@ pub fn scan_blocks(xhtml: &str) -> Vec<(BlockKind, String)> {
         }
     }
     if let Some(c) = current {
-        push_block(&mut blocks, c);
+        push_block(&mut blocks, c, xhtml.len());
     }
     blocks
 }
 
-fn push_block(blocks: &mut Vec<(BlockKind, String)>, collector: Collector) {
+fn push_block(blocks: &mut Vec<ScannedBlock>, collector: Collector, end: usize) {
     let decoded = decode_entities(&collector.text);
     let cleaned = match collector.kind {
         BlockKind::Code => decoded
@@ -570,16 +627,21 @@ fn push_block(blocks: &mut Vec<(BlockKind, String)>, collector: Collector) {
             .to_string(),
     };
     if !cleaned.is_empty() {
-        blocks.push((collector.kind, cleaned));
+        blocks.push(ScannedBlock {
+            kind: collector.kind,
+            text: cleaned,
+            range: collector.start..end,
+        });
     }
 }
 
-enum Token {
+enum Token<'a> {
     Text(String),
     Tag {
         name: String,
         closing: bool,
         self_closing: bool,
+        raw: &'a str,
     },
 }
 
@@ -598,10 +660,10 @@ impl<'a> Tokenizer<'a> {
     }
 }
 
-impl Iterator for Tokenizer<'_> {
-    type Item = Token;
+impl<'a> Iterator for Tokenizer<'a> {
+    type Item = Token<'a>;
 
-    fn next(&mut self) -> Option<Token> {
+    fn next(&mut self) -> Option<Self::Item> {
         if self.rest.is_empty() {
             return None;
         }
@@ -612,7 +674,7 @@ impl Iterator for Tokenizer<'_> {
                     Some(end) => &after[end + 3..],
                     None => "",
                 };
-                return self.next();
+                return Some(Token::Text(String::new()));
             }
             let Some(end) = find_tag_end(stripped) else {
                 self.rest = "";
@@ -625,7 +687,7 @@ impl Iterator for Tokenizer<'_> {
             let name_src = inside.trim_start_matches('/');
             let name: String = name_src
                 .chars()
-                .take_while(|c| c.is_ascii_alphanumeric())
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == ':')
                 .collect::<String>()
                 .to_lowercase();
             if name == "img" {
@@ -637,6 +699,7 @@ impl Iterator for Tokenizer<'_> {
                 name,
                 closing,
                 self_closing,
+                raw: inside,
             });
         }
         let end = self.rest.find('<').unwrap_or(self.rest.len());
@@ -794,12 +857,12 @@ mod tests {
         assert!(
             blocks
                 .iter()
-                .any(|(k, t)| *k == BlockKind::ListItem && t.contains("first item nested"))
+                .any(|b| b.kind == BlockKind::ListItem && b.text.contains("first item nested"))
         );
         assert!(
             blocks
                 .iter()
-                .any(|(k, t)| *k == BlockKind::Table && t == "a | 1")
+                .any(|b| b.kind == BlockKind::Table && b.text == "a | 1")
         );
     }
 }

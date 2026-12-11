@@ -180,6 +180,7 @@ pub struct App {
     router_runtime: Mutex<Option<crate::book_tutor::tutor::LlamaServerRuntime>>,
     vision_runtime: Mutex<Option<crate::book_tutor::tutor::MistralVisionRuntime>>,
     vectors_cache: Mutex<HashMap<i64, Arc<Vec<VectorEntry>>>>,
+    epub_reader: Mutex<Option<crate::book_tutor::extract::epub::Reader>>,
     gpu_lock: Mutex<Option<crate::gpu::Lease>>,
     gpu: crate::gpu::Coordinator,
     gpu_state: Mutex<String>,
@@ -245,6 +246,7 @@ impl App {
                 last_used: Instant::now(),
             }),
             vectors_cache: Mutex::new(HashMap::new()),
+            epub_reader: Mutex::new(None),
             gpu_lock: Mutex::new(None),
             gpu: crate::gpu::Coordinator::for_current_user(),
             gpu_state: Mutex::new("cold".to_string()),
@@ -1090,6 +1092,45 @@ impl App {
                 }))
                 .collect::<Vec<_>>(),
         }))
+    }
+
+    pub fn reader_page(&self, book_id: i64, ord: u64) -> Result<Value> {
+        let book = self.book(book_id)?;
+        if book.format == "epub" {
+            let label = self
+                .anchors(book_id)?
+                .into_iter()
+                .find_map(|(position, label)| (position == ord).then_some(label));
+            if let Some(label) = label {
+                match self.epub_page(&book, ord, &label) {
+                    Ok(Some(html)) if !html.trim().is_empty() => {
+                        return Ok(json!({ "html": html, "ord": ord, "label": label }));
+                    }
+                    Err(error) => {
+                        tracing::warn!(book_id, %error, "EPUB preview is using indexed text")
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.page_text(book_id, ord)
+    }
+
+    fn epub_page(&self, book: &BookRow, ord: u64, label: &str) -> Result<Option<String>> {
+        use crate::book_tutor::extract::epub::Reader;
+        let path = std::path::Path::new(&book.source_path);
+        let revision = crate::wallpaper::Revision::read(path)?;
+        let mut cached = self.epub_reader.lock().unwrap_or_else(|e| e.into_inner());
+        if cached
+            .as_ref()
+            .is_none_or(|reader| !reader.matches(path, revision))
+        {
+            *cached = Some(Reader::open(path, revision)?);
+        }
+        cached
+            .as_mut()
+            .unwrap()
+            .page(ord, label, &self.paths().state_dir.join("reader-images"))
     }
 
     pub fn page_previews(&self, book_id: i64, ords: &[u64]) -> Result<Vec<(u64, String)>> {

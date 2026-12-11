@@ -7,6 +7,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
+import "library_art" as Library
 
 // Apos Books chat drawer: right-edge resident panel over the apos-book
 // daemon (newline JSON-RPC on $XDG_RUNTIME_DIR/apostrophe-tutor.sock).
@@ -21,6 +22,7 @@ Scope {
     readonly property string socketPath: runtimeDir + "/apostrophe-tutor.sock"
     readonly property string fontName: "FiraCode Nerd Font"
     readonly property string pagesCacheDir: homeDir + "/.cache/quickshell/apos_pages"
+    readonly property string libraryDir: Quickshell.env("QS_LIBRARY_DIR") || homeDir + "/Documents/Library"
     readonly property var levelNames: ["Signpost", "Recall", "Concept pointer", "Partial step", "Worked sub-step", "Full answer"]
     readonly property var stageOrder: ["routing", "retrieving", "generating", "verifying"]
     readonly property var stageLabels: ({
@@ -39,6 +41,7 @@ Scope {
 
     // ---- persisted UI state (book choice, per-book session, preview) ----
     property int lastBookId: 0
+    property var recentBooks: []
     property var sessionsByBook: ({})
     property bool previewOpen: true
     property real readerSplit: 0
@@ -53,6 +56,10 @@ Scope {
                 var data = JSON.parse(text());
                 if (data.lastBookId)
                     root.lastBookId = data.lastBookId;
+                if (Array.isArray(data.recentBooks))
+                    root.recentBooks = data.recentBooks;
+                else if (root.lastBookId)
+                    root.recentBooks = [root.lastBookId];
                 if (data.sessionsByBook)
                     root.sessionsByBook = data.sessionsByBook;
                 if (data.previewOpen !== undefined)
@@ -76,6 +83,7 @@ Scope {
     function saveState() {
         stateSave.setText(JSON.stringify({
             "lastBookId": root.lastBookId,
+            "recentBooks": root.recentBooks,
             "sessionsByBook": root.sessionsByBook,
             "previewOpen": root.previewOpen,
             "darkReader": root.darkReader,
@@ -103,6 +111,12 @@ Scope {
 
     // ---- books / cursor / preview ----
     property var books: []
+    readonly property var bookTabs: {
+        var positions = new Map(root.recentBooks.map((id, index) => [id, index]));
+        return root.books.slice().sort((a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
+    }
+    property var libraryAppearance: []
+    property bool libraryAppearanceLoaded: false
     property var activeBook: null
     property int pendingBookId: 0
     property string bookSource: ""
@@ -177,6 +191,7 @@ Scope {
     readonly property string pdfPaper: root.hexColor(theme.bg)
     readonly property string pdfInk: root.hexColor(theme.fg)
     property string previewText: ""
+    property bool previewHasEpubMarkup: false
     property bool previewHeld: false
     property int lastPreviewOrd: 0
     property var thumbsReady: ({})
@@ -460,13 +475,20 @@ Scope {
         });
     }
 
-    function refreshBooks(bookId) {
-        root.rpc(sockMain, "books.list", {}, function (result, err) {
+    function refreshBooks(bookId, catalogOnly) {
+        root.rpc(sockMain, "books.list", {
+            "indexed": true
+        }, function (result, err) {
             if (err) {
-                root.setStatus("books: " + err, true);
+                if (!catalogOnly)
+                    root.setStatus("books: " + err, true);
                 return;
             }
-            root.books = Array.isArray(result) ? result : [];
+            var books = Array.isArray(result) ? result : [];
+            if (JSON.stringify(root.books) !== JSON.stringify(books))
+                root.books = books;
+            if (catalogOnly && (root.activeBook || root.pendingBookId || root.ingestId || root.queuedBookPath))
+                return;
             if (root.books.length === 0) {
                 root.activeBook = null;
                 root.setStatus("Open a book from Library or import one", false);
@@ -476,12 +498,19 @@ Scope {
             var pick = root.books.find(b => b.id === wanted) || root.books[0];
             if (root.pendingBookId === pick.id)
                 return;
-            var stale = root.activeBook && pick.id === root.activeBook.id && pick.anchor_count !== undefined && root.anchorsList.length !== pick.anchor_count;
+            var stale = root.activeBook && pick.id === root.activeBook.id && pick.anchors !== undefined && root.anchorsList.length !== pick.anchors;
             if (!root.activeBook || root.activeBook.id !== pick.id || stale)
                 root.loadBook(pick.id);
             else
                 root.activeBook = pick;
         });
+    }
+
+    Timer {
+        interval: 20000
+        repeat: true
+        running: root.open && root.connected && root.bootstrapped && !root.asking
+        onTriggered: root.refreshBooks(0, true)
     }
 
     // Switching books is staged: the transcript and preview stay on
@@ -563,6 +592,7 @@ Scope {
             root.bookSource = String(result.source_path || "");
             root.anchorsList = Array.isArray(result.anchors) ? result.anchors : [];
             root.lastBookId = bookId;
+            root.recentBooks = [bookId].concat(root.recentBooks.filter(id => id !== bookId));
             root.saveState();
             // book.info already carries the cursor; no extra round trip.
             root.cursorOrd = result.current_ord;
@@ -797,7 +827,7 @@ Scope {
     }
 
     function switchBook(bookId) {
-        if (root.pendingBookId === bookId)
+        if (root.asking || root.ingestId || root.pendingBookId === bookId)
             return;
         if (!root.activeBook || root.activeBook.id !== bookId)
             root.loadBook(bookId);
@@ -1154,8 +1184,28 @@ Scope {
         var data = root.pageDataCache[key];
         if (data === undefined)
             return;
-        root.previewText = root.epubPreviewHtml(data);
+        root.applyReaderPage(data);
         root.previewTextLoading = false;
+    }
+
+    function applyReaderPage(data) {
+        root.previewHasEpubMarkup = typeof data.html === "string";
+        root.previewText = root.previewHasEpubMarkup ? data.html : root.epubPreviewHtml(data);
+    }
+
+    function formatEpubPage(html, width) {
+        var formatted = html.replace(/(<img\b[^>]*?\bwidth=")(\d+)(")/g, (_, start, size, end) => start + Math.max(1, Math.min(Number(size), width - 18)) + end).replace(/<p>/g, '<p style="margin-bottom:12px">').replace(/<blockquote>/g, '<blockquote style="margin-left:24px;font-style:italic;color:' + root.hexColor(root.readerMuted) + '">').replace(/<pre>/g, '<pre style="margin-top:8px;margin-bottom:12px;background-color:' + root.mixHex(root.readerPaper, theme.accent, 0.1) + '">').replace(/<table /g, '<table style="border-color:' + root.hexColor(root.readerSecondary) + '" ');
+        if (root.previewOrd > root.cursorOrd)
+            return '<p style="color:' + root.hexColor(root.readerSecondary) + '"><i>Beyond your page · Tutor only uses a signpost here.</i></p>' + formatted;
+        if (!root.focusQuote)
+            return formatted;
+        // Mark a cited phrase in the original text without touching attributes.
+        var phrase = root.escapeHtml(root.focusQuote.trim()).split(/\s+/).slice(0, 9).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+        if (!phrase)
+            return formatted;
+        var pattern = new RegExp(phrase);
+        var background = root.mixHex(root.readerPaper, theme.accent, 0.28);
+        return formatted.split(/(<[^>]*>)/g).map((part, index) => index % 2 ? part : part.replace(pattern, match => '<span style="background-color:' + background + '">' + match + '</span>')).join("");
     }
 
     function loadText() {
@@ -1167,6 +1217,7 @@ Scope {
         var key = root.bookKey(bookId, ord);
         root.textReqKey = key;
         if (format === "pdf") {
+            root.previewHasEpubMarkup = false;
             if (root.pageTextCache[key] !== undefined) {
                 root.previewText = root.pageTextCache[key];
                 root.previewTextLoading = false;
@@ -1185,25 +1236,26 @@ Scope {
         } else {
             var cached = root.pageDataCache[key];
             if (cached !== undefined) {
-                root.previewText = root.epubPreviewHtml(cached);
+                root.applyReaderPage(cached);
                 root.previewTextLoading = false;
                 return;
             }
             root.previewTextLoading = true;
             root.rpc(sockMain, "book.page", {
                 "book_id": bookId,
-                "ord": ord
+                "ord": ord,
+                "rich": format === "epub"
             }, function (result, err) {
                 if (root.textReqKey !== key)
                     return;
-                if (err || !result || !result.blocks) {
+                if (err || !result || (!result.blocks && typeof result.html !== "string")) {
                     root.previewTextLoading = false;
                     return;
                 }
                 root.pageDataCache[key] = result;
                 if (!root.activeBook || root.activeBook.id !== bookId || root.previewOrd !== ord)
                     return;
-                root.previewText = root.epubPreviewHtml(result);
+                root.applyReaderPage(result);
                 root.previewTextLoading = false;
             });
         }
@@ -1559,6 +1611,31 @@ Scope {
         }
     }
 
+    function refreshLibraryAppearance() {
+        if (!libraryAppearanceLoaded && !libraryAppearanceProc.running)
+            libraryAppearanceProc.running = true;
+    }
+
+    Process {
+        id: libraryAppearanceProc
+
+        command: ["sh", "-c", 'bin=$1; [ -x "$bin" ] || bin=$2; exec nice -n 10 "$bin" "$3"', "sh", root.homeDir + "/apostrophe/apos/target/release/get_library_list", Qt.resolvedUrl("library_art/get_library_list").toString().replace(/^file:\/\//, ""), root.libraryDir]
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    var books = JSON.parse(text);
+                    if (Array.isArray(books)) {
+                        root.libraryAppearance = books;
+                        root.libraryAppearanceLoaded = true;
+                    }
+                } catch (error) {
+                    console.warn("Could not load Library spine metadata: " + error);
+                }
+            }
+        }
+    }
+
     Timer {
         id: askClock
 
@@ -1582,6 +1659,7 @@ Scope {
         onTriggered: {
             if (!root.open)
                 return;
+            root.refreshLibraryAppearance();
             root.warm();
             root.pollGpu();
         }
@@ -1893,8 +1971,12 @@ Scope {
         font.pixelSize: 12
         wrapMode: TextEdit.Wrap
         onLinkActivated: link => {
-            if (/^https?:\/\//i.test(link))
+            var reference = link.match(/^apos-page:([0-9]+[a-z]?|[ivxlcdm]+)$/i);
+            if (reference) {
+                root.jumpToLabel(reference[1], "");
+            } else if (/^https?:\/\//i.test(link)) {
                 Qt.openUrlExternally(link);
+            }
         }
     }
 
@@ -2106,6 +2188,7 @@ Scope {
                         return;
                     isClosing = true;
                     chatPicker.close();
+                    bookTabStrip.shelfOpen = false;
                     grabReady = false;
                     introAnim.stop();
                     exitAnim.start();
@@ -2336,86 +2419,230 @@ Scope {
                                 Layout.fillHeight: true
                                 spacing: 0
 
-                                // ---- book tabs ----
-                                Flickable {
-                                    visible: root.activeBook !== null
+                                Item {
+                                    id: bookTabStrip
+
+                                    property bool shelfOpen: false
+                                    property real shelfProgress: shelfOpen ? 1 : 0
+                                    property bool selecting: false
+                                    readonly property int tabHeight: 26
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 26
+                                    Layout.preferredHeight: tabHeight + ((shelfLoader.item?.implicitHeight || tabHeight) - tabHeight) * shelfProgress
                                     Layout.leftMargin: 8
                                     Layout.rightMargin: 8
                                     clip: true
-                                    contentWidth: tabsRow.implicitWidth + 4
-                                    contentHeight: height
-                                    boundsBehavior: Flickable.StopAtBounds
 
-                                    Row {
-                                        id: tabsRow
+                                    Behavior on shelfProgress {
+                                        NumberAnimation {
+                                            duration: 230
+                                            easing.type: Easing.InOutCubic
+                                        }
+                                    }
 
-                                        spacing: 4
+                                    function scheduleShelfClose() {
+                                        shelfClose.restart();
+                                    }
 
-                                        Repeater {
-                                            model: root.books
+                                    Timer {
+                                        id: shelfOpenDelay
+                                        interval: 160
+                                        onTriggered: {
+                                            if (catalogHover.hovered && !bookTabStrip.selecting && root.open && root.books.length > 0) {
+                                                root.refreshLibraryAppearance();
+                                                bookTabStrip.shelfOpen = true;
+                                                root.refreshBooks(0, true);
+                                            }
+                                        }
+                                    }
 
-                                            delegate: Rectangle {
-                                                id: tabItem
+                                    Timer {
+                                        id: shelfClose
+                                        interval: 300
+                                        onTriggered: {
+                                            if (!catalogHover.hovered && !shelfLoader.item?.searchFocused)
+                                                bookTabStrip.shelfOpen = false;
+                                        }
+                                    }
 
-                                                required property var modelData
-                                                required property int index
-                                                readonly property bool isActive: (root.pendingBookId || (root.activeBook ? root.activeBook.id : 0)) === modelData.id
+                                    HoverHandler {
+                                        id: catalogHover
 
-                                                implicitWidth: tabText.implicitWidth + 16
-                                                implicitHeight: 22
-                                                radius: 0
-                                                color: tabItem.isActive ? Qt.alpha(theme.accent, 0.14) : (tabHover.containsMouse ? Qt.alpha(theme.accent, 0.08) : "transparent")
+                                        blocking: false
+                                        onHoveredChanged: {
+                                            if (hovered) {
+                                                shelfClose.stop();
+                                                if (!bookTabStrip.shelfOpen && !bookTabStrip.selecting)
+                                                    shelfOpenDelay.restart();
+                                            } else {
+                                                bookTabStrip.selecting = false;
+                                                shelfOpenDelay.stop();
+                                                bookTabStrip.scheduleShelfClose();
+                                            }
+                                        }
+                                    }
 
-                                                Behavior on color {
-                                                    ColorAnimation {
-                                                        duration: 120
-                                                    }
-                                                }
+                                    Flickable {
+                                        id: catalogTabs
 
-                                                Text {
-                                                    id: tabText
+                                        width: parent.width
+                                        height: bookTabStrip.tabHeight
+                                        visible: bookTabStrip.shelfProgress < 1
+                                        opacity: 1 - bookTabStrip.shelfProgress
+                                        enabled: !bookTabStrip.shelfOpen && bookTabStrip.shelfProgress === 0
+                                        clip: true
+                                        contentWidth: Math.max(width, tabsRow.implicitWidth)
+                                        contentHeight: height
+                                        flickableDirection: Flickable.HorizontalFlick
+                                        boundsBehavior: Flickable.StopAtBounds
 
-                                                    anchors.centerIn: parent
-                                                    text: " " + root.shortTitle(modelData)
-                                                    color: tabItem.isActive ? theme.accent : theme.fg_light
-                                                    font.family: root.fontName
-                                                    font.pixelSize: 10
-                                                    font.bold: tabItem.isActive
-                                                    elide: Text.ElideRight
-                                                    width: Math.min(implicitWidth, 240)
-                                                }
+                                        function revealCurrent() {
+                                            var id = root.pendingBookId || root.activeBook?.id;
+                                            var index = root.bookTabs.findIndex(book => book.id === id);
+                                            if (index < 0)
+                                                return;
+                                            var tab = catalogTabItems.itemAt(index);
+                                            if (!tab)
+                                                return;
+                                            if (tab.x < contentX)
+                                                contentX = tab.x;
+                                            else if (tab.x + tab.width > contentX + width)
+                                                contentX = tab.x + tab.width - width;
+                                        }
 
-                                                Rectangle {
-                                                    visible: tabItem.isActive
-                                                    anchors {
-                                                        left: parent.left
-                                                        right: parent.right
-                                                        bottom: parent.bottom
-                                                    }
-                                                    height: 2
-                                                    color: theme.accent
-                                                }
-
-                                                MouseArea {
-                                                    id: tabHover
-
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: root.switchBook(tabItem.modelData.id)
-                                                }
+                                        Connections {
+                                            target: root
+                                            function onPendingBookIdChanged() {
+                                                Qt.callLater(catalogTabs.revealCurrent);
                                             }
                                         }
 
-                                        Text {
-                                            visible: root.books.length === 0
+                                        WheelHandler {
+                                            target: null
+                                            onWheel: event => {
+                                                var delta = event.pixelDelta.x || event.pixelDelta.y || (event.angleDelta.x || event.angleDelta.y) / 2;
+                                                if (delta !== 0)
+                                                    catalogTabs.contentX = Math.max(0, Math.min(catalogTabs.contentWidth - catalogTabs.width, catalogTabs.contentX - delta));
+                                            }
+                                        }
+
+                                        Row {
+                                            id: tabsRow
+
                                             anchors.verticalCenter: parent.verticalCenter
-                                            text: "no books ingested yet"
-                                            color: theme.secondary
-                                            font.family: root.fontName
-                                            font.pixelSize: 10
+                                            spacing: 4
+
+                                            Repeater {
+                                                id: catalogTabItems
+                                                model: root.bookTabs
+
+                                                delegate: Rectangle {
+                                                    id: tabItem
+
+                                                    required property var modelData
+                                                    required property int index
+                                                    readonly property bool isActive: (root.pendingBookId || (root.activeBook ? root.activeBook.id : 0)) === modelData.id
+
+                                                    readonly property int horizontalPadding: 8
+                                                    implicitWidth: Math.min(tabText.implicitWidth + 2 * horizontalPadding, 240, catalogTabs.width)
+                                                    implicitHeight: 22
+                                                    radius: 0
+                                                    color: tabItem.isActive ? Qt.alpha(theme.accent, 0.14) : (tabHover.containsMouse ? Qt.alpha(theme.accent, 0.08) : "transparent")
+
+                                                    Behavior on color {
+                                                        ColorAnimation {
+                                                            duration: 120
+                                                        }
+                                                    }
+
+                                                    Text {
+                                                        id: tabText
+
+                                                        anchors.left: parent.left
+                                                        anchors.right: parent.right
+                                                        anchors.leftMargin: tabItem.horizontalPadding
+                                                        anchors.rightMargin: tabItem.horizontalPadding
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: root.shortTitle(modelData)
+                                                        color: tabItem.isActive ? theme.accent : theme.fg_light
+                                                        font.family: root.fontName
+                                                        font.pixelSize: 10
+                                                        font.bold: tabItem.isActive
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Rectangle {
+                                                        visible: tabItem.isActive
+                                                        anchors {
+                                                            left: parent.left
+                                                            right: parent.right
+                                                            bottom: parent.bottom
+                                                        }
+                                                        height: 2
+                                                        color: theme.accent
+                                                    }
+
+                                                    MouseArea {
+                                                        id: tabHover
+
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: {
+                                                            bookTabStrip.selecting = true;
+                                                            shelfOpenDelay.stop();
+                                                            root.switchBook(tabItem.modelData.id);
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                visible: root.books.length === 0
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "no books ingested yet"
+                                                color: theme.secondary
+                                                font.family: root.fontName
+                                                font.pixelSize: 10
+                                            }
+                                        }
+                                    }
+
+                                    Loader {
+                                        id: shelfLoader
+
+                                        y: -6 * (1 - bookTabStrip.shelfProgress)
+                                        width: parent.width
+                                        z: 2
+                                        opacity: bookTabStrip.shelfProgress
+                                        enabled: bookTabStrip.shelfOpen
+                                        active: root.open && root.books.length > 0 && (bookTabStrip.shelfOpen || bookTabStrip.shelfProgress > 0)
+                                        sourceComponent: Component {
+                                            Library.Shelf3D {
+                                                books: root.bookTabs
+                                                recentBook: root.recentBooks[0] || 0
+                                                libraryAppearance: root.libraryAppearance
+                                                themeObj: theme
+                                                libraryDir: root.libraryDir
+                                                currentBook: root.activeBook?.id || 0
+                                                canSelect: !root.asking && root.ingestId === 0
+                                                onSearchFocusedChanged: {
+                                                    if (searchFocused)
+                                                        shelfClose.stop();
+                                                    else if (!catalogHover.hovered)
+                                                        bookTabStrip.scheduleShelfClose();
+                                                }
+                                                onSearchDismissed: {
+                                                    bookTabStrip.selecting = true;
+                                                    bookTabStrip.shelfOpen = false;
+                                                    composer.forceActiveFocus();
+                                                }
+                                                onBookSelected: id => {
+                                                    bookTabStrip.selecting = true;
+                                                    bookTabStrip.shelfOpen = false;
+                                                    root.switchBook(id);
+                                                    composer.forceActiveFocus();
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2427,9 +2654,6 @@ Scope {
                                     Layout.rightMargin: 0
                                     Layout.bottomMargin: 0
                                     color: root.readerPaper
-                                    border.width: 1
-                                    border.color: Qt.alpha(theme.accent, 0.25)
-                                    radius: 0
                                     clip: true
 
                                     Item {
@@ -2480,14 +2704,14 @@ Scope {
 
                                             TextEdit {
                                                 id: pageText
-                                                width: pageScroll.width
+                                                width: pageScroll.availableWidth
 
                                                 readOnly: true
                                                 selectByMouse: true
                                                 persistentSelection: true
                                                 wrapMode: TextEdit.Wrap
                                                 textFormat: String(root.activeBook?.format || "").toLowerCase() === "pdf" ? TextEdit.PlainText : TextEdit.RichText
-                                                text: root.previewText
+                                                text: root.isEpubBook() && root.previewHasEpubMarkup ? root.formatEpubPage(root.previewText, width) : root.previewText
                                                 opacity: root.previewTextLoading ? 0.4 : 1
                                                 color: root.readerInk
                                                 selectionColor: theme.accent
@@ -3905,10 +4129,23 @@ Scope {
                         continue;
                     }
                 }
-                output += parts[i].replace(/</g, "&lt;").replace(/!\[/g, "&#33;[");
+                output += root.linkPageReferences(parts[i].replace(/</g, "&lt;").replace(/!\[/g, "&#33;["));
             }
             return output;
         }).join("\n");
+    }
+
+    function linkPageReferences(text) {
+        // Keep existing Markdown links intact. Page labels are resolved by the
+        // reader, which maps printed folios to PDF positions.
+        return text.replace(/\[[^\]\n]*\]\([^\n]*?\)|\((?:from\s+)?p\.\s*([0-9]+[a-z]?|[ivxlcdm]+)\s*\)/gi, (reference, label) => {
+            if (!label || !root.isPdfBook())
+                return reference;
+            var ord = root.ordForLabel(label);
+            if (ord < root.minOrd() || ord > root.maxOrd())
+                return reference;
+            return "[" + reference + "](apos-page:" + label + ")";
+        });
     }
 
     function historyAnswer(body) {
