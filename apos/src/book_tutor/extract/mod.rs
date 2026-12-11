@@ -102,14 +102,18 @@ pub fn decode_entities(text: &str) -> String {
     out
 }
 
-pub fn extractor_for(path: &Path, pdfium_lib: Option<PathBuf>) -> Result<Box<dyn Extractor>> {
+pub fn extractor_for(
+    path: &Path,
+    pdfium_lib: Option<PathBuf>,
+    figures_dir: Option<PathBuf>,
+) -> Result<Box<dyn Extractor>> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default()
         .to_lowercase();
     match ext.as_str() {
-        "pdf" => Ok(Box::new(pdf::PdfExtractor::new(pdfium_lib))),
+        "pdf" => Ok(Box::new(pdf::PdfExtractor::new(pdfium_lib, figures_dir))),
         "epub" => Ok(Box::new(epub::EpubExtractor)),
         "djvu" | "djv" => Ok(Box::new(djvu::DjvuExtractor)),
         "md" | "markdown" => Ok(Box::new(markdown::MarkdownExtractor)),

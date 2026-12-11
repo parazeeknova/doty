@@ -82,7 +82,11 @@ impl App {
                 }
             }
         }
-        let extractor = extractor_for(path, self.cfg.pdfium_lib.clone())?;
+        let extractor = extractor_for(
+            path,
+            self.cfg.pdfium_lib.clone(),
+            Some(self.cfg.paths.state_dir.join("pages")),
+        )?;
         let extracted = extractor.extract(path)?;
         ensure!(
             !extracted.blocks.is_empty(),

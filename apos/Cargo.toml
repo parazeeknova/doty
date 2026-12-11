@@ -1,6 +1,6 @@
 [package]
 name = "apos"
-version = "0.6.2"
+version = "0.6.3"
 edition = "2024"
 
 [workspace]
@@ -10,6 +10,7 @@ resolver = "3"
 [features]
 book-tutor = [
   "dep:anyhow",
+  "dep:image",
   "dep:blake3",
   "dep:lopdf",
   "dep:ort",

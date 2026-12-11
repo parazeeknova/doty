@@ -17,12 +17,21 @@ use super::{Anchor, BlockKind, ExtractedBook, Extractor, RawBlock, collapse_ws};
 
 pub struct PdfExtractor {
     lib: Option<PathBuf>,
+    /// Where rendered figure pages are written (state dir/pages).
+    figures_dir: Option<PathBuf>,
 }
 
 impl PdfExtractor {
-    pub fn new(lib: Option<PathBuf>) -> Self {
-        Self { lib }
+    pub fn new(lib: Option<PathBuf>, figures_dir: Option<PathBuf>) -> Self {
+        Self { lib, figures_dir }
     }
+}
+
+/// Figure-bearing page heuristic from pdfium object counts:
+/// any raster image / form XObject, or a dense vector drawing
+/// (architecture diagrams) on a text-light page.
+pub fn is_figure_page(images: usize, forms: usize, vector_paths: usize, text_chars: usize) -> bool {
+    images > 0 || forms > 0 || (vector_paths >= 120 && text_chars < 4000)
 }
 
 impl Extractor for PdfExtractor {
@@ -128,6 +137,52 @@ struct CharCell {
 
 #[cfg(feature = "book-tutor")]
 impl PdfExtractor {
+    fn render_figure_page(
+        &self,
+        page: &pdfium_render::prelude::PdfPage<'_>,
+        source: &Path,
+        ord: u64,
+    ) -> Option<PathBuf> {
+        use pdfium_render::prelude::*;
+        let dir = self.figures_dir.as_ref()?;
+        std::fs::create_dir_all(dir).ok()?;
+        let stem = source
+            .file_stem()
+            .map(|s| {
+                s.to_string_lossy()
+                    .chars()
+                    .map(|c| {
+                        if c.is_alphanumeric() || c == '-' || c == '_' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect::<String>()
+            })
+            .unwrap_or_else(|| "book".to_string());
+        let out = dir.join(format!("{stem}-p{ord}.jpg"));
+        if out.is_file() && out.metadata().is_ok_and(|m| m.len() > 0) {
+            return Some(out);
+        }
+        let config = PdfRenderConfig::new()
+            .set_target_width(1200)
+            .set_maximum_height(1600)
+            .use_grayscale_rendering(true);
+        let bitmap = page.render_with_config(&config).ok()?;
+        let image = bitmap.as_image().ok()?;
+        // JPEG explicitly: the unified image build may lack a PNG encoder
+        if image
+            .into_rgb8()
+            .save_with_format(&out, image::ImageFormat::Jpeg)
+            .is_err()
+        {
+            let _ = std::fs::remove_file(&out);
+            return None;
+        }
+        Some(out)
+    }
+
     fn extract_pdfium(&self, path: &Path) -> Result<ExtractedBook> {
         use pdfium_render::prelude::*;
 
@@ -144,6 +199,7 @@ impl PdfExtractor {
         let folio_re = folio_regex();
 
         let mut pages_lines: Vec<Vec<(String, f32, bool, bool, usize)>> = Vec::new();
+        let mut figures: Vec<(u64, usize, usize, usize, Option<PathBuf>)> = Vec::new();
         for i in 0..page_count {
             let page = document
                 .pages()
@@ -176,10 +232,53 @@ impl PdfExtractor {
                     bold: name.contains("Bold"),
                 });
             }
-            pages_lines.push(group_lines(cells));
+            let text_chars: usize = cells.iter().map(|c| c.ch.len_utf8()).sum();
+            let lines = group_lines(cells);
+            pages_lines.push(lines);
+
+            // Figure detection from page objects (raster images, form
+            // XObjects, dense vector paths = diagrams).
+            let mut images = 0usize;
+            let mut forms = 0usize;
+            let mut paths = 0usize;
+            for object in page.objects().iter() {
+                match object.object_type() {
+                    PdfPageObjectType::Image => images += 1,
+                    PdfPageObjectType::XObjectForm => forms += 1,
+                    PdfPageObjectType::Path => paths += 1,
+                    _ => {}
+                }
+            }
+            if is_figure_page(images, forms, paths, text_chars) {
+                let ord = i as u64 + 1;
+                let rendered = self.render_figure_page(&page, path, ord);
+                figures.push((ord, images, forms, paths, rendered));
+            }
         }
 
-        Ok(assemble_pdf_book(pages_lines, &folio_re))
+        let mut book = assemble_pdf_book(pages_lines, &folio_re);
+        for (ord, images, forms, paths, rendered) in figures {
+            let label = book
+                .anchors
+                .iter()
+                .find(|a| a.ord == ord)
+                .map(|a| a.label.clone())
+                .unwrap_or_else(|| ord.to_string());
+            let where_text = match &rendered {
+                Some(rendered) => format!(" rendered page: {}", rendered.display()),
+                None => " (page render unavailable)".to_string(),
+            };
+            book.blocks.push(RawBlock {
+                kind: BlockKind::FigureCaption,
+                text: format!(
+                    "[figure/diagram on this page: {images} images, {forms} form objects, {paths} vector paths;{where_text}]"
+                ),
+                ord,
+                label,
+            });
+        }
+        book.blocks.sort_by_key(|b| b.ord);
+        Ok(book)
     }
 }
 
@@ -651,6 +750,15 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].4, 3, "segments: {:?}", lines[0]);
         assert_eq!(lines[0].0, "a | b | c");
+    }
+
+    #[test]
+    fn figure_page_heuristic() {
+        assert!(is_figure_page(1, 0, 0, 5000));
+        assert!(is_figure_page(0, 2, 0, 5000));
+        assert!(is_figure_page(0, 0, 300, 1000));
+        assert!(!is_figure_page(0, 0, 300, 9000));
+        assert!(!is_figure_page(0, 0, 10, 100));
     }
 
     #[test]
