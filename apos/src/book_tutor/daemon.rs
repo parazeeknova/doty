@@ -4,7 +4,7 @@
 //! request  `{"id":1,"method":"chat.ask","params":{...}}`
 //! response `{"id":1,"result":{...}}` or `{"id":1,"error":{"message":...}}`
 //!
-//! Long operations (`chat.ask`, `book.ingest`) accept `"stream": true`:
+//! Long operations (`chat.ask`, `book.ingest`, `book.activate`) accept `"stream": true`:
 //! progress arrives as `{"id":..,"event":"progress","stage":"embedding",
 //! "data":{...}}` lines followed by the single final response. Staged
 //! tokens are never streamed unverified; progress is phase-level only.
@@ -95,6 +95,8 @@ async fn run(app: Arc<App>) -> Result<()> {
         });
     }
 
+    crate::book_tutor::library::start(app.clone()).context("starting book library watcher")?;
+
     loop {
         tokio::select! {
             res = primary.accept() => {
@@ -156,7 +158,10 @@ async fn handle_connection(stream: tokio::net::UnixStream, app: Arc<App>) -> Res
             .get("stream")
             .and_then(Value::as_bool)
             .unwrap_or(false)
-            && matches!(method.as_str(), "chat.ask" | "book.ingest");
+            && matches!(
+                method.as_str(),
+                "chat.ask" | "book.ingest" | "book.activate"
+            );
 
         if streaming {
             let (tx, mut rx) = tokio::sync::mpsc::channel::<Value>(64);
@@ -302,7 +307,7 @@ pub fn dispatch_progress(
                 "version": env!("CARGO_PKG_VERSION"),
             })),
             "books.list" => {
-                let books = app.books()?;
+                let books = app.active_books()?;
                 Ok(json!(
                     books
                         .iter()
@@ -333,7 +338,34 @@ pub fn dispatch_progress(
                     .ok_or_else(|| anyhow!("missing integer param 'ord'"))?;
                 Ok(app.page_text(book_id, ord)?)
             }
-            "book.ingest" => {
+            "book.page_previews" => {
+                let book_id = param_i64(params, "book_id")?;
+                let ords = params
+                    .get("ords")
+                    .and_then(Value::as_array)
+                    .filter(|ords| ords.len() <= 20)
+                    .ok_or_else(|| anyhow!("ords must be an array of at most 20 page ordinals"))?
+                    .iter()
+                    .map(|ord| {
+                        ord.as_u64()
+                            .filter(|ord| *ord > 0 && i64::try_from(*ord).is_ok())
+                            .ok_or_else(|| anyhow!("page ordinals must be positive integers"))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let previews = app.page_previews(book_id, &ords)?;
+                Ok(json!(
+                    previews
+                        .into_iter()
+                        .map(|(ord, text)| json!({"ord": ord, "text": text}))
+                        .collect::<Vec<_>>()
+                ))
+            }
+            "book.reference" => app.reference_location(
+                param_i64(params, "book_id")?,
+                param_i64(params, "chunk_id")?,
+                param_str(params, "quote")?,
+            ),
+            "book.ingest" | "book.activate" => {
                 let path = Path::new(param_str(params, "path")?);
                 let report = app.ingest_with_progress(
                     path,
@@ -481,6 +513,11 @@ pub fn dispatch_progress(
                 let title = opt_str(params, "title").unwrap_or("");
                 let id = app.new_session(book_id, title)?;
                 Ok(json!({"session_id": id}))
+            }
+            "sessions.delete" => {
+                let book_id = param_i64(params, "book_id")?;
+                let session_id = param_i64(params, "session_id")?;
+                Ok(json!({"deleted": app.delete_session(book_id, session_id)?}))
             }
             "sessions.messages" => {
                 let session_id = param_i64(params, "session_id")?;

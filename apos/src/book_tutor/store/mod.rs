@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS books (
     current_ord INTEGER NOT NULL DEFAULT 1,
     offset INTEGER NOT NULL DEFAULT 0,
     domain TEXT NOT NULL DEFAULT 'engineering',
+    active INTEGER NOT NULL DEFAULT 1,
     imported_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS anchors (
@@ -235,6 +236,7 @@ fn ensure_column(conn: &Connection, table: &str, column: &str, ddl: &str) -> Res
 
 fn ensure_offset_column(conn: &Connection) -> Result<()> {
     ensure_column(conn, "books", "offset", "offset INTEGER NOT NULL DEFAULT 0")?;
+    ensure_column(conn, "books", "active", "active INTEGER NOT NULL DEFAULT 1")?;
     ensure_column(
         conn,
         "books",
@@ -314,13 +316,15 @@ impl Store {
         format: &str,
         source_path: &str,
         content_hash: &str,
+        active: bool,
     ) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO books (title, author, format, source_path, content_hash)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO books (title, author, format, source_path, content_hash, active)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(content_hash) DO UPDATE SET title=excluded.title,
-                 author=excluded.author, source_path=excluded.source_path",
-            params![title, author, format, source_path, content_hash],
+                 author=excluded.author, source_path=excluded.source_path,
+                 active=MAX(books.active, excluded.active)",
+            params![title, author, format, source_path, content_hash, active],
         )?;
         self.book_id_by_hash(content_hash)
     }
@@ -348,21 +352,29 @@ impl Store {
             .map_err(|_| anyhow!("no book with id {id}"))
     }
 
-    pub fn list_books(&self) -> Result<Vec<BookRow>> {
+    pub fn list_books(&self, active_only: bool) -> Result<Vec<BookRow>> {
         let mut stmt = self.conn.prepare(
             "SELECT b.id, b.title, b.author, b.format, b.source_path, b.content_hash,
                     b.current_ord,
                     (SELECT COUNT(*) FROM anchors a WHERE a.book_id = b.id),
                     (SELECT COUNT(*) FROM chunks c WHERE c.book_id = b.id),
                     b.offset, b.domain
-             FROM books b ORDER BY b.title",
+             FROM books b WHERE NOT ?1 OR b.active ORDER BY b.title",
         )?;
-        let rows = stmt.query_map([], row_to_book)?;
+        let rows = stmt.query_map([active_only], row_to_book)?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    pub fn update_book_source(&self, id: i64, source_path: &str, active: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE books SET source_path = ?2, active = MAX(active, ?3) WHERE id = ?1",
+            params![id, source_path, active],
+        )?;
+        Ok(())
     }
 
     pub fn set_cursor(&self, book_id: i64, ord: u64) -> Result<String> {
@@ -605,6 +617,61 @@ impl Store {
         Ok(out)
     }
 
+    pub fn page_previews(&self, book_id: i64, ords: &[u64]) -> Result<Vec<(u64, String)>> {
+        let mut preview = self.conn.prepare(
+            "SELECT substr(text, 1, 480) FROM chunks
+             WHERE book_id = ?1 AND ord_start <= ?2 AND ord_end >= ?2
+             ORDER BY parent_id IS NULL, ord_start, char_start, id LIMIT 1",
+        )?;
+        let mut pages = Vec::new();
+        for &ord in ords {
+            let mut rows = preview.query(params![book_id, i64::try_from(ord)?])?;
+            if let Some(row) = rows.next()? {
+                pages.push((ord, row.get(0)?));
+            }
+        }
+        Ok(pages)
+    }
+
+    pub fn reference_location(
+        &self,
+        book_id: i64,
+        chunk_id: i64,
+        quote: &str,
+    ) -> Result<Option<(i64, u64, String)>> {
+        let quote = quote.split_whitespace().collect::<Vec<_>>().join(" ");
+        if quote.is_empty() {
+            return Ok(None);
+        }
+        if let Ok(chunk) = self.chunk(chunk_id)
+            && chunk.book_id == book_id
+            && chunk
+                .text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains(&quote)
+        {
+            return Ok(Some((chunk.id, chunk.ord_start, chunk.label)));
+        }
+        // A reimport can change chunk ids and split an old chapter into new pages.
+        let mut stmt = self.conn.prepare(
+            "SELECT id, ord_start, label FROM chunks
+             WHERE book_id = ?1 AND instr(replace(replace(replace(text, char(10), ' '),
+                                                   char(13), ' '), char(9), ' '), ?2) > 0
+             ORDER BY parent_id IS NULL, ord_start, char_start, id LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![book_id, quote])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        Ok(Some((
+            row.get(0)?,
+            u64::try_from(row.get::<_, i64>(1)?)?,
+            row.get(2)?,
+        )))
+    }
+
     /// BM25 over child chunks of one book.
     pub fn fts_search(&self, book_id: i64, terms: &[String], limit: usize) -> Result<Vec<i64>> {
         if terms.is_empty() {
@@ -748,9 +815,29 @@ impl Store {
         Ok(self.conn.last_insert_rowid())
     }
 
+    pub fn delete_session(&self, book_id: i64, session_id: i64) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM messages_fts WHERE session_id = ?2
+             AND EXISTS (SELECT 1 FROM sessions WHERE book_id = ?1 AND id = ?2)",
+            params![book_id, session_id],
+        )?;
+        let deleted = tx.execute(
+            "DELETE FROM sessions WHERE book_id = ?1 AND id = ?2",
+            params![book_id, session_id],
+        )?;
+        tx.commit()?;
+        Ok(deleted != 0)
+    }
+
     pub fn list_sessions(&self, book_id: i64) -> Result<Vec<(i64, String, String)>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, created_at FROM sessions WHERE book_id = ?1 ORDER BY id DESC",
+            "SELECT s.id, COALESCE(
+                 CASE WHEN trim(s.title) <> '' AND s.title NOT LIKE 'About this passage:%' THEN s.title END,
+                 (SELECT substr(m.body, 1, 2400) FROM messages m
+                  WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1),
+                 ''), s.created_at
+             FROM sessions s WHERE s.book_id = ?1 ORDER BY s.id DESC",
         )?;
         let rows = stmt.query_map(params![book_id], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -1000,11 +1087,21 @@ impl Store {
     }
 
     pub fn start_ingest_job(&self, book_id: i64, hash: &str, format: &str) -> Result<i64> {
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        // The caller holds the content lock, so another running job for
+        // this hash was interrupted before it could record its exit.
+        tx.execute(
+            "UPDATE ingest_jobs SET status = 'interrupted', updated_at = datetime('now')
+             WHERE content_hash = ?1 AND status = 'running'",
+            [hash],
+        )?;
+        tx.execute(
             "INSERT INTO ingest_jobs (book_id, content_hash, format, status, stage) VALUES (?1, ?2, ?3, 'running', 'extracting')",
             params![book_id, hash, format],
         )?;
-        Ok(self.conn.last_insert_rowid())
+        let id = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok(id)
     }
 
     pub fn update_ingest_job(&self, job_id: i64, stage: &str, done: i64, total: i64) -> Result<()> {
@@ -1481,6 +1578,69 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_chat_removes_its_messages_and_search_index_for_the_owner_book() -> Result<()> {
+        let store = Store::open(Path::new(":memory:"))?;
+        store.conn.execute_batch(
+            "INSERT INTO books (id, title, format, source_path, content_hash)
+             VALUES (1, 'Book', 'epub', '/book.epub', 'hash');",
+        )?;
+        let removed = store.new_session(1, "Remove this")?;
+        let keep = store.new_session(1, "Keep this")?;
+        store.add_message(removed, "user", "Removed text", "[]", None)?;
+        store.add_message(keep, "user", "Keep this text", "[]", None)?;
+        assert!(!store.delete_session(2, removed)?);
+        assert_eq!(store.session_messages(removed)?.len(), 1);
+        assert!(store.delete_session(1, removed)?);
+        assert!(store.session_messages(removed)?.is_empty());
+        assert!(store.search_messages(Some(1), "Removed", 10)?.is_empty());
+        assert_eq!(store.search_messages(Some(1), "Keep", 10)?.len(), 1);
+        assert!(!store.delete_session(1, removed)?);
+        Ok(())
+    }
+
+    #[test]
+    fn chat_history_titles_use_the_first_question_for_untitled_sessions() -> Result<()> {
+        let store = Store::open(Path::new(":memory:"))?;
+        store.conn.execute_batch(
+            "INSERT INTO books (id, title, format, source_path, content_hash)
+             VALUES (1, 'Book', 'epub', '/book.epub', 'hash');",
+        )?;
+        let session = store.new_session(1, "")?;
+        store.add_message(session, "user", "First question", "[]", None)?;
+        store.add_message(session, "user", "Later question", "[]", None)?;
+        let named = store.new_session(1, "Saved title")?;
+        let chats = store.list_sessions(1)?;
+        assert_eq!((chats[0].0, chats[0].1.as_str()), (named, "Saved title"));
+        assert_eq!(
+            (chats[1].0, chats[1].1.as_str()),
+            (session, "First question")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn page_previews_prefer_local_text_and_leave_empty_pages_empty() -> Result<()> {
+        let store = Store::open(Path::new(":memory:"))?;
+        store.conn.execute_batch(
+            "INSERT INTO books (id, title, format, source_path, content_hash)
+             VALUES (1, 'A Book', 'epub', '/book.epub', 'hash');
+             INSERT INTO chunks (id, book_id, parent_id, ord_start, ord_end, label, kind, text)
+             VALUES (1, 1, NULL, 1, 2, 'Chapter', 'parent', 'Chapter text'),
+                    (2, 1, 1, 2, 2, 'Chapter · 2', 'paragraph', 'Second page text');",
+        )?;
+        assert_eq!(
+            store.page_previews(1, &[1, 2, 3])?,
+            vec![(1, "Chapter text".into()), (2, "Second page text".into())]
+        );
+        assert_eq!(
+            store.reference_location(1, 999, "Second page text")?,
+            Some((2, 2, "Chapter · 2".into()))
+        );
+        assert_eq!(store.reference_location(1, 2, "Different quote")?, None);
+        Ok(())
+    }
 
     #[test]
     fn majority_offset_votes() {

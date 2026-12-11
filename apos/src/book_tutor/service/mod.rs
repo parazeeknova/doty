@@ -642,7 +642,7 @@ impl App {
                 &json!({"key": key, "value": value}).to_string(),
             )?;
         }
-        let books = self.store().list_books();
+        let books = self.store().list_books(true);
         if let Ok(books) = books {
             if let Some(first) = books.first() {
                 self.refresh_memory(first.id)?;
@@ -1026,7 +1026,11 @@ impl App {
     }
 
     pub fn books(&self) -> Result<Vec<BookRow>> {
-        self.store().list_books()
+        self.store().list_books(false)
+    }
+
+    pub fn active_books(&self) -> Result<Vec<BookRow>> {
+        self.store().list_books(true)
     }
 
     pub fn anchors(&self, book_id: i64) -> Result<Vec<(u64, String)>> {
@@ -1088,6 +1092,21 @@ impl App {
         }))
     }
 
+    pub fn page_previews(&self, book_id: i64, ords: &[u64]) -> Result<Vec<(u64, String)>> {
+        self.store().page_previews(book_id, ords)
+    }
+
+    pub fn reference_location(&self, book_id: i64, chunk_id: i64, quote: &str) -> Result<Value> {
+        Ok(
+            match self.store().reference_location(book_id, chunk_id, quote)? {
+                Some((chunk_id, ord, label)) => {
+                    json!({"chunk_id": chunk_id, "ord": ord, "label": label})
+                }
+                None => Value::Null,
+            },
+        )
+    }
+
     pub fn concepts(&self, book_id: i64) -> Result<Vec<crate::book_tutor::store::ConceptRow>> {
         self.store().book_concepts(book_id)
     }
@@ -1103,6 +1122,10 @@ impl App {
 
     pub fn new_session(&self, book_id: i64, title: &str) -> Result<i64> {
         self.store().new_session(book_id, title)
+    }
+
+    pub fn delete_session(&self, book_id: i64, session_id: i64) -> Result<bool> {
+        self.store().delete_session(book_id, session_id)
     }
 
     pub fn search_messages(

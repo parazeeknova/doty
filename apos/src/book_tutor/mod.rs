@@ -15,6 +15,7 @@
 pub mod config;
 pub mod daemon;
 pub mod extract;
+mod library;
 pub mod memory;
 pub mod ml;
 pub mod models;

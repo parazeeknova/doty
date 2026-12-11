@@ -2,6 +2,7 @@
 //! deterministic concept graph built from the heading tree and the
 //! LLM-assisted concept extraction entry point.
 
+use std::fs::{self, OpenOptions};
 use std::path::Path;
 use std::time::Instant;
 
@@ -35,7 +36,6 @@ impl App {
         self.ingest_with_progress(path, title, author, force, None)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn ingest_with_progress(
         &self,
         path: &Path,
@@ -43,6 +43,22 @@ impl App {
         author: Option<&str>,
         force: bool,
         progress: Option<ProgressFn<'_>>,
+    ) -> Result<IngestReport> {
+        self.index_book(path, title, author, force, progress, false)
+    }
+
+    pub(crate) fn preload_book(&self, path: &Path) -> Result<IngestReport> {
+        self.index_book(path, None, None, false, None, true)
+    }
+
+    fn index_book(
+        &self,
+        path: &Path,
+        title: Option<&str>,
+        author: Option<&str>,
+        force: bool,
+        progress: Option<ProgressFn<'_>>,
+        background: bool,
     ) -> Result<IngestReport> {
         let emit = |stage: &str, data: serde_json::Value| {
             if let Some(f) = progress {
@@ -53,7 +69,19 @@ impl App {
         self.maybe_unload_idle();
         let started = Instant::now();
         ensure!(path.is_file(), "book file not found: {}", path.display());
-        let hash = format!("blake3:{}", models::blake3_file(path)?);
+        let path = path.canonicalize()?;
+        let digest = models::blake3_file(&path)?;
+        let hash = format!("blake3:{digest}");
+        // The daemon watcher, the interactive import RPC, and direct CLI
+        // imports share the same content lock and recheck the index under it.
+        let locks = self.cfg.paths.state_dir.join("ingest-locks");
+        fs::create_dir_all(&locks)?;
+        let lock = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(locks.join(digest.to_string()))?;
+        lock.lock()?;
         let format = path
             .extension()
             .and_then(|e| e.to_str())
@@ -66,8 +94,21 @@ impl App {
             if let Some(existing_id) = existing_book {
                 let (anchor_count, chunk_count, parent_count) = self.store().counts(existing_id)?;
                 if chunk_count > 0 {
-                    let book = self.store().get_book(existing_id)?;
-                    let concepts = self.store().book_concepts(existing_id)?.len();
+                    let store = self.store();
+                    let mut book = store.get_book(existing_id)?;
+                    if !background || !Path::new(&book.source_path).is_file() {
+                        store.update_book_source(
+                            existing_id,
+                            &path.to_string_lossy(),
+                            !background,
+                        )?;
+                        book = store.get_book(existing_id)?;
+                    }
+                    let concepts = store.book_concepts(existing_id)?.len();
+                    drop(store);
+                    if !background {
+                        self.refresh_memory(existing_id)?;
+                    }
                     return Ok(IngestReport {
                         book,
                         anchors: anchor_count as usize,
@@ -83,11 +124,11 @@ impl App {
             }
         }
         let extractor = extractor_for(
-            path,
+            &path,
             self.cfg.pdfium_lib.clone(),
             Some(self.cfg.paths.state_dir.join("pages")),
         )?;
-        let extracted = extractor.extract(path)?;
+        let extracted = extractor.extract(&path)?;
         ensure!(
             !extracted.blocks.is_empty(),
             "no text extracted from {} (warnings: {:?})",
@@ -137,6 +178,7 @@ impl App {
                 &format,
                 &path.to_string_lossy(),
                 &hash,
+                !background,
             )?
         };
 
@@ -151,9 +193,17 @@ impl App {
             job
         };
         let mut embeddings: Vec<Option<Vec<f32>>> = vec![None; drafts.len()];
-        let batch_size = 64usize;
+        let batch_size = if background { 16 } else { 64 };
         for (batch_start, batch) in child_texts.chunks(batch_size).enumerate() {
-            let vectors = self.with_embedder(|embedder| embedder.embed(batch))?;
+            let vectors = match self.with_embedder(|embedder| embedder.embed(batch)) {
+                Ok(vectors) => vectors,
+                Err(error) => {
+                    let _ =
+                        self.store()
+                            .finish_ingest_job(job_id, "failed", Some(&error.to_string()));
+                    return Err(error);
+                }
+            };
             for (offset_in_batch, vector) in vectors.into_iter().enumerate() {
                 let position = child_positions[batch_start * batch_size + offset_in_batch];
                 embeddings[position] = Some(vector);
@@ -181,6 +231,13 @@ impl App {
             );
         }
 
+        if models::blake3_file(&path)? != digest {
+            let message = "book changed while it was being indexed";
+            let _ = self
+                .store()
+                .finish_ingest_job(job_id, "failed", Some(message));
+            anyhow::bail!("{message}");
+        }
         let anchors: Vec<(u64, String)> = extracted
             .anchors
             .iter()
@@ -226,7 +283,9 @@ impl App {
         {
             let _ = self.store().finish_ingest_job(job_id, "done", None);
         }
-        self.refresh_memory(book_id)?;
+        if !background {
+            self.refresh_memory(book_id)?;
+        }
         let book = self.store().get_book(book_id)?;
         Ok(IngestReport {
             book,

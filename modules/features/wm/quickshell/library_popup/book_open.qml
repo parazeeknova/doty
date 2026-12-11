@@ -68,7 +68,11 @@ Item {
     // the whole sequence starts, when the card is still closed-width.)
     property real finalBookX: 0
 
+    property bool converseBusy: false
+    property string converseError: ""
+
     signal readRequested(var book)
+    signal converseRequested(var book)
     signal favToggled(var book)
     signal categoryChanged(var book, string category)
     signal closed
@@ -771,40 +775,78 @@ Item {
             }
         }
 
-        Rectangle {
+        Text {
+            visible: root.converseError !== ""
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: readBtn.top
-            anchors.bottomMargin: 14
-            height: 1
-            color: Qt.alpha(root.themeObj.fg, 0.18)
+            anchors.bottom: actions.top
+            anchors.bottomMargin: 6
+            text: root.converseError
+            textFormat: Text.PlainText
+            color: "#f3ad9c"
+            font.family: "FiraCode Nerd Font"
+            font.pixelSize: 10
+            elide: Text.ElideRight
         }
 
-        Rectangle {
-            id: readBtn
+        Row {
+            id: actions
+
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 30
-            radius: 0
-            color: "#ece3cb"
+            spacing: 6
 
-            Text {
-                anchors.centerIn: parent
-                text: "Start reading"
-                color: "#26221c"
-                font.family: "FiraCode Nerd Font"
-                font.pixelSize: 11
-                font.bold: true
+            Rectangle {
+                width: (actions.width - actions.spacing) / 2
+                height: parent.height
+                color: "#ece3cb"
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "Start reading"
+                    color: "#26221c"
+                    font.family: "FiraCode Nerd Font"
+                    font.pixelSize: 10
+                    font.bold: true
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: root.detailsOpacity > 0.6
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        root.readRequested(root.book);
+                        root.closeBook();
+                    }
+                }
             }
 
-            MouseArea {
-                anchors.fill: parent
-                enabled: root.detailsOpacity > 0.6
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    root.readRequested(root.book);
-                    root.closeBook();
+            Rectangle {
+                width: (actions.width - actions.spacing) / 2
+                height: parent.height
+                color: converseHover.containsMouse ? "#443828" : "#2a2b26"
+                border.width: 1
+                border.color: "#6a5f4a"
+
+                Text {
+                    anchors.centerIn: parent
+                    text: root.converseBusy ? "Opening…" : "Converse"
+                    color: "#ece3cb"
+                    font.family: "FiraCode Nerd Font"
+                    font.pixelSize: 10
+                    font.bold: true
+                }
+
+                MouseArea {
+                    id: converseHover
+
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: root.detailsOpacity > 0.6 && !root.busy && !root.converseBusy
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.converseRequested(root.book)
                 }
             }
         }

@@ -41,6 +41,7 @@ Scope {
     property int lastBookId: 0
     property var sessionsByBook: ({})
     property bool previewOpen: true
+    property real readerSplit: 0
 
     FileView {
         id: stateLoad
@@ -58,6 +59,8 @@ Scope {
                     root.previewOpen = data.previewOpen;
                 if (data.darkReader !== undefined)
                     root.darkReader = data.darkReader;
+                if (typeof data.readerSplit === "number" && data.readerSplit > 0 && data.readerSplit < 1)
+                    root.readerSplit = data.readerSplit;
             } catch (e) {}
         }
     }
@@ -75,7 +78,8 @@ Scope {
             "lastBookId": root.lastBookId,
             "sessionsByBook": root.sessionsByBook,
             "previewOpen": root.previewOpen,
-            "darkReader": root.darkReader
+            "darkReader": root.darkReader,
+            "readerSplit": root.readerSplit
         }));
     }
 
@@ -92,6 +96,10 @@ Scope {
     property int nextId: 1
     property int askId: 0
     property int ingestId: 0
+    property string queuedBookPath: ""
+    onIngestIdChanged: Qt.callLater(root.activateQueuedBook)
+    onChatBusyChanged: Qt.callLater(root.activateQueuedBook)
+    onAskingChanged: Qt.callLater(root.activateQueuedBook)
 
     // ---- books / cursor / preview ----
     property var books: []
@@ -103,7 +111,8 @@ Scope {
     property string cursorLabel: ""
     property int previewOrd: 0
     property int previewNonce: 0
-    property int previewReqOrd: 0
+    property var pendingPdfRender: null
+    property var activePdfRender: null
     property bool previewReady: false
     property string previewSource: ""
     property bool previewLoading: false
@@ -114,6 +123,11 @@ Scope {
     property bool stickBottom: true
     property int loadToken: 0
     property bool chatBusy: false
+    readonly property bool canManageChats: root.connected && root.activeBook !== null && !root.asking && !root.chatBusy && root.pendingBookId === 0
+    property var chatChoices: []
+    property bool chatChoicesLoading: false
+    property string chatChoicesError: ""
+    property int chatChoicesRequest: 0
     property var messagesByBook: ({})
     property var highlightsByBook: ({})
     property var scannedBooks: ({})
@@ -146,22 +160,33 @@ Scope {
     property string pendingSelection: ""
     property string focusQuoteLabel: ""
     property string focusQuote: ""
+    property int focusQuoteChunk: 0
+    property int referenceRequest: 0
     // Set by the visible screen's delegate (ids are delegate-scoped).
     property var activeComposer: null
+    property var activeReaderText: null
     property var activeFlick: null
     property var activePageScroll: null
     property bool previewFailed: false
     property bool previewTextMode: false
     property bool darkReader: true
+    readonly property color readerPaper: root.darkReader ? theme.bg : "#eee8dc"
+    readonly property color readerInk: root.darkReader ? theme.fg : "#29251f"
+    readonly property color readerMuted: root.darkReader ? theme.fg_light : "#63594b"
+    readonly property color readerSecondary: root.darkReader ? theme.secondary : "#746756"
+    readonly property string pdfPaper: root.hexColor(theme.bg)
+    readonly property string pdfInk: root.hexColor(theme.fg)
     property string previewText: ""
     property bool previewHeld: false
     property int lastPreviewOrd: 0
     property var thumbsReady: ({})
     property var thumbsFailed: ({})
+    property var epubThumbs: ({})
+    property bool epubThumbBusy: false
+    property bool epubThumbBatchSupported: true
     property var highlightChunks: ({})
     property var thumbQueue: []
-    property int thumbBusyBook: -1
-    property int thumbBusyOrd: -1
+    property var activeThumbRender: null
     property bool thumbScanBusy: false
     property string textReqKey: ""
     property string textProcKey: ""
@@ -181,6 +206,10 @@ Scope {
 
     function isPdfBook() {
         return String(root.activeBook?.format || "").toLowerCase() === "pdf";
+    }
+
+    function isEpubBook() {
+        return String(root.activeBook?.format || "").toLowerCase() === "epub";
     }
 
     // PDF anchors are printed folios; EPUB anchors are already named
@@ -332,11 +361,13 @@ Scope {
             if (connected) {
                 root.retrySecs = 1;
                 root.daemonStartTried = false;
+                root.epubThumbBatchSupported = true;
                 if (!root.bootstrapped && !root.bootInFlight)
                     root.bootstrap();
                 root.pollGpu();
             } else {
                 root.bootstrapped = false;
+                root.epubThumbBusy = false;
                 root.setStatus("connection lost · reconnecting…", true);
                 root.scheduleReconnect();
             }
@@ -420,13 +451,16 @@ Scope {
             }
             root.bootstrapped = true;
             root.setStatus("", false);
-            root.refreshBooks();
-            root.warm();
-            root.captureSelection(true);
+            if (root.queuedBookPath)
+                root.activateQueuedBook();
+            else {
+                root.refreshBooks();
+                root.warm();
+            }
         });
     }
 
-    function refreshBooks() {
+    function refreshBooks(bookId) {
         root.rpc(sockMain, "books.list", {}, function (result, err) {
             if (err) {
                 root.setStatus("books: " + err, true);
@@ -435,10 +469,10 @@ Scope {
             root.books = Array.isArray(result) ? result : [];
             if (root.books.length === 0) {
                 root.activeBook = null;
-                root.setStatus("no ingested books · use ingest or apos-book ingest <path>", false);
+                root.setStatus("Open a book from Library or import one", false);
                 return;
             }
-            var wanted = root.lastBookId;
+            var wanted = bookId || root.lastBookId;
             var pick = root.books.find(b => b.id === wanted) || root.books[0];
             if (root.pendingBookId === pick.id)
                 return;
@@ -457,6 +491,7 @@ Scope {
         var prefix = String(bookId) + ":";
         var pages = Object.assign({}, root.pageDataCache);
         var texts = Object.assign({}, root.pageTextCache);
+        var thumbs = Object.assign({}, root.epubThumbs);
         var key;
         for (key in pages) {
             if (key.indexOf(prefix) === 0)
@@ -468,11 +503,18 @@ Scope {
         }
         root.pageDataCache = pages;
         root.pageTextCache = texts;
+        for (key in thumbs) {
+            if (key.indexOf(prefix) === 0)
+                delete thumbs[key];
+        }
+        root.epubThumbs = thumbs;
     }
 
     function loadBook(bookId) {
         var token = ++root.loadToken;
         var previousBookId = root.activeBook ? root.activeBook.id : 0;
+        if (previousBookId !== bookId)
+            root.pendingSelection = "";
         root.pendingBookId = bookId;
         root.chatBusy = true;
         root.thumbQueue = [];
@@ -480,6 +522,7 @@ Scope {
         root.pendingCheckpoint = false;
         root.lastQuestion = "";
         root.focusQuote = "";
+        root.focusQuoteChunk = 0;
         if (root.messagesByBook[bookId] !== undefined) {
             root.messages = root.messagesByBook[bookId];
             root.highlightChunks = root.highlightsByBook[bookId] || ({});
@@ -585,14 +628,17 @@ Scope {
         });
     }
 
-    function fetchSession(bookId, sessionId, token, fallback) {
+    function fetchSession(bookId, sessionId, token, fallback, selected) {
         root.rpc(sockMain, "sessions.messages", {
             "session_id": sessionId
         }, function (mresult, merr) {
             if (token !== root.loadToken)
                 return;
             if (merr || !Array.isArray(mresult)) {
-                if (fallback)
+                if (selected) {
+                    root.chatBusy = false;
+                    root.setStatus("Chat could not load · " + (merr || "No transcript returned"), true);
+                } else if (fallback)
                     root.pickSession(bookId, fallback.ordered, fallback.idx + 1, token);
                 else
                     root.listSessions(bookId, token);
@@ -619,10 +665,7 @@ Scope {
         for (var i = 0; i < rows.length; i++) {
             var m = rows[i];
             if (m.role === "user")
-                loaded.push({
-                    "kind": "user",
-                    "body": String(m.body || "")
-                });
+                loaded.push(root.userTurn(String(m.body || ""), false));
             else if (m.role === "assistant")
                 loaded.push({
                     "kind": "history",
@@ -659,7 +702,7 @@ Scope {
             }
             for (var k = loaded.length - 1; k >= 0; k--) {
                 if (loaded[k].kind === "user") {
-                    root.lastQuestion = loaded[k].body;
+                    root.lastQuestion = loaded[k].question;
                     break;
                 }
             }
@@ -669,27 +712,88 @@ Scope {
         root.scrollSoon();
     }
 
-    function newSession() {
-        if (!root.activeBook || root.asking)
+    function refreshChatChoices() {
+        if (!root.canManageChats)
             return;
-        root.rpc(sockMain, "sessions.new", {
-            "book_id": root.activeBook.id,
+        var bookId = root.activeBook.id;
+        var request = ++root.chatChoicesRequest;
+        root.chatChoices = [];
+        root.chatChoicesError = "";
+        root.chatChoicesLoading = true;
+        var sent = root.rpc(sockMain, "sessions.list", {
+            "book_id": bookId
+        }, function (result, err) {
+            if (request !== root.chatChoicesRequest || root.activeBook?.id !== bookId)
+                return;
+            root.chatChoicesLoading = false;
+            if (err || !Array.isArray(result))
+                root.chatChoicesError = err || "Chats could not load";
+            else
+                root.chatChoices = result;
+        });
+        if (!sent) {
+            root.chatChoicesLoading = false;
+            root.chatChoicesError = "Tutor is disconnected";
+        }
+    }
+
+    function selectSession(id) {
+        if (!root.canManageChats || id === root.sessionId || !root.chatChoices.some(chat => chat.id === id))
+            return;
+        root.chatBusy = true;
+        root.fetchSession(root.activeBook.id, id, ++root.loadToken, null, true);
+    }
+
+    function deleteSession(id) {
+        if (!root.canManageChats || !root.chatChoices.some(chat => chat.id === id))
+            return;
+        var bookId = root.activeBook.id;
+        var token = ++root.loadToken;
+        root.chatBusy = true;
+        root.chatChoicesError = "";
+        root.rpc(sockMain, "sessions.delete", {
+            "book_id": bookId,
+            "session_id": id
+        }, function (result, err) {
+            if (token !== root.loadToken || root.activeBook?.id !== bookId)
+                return;
+            root.chatBusy = false;
+            if (err || !result?.deleted) {
+                root.chatChoicesError = err || "Chat is no longer available";
+                return;
+            }
+            root.chatChoices = root.chatChoices.filter(chat => chat.id !== id);
+            if (root.sessionId !== id)
+                return;
+            delete root.sessionsByBook[bookId];
+            root.saveState();
+            root.applySession(bookId, 0, [], token);
+            if (root.chatChoices.length > 0)
+                root.selectSession(root.chatChoices[0].id);
+        });
+    }
+
+    function newSession() {
+        if (!root.canManageChats)
+            return;
+        var bookId = root.activeBook.id;
+        var token = ++root.loadToken;
+        root.chatBusy = true;
+        var sent = root.rpc(sockMain, "sessions.new", {
+            "book_id": bookId,
             "title": ""
         }, function (result, err) {
+            if (token !== root.loadToken || root.activeBook?.id !== bookId)
+                return;
             if (err || !result) {
+                root.chatBusy = false;
                 root.setStatus("new chat: " + (err || "failed"), true);
                 return;
             }
-            root.sessionId = result.session_id;
-            root.sessionsByBook[root.activeBook.id] = result.session_id;
-            root.saveState();
-            root.messages = [];
-            root.messagesByBook[root.activeBook.id] = [];
-            root.highlightChunks = {};
-            root.highlightsByBook[root.activeBook.id] = {};
-            root.pendingCheckpoint = false;
-            root.lastLevel = -1;
+            root.applySession(bookId, result.session_id, [], token);
         });
+        if (!sent)
+            root.chatBusy = false;
     }
 
     function switchBook(bookId) {
@@ -718,20 +822,43 @@ Scope {
                 root.cursorLabel = String(result.label);
             }
             root.previewOrd = clamped;
+            root.focusQuote = "";
+            root.focusQuoteChunk = 0;
             root.renderPreview();
         });
     }
 
-    function jumpToLabel(label, quote) {
-        var ord = root.ordForLabel(label);
-        if (label)
-            root.focusQuoteLabel = root.citationLabel(label);
-        if (quote)
-            root.focusQuote = String(quote);
-        if (ord > 0) {
+    function jumpToLabel(label, quote, chunkId) {
+        if (!root.activeBook)
+            return;
+        var bookId = root.activeBook.id;
+        var request = ++root.referenceRequest;
+        var fallbackOrd = root.ordForLabel(label);
+        if (quote && root.rpc(sockMain, "book.reference", {
+            "book_id": bookId,
+            "chunk_id": Number(chunkId || 0),
+            "quote": String(quote)
+        }, function (result, err) {
+            if (request !== root.referenceRequest || root.activeBook?.id !== bookId)
+                return;
+            if (result && !err)
+                root.showReference(result.ord, result.label, quote, result.chunk_id);
+            else
+                root.showReference(fallbackOrd, label, quote, chunkId);
+        }))
+            return;
+        root.showReference(fallbackOrd, label, quote, chunkId);
+    }
+
+    function showReference(ord, label, quote, chunkId) {
+        root.focusQuoteLabel = String(label || "");
+        root.focusQuote = String(quote || "");
+        root.focusQuoteChunk = Number(chunkId || 0);
+        root.previewOpen = true;
+        root.saveState();
+        if (ord >= root.minOrd() && ord <= root.maxOrd())
             root.previewOrd = ord;
-            root.renderPreview();
-        }
+        root.renderPreview();
     }
 
     function previewCachePath(ord) {
@@ -756,75 +883,130 @@ Scope {
         return root.pagesCacheDir + "/thumbs/b" + bookId + "-p" + ord + ".png";
     }
 
-    function darkCachePath(ord) {
-        return root.previewCachePath(ord).replace(/\.png$/, "-dark.png");
+    function pdfRasterPath(light) {
+        return root.darkReader ? light.replace(/\.png$/, "-dark-" + root.pdfPaper.slice(1) + "-" + root.pdfInk.slice(1) + ".png") : light;
+    }
+
+    function pdfRasterJob(ord, light, dpi) {
+        return {
+            "ord": ord,
+            "dpi": dpi,
+            "source": root.bookSource,
+            "light": light,
+            "target": root.pdfRasterPath(light),
+            "paper": root.pdfPaper,
+            "ink": root.pdfInk
+        };
     }
 
     function queueThumbWindow() {
-        if (!root.activeBook || !root.isPdfBook())
+        if (!root.activeBook)
+            return;
+        if (root.isEpubBook()) {
+            root.loadEpubThumbnails();
+            return;
+        }
+        if (!root.isPdfBook() || !root.bookSource)
             return;
         var bookId = root.activeBook.id;
         var lo = Math.max(root.minOrd(), root.previewOrd - 7);
         var hi = Math.min(root.maxOrd(), root.previewOrd + 7);
-        for (var ord = lo; ord <= hi; ord++) {
-            var key = root.bookKey(bookId, ord);
-            if (root.thumbsReady[key] || root.thumbsFailed[key])
-                continue;
-            var queued = false;
-            for (var qi = 0; qi < root.thumbQueue.length; qi++) {
-                if (root.thumbQueue[qi].book === bookId && root.thumbQueue[qi].ord === ord) {
-                    queued = true;
-                    break;
-                }
+        var jobs = [];
+        for (var distance = 0; distance <= 7; distance++) {
+            var ords = distance === 0 ? [root.previewOrd] : [root.previewOrd - distance, root.previewOrd + distance];
+            for (var i = 0; i < ords.length; i++) {
+                var ord = ords[i];
+                if (ord < lo || ord > hi)
+                    continue;
+                var job = root.pdfRasterJob(ord, root.thumbPath(bookId, ord), 20);
+                if (!root.thumbsReady[job.target] && !root.thumbsFailed[job.target] && root.activeThumbRender?.target !== job.target)
+                    jobs.push(job);
             }
-            if (!queued && !(root.thumbBusyBook === bookId && root.thumbBusyOrd === ord))
-                root.thumbQueue.push({
-                    "book": bookId,
-                    "ord": ord,
-                    "source": root.bookSource
-                });
         }
+        root.thumbQueue = jobs;
         root.pumpThumbs();
     }
 
+    function loadEpubThumbnails() {
+        if (root.epubThumbBusy || !sockMain.connected)
+            return;
+        var bookId = root.activeBook.id;
+        var token = root.loadToken;
+        var center = root.anchorsList.findIndex(anchor => anchor.ord === root.previewOrd);
+        if (center < 0)
+            return;
+        var ords = root.anchorsList.slice(Math.max(0, center - 7), center + 8).map(anchor => anchor.ord).filter(ord => root.epubThumbs[root.bookKey(bookId, ord)] === undefined);
+        if (ords.length === 0)
+            return;
+        var batch = root.epubThumbBatchSupported;
+        if (!batch)
+            ords = ords.slice(0, 1);
+        var params = batch ? {
+            "book_id": bookId,
+            "ords": ords
+        } : {
+            "book_id": bookId,
+            "ord": ords[0]
+        };
+        root.epubThumbBusy = root.rpc(sockMain, batch ? "book.page_previews" : "book.page", params, function (pages, err) {
+            root.epubThumbBusy = false;
+            if (!root.isEpubBook())
+                return;
+            if (token !== root.loadToken || bookId !== root.activeBook.id) {
+                root.loadEpubThumbnails();
+                return;
+            }
+            if (batch && err && err.includes("unknown method")) {
+                root.epubThumbBatchSupported = false;
+                root.loadEpubThumbnails();
+                return;
+            }
+            if (err || !pages)
+                return;
+            var cache = Object.assign({}, root.epubThumbs);
+            for (var i = 0; i < ords.length; i++)
+                cache[root.bookKey(bookId, ords[i])] = "";
+            if (batch) {
+                for (var j = 0; j < pages.length; j++)
+                    cache[root.bookKey(bookId, pages[j].ord)] = String(pages[j].text || "").trim();
+            } else if (pages.blocks && pages.blocks.length > 0 && pages.blocks[0].ord_start <= ords[0]) {
+                cache[root.bookKey(bookId, ords[0])] = String(pages.blocks[0].text || "").slice(0, 480).trim();
+            }
+            root.epubThumbs = cache;
+            root.loadEpubThumbnails();
+        });
+    }
+
     function pumpThumbs() {
-        if (root.thumbBusyOrd >= 0 || root.thumbQueue.length === 0)
+        if (root.activeThumbRender || root.thumbQueue.length === 0)
             return;
         var job = root.thumbQueue.shift();
-        if (!root.activeBook || job.book !== root.activeBook.id) {
+        if (!root.isPdfBook() || root.bookSource !== job.source) {
             root.thumbQueue = [];
             return;
         }
-        root.thumbBusyBook = job.book;
-        root.thumbBusyOrd = job.ord;
-        var prefix = root.thumbPath(job.book, job.ord).replace(/\.png$/, "");
-        thumbProc.command = ["sh", "-c", "pdftoppm -png -r 20 -f \"$1\" -l \"$1\" -singlefile \"$2\" \"$3\"", "sh", String(job.ord), job.source, prefix];
-        thumbProc.running = false;
+        root.activeThumbRender = job;
+        thumbProc.command = root.pdfRasterCommand(job);
         thumbProc.running = true;
     }
 
     Process {
         id: thumbProc
 
-        stdout: StdioCollector {}
-        onExited: (code, status) => {
-            var book = root.thumbBusyBook;
-            var ord = root.thumbBusyOrd;
-            root.thumbBusyBook = -1;
-            root.thumbBusyOrd = -1;
-            if (ord >= 0 && book >= 0) {
-                var key = root.bookKey(book, ord);
-                var copy = Object.assign({}, root.thumbsReady);
-                if (code === 0) {
-                    copy[key] = true;
-                    root.thumbsReady = copy;
-                } else {
-                    var failed = Object.assign({}, root.thumbsFailed);
-                    failed[key] = true;
-                    root.thumbsFailed = failed;
-                }
+        onExited: code => {
+            var job = root.activeThumbRender;
+            root.activeThumbRender = null;
+            if (job) {
+                if (code === 0)
+                    root.thumbsReady = Object.assign({}, root.thumbsReady, {
+                        [job.target]: true
+                    });
+                else
+                    root.thumbsFailed = Object.assign({}, root.thumbsFailed, {
+                        [job.target]: true
+                    });
             }
-            root.pumpThumbs();
+            Qt.callLater(root.pumpThumbs);
         }
     }
 
@@ -835,21 +1017,13 @@ Scope {
             onStreamFinished: {
                 var ready = Object.assign({}, root.thumbsReady);
                 var failed = Object.assign({}, root.thumbsFailed);
-                var parts = String(text || "").split("\n");
-                for (var i = 0; i < parts.length; i++) {
-                    var m = parts[i].match(/b(\d+)-p(\d+)(-dark)?\.png\s*$/);
-                    if (!m)
+                for (var file of String(text || "").split("\n")) {
+                    file = file.trim();
+                    if (!/^b\d+-p\d+(?:-dark-[\da-f]{6}-[\da-f]{6})?\.png$/i.test(file))
                         continue;
-                    var key = m[1] + ":" + m[2];
-                    if (m[3]) {
-                        // Legacy dark thumbnails are still valid images;
-                        // the strip uses the normal render for both modes.
-                        ready[key] = true;
-                        delete failed[key];
-                    } else {
-                        ready[key] = true;
-                        delete failed[key];
-                    }
+                    var key = root.pagesCacheDir + "/thumbs/" + file;
+                    ready[key] = true;
+                    delete failed[key];
                 }
                 root.thumbsReady = ready;
                 root.thumbsFailed = failed;
@@ -875,65 +1049,78 @@ Scope {
 
     function renderPreview() {
         root.previewFailed = false;
-        root.previewReqOrd = root.previewOrd;
         root.queueThumbWindow();
-        // EPUB and text mode have no page raster to fetch.
         if (!root.isPdfBook() || root.previewTextMode) {
+            root.pendingPdfRender = null;
             root.previewLoading = false;
             root.loadText();
             return;
         }
-        root.previewLoading = true;
         if (!root.activeBook || !root.bookSource)
             return;
-        previewProbe.path = "file://" + (root.darkReader ? root.darkCachePath(root.previewOrd) : root.previewCachePath(root.previewOrd));
-        previewProbe.reload();
+        var ord = root.previewOrd;
+        root.pendingPdfRender = root.pdfRasterJob(ord, root.previewCachePath(ord), 120);
+        root.previewLoading = true;
+        root.renderPendingPdf();
     }
 
-    function showPdfPage() {
-        if (root.previewReqOrd !== root.previewOrd || !root.activeBook)
+    function renderPendingPdf() {
+        if (root.activePdfRender || !root.pendingPdfRender)
             return;
-        var path = "file://" + (root.darkReader ? root.darkCachePath(root.previewOrd) : root.previewCachePath(root.previewOrd));
-        root.previewSource = path + "?v=" + (root.previewNonce + 1);
-        root.previewReady = true;
-        root.previewLoading = false;
-        root.previewNonce += 1;
+        var job = root.pendingPdfRender;
+        root.activePdfRender = job;
+        renderProc.command = root.pdfRasterCommand(job);
+        renderProc.running = true;
     }
 
-    FileView {
-        id: previewProbe
-
-        printErrors: false
-        watchChanges: false
-        onLoaded: {
-            if (root.previewReqOrd !== root.previewOrd)
-                return;
-            root.showPdfPage();
-        }
-        onLoadFailed: {
-            if (root.previewReqOrd !== root.previewOrd || !root.activeBook)
-                return;
-            var ord = root.previewOrd;
-            var prefix = root.previewCachePath(ord).replace(/\.png$/, "");
-            renderProc.command = ["sh", "-c", "pdftoppm -png -r 120 -f \"$1\" -l \"$1\" -singlefile \"$2\" \"$3\" && mv -f \"$3.png\" \"$4.png\" && magick \"$4.png\" -negate -brightness-contrast 0,-13 \"$5\"", "sh", String(ord), root.bookSource, prefix + ".tmp", prefix, root.darkCachePath(ord)];
-            renderProc.running = false;
-            renderProc.running = true;
-        }
+    function pdfRasterCommand(job) {
+        var script = ['ord=$1; dpi=$2; source=$3; light=$4; target=$5; paper=$6; ink=$7', '[ -s "$target" ] && exit 0', 'mkdir -p -- "$(dirname -- "$light")" || exit', 'tmp=$(mktemp -d "${light}.XXXXXX") || exit', "trap 'rm -rf -- \"$tmp\"' EXIT", 'if [ ! -s "$light" ]; then', '    pdftoppm -png -r "$dpi" -f "$ord" -l "$ord" -singlefile "$source" "$tmp/page" || exit', '    mv -- "$tmp/page.png" "$light" || exit', 'fi', '[ "$light" = "$target" ] && exit 0', 'magick "$light" -negate +level-colors "$paper,$ink" "$tmp/dark.png" && mv -- "$tmp/dark.png" "$target"'].join("\n");
+        return ["sh", "-c", script, "sh", String(job.ord), String(job.dpi), job.source, job.light, job.target, job.paper, job.ink];
     }
 
     Process {
         id: renderProc
 
-        stdout: StdioCollector {}
-        onExited: (code, status) => {
-            if (root.previewReqOrd !== root.previewOrd)
+        onExited: code => {
+            var job = root.activePdfRender;
+            root.activePdfRender = null;
+            var pending = root.pendingPdfRender;
+            if (!pending || !job)
                 return;
-            if (code === 0) {
-                root.showPdfPage();
-            } else {
-                root.previewFailed = true;
-                root.previewLoading = false;
+            if (job.target !== pending.target || job.source !== pending.source) {
+                Qt.callLater(root.renderPendingPdf);
+                return;
             }
+            root.pendingPdfRender = null;
+            root.previewLoading = false;
+            root.previewFailed = code !== 0;
+            if (code === 0) {
+                root.previewSource = "file://" + job.target + "?v=" + (root.previewNonce + 1);
+                root.previewReady = true;
+                root.previewNonce += 1;
+            } else {
+                root.previewSource = "";
+                root.previewReady = false;
+            }
+        }
+    }
+
+    onDarkReaderChanged: {
+        if (root.activeBook)
+            Qt.callLater(root.renderPreview);
+    }
+
+    onPdfPaperChanged: if (root.darkReader)
+        pdfPaletteTimer.restart()
+    onPdfInkChanged: if (root.darkReader)
+        pdfPaletteTimer.restart()
+
+    Timer {
+        id: pdfPaletteTimer
+        interval: 400
+        onTriggered: {
+            if (root.darkReader && root.activeBook)
+                root.renderPreview();
         }
     }
 
@@ -1027,11 +1214,9 @@ Scope {
             return;
         var path = root.bookSource;
         var isPdf = String(root.activeBook?.format || "").toLowerCase() === "pdf";
-        if (isPdf && root.readerIsZathura && root.darkReader) {
-            var script = "D=\"$HOME/.cache/quickshell/zathura-dark\"; mkdir -p \"$D\"; : > \"$D/zathurarc\"; [ -f \"$HOME/.config/zathura/zathurarc\" ] && cat \"$HOME/.config/zathura/zathurarc\" >> \"$D/zathurarc\"; printf '%s\\n' 'set recolor true' 'set recolor-keephue true' 'set recolor-dark-color #101010' 'set recolor-light-color #eeeeee' >> \"$D/zathurarc\"; exec zathura -c \"$D\" -P \"$1\" \"$2\"";
-            Quickshell.execDetached(["sh", "-c", script, "sh", String(root.previewOrd), path]);
-        } else if (isPdf && root.readerIsZathura) {
-            Quickshell.execDetached(["zathura", "-P", String(root.previewOrd), path]);
+        if (isPdf && root.readerIsZathura) {
+            var script = ['mode=$3; paper=$4; ink=$5', 'dir="$HOME/.cache/quickshell/zathura-reader-$mode"', 'mkdir -p -- "$dir" || exit', 'userConfig="${XDG_CONFIG_HOME:-$HOME/.config}/zathura/zathurarc"', '{ [ ! -f "$userConfig" ] || cat -- "$userConfig";', "  printf '\\nset recolor \"%s\"\\nset recolor-keephue \"true\"\\nset recolor-lightcolor \"%s\"\\nset recolor-darkcolor \"%s\"\\n' \"$mode\" \"$paper\" \"$ink\";", '} > "$dir/zathurarc" || exit', 'exec zathura -c "$dir" -P "$1" "$2"'].join("\n");
+            Quickshell.execDetached(["sh", "-c", script, "sh", String(root.previewOrd), path, String(root.darkReader), root.pdfPaper, root.pdfInk]);
         } else if (isPdf) {
             Quickshell.execDetached(["xdg-open", path + "#page=" + root.previewOrd]);
         } else {
@@ -1075,13 +1260,9 @@ Scope {
     }
 
     function sendMessage(question, levelOverride, isDeep) {
-        if (!root.activeBook || root.asking || !String(question || "").trim())
+        if (!root.canManageChats || !String(question || "").trim())
             return;
-        root.appendMessage({
-            "kind": "user",
-            "body": question,
-            "deep": !!isDeep
-        });
+        root.appendMessage(root.userTurn(question, isDeep));
         root.lastQuestion = question;
         root.pendingCheckpoint = false;
         root.asking = true;
@@ -1164,22 +1345,33 @@ Scope {
     }
 
     function sendComposed() {
+        if (!root.canManageChats)
+            return;
         var box = root.activeComposer;
         var typed = box ? box.text.trim() : "";
         var question = typed;
         if (root.pendingSelection) {
             var passage = root.pendingSelection.trim();
-            if (!question)
-                question = "Explain the passage above.";
-            question = "About this passage:\n\"\"\"\n" + passage + "\n\"\"\"\n\n" + question;
+            question = "About this passage:\n\"\"\"\n" + passage + "\n\"\"\"\n\n" + (typed || "Explain this passage.");
             root.pendingSelection = "";
         }
         if (!question)
             return;
         if (box)
             box.text = "";
-        root.maybeWarmForIntent(question);
+        root.maybeWarmForIntent(typed);
         root.sendMessage(question, null, false);
+    }
+
+    function userTurn(question, isDeep) {
+        var parts = question.match(/^About this passage:\n"""\n([\s\S]+)\n"""\n\n([\s\S]+)$/);
+        return {
+            "kind": "user",
+            "question": question,
+            "body": parts ? parts[2] : question,
+            "passage": parts ? parts[1] : "",
+            "deep": !!isDeep
+        };
     }
 
     function askAboutPreviewPage() {
@@ -1194,43 +1386,35 @@ Scope {
 
     // ---- selection capture ----
 
-    // Manual capture reports empty/failure; the silent auto-capture on
-    // open never touches the status line. Separate processes, no races.
+    function attachPassage(text) {
+        var passage = String(text || "").trim().slice(0, 2000);
+        if (passage.length < 2)
+            return false;
+        root.pendingSelection = passage;
+        return true;
+    }
+
     Process {
         id: selectionProc
+        property int bookId: 0
 
         stdout: StdioCollector {
             onStreamFinished: {
-                var captured = String(text || "").trim();
-                if (captured.length > 2000)
-                    captured = captured.slice(0, 2000);
-                if (captured.length >= 2)
-                    root.pendingSelection = captured;
-                else
-                    root.setStatus("clipboard empty · copy a passage first, then capture", false);
+                if (root.activeBook?.id !== selectionProc.bookId)
+                    return;
+                if (!root.attachPassage(text))
+                    root.setStatus("Highlight a passage first", false);
             }
         }
     }
 
-    Process {
-        id: selectionAutoProc
-
-        stdout: StdioCollector {
-            onStreamFinished: {
-                var captured = String(text || "").trim();
-                if (captured.length > 2000)
-                    captured = captured.slice(0, 2000);
-                if (captured.length >= 2)
-                    root.pendingSelection = captured;
-            }
-        }
-    }
-
-    function captureSelection(auto) {
-        var proc = auto ? selectionAutoProc : selectionProc;
-        proc.command = ["wl-paste", "--type", "text"];
-        proc.running = false;
-        proc.running = true;
+    function captureSelection() {
+        if (!root.activeBook || root.attachPassage(root.activeReaderText?.selectedText) || root.attachPassage(root.focusQuote))
+            return;
+        selectionProc.bookId = root.activeBook.id;
+        selectionProc.command = ["wl-paste", "--primary", "--no-newline", "--type", "text"];
+        selectionProc.running = false;
+        selectionProc.running = true;
     }
 
     // ---- ingest ----
@@ -1253,24 +1437,32 @@ Scope {
         ingestPickProc.running = true;
     }
 
-    function startIngest(path) {
-        var sent = root.rpc(sockMain, "book.ingest", {
+    function activateQueuedBook() {
+        if (!root.queuedBookPath || !root.bootstrapped || !sockMain.connected || root.asking || root.chatBusy || root.ingestId !== 0)
+            return;
+        var path = root.queuedBookPath;
+        root.queuedBookPath = "";
+        root.startIngest(path, true);
+    }
+
+    function startIngest(path, activate) {
+        var sent = root.rpc(sockMain, activate ? "book.activate" : "book.ingest", {
             "path": path,
             "stream": true
         }, function (result, err) {
             root.ingestId = 0;
             if (err) {
-                root.setStatus("ingest: " + err, true);
+                root.setStatus((activate ? "Could not open book · " : "Import failed · ") + err, true);
                 return;
             }
             root.setStatus("", false);
-            root.refreshBooks();
-            if (result && result.book_id)
-                root.loadBook(result.book_id);
+            root.refreshBooks(result?.book_id);
+            if (activate && root.activeComposer)
+                root.activeComposer.forceActiveFocus();
         });
         if (sent) {
             root.ingestId = root.nextId - 1;
-            root.setStatus("ingesting · extracting…", false);
+            root.setStatus(activate ? "Opening book…" : "ingesting · extracting…", false);
         } else {
             root.setStatus("not connected · cannot ingest yet", true);
         }
@@ -1289,6 +1481,16 @@ Scope {
         function open(): void {
             root.focusScreen = Hyprland.focusedMonitor?.name ?? root.focusScreen;
             root.requestOpen();
+        }
+
+        function converse(path: string): void {
+            if (!path)
+                return;
+            root.focusScreen = Hyprland.focusedMonitor?.name ?? root.focusScreen;
+            root.queuedBookPath = path;
+            root.requestOpen();
+            root.connectSockets();
+            root.activateQueuedBook();
         }
 
         function close(): void {
@@ -1321,7 +1523,6 @@ Scope {
         function toggleDark(): void {
             root.darkReader = !root.darkReader;
             root.saveState();
-            root.renderPreview();
         }
 
         function scrollPreview(pct: int): void {
@@ -1381,7 +1582,6 @@ Scope {
         onTriggered: {
             if (!root.open)
                 return;
-            root.captureSelection(true);
             root.warm();
             root.pollGpu();
         }
@@ -1474,6 +1674,22 @@ Scope {
                 line(12, 5, 12, 19);
                 line(5, 12, 19, 12);
                 break;
+            case "sidebar":
+                poly([[4, 5], [20, 5], [20, 19], [4, 19], [4, 5]]);
+                line(10, 5, 10, 19);
+                break;
+            case "history":
+                poly([[4, 8], [4, 13], [9, 13]]);
+                poly([[4, 13], [5.5, 8], [10, 4.5], [15.5, 5], [19.5, 9], [19.5, 15], [15.5, 19], [10, 19], [6.5, 17]]);
+                poly([[12, 8], [12, 12], [15, 14]]);
+                break;
+            case "trash":
+                line(4, 6, 20, 6);
+                poly([[9, 6], [9, 3], [15, 3], [15, 6]]);
+                poly([[6, 6], [7, 20], [17, 20], [18, 6]]);
+                line(10, 10, 10, 16);
+                line(14, 10, 14, 16);
+                break;
             case "book":
                 ctx.beginPath();
                 ctx.moveTo(X(4), Y(6));
@@ -1559,6 +1775,7 @@ Scope {
         property bool enabledState: true
         property bool selected: false
         property bool accentFill: false
+        property string description: ""
         signal clicked
 
         implicitWidth: 24
@@ -1567,6 +1784,11 @@ Scope {
         color: !ibtn.enabledState ? "transparent" : (ibtn.accentFill ? (iHover.containsMouse ? Qt.alpha(theme.accent, 0.82) : theme.accent) : (ibtn.selected ? Qt.alpha(theme.accent, 0.16) : (iHover.containsMouse ? Qt.alpha(theme.accent, 0.14) : Qt.alpha(theme.accent, 0.05))))
         border.width: 1
         border.color: !ibtn.enabledState ? Qt.alpha(theme.secondary, 0.25) : Qt.alpha(theme.accent, ibtn.accentFill ? 0.85 : (ibtn.selected ? 0.55 : 0.28))
+        Accessible.role: Accessible.Button
+        Accessible.name: ibtn.description
+        Controls.ToolTip.visible: iHover.containsMouse && ibtn.description !== ""
+        Controls.ToolTip.text: ibtn.description
+        Controls.ToolTip.delay: 450
 
         AposIcon {
             anchors.centerIn: parent
@@ -1659,43 +1881,166 @@ Scope {
         }
     }
 
-    component Chip: Rectangle {
-        id: chip
+    component TutorMarkdown: TextEdit {
+        readOnly: true
+        selectByMouse: true
+        persistentSelection: true
+        textFormat: TextEdit.MarkdownText
+        color: theme.fg
+        selectionColor: Qt.alpha(theme.accent, 0.45)
+        selectedTextColor: theme.fg
+        font.family: root.fontName
+        font.pixelSize: 12
+        wrapMode: TextEdit.Wrap
+        onLinkActivated: link => {
+            if (/^https?:\/\//i.test(link))
+                Qt.openUrlExternally(link);
+        }
+    }
 
-        required property string label
-        required property string quote
-        signal clicked
+    component PassageQuote: Rectangle {
+        id: passageCard
 
-        implicitWidth: chipText.implicitWidth + 12
-        implicitHeight: 20
-        radius: 0
-        color: chipHover.containsMouse ? Qt.alpha(theme.accent, 0.2) : Qt.alpha(theme.accent, 0.08)
+        required property string passage
+        property bool removable: false
+        signal removeRequested
+
+        implicitHeight: passageContent.implicitHeight + 12
+        color: Qt.alpha(theme.accent, 0.065)
+
+        Rectangle {
+            width: 2
+            height: parent.height
+            color: Qt.alpha(theme.accent, 0.65)
+        }
+
+        ColumnLayout {
+            id: passageContent
+
+            anchors {
+                left: parent.left
+                right: parent.right
+                top: parent.top
+                margins: 6
+                leftMargin: 9
+            }
+            spacing: 2
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "Passage"
+                    color: theme.accent
+                    font.family: root.fontName
+                    font.pixelSize: 9
+                    font.bold: true
+                }
+
+                IconButton {
+                    visible: passageCard.removable
+                    icon: "close"
+                    implicitWidth: 18
+                    implicitHeight: 16
+                    onClicked: passageCard.removeRequested()
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: passageCard.passage.replace(/\s+/g, " ")
+                textFormat: Text.PlainText
+                color: theme.fg_light
+                font.family: root.fontName
+                font.pixelSize: 11
+                font.italic: true
+                wrapMode: Text.Wrap
+                maximumLineCount: passageCard.removable ? 2 : 4
+                elide: Text.ElideRight
+            }
+        }
+    }
+
+    component ReferenceCard: Rectangle {
+        id: reference
+
+        required property var citation
+        readonly property string label: String(citation.label || "")
+        readonly property string quote: String(citation.quote || "").replace(/\s+/g, " ").trim()
+
+        implicitHeight: referenceContent.implicitHeight + 14
+        color: Qt.alpha(theme.accent, referenceHover.containsMouse ? 0.12 : 0.045)
         border.width: 1
-        border.color: Qt.alpha(theme.accent, 0.45)
+        border.color: Qt.alpha(theme.accent, referenceHover.containsMouse ? 0.48 : 0.2)
 
-        Behavior on color {
-            ColorAnimation {
-                duration: 120
+        Rectangle {
+            width: 2
+            height: parent.height
+            color: Qt.alpha(theme.accent, 0.58)
+        }
+
+        Column {
+            id: referenceContent
+
+            x: 10
+            y: 7
+            width: parent.width - 20
+            spacing: 4
+
+            RowLayout {
+                width: parent.width
+                spacing: 7
+
+                AposIcon {
+                    name: "book"
+                    width: 11
+                    height: 11
+                    color: theme.accent
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.citationLabel(reference.label)
+                    textFormat: Text.PlainText
+                    color: theme.accent
+                    font.family: root.fontName
+                    font.pixelSize: 10
+                    font.bold: true
+                    elide: Text.ElideRight
+                }
+
+                AposIcon {
+                    name: "right"
+                    width: 11
+                    height: 11
+                    color: theme.accent
+                }
+            }
+
+            Text {
+                visible: reference.quote !== ""
+                width: parent.width
+                text: "“" + reference.quote + "”"
+                textFormat: Text.PlainText
+                color: theme.fg_light
+                font.family: root.fontName
+                font.pixelSize: 12
+                font.italic: true
+                lineHeight: 1.25
+                wrapMode: Text.Wrap
+                maximumLineCount: 4
+                elide: Text.ElideRight
             }
         }
 
-        Text {
-            id: chipText
-
-            anchors.centerIn: parent
-            text: "[" + root.citationLabel(chip.label) + "]"
-            color: theme.accent
-            font.family: root.fontName
-            font.pixelSize: 10
-        }
-
         MouseArea {
-            id: chipHover
+            id: referenceHover
 
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: chip.clicked()
+            onClicked: root.jumpToLabel(reference.label, reference.quote, reference.citation.chunk_id)
         }
     }
 
@@ -1712,9 +2057,21 @@ Scope {
                 required property var modelData
                 property bool isClosing: false
                 property bool grabReady: false
-                readonly property int chatW: 432
-                readonly property int previewW: Math.max(400, Math.min(620, Math.round(((modelData?.height || 800) - (theme.floatingMode ? 23 : 4)) * 0.6)))
-                readonly property int cardW: previewW + chatW + 4
+                readonly property int dividerW: 9
+                readonly property int defaultPreviewW: Math.max(400, Math.min(620, Math.round(((modelData?.height || 800) - (theme.floatingMode ? 23 : 4)) * 0.6)))
+                readonly property int cardW: Math.min(defaultPreviewW + 432 + dividerW + 2, (modelData?.width || 1200) - 4)
+                readonly property int paneWidth: cardW - dividerW - 2
+                readonly property int minReaderW: Math.min(336, Math.floor(paneWidth / 2))
+                readonly property int minChatW: Math.min(300, Math.floor(paneWidth / 2))
+                readonly property int previewW: windowReaderWidth(root.readerSplit > 0 ? Math.round(paneWidth * root.readerSplit) : defaultPreviewW)
+
+                function windowReaderWidth(width) {
+                    return Math.max(minReaderW, Math.min(paneWidth - minChatW, Math.round(width)));
+                }
+
+                function resizeReader(width) {
+                    root.readerSplit = windowReaderWidth(width) / paneWidth;
+                }
                 readonly property int cardH: Math.max(420, (modelData?.height || 800) - (theme.floatingMode ? 23 : 4))
                 property real animX: cardW
                 property real animOpacity: 0
@@ -1733,10 +2090,11 @@ Scope {
                     animOpacity = 0;
                     introAnim.restart();
                     root.activeComposer = composer;
+                    root.activeReaderText = pageText;
                     root.activeFlick = chatFlick;
                     root.activePageScroll = pageScroll;
                     root.gpuState = root.connected ? root.gpuState : "offline";
-                    // Clipboard, GPU poll and warm-up are deliberately
+                    // GPU poll and warm-up are deliberately
                     // deferred until the intro settles: spawning them on
                     // the same frames as the slide is what made the open
                     // stutter.
@@ -1747,6 +2105,7 @@ Scope {
                     if (isClosing || !root.open)
                         return;
                     isClosing = true;
+                    chatPicker.close();
                     grabReady = false;
                     introAnim.stop();
                     exitAnim.start();
@@ -1794,6 +2153,7 @@ Scope {
                 onBackingWindowVisibleChanged: {
                     if (backingWindowVisible && root.open) {
                         root.activeComposer = composer;
+                        root.activeReaderText = pageText;
                         root.activeFlick = chatFlick;
                         root.activePageScroll = pageScroll;
                         composer.forceActiveFocus();
@@ -1972,6 +2332,7 @@ Scope {
                             ColumnLayout {
                                 visible: root.previewOpen && root.activeBook !== null
                                 Layout.preferredWidth: win.previewW
+                                Layout.fillWidth: false
                                 Layout.fillHeight: true
                                 spacing: 0
 
@@ -2065,7 +2426,7 @@ Scope {
                                     Layout.leftMargin: 0
                                     Layout.rightMargin: 0
                                     Layout.bottomMargin: 0
-                                    color: theme.bg_dark
+                                    color: root.readerPaper
                                     border.width: 1
                                     border.color: Qt.alpha(theme.accent, 0.25)
                                     radius: 0
@@ -2102,7 +2463,7 @@ Scope {
                                             width: parent.width - 32
                                             horizontalAlignment: Text.AlignHCenter
                                             text: root.previewFailed ? "page render unavailable" : "rendering page…"
-                                            color: theme.secondary
+                                            color: root.readerSecondary
                                             font.family: root.fontName
                                             font.pixelSize: 10
                                             lineHeightMode: Text.ProportionalHeight
@@ -2123,11 +2484,12 @@ Scope {
 
                                                 readOnly: true
                                                 selectByMouse: true
+                                                persistentSelection: true
                                                 wrapMode: TextEdit.Wrap
                                                 textFormat: String(root.activeBook?.format || "").toLowerCase() === "pdf" ? TextEdit.PlainText : TextEdit.RichText
                                                 text: root.previewText
                                                 opacity: root.previewTextLoading ? 0.4 : 1
-                                                color: theme.fg
+                                                color: root.readerInk
                                                 selectionColor: theme.accent
                                                 selectedTextColor: theme.bg
                                                 font.family: String(root.activeBook?.format || "").toLowerCase() === "pdf" ? root.fontName : "Noto Serif"
@@ -2144,18 +2506,24 @@ Scope {
 
                                                     interval: 350
                                                     onTriggered: {
-                                                        var sel = pageText.selectedText.trim();
-                                                        if (sel.length >= 2)
-                                                            root.pendingSelection = sel.slice(0, 2000);
+                                                        if (root.activeReaderText === pageText && pageText.visible)
+                                                            root.attachPassage(pageText.selectedText);
                                                     }
                                                 }
 
                                                 onSelectedTextChanged: selTimer.restart()
 
-                                                onTextChanged: {
-                                                    if (pageScroll.contentItem)
-                                                        pageScroll.contentItem.contentY = 0;
+                                                function scrollToQuote() {
+                                                    var flick = pageScroll.contentItem;
+                                                    if (!flick)
+                                                        return;
+                                                    var phrase = root.focusQuote.trim().split(/\s+/).slice(0, 9);
+                                                    var pattern = phrase.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+                                                    var offset = pattern === "" ? -1 : pageText.getText(0, pageText.length).search(new RegExp(pattern));
+                                                    flick.contentY = offset < 0 ? 0 : Math.max(0, Math.min(flick.contentHeight - flick.height, pageText.positionToRectangle(offset).y - 30));
                                                 }
+
+                                                onTextChanged: Qt.callLater(pageText.scrollToQuote)
                                             }
                                         }
                                     }
@@ -2179,10 +2547,12 @@ Scope {
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: "\"" + root.focusQuote + "\""
+                                        text: "“" + root.focusQuote + "”"
+                                        textFormat: Text.PlainText
                                         color: theme.fg_light
                                         font.family: root.fontName
-                                        font.pixelSize: 10
+                                        font.pixelSize: 12
+                                        font.italic: true
                                         lineHeightMode: Text.ProportionalHeight
                                         lineHeight: 1.3
                                         wrapMode: Text.Wrap
@@ -2286,6 +2656,7 @@ Scope {
                                                     required property int index
                                                     readonly property bool isPreview: modelData.ord === root.previewOrd
                                                     readonly property bool isCursor: modelData.ord === root.cursorOrd
+                                                    readonly property string epubText: root.isEpubBook() ? (root.epubThumbs[root.bookKey(root.activeBook.id, modelData.ord)] || "") : ""
 
                                                     width: root.thumbCellW()
                                                     height: 44
@@ -2301,8 +2672,8 @@ Scope {
                                                         source: {
                                                             if (!root.isPdfBook())
                                                                 return "";
-                                                            var key = root.bookKey(root.activeBook.id, modelData.ord);
-                                                            return root.thumbsReady[key] ? "file://" + root.thumbPath(root.activeBook.id, modelData.ord) : "";
+                                                            var path = root.pdfRasterPath(root.thumbPath(root.activeBook.id, modelData.ord));
+                                                            return root.thumbsReady[path] ? "file://" + path : "";
                                                         }
                                                         fillMode: Image.PreserveAspectFit
                                                         asynchronous: true
@@ -2310,8 +2681,27 @@ Scope {
                                                         smooth: true
                                                     }
 
+                                                    Rectangle {
+                                                        visible: thumbItem.epubText !== ""
+                                                        anchors.fill: parent
+                                                        anchors.margins: 2
+                                                        color: root.readerPaper
+                                                        clip: true
+
+                                                        Text {
+                                                            anchors.fill: parent
+                                                            anchors.margins: 3
+                                                            text: thumbItem.epubText.replace(/\s+/g, " ")
+                                                            textFormat: Text.PlainText
+                                                            color: root.readerMuted
+                                                            font.family: "Noto Serif"
+                                                            font.pixelSize: 5
+                                                            wrapMode: Text.Wrap
+                                                        }
+                                                    }
+
                                                     Text {
-                                                        visible: !root.isPdfBook()
+                                                        visible: !root.isPdfBook() && thumbItem.epubText === ""
                                                         anchors.centerIn: parent
                                                         width: parent.width - 6
                                                         horizontalAlignment: Text.AlignHCenter
@@ -2407,67 +2797,112 @@ Scope {
                                 }
 
                                 RowLayout {
-                                    Layout.fillWidth: true
-                                    Layout.leftMargin: 8
-                                    Layout.rightMargin: 8
+                                    Layout.alignment: Qt.AlignHCenter
+                                    Layout.fillWidth: false
                                     Layout.topMargin: 4
                                     Layout.bottomMargin: 8
                                     spacing: 6
 
                                     TextButton {
-                                        visible: root.readerIsZathura
-                                        label: "dark"
+                                        label: "Dark"
                                         icon: "contrast"
                                         selected: root.darkReader
-                                        plain: true
-                                        implicitHeight: 20
                                         onClicked: {
                                             root.darkReader = !root.darkReader;
                                             root.saveState();
-                                            root.renderPreview();
                                         }
                                     }
 
                                     TextButton {
-                                        label: "open in reader"
+                                        label: "Open in reader"
                                         icon: "external"
-                                        plain: true
-                                        implicitHeight: 20
                                         onClicked: root.openInReader()
                                     }
 
                                     TextButton {
+                                        label: "Import"
+                                        icon: "plus"
+                                        enabledState: root.connected && !root.asking && root.ingestId === 0
+                                        onClicked: root.pickIngestFile()
+                                    }
+
+                                    TextButton {
                                         visible: root.isPdfBook()
-                                        label: root.previewTextMode ? "page" : "text"
+                                        label: root.previewTextMode ? "Page" : "Text"
                                         icon: root.previewTextMode ? "image" : "text"
-                                        plain: true
-                                        implicitHeight: 20
                                         onClicked: {
                                             root.previewTextMode = !root.previewTextMode;
                                             if (root.previewTextMode)
                                                 root.loadText();
+                                            else
+                                                root.renderPreview();
                                         }
                                     }
 
-                                    Item {
-                                        Layout.fillWidth: true
-                                    }
-
-                                    TextButton {
+                                    IconButton {
                                         visible: root.previewOrd !== root.cursorOrd
-                                        label: "move cursor here"
-                                        implicitHeight: 20
+                                        icon: "cursor"
+                                        description: "Move cursor here"
+                                        implicitHeight: 24
                                         accentFill: true
                                         onClicked: root.setCursor(root.previewOrd)
                                     }
                                 }
                             }
 
-                            Rectangle {
+                            Item {
+                                id: paneDivider
+
                                 visible: root.previewOpen && root.activeBook !== null
-                                Layout.preferredWidth: 1
+                                Layout.preferredWidth: win.dividerW
+                                Layout.fillWidth: false
                                 Layout.fillHeight: true
-                                color: Qt.alpha(theme.accent, 0.3)
+                                Accessible.name: "Resize reader and chat"
+
+                                Rectangle {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    height: parent.height
+                                    width: 1
+                                    color: Qt.alpha(theme.accent, dividerDrag.containsMouse || dividerDrag.pressed ? 0.8 : 0.3)
+                                }
+
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 3
+                                    height: 32
+                                    radius: 1
+                                    color: theme.accent
+                                    visible: dividerDrag.containsMouse || dividerDrag.pressed
+                                }
+
+                                MouseArea {
+                                    id: dividerDrag
+
+                                    property real pressOffset: 0
+                                    property bool resized: false
+
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.SplitHCursor
+                                    onPressed: mouse => {
+                                        pressOffset = mapToItem(mainContainer, mouse.x, mouse.y).x - win.previewW;
+                                        resized = false;
+                                    }
+                                    onPositionChanged: mouse => {
+                                        if (!pressed)
+                                            return;
+                                        win.resizeReader(mapToItem(mainContainer, mouse.x, mouse.y).x - pressOffset);
+                                        resized = true;
+                                    }
+                                    onReleased: if (resized)
+                                        root.saveState()
+                                    onCanceled: if (resized)
+                                        root.saveState()
+                                    onDoubleClicked: {
+                                        root.readerSplit = 0;
+                                        root.saveState();
+                                    }
+                                }
                             }
 
                             ColumnLayout {
@@ -2475,10 +2910,9 @@ Scope {
                                 Layout.fillHeight: true
                                 spacing: 0
 
-                                // ---- active book + cursor scrubber ----
-                                // ---- book meta row (controls that remain) ----
                                 RowLayout {
-                                    visible: root.activeBook !== null
+                                    id: chatHeader
+
                                     Layout.fillWidth: true
                                     Layout.leftMargin: 8
                                     Layout.rightMargin: 8
@@ -2487,27 +2921,26 @@ Scope {
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: root.activeBook ? (((root.activeBook.author || "") !== "" ? root.activeBook.author + " \u00b7 " : "") + String(root.activeBook.format || "").toUpperCase() + (root.activeBook.domain ? " \u00b7 " + root.activeBook.domain : "")) : ""
+                                        text: root.activeBook ? (((root.activeBook.author || "") !== "" ? root.activeBook.author + " · " : "") + String(root.activeBook.format || "").toUpperCase() + (root.activeBook.domain ? " · " + root.activeBook.domain : "")) : ""
                                         color: theme.secondary
                                         font.family: root.fontName
                                         font.pixelSize: 10
                                         elide: Text.ElideRight
                                     }
 
-                                    TextButton {
-                                        label: "ingest"
-                                        icon: "plus"
-                                        plain: true
-                                        implicitHeight: 20
+                                    IconButton {
+                                        visible: !root.previewOpen || !root.activeBook
+                                        icon: "doc"
+                                        description: "Import a book"
                                         enabledState: root.connected && !root.asking && root.ingestId === 0
                                         onClicked: root.pickIngestFile()
                                     }
 
-                                    TextButton {
-                                        label: root.previewOpen ? "hide page" : "show page"
-                                        icon: root.previewOpen ? "down" : "up"
-                                        plain: true
-                                        implicitHeight: 20
+                                    IconButton {
+                                        visible: root.activeBook !== null
+                                        icon: "sidebar"
+                                        description: root.previewOpen ? "Hide reader" : "Show reader"
+                                        selected: root.previewOpen
                                         onClicked: {
                                             root.previewOpen = !root.previewOpen;
                                             root.saveState();
@@ -2516,13 +2949,200 @@ Scope {
                                         }
                                     }
 
-                                    TextButton {
-                                        label: "new chat"
-                                        icon: "chat"
-                                        plain: true
-                                        implicitHeight: 20
-                                        enabledState: !root.asking
-                                        onClicked: root.newSession()
+                                    IconButton {
+                                        visible: root.activeBook !== null
+                                        icon: "history"
+                                        description: "Chats for this book"
+                                        enabledState: root.canManageChats
+                                        selected: chatPicker.visible
+                                        onClicked: {
+                                            if (chatPicker.visible)
+                                                chatPicker.close();
+                                            else
+                                                chatPicker.open();
+                                        }
+                                    }
+
+                                    IconButton {
+                                        visible: root.activeBook !== null
+                                        icon: "plus"
+                                        description: "New chat"
+                                        enabledState: root.canManageChats
+                                        onClicked: {
+                                            chatPicker.close();
+                                            root.newSession();
+                                        }
+                                    }
+
+                                    Controls.Popup {
+                                        id: chatPicker
+
+                                        property int deleteTarget: 0
+                                        property string deleteTitle: ""
+
+                                        x: chatHeader.width - width
+                                        y: chatHeader.height + 5
+                                        width: Math.min(340, chatHeader.width)
+                                        padding: 8
+                                        focus: true
+                                        closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutside
+                                        onAboutToShow: root.refreshChatChoices()
+                                        onClosed: {
+                                            chatPicker.deleteTarget = 0;
+                                            if (root.open && !win.isClosing)
+                                                composer.forceActiveFocus();
+                                        }
+
+                                        Connections {
+                                            target: root
+                                            function onPendingBookIdChanged() {
+                                                if (root.pendingBookId !== 0)
+                                                    chatPicker.close();
+                                            }
+                                        }
+
+                                        background: Rectangle {
+                                            color: theme.bg_dark
+                                            border.color: Qt.alpha(theme.accent, 0.4)
+                                        }
+
+                                        contentItem: ColumnLayout {
+                                            spacing: 6
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: "Chats for this book"
+                                                color: theme.fg
+                                                font.family: root.fontName
+                                                font.pixelSize: 11
+                                                font.bold: true
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                visible: root.chatChoicesLoading || root.chatChoicesError !== "" || root.chatChoices.length === 0
+                                                text: root.chatChoicesLoading ? "Loading…" : (root.chatChoicesError || "No chats yet")
+                                                color: theme.secondary
+                                                font.family: root.fontName
+                                                font.pixelSize: 10
+                                                wrapMode: Text.Wrap
+                                            }
+
+                                            ListView {
+                                                id: chatList
+
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: Math.max(0, Math.min(240, count * 42 - 2))
+                                                visible: count > 0
+                                                clip: true
+                                                boundsBehavior: Flickable.StopAtBounds
+                                                spacing: 2
+                                                model: root.chatChoices
+                                                Controls.ScrollBar.vertical: Controls.ScrollBar {}
+
+                                                delegate: RowLayout {
+                                                    id: chatRow
+
+                                                    required property var modelData
+                                                    width: chatList.width
+                                                    height: 40
+                                                    spacing: 4
+
+                                                    Controls.ItemDelegate {
+                                                        id: choice
+
+                                                        readonly property var modelData: chatRow.modelData
+                                                        readonly property bool current: modelData.id === root.sessionId
+
+                                                        Layout.fillWidth: true
+                                                        implicitHeight: 40
+                                                        leftPadding: 8
+                                                        rightPadding: 12
+                                                        enabled: root.canManageChats && chatPicker.deleteTarget === 0
+                                                        onClicked: {
+                                                            chatPicker.close();
+                                                            root.selectSession(modelData.id);
+                                                        }
+
+                                                        background: Rectangle {
+                                                            color: Qt.alpha(theme.accent, choice.hovered ? 0.16 : (choice.current ? 0.09 : 0.03))
+                                                        }
+
+                                                        contentItem: Column {
+                                                            spacing: 2
+
+                                                            Text {
+                                                                width: parent.width
+                                                                text: root.userTurn(String(choice.modelData.title || ""), false).body.replace(/\s+/g, " ").trim() || "Untitled chat"
+                                                                textFormat: Text.PlainText
+                                                                color: choice.current ? theme.accent : theme.fg
+                                                                font.family: root.fontName
+                                                                font.pixelSize: 11
+                                                                elide: Text.ElideRight
+                                                            }
+
+                                                            Text {
+                                                                text: String(choice.modelData.created_at || "").slice(0, 16) + (choice.current ? " · current" : "")
+                                                                textFormat: Text.PlainText
+                                                                color: theme.secondary
+                                                                font.family: root.fontName
+                                                                font.pixelSize: 9
+                                                            }
+                                                        }
+                                                    }
+
+                                                    IconButton {
+                                                        icon: "trash"
+                                                        description: "Delete chat"
+                                                        enabledState: root.canManageChats
+                                                        selected: chatPicker.deleteTarget === chatRow.modelData.id
+                                                        onClicked: {
+                                                            chatPicker.deleteTarget = chatRow.modelData.id;
+                                                            chatPicker.deleteTitle = root.userTurn(String(chatRow.modelData.title || ""), false).body.replace(/\s+/g, " ").trim() || "Untitled chat";
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            ColumnLayout {
+                                                visible: chatPicker.deleteTarget !== 0
+                                                Layout.fillWidth: true
+                                                spacing: 5
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: "Delete “" + chatPicker.deleteTitle + "” and its messages?"
+                                                    textFormat: Text.PlainText
+                                                    color: theme.fg
+                                                    font.family: root.fontName
+                                                    font.pixelSize: 11
+                                                    wrapMode: Text.Wrap
+                                                    maximumLineCount: 3
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                RowLayout {
+                                                    Layout.alignment: Qt.AlignRight
+
+                                                    TextButton {
+                                                        label: "Cancel"
+                                                        onClicked: chatPicker.deleteTarget = 0
+                                                    }
+
+                                                    TextButton {
+                                                        label: "Delete chat"
+                                                        icon: "trash"
+                                                        accentFill: true
+                                                        enabledState: root.canManageChats
+                                                        onClicked: {
+                                                            var id = chatPicker.deleteTarget;
+                                                            chatPicker.deleteTarget = 0;
+                                                            root.deleteSession(id);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -2632,9 +3252,16 @@ Scope {
                                                             font.bold: true
                                                         }
 
+                                                        PassageQuote {
+                                                            visible: passage !== ""
+                                                            width: parent.width
+                                                            passage: String(msgItem.modelData.passage || "")
+                                                        }
+
                                                         Text {
                                                             width: parent.width
                                                             text: String(msgItem.modelData.body || "")
+                                                            textFormat: Text.PlainText
                                                             color: theme.fg
                                                             font.family: root.fontName
                                                             font.pixelSize: 12
@@ -2646,6 +3273,8 @@ Scope {
 
                                                     // history turn (rendered text from the ledger)
                                                     Column {
+                                                        id: historyCol
+
                                                         visible: msgItem.modelData.kind === "history"
                                                         width: parent.width
                                                         spacing: 4
@@ -2658,33 +3287,18 @@ Scope {
                                                             font.bold: true
                                                         }
 
-                                                        Text {
+                                                        TutorMarkdown {
                                                             width: parent.width
-                                                            text: root.mdToHtml(String(msgItem.modelData.body || ""), true)
-                                                            textFormat: Text.RichText
-                                                            onLinkActivated: link => Qt.openUrlExternally(link)
-                                                            color: theme.fg_light
-                                                            font.family: root.fontName
-                                                            font.pixelSize: 12
-                                                            lineHeightMode: Text.ProportionalHeight
-                                                            lineHeight: 1.35
-                                                            wrapMode: Text.Wrap
+                                                            text: root.historyAnswer(msgItem.modelData.body)
                                                         }
 
-                                                        Flow {
-                                                            width: parent.width
-                                                            spacing: 4
-                                                            visible: msgItem.modelData.kind === "history"
+                                                        Repeater {
+                                                            model: msgItem.modelData.kind === "history" ? root.historyCitations(msgItem.modelData.body, msgItem.modelData.citations) : []
 
-                                                            Repeater {
-                                                                model: root.historyCitations(String(msgItem.modelData.body || ""))
-
-                                                                delegate: Chip {
-                                                                    required property var modelData
-                                                                    label: String(modelData.label || "")
-                                                                    quote: modelData.quote || ""
-                                                                    onClicked: root.jumpToLabel(modelData.label, modelData.quote || "")
-                                                                }
+                                                            delegate: ReferenceCard {
+                                                                required property var modelData
+                                                                width: historyCol.width
+                                                                citation: modelData
                                                             }
                                                         }
 
@@ -2797,17 +3411,11 @@ Scope {
                                                                 color: theme.tertiary
                                                             }
 
-                                                            Text {
+                                                            TutorMarkdown {
                                                                 width: parent.width - 13
-                                                                text: "Beyond your page: " + root.mdToHtml(String(liveCol.hint.signpost || ""), false)
-                                                                textFormat: Text.RichText
-                                                                onLinkActivated: link => Qt.openUrlExternally(link)
+                                                                text: root.markdownForDisplay("**Beyond your page**\n\n" + String(liveCol.hint.signpost || ""))
                                                                 color: theme.fg_light
-                                                                font.family: root.fontName
-                                                                font.pixelSize: 10
-                                                                lineHeightMode: Text.ProportionalHeight
-                                                                lineHeight: 1.3
-                                                                wrapMode: Text.Wrap
+                                                                font.pixelSize: 12
                                                             }
                                                         }
 
@@ -2827,10 +3435,12 @@ Scope {
                                                             model: liveCol.hint.steps || []
 
                                                             delegate: Column {
+                                                                id: answerStep
+
                                                                 required property var modelData
                                                                 required property int index
-                                                                width: parent.width
-                                                                spacing: 3
+                                                                width: liveCol.width
+                                                                spacing: 7
 
                                                                 Row {
                                                                     width: parent.width
@@ -2844,34 +3454,20 @@ Scope {
                                                                         font.bold: true
                                                                     }
 
-                                                                    Text {
+                                                                    TutorMarkdown {
                                                                         width: parent.width - 24
-                                                                        text: root.mdToHtml(String(modelData.text || ""), false)
-                                                                        textFormat: Text.RichText
-                                                                        onLinkActivated: link => Qt.openUrlExternally(link)
-                                                                        color: theme.fg
-                                                                        font.family: root.fontName
-                                                                        font.pixelSize: 12
-                                                                        lineHeightMode: Text.ProportionalHeight
-                                                                        lineHeight: 1.35
-                                                                        wrapMode: Text.Wrap
+                                                                        text: root.markdownForDisplay(modelData.text)
                                                                     }
                                                                 }
 
-                                                                Flow {
-                                                                    x: 24
-                                                                    width: parent.width - 24
-                                                                    spacing: 4
+                                                                Repeater {
+                                                                    model: modelData.citations || []
 
-                                                                    Repeater {
-                                                                        model: modelData.citations || []
-
-                                                                        delegate: Chip {
-                                                                            required property var modelData
-                                                                            label: String(modelData.label || "")
-                                                                            quote: modelData.quote || ""
-                                                                            onClicked: root.jumpToLabel(modelData.label, modelData.quote || "")
-                                                                        }
+                                                                    delegate: ReferenceCard {
+                                                                        required property var modelData
+                                                                        x: 24
+                                                                        width: answerStep.width - 24
+                                                                        citation: modelData
                                                                     }
                                                                 }
                                                             }
@@ -2906,17 +3502,9 @@ Scope {
                                                                     font.bold: true
                                                                 }
 
-                                                                Text {
+                                                                TutorMarkdown {
                                                                     width: parent.width
-                                                                    text: root.mdToHtml(String(liveCol.hint.checkpoint_question || ""), false)
-                                                                    textFormat: Text.RichText
-                                                                    onLinkActivated: link => Qt.openUrlExternally(link)
-                                                                    color: theme.fg
-                                                                    font.family: root.fontName
-                                                                    font.pixelSize: 12
-                                                                    lineHeightMode: Text.ProportionalHeight
-                                                                    lineHeight: 1.35
-                                                                    wrapMode: Text.Wrap
+                                                                    text: root.markdownForDisplay(liveCol.hint.checkpoint_question)
                                                                 }
                                                             }
                                                         }
@@ -3103,63 +3691,6 @@ Scope {
                                     }
                                 }
 
-                                // ---- captured passage chip ----
-                                Rectangle {
-                                    visible: root.pendingSelection !== ""
-                                    Layout.fillWidth: true
-                                    Layout.leftMargin: 8
-                                    Layout.rightMargin: 8
-                                    Layout.topMargin: 2
-                                    implicitHeight: 24
-                                    radius: 0
-                                    color: Qt.alpha(theme.accent, 0.08)
-                                    border.width: 1
-                                    border.color: Qt.alpha(theme.accent, 0.35)
-
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 8
-                                        anchors.rightMargin: 4
-                                        spacing: 7
-
-                                        Text {
-                                            text: "passage"
-                                            color: theme.accent
-                                            font.family: root.fontName
-                                            font.pixelSize: 9
-                                            font.bold: true
-                                        }
-
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: root.pendingSelection.replace(/\s+/g, " ")
-                                            color: theme.fg_light
-                                            font.family: root.fontName
-                                            font.pixelSize: 10
-                                            elide: Text.ElideRight
-                                        }
-
-                                        Item {
-                                            implicitWidth: 18
-                                            implicitHeight: 18
-
-                                            AposIcon {
-                                                anchors.centerIn: parent
-                                                name: "close"
-                                                width: 11
-                                                height: 11
-                                                color: theme.fg_light
-                                            }
-
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: root.pendingSelection = ""
-                                            }
-                                        }
-                                    }
-                                }
-
                                 // ---- composer ----
                                 ColumnLayout {
                                     Layout.fillWidth: true
@@ -3169,61 +3700,93 @@ Scope {
                                     Layout.bottomMargin: 8
                                     spacing: 5
 
-                                    Controls.ScrollView {
+                                    Rectangle {
                                         Layout.fillWidth: true
-                                        Layout.preferredHeight: 54
+                                        implicitHeight: composerContent.implicitHeight + 2
+                                        color: Qt.alpha(theme.accent, composer.activeFocus ? 0.085 : 0.025)
+                                        border.width: 1
+                                        border.color: Qt.alpha(theme.accent, composer.activeFocus ? 0.75 : 0.3)
 
-                                        Controls.TextArea {
-                                            id: composer
+                                        ColumnLayout {
+                                            id: composerContent
 
-                                            enabled: root.activeBook !== null
-                                            selectByMouse: true
-                                            wrapMode: TextEdit.Wrap
-                                            textFormat: TextEdit.PlainText
-                                            placeholderText: root.pendingCheckpoint ? "Answer the checkpoint above…" : "Ask about the book…"
-                                            placeholderTextColor: Qt.alpha(theme.fg, 0.5)
-                                            color: theme.fg
-                                            selectionColor: theme.accent
-                                            selectedTextColor: theme.bg
-                                            font.family: root.fontName
-                                            font.pixelSize: 12
-                                            leftPadding: 8
-                                            rightPadding: 8
-                                            topPadding: 6
-                                            bottomPadding: 6
+                                            anchors.fill: parent
+                                            anchors.margins: 1
+                                            spacing: 0
 
-                                            background: Rectangle {
-                                                color: Qt.alpha(theme.accent, composer.activeFocus ? 0.085 : 0.025)
-                                                border.width: 1
-                                                border.color: Qt.alpha(theme.accent, composer.activeFocus ? 0.75 : 0.3)
-                                                radius: 0
+                                            PassageQuote {
+                                                Layout.fillWidth: true
+                                                visible: root.pendingSelection !== ""
+                                                passage: root.pendingSelection
+                                                removable: true
+                                                onRemoveRequested: {
+                                                    root.pendingSelection = "";
+                                                    composer.forceActiveFocus();
+                                                }
+                                            }
 
-                                                Behavior on border.color {
-                                                    ColorAnimation {
-                                                        duration: 120
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 4
+
+                                                Controls.ScrollView {
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 54
+
+                                                    Controls.TextArea {
+                                                        id: composer
+
+                                                        enabled: root.activeBook !== null
+                                                        selectByMouse: true
+                                                        wrapMode: TextEdit.Wrap
+                                                        textFormat: TextEdit.PlainText
+                                                        placeholderText: root.pendingSelection !== "" ? "Ask about this passage…" : (root.pendingCheckpoint ? "Answer the checkpoint above…" : "Ask about the book…")
+                                                        placeholderTextColor: Qt.alpha(theme.fg, 0.5)
+                                                        color: theme.fg
+                                                        selectionColor: theme.accent
+                                                        selectedTextColor: theme.bg
+                                                        font.family: root.fontName
+                                                        font.pixelSize: 12
+                                                        leftPadding: 8
+                                                        rightPadding: 8
+                                                        topPadding: 6
+                                                        bottomPadding: 6
+
+                                                        background: null
+
+                                                        onTextChanged: root.maybeWarmForIntent(text)
+
+                                                        Keys.onReturnPressed: event => {
+                                                            if (!(event.modifiers & Qt.ShiftModifier)) {
+                                                                root.sendComposed();
+                                                                event.accepted = true;
+                                                            }
+                                                        }
+                                                        Keys.onEnterPressed: event => {
+                                                            if (!(event.modifiers & Qt.ShiftModifier)) {
+                                                                root.sendComposed();
+                                                                event.accepted = true;
+                                                            }
+                                                        }
+                                                        Keys.onEscapePressed: {
+                                                            if (root.pendingSelection !== "")
+                                                                root.pendingSelection = "";
+                                                            else
+                                                                win.closePopup();
+                                                        }
                                                     }
                                                 }
-                                            }
 
-                                            onTextChanged: root.maybeWarmForIntent(text)
-
-                                            Keys.onReturnPressed: event => {
-                                                if (!(event.modifiers & Qt.ShiftModifier)) {
-                                                    root.sendComposed();
-                                                    event.accepted = true;
+                                                TextButton {
+                                                    Layout.alignment: Qt.AlignBottom
+                                                    Layout.rightMargin: 5
+                                                    Layout.bottomMargin: 5
+                                                    label: root.asking ? "Asking…" : "Ask"
+                                                    trailingIcon: root.asking ? "" : "send"
+                                                    accentFill: true
+                                                    enabledState: root.canManageChats && (composer.text.trim() !== "" || root.pendingSelection !== "")
+                                                    onClicked: root.sendComposed()
                                                 }
-                                            }
-                                            Keys.onEnterPressed: event => {
-                                                if (!(event.modifiers & Qt.ShiftModifier)) {
-                                                    root.sendComposed();
-                                                    event.accepted = true;
-                                                }
-                                            }
-                                            Keys.onEscapePressed: {
-                                                if (root.pendingSelection !== "")
-                                                    root.pendingSelection = "";
-                                                else
-                                                    win.closePopup();
                                             }
                                         }
                                     }
@@ -3233,29 +3796,15 @@ Scope {
                                         spacing: 7
 
                                         TextButton {
-                                            label: "ask about highlighted passage"
+                                            label: "Attach highlighted passage"
                                             icon: "passage"
                                             plain: true
                                             implicitHeight: 24
-                                            enabledState: !root.asking
+                                            enabledState: root.activeBook !== null && !root.asking
                                             onClicked: {
-                                                root.captureSelection(false);
+                                                root.captureSelection();
                                                 composer.forceActiveFocus();
                                             }
-                                        }
-
-                                        Item {
-                                            Layout.fillWidth: true
-                                        }
-
-                                        TextButton {
-                                            label: root.asking ? "asking…" : "Ask"
-                                            trailingIcon: root.asking ? "" : "send"
-                                            implicitWidth: 74
-                                            implicitHeight: 24
-                                            accentFill: true
-                                            enabledState: !root.asking && root.activeBook !== null && (composer.text.trim() !== "" || root.pendingSelection !== "")
-                                            onClicked: root.sendComposed()
                                         }
                                     }
                                 }
@@ -3285,10 +3834,10 @@ Scope {
     // horizon. This mirrors what the backend may actually send.
     function epubPreviewHtml(result) {
         var blocks = result.blocks || [];
-        var fgHex = root.hexColor(theme.fg);
-        var dimHex = root.hexColor(theme.fg_light);
-        var secondaryHex = root.hexColor(theme.secondary);
-        var hiBg = root.mixHex(theme.bg, theme.accent, 0.18);
+        var fgHex = root.hexColor(root.readerInk);
+        var dimHex = root.hexColor(root.readerMuted);
+        var secondaryHex = root.hexColor(root.readerSecondary);
+        var hiBg = root.mixHex(root.readerPaper, theme.accent, 0.28);
         var parts = [];
         var lastHeading = null;
         var anyReadable = false;
@@ -3307,7 +3856,7 @@ Scope {
             }
             var text = String(b.text || "").replace(/([^\n])\n(?!\n)/g, "$1 ").replace(/\n{3,}/g, "\n\n").trim();
             text = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-            var cited = !locked && root.highlightChunks[b.chunk_id];
+            var cited = !locked && (root.highlightChunks[b.chunk_id] || root.focusQuoteChunk === b.chunk_id);
             if (cited)
                 parts.push('<span style="background-color:' + hiBg + '"><font color="' + fgHex + '">' + text + "</font></span>");
             else
@@ -3327,66 +3876,57 @@ Scope {
         return "#" + h(c.r) + h(c.g) + h(c.b);
     }
 
-    // Minimal markdown subset -> Qt rich text: bold, italic, code (accent),
-    // links, headings, bullets, > quotes; history citation lines and
-    // Check yourself / Signpost prefixes get tonal treatments.
-    function mdToHtml(md, isHistory) {
-        var accentHex = root.hexColor(theme.accent);
-        var secondaryHex = root.hexColor(theme.secondary);
-        var outLines = [];
-        var rawLines = String(md || "").split("\n");
-        for (var li = 0; li < rawLines.length; li++) {
-            var line = rawLines[li].replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-            var trimmed = line.trim();
-            if (isHistory && /^\s*\[[^\]]*·\s*"/.test(trimmed)) {
-                if (!root.isPdfBook())
-                    line = line.replace(/^(\s*)\[p\.\s+/i, "$1[");
-                outLines.push('<font color="' + secondaryHex + '">' + line + "</font>");
-                continue;
+    function markdownForDisplay(value) {
+        var lines = String(value || "").replace(/\r\n?/g, "\n").split("\n");
+        var fence = "";
+        return lines.map(line => {
+            var marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+            if (fence) {
+                if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && marker[2].trim() === "")
+                    fence = "";
+                return line;
             }
-            if (trimmed.startsWith("&gt;")) {
-                outLines.push("<i>" + trimmed.slice(4).trim() + "</i>");
-                continue;
+            if (marker && (marker[1][0] !== "`" || !marker[2].includes("`"))) {
+                fence = marker[1];
+                return line;
             }
-            var hm = trimmed.match(/^#{1,3}\s+(.*)$/);
-            if (hm) {
-                outLines.push("<b>" + hm[1] + "</b>");
-                continue;
+            // Keep code spans intact. Disable embedded HTML and images in prose.
+            var parts = line.split(/(`+)/);
+            var output = "";
+            for (var i = 0; i < parts.length; i++) {
+                var escapes = i % 2 ? parts[i - 1].match(/\\+$/) : null;
+                if (i % 2 && (!escapes || escapes[0].length % 2 === 0)) {
+                    var close = i + 2;
+                    while (close < parts.length && parts[close] !== parts[i])
+                        close += 2;
+                    if (close < parts.length) {
+                        output += parts.slice(i, close + 1).join("");
+                        i = close;
+                        continue;
+                    }
+                }
+                output += parts[i].replace(/</g, "&lt;").replace(/!\[/g, "&#33;[");
             }
-            if (trimmed.startsWith("- ") || trimmed.startsWith("* "))
-                line = line.replace(/^(\s*)- /, "$1\u2022 ").replace(/^(\s*)\* /, "$1\u2022 ");
-            if (isHistory && trimmed.startsWith("Check yourself:"))
-                line = line.replace("Check yourself:", "<b>Check yourself:</b>");
-            if (isHistory && trimmed.startsWith("Signpost:"))
-                line = "<i>" + line + "</i>";
-            var codes = [];
-            line = line.replace(/`([^`]+)`/g, function (m, c) {
-                codes.push(c);
-                return "\uE000" + (codes.length - 1) + "\uE001";
-            });
-            line = line.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2">$1</a>');
-            line = line.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
-            line = line.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>");
-            line = line.replace(/(^|[^_\w])_([^_\n]+)_/g, "$1<i>$2</i>");
-            line = line.replace(/\uE000(\d+)\uE001/g, function (m, idx) {
-                return '<font color="' + accentHex + '">' + codes[parseInt(idx)] + "</font>";
-            });
-            outLines.push(line);
-        }
-        return outLines.join("<br/>");
+            return output;
+        }).join("\n");
     }
 
-    function historyCitations(body) {
+    function historyAnswer(body) {
+        var lines = String(body || "").split("\n");
+        return root.markdownForDisplay(lines.filter(line => !/^ {3}\[.+?\s·\s".*"\]\s*$/.test(line)).map(line => line.replace(/^Check yourself:/, "**Check yourself**").replace(/^Signpost:/, "**Beyond your page**")).join("\n"));
+    }
+
+    function historyCitations(body, citations) {
+        if (Array.isArray(citations) && citations.length > 0)
+            return citations;
         var out = [];
-        var re = /\[(.+?)\s*·\s*"([^"]*)"\]/g;
-        var m;
-        var guard = 0;
-        while ((m = re.exec(body)) !== null && guard++ < 24) {
+        var re = /^ {3}\[(.+?)\s·\s"(.*)"\]\s*$/gm;
+        var match;
+        while ((match = re.exec(body)) !== null)
             out.push({
-                "label": m[1].trim(),
-                "quote": m[2] || ""
+                "label": match[1].trim(),
+                "quote": match[2]
             });
-        }
         return out;
     }
 }

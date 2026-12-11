@@ -77,6 +77,8 @@ apos-book rpc daemon.status '{}'         # or talk to the daemon directly
 
 The daemon (`apos-book serve`, a systemd user service) listens on `$XDG_RUNTIME_DIR/apostrophe-tutor.sock` (0600) with the legacy `apos-book.sock` alias, speaks newline-delimited JSON-RPC (`chat.ask` with `"stream": true` emits progress and token events first), and loads models lazily. The CLI reloads CPU sessions per invocation, so interactive use belongs on the daemon.
 
+Open Library with **Super+L**, select a book, and choose **Converse** to open it in the Tutor drawer (**Super+N**). The daemon watches `~/Documents/Library` recursively and indexes supported books on the CPU in the background. Preloaded books enter the Tutor’s tab bar when opened for conversation. The saved embeddings are reused, and moving a book with the same contents preserves its chats. Set `APOS_BOOK_LIBRARY_DIR` to watch a different directory.
+
 ```sh
 cargo test --features book-tutor
 APOS_BOOK_TEST_PDF=~/book.pdf cargo test --features book-tutor -- --ignored real_book

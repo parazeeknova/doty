@@ -186,7 +186,7 @@ mod tests {
     fn master_memory_renders_state() {
         let store = Store::open_in_memory().unwrap();
         let book_id = store
-            .upsert_book("Some Book", "Author", "pdf", "/x.pdf", "hash1")
+            .upsert_book("Some Book", "Author", "pdf", "/x.pdf", "hash1", true)
             .unwrap();
         store
             .set_pref("hint_granularity", "small_steps", "explicit")

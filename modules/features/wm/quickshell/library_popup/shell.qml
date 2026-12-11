@@ -81,6 +81,7 @@ PanelWindow {
         return raw ? parseInt(raw) : -1;
     }
     property bool autoOpened: false
+    property string converseError: ""
 
     screen: Quickshell.screens.find(candidate => candidate.name === launchScreen) ?? Quickshell.screens[0]
     // Constant surface size: the card grows/shrinks inside the window
@@ -160,6 +161,26 @@ PanelWindow {
     function refresh() {
         if (!scanProc.running)
             scanProc.running = true;
+    }
+
+    function converse(book) {
+        if (!book?.path || converseProc.running)
+            return;
+        popup.converseError = "";
+        var script = ['call_tutor() { quickshell -c apos_popup ipc call apos_popup converse "$1" >/dev/null 2>&1; }', 'call_tutor "$1" && exit 0', 'quickshell --no-duplicate --daemonize --config apos_popup >/dev/null 2>&1 || true', 'for i in $(seq 1 40); do call_tutor "$1" && exit 0; sleep 0.2; done', 'exit 1'].join("\n");
+        converseProc.command = ["sh", "-c", script, "sh", book.path];
+        converseProc.running = true;
+    }
+
+    Process {
+        id: converseProc
+
+        onExited: code => {
+            if (code === 0)
+                popup.closePopup();
+            else
+                popup.converseError = "Could not open Book Tutor";
+        }
     }
 
     function filteredBooks() {
@@ -958,6 +979,9 @@ PanelWindow {
                 anchors.fill: parent
                 themeObj: systemTheme
                 categories: popup.categories
+                converseBusy: converseProc.running
+                converseError: popup.converseError
+                onConverseRequested: book => popup.converse(book)
                 onReadRequested: book => Quickshell.execDetached(["xdg-open", book.path])
                 onFavToggled: book => {
                     favProc.command = popup.helperCommand(["fav", book.path, book.favorite ? "1" : "0"]);
@@ -968,6 +992,7 @@ PanelWindow {
                     moveProc.running = true;
                 }
                 onClosed: {
+                    popup.converseError = "";
                     restoreTimer.restart();
                     if (popup.pendingClose) {
                         popup.pendingClose = false;

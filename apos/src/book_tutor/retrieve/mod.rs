@@ -271,7 +271,7 @@ mod tests {
     fn fixture() -> (Store, i64) {
         let store = Store::open_in_memory().unwrap();
         let book_id = store
-            .upsert_book("Fixture", "A", "pdf", "/f.pdf", "h1")
+            .upsert_book("Fixture", "A", "pdf", "/f.pdf", "h1", true)
             .unwrap();
         let drafts = vec![
             ChunkDraft {
