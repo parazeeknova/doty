@@ -212,9 +212,25 @@ impl App {
                 confidence,
             )
         };
-        // Strict abstention: weak retrieval must not reach the LLM.
-        let abstained = runtime_override != Some("extractive")
-            && confidence.is_none_or(|c| c < abstain_threshold);
+        let extractive_requested = runtime_override == Some("extractive")
+            || self.cfg.runtime == super::RuntimeChoice::Extractive;
+        // The reranker estimates relevance. For template hints, also require
+        // enough of the requested topic to be visible in an actual passage.
+        let recall_terms: Vec<_> = retrieve::tokenize_query(question)
+            .into_iter()
+            .filter(|term| !matches!(term.as_str(), "hint" | "give" | "many" | "must" | "please"))
+            .collect();
+        let recall_source = readable.iter().find(|chunk| {
+            let text = format!("{} {}", chunk.heading_path, chunk.text).to_lowercase();
+            let matches = recall_terms
+                .iter()
+                .filter(|term| text.contains(term.as_str()))
+                .count();
+            !recall_terms.is_empty() && matches * 5 >= recall_terms.len() * 3
+        });
+        let abstained = !extractive_requested
+            && (confidence.is_none_or(|c| c < abstain_threshold)
+                || (level <= 1 && recall_source.is_none()));
 
         let signpost = if phase1.domain == "literature" {
             None
@@ -258,10 +274,10 @@ impl App {
             });
         }
 
-        let extractive_requested = runtime_override == Some("extractive")
-            || self.cfg.runtime == super::RuntimeChoice::Extractive;
-        if !extractive_requested && level <= 1 {
-            let evidence = &readable[0];
+        if !extractive_requested
+            && level <= 1
+            && let Some(evidence) = recall_source
+        {
             let location = if phase1.is_pdf {
                 format!("p. {}", evidence.label)
             } else {
