@@ -801,23 +801,38 @@ PanelWindow {
 
                     Column {
                         anchors.centerIn: parent
+                        width: 280
                         visible: popup.loaded && popup.placed.length === 0
-                        spacing: 6
+                        spacing: 10
 
                         Text {
-                            text: popup.query.trim() !== "" ? "No matches" : "No books here yet"
-                            color: systemTheme.fg
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            text: "󰍉"
+                            color: systemTheme.accent
+                            opacity: 0.85
                             font.family: popup.fontFamily
-                            font.pixelSize: 14
+                            font.pixelSize: 20
                         }
 
                         Text {
-                            width: 330
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            text: popup.query.trim() !== "" ? "No matches" : "No books here yet"
+                            color: systemTheme.fg
+                            font.family: popup.fontFamily
+                            font.pixelSize: 13
+                            font.bold: true
+                        }
+
+                        Text {
+                            width: parent.width
                             horizontalAlignment: Text.AlignHCenter
                             text: popup.query.trim() !== "" ? "Nothing matches \"" + popup.query.trim() + "\"" : "Drop PDFs or EPUBs into " + popup.libraryDirShort + ": folders become shelf categories"
                             color: systemTheme.fg_light
                             font.family: popup.fontFamily
                             font.pixelSize: 11
+                            lineHeight: 1.35
                             wrapMode: Text.Wrap
                         }
                     }
