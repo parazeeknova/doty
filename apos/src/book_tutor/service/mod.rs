@@ -119,7 +119,7 @@ impl AppConfig {
                         .and_then(serde_json::Value::as_u64)
                 })
                 .unwrap_or(300),
-            cpu_idle_secs: parse_u64("APOS_BOOK_CPU_IDLE_SECS", 600),
+            cpu_idle_secs: parse_u64("APOS_BOOK_CPU_IDLE_SECS", 240),
             pdfium_lib: std::env::var_os("APOS_BOOK_PDFIUM_LIB").map(PathBuf::from),
             llama_server_bin: std::env::var_os("APOS_BOOK_LLAMA_SERVER").map(PathBuf::from),
             llama_cuda: env("APOS_BOOK_LLAMA_CUDA")
@@ -390,12 +390,16 @@ impl App {
             }
         }
         if self.cfg.cpu_idle_secs > 0
-            && now.duration_since(*self.cpu_last_used.lock().unwrap_or_else(|e| e.into_inner()))
-                > Duration::from_secs(self.cfg.cpu_idle_secs)
+            && now.saturating_duration_since(
+                *self.cpu_last_used.lock().unwrap_or_else(|e| e.into_inner()),
+            ) > Duration::from_secs(self.cfg.cpu_idle_secs)
         {
             *self.embedder.lock().unwrap_or_else(|e| e.into_inner()) = None;
             *self.reranker.lock().unwrap_or_else(|e| e.into_inner()) = None;
             *self.guard.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            if let Ok(mut router) = self.router_runtime.try_lock() {
+                *router = None;
+            }
         }
     }
 

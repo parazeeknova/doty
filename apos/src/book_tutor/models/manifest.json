@@ -1,0 +1,142 @@
+[
+  {
+    "name": "embed",
+    "remote_base": "https://huggingface.co/onnx-community/embeddinggemma-300m-ONNX/resolve/5090578d9565bb06545b4552f76e6bc2c93e4a66",
+    "files": [
+      [
+        "onnx/model_quantized.onnx",
+        {
+          "local": "embed.onnx",
+          "size": 567874,
+          "sha256": "172efde319fe1542dc41f31be6154910b05b78f7a861c265c4600eec906bd6d8"
+        }
+      ],
+      [
+        "onnx/model_quantized.onnx_data",
+        {
+          "local": "embed.onnx_data",
+          "size": 308890624,
+          "sha256": "705626e28e4c23c82ade34566b4197d97f534c12275fa406dfb71e9937d388c0"
+        }
+      ],
+      [
+        "tokenizer.json",
+        {
+          "local": "embed-tokenizer.json",
+          "size": 20323312,
+          "sha256": "4dda02faaf32bc91031dc8c88457ac272b00c1016cc679757d1c441b248b9c47"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "rerank",
+    "remote_base": "https://huggingface.co/cross-encoder/ettin-reranker-68m-v1/resolve/d166fa88ddde3c42bc3ee92f7df476d941c8204a",
+    "files": [
+      [
+        "onnx/model_quint8_avx2.onnx",
+        {
+          "local": "rerank.onnx",
+          "size": 69276379,
+          "sha256": "32972293b8c229a906129aee4feb08fee3df993f9e5ed247179c94bcbbaae06a"
+        }
+      ],
+      [
+        "tokenizer.json",
+        {
+          "local": "rerank-tokenizer.json",
+          "size": 3583327,
+          "sha256": "28c5e078e4c52aa37cf0e6de1a212878f3dbd58dd1c70466298efe0b6b86db35"
+        }
+      ],
+      [
+        "2_Dense/model.safetensors",
+        {
+          "local": "rerank-head2.safetensors",
+          "size": 1048664,
+          "sha256": "ee9b8a9186fffb05cea0cd73e2ccfc8a4bf641c075d8f304e5c4e4f5fe0716d0"
+        }
+      ],
+      [
+        "3_LayerNorm/model.safetensors",
+        {
+          "local": "rerank-head3.safetensors",
+          "size": 4248,
+          "sha256": "3906f4be69408f4f370c7bfdc2de6ef825d4d1f4da4f01221d831336c0e3a91a"
+        }
+      ],
+      [
+        "4_Dense/model.safetensors",
+        {
+          "local": "rerank-head4.safetensors",
+          "size": 2196,
+          "sha256": "1a391820f020c8fc3efb1da894e1719cfdfb8a6c73d214f34f5b1802bac8b9dd"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "guard",
+    "remote_base": "https://huggingface.co/Horizon-Labs/hallucination-guard-base/resolve/f2b5fe364a78f7d4f171c08a534e998f98dc966f",
+    "files": [
+      [
+        "onnx/model_quantized.onnx",
+        {
+          "local": "guard.onnx",
+          "size": 641125912,
+          "sha256": "d8c3405cf752f5a92347929cbacaf638195bcb641fb2f8aabbe10a7c5f55874f"
+        }
+      ],
+      [
+        "tokenizer.json",
+        {
+          "local": "guard-tokenizer.json",
+          "size": 34363287,
+          "sha256": "6b99d3bf966298a637beb18cdd0ff760c73cc6e77bf5d354fd1ce14dd164f0ff"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "tutor",
+    "remote_base": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523",
+    "files": [
+      [
+        "Qwen3.5-4B-Q4_K_M.gguf",
+        {
+          "local": "tutor-qwen3.5-4b-q4_k_m.gguf",
+          "size": 2740937888,
+          "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "router",
+    "remote_base": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+    "files": [
+      [
+        "Qwen3.5-0.8B-Q4_K_M.gguf",
+        {
+          "local": "router-qwen3.5-0.8b-q4_k_m.gguf",
+          "size": 532517120,
+          "sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517"
+        }
+      ]
+    ]
+  },
+  {
+    "name": "vision",
+    "remote_base": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523",
+    "files": [
+      [
+        "mmproj-BF16.gguf",
+        {
+          "local": "vision-mmproj.gguf",
+          "size": 675569344,
+          "sha256": "302b92d565080b9cc0281186979ae75a7429ec23d14f6f7607a035539b21f3a6"
+        }
+      ]
+    ]
+  }
+]

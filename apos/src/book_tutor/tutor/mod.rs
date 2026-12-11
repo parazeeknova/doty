@@ -319,6 +319,9 @@ impl MistralVisionRuntime {
     }
 }
 
+const LLAMA_CONTEXT: usize = 8192;
+const LLAMA_RESPONSE_RESERVE: usize = 1500;
+
 pub struct LlamaServerRuntime {
     models_dir: PathBuf,
     server_bin: PathBuf,
@@ -360,6 +363,40 @@ impl LlamaServerRuntime {
         self
     }
 
+    fn check_prompt_size(&self, messages: &Value) -> Result<()> {
+        let request = json!({
+            "messages": messages,
+            "chat_template_kwargs": {"enable_thinking": false},
+        })
+        .to_string();
+        let (status, response) =
+            http_request("POST", self.port, "/apply-template", Some(&request), 10)?;
+        ensure!(
+            status == 200,
+            "llama-server rejected the chat template (HTTP {status})"
+        );
+        let response: Value = serde_json::from_str(&response)?;
+        let prompt = response["prompt"]
+            .as_str()
+            .ok_or_else(|| anyhow!("missing formatted prompt"))?;
+        let request = json!({"content": prompt, "add_special": true}).to_string();
+        let (status, response) = http_request("POST", self.port, "/tokenize", Some(&request), 10)?;
+        ensure!(
+            status == 200,
+            "llama-server tokenizer returned HTTP {status}"
+        );
+        let response: Value = serde_json::from_str(&response)?;
+        let count = response["tokens"]
+            .as_array()
+            .ok_or_else(|| anyhow!("missing prompt token IDs"))?
+            .len();
+        ensure!(
+            count <= LLAMA_CONTEXT - LLAMA_RESPONSE_RESERVE,
+            "formatted prompt exceeds the local context budget"
+        );
+        Ok(())
+    }
+
     fn binary_exists(&self) -> bool {
         let bin = &self.server_bin;
         if bin.components().count() > 1 {
@@ -388,11 +425,22 @@ impl LlamaServerRuntime {
             "llama-server binary '{}' not found (install llama-cpp, set APOS_BOOK_LLAMA_SERVER, or use runtime=extractive)",
             self.server_bin.display()
         );
-        let paths = crate::book_tutor::models::install(&self.models_dir, self.stage)?;
-        let model = paths
-            .first()
-            .ok_or_else(|| anyhow!("tutor model missing after install"))?
-            .clone();
+        let configured_model = (self.stage == "tutor")
+            .then(|| std::env::var_os("APOS_BOOK_TUTOR_GGUF"))
+            .flatten()
+            .map(PathBuf::from);
+        let model = if let Some(path) = configured_model {
+            ensure!(
+                path.is_absolute() && path.is_file(),
+                "APOS_BOOK_TUTOR_GGUF must point to a local GGUF file"
+            );
+            path
+        } else {
+            crate::book_tutor::models::install(&self.models_dir, self.stage)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| anyhow!("model stage is empty"))?
+        };
         let mut spawn_args: Vec<String> = vec![
             "-m".into(),
             model.to_string_lossy().into_owned(),
@@ -401,12 +449,7 @@ impl LlamaServerRuntime {
             "--port".into(),
             self.port.to_string(),
             "-c".into(),
-            if self.stage == "router" {
-                "8192"
-            } else {
-                "16384"
-            }
-            .into(),
+            LLAMA_CONTEXT.to_string(),
             "--n-gpu-layers".into(),
             if self.gpu { "99" } else { "0" }.into(),
             "-np".into(),
@@ -476,14 +519,16 @@ impl TutorRuntime for LlamaServerRuntime {
 
     fn generate(&self, req: &GenRequest) -> Result<String> {
         self.ensure_started()?;
+        let messages = json!([
+            {"role": "system", "content": req.system},
+            {"role": "user", "content": req.user},
+        ]);
+        self.check_prompt_size(&messages)?;
         let body = json!({
             "model": "apos-book",
             "temperature": req.temperature,
-            "max_tokens": 2400,
-            "messages": [
-                {"role": "system", "content": req.system},
-                {"role": "user", "content": req.user},
-            ],
+            "max_tokens": LLAMA_RESPONSE_RESERVE,
+            "messages": messages,
             // Qwen3.5 thinks by default and would spend the whole budget
             // in reasoning_content; the grammar-constrained answer must
             // land directly in content.
@@ -514,15 +559,17 @@ impl TutorRuntime for LlamaServerRuntime {
         on_token: &(dyn Fn(&str) + Send + Sync),
     ) -> Result<String> {
         self.ensure_started()?;
+        let messages = json!([
+            {"role": "system", "content": req.system},
+            {"role": "user", "content": req.user},
+        ]);
+        self.check_prompt_size(&messages)?;
         let body = json!({
             "model": "apos-book",
             "temperature": req.temperature,
-            "max_tokens": 2400,
+            "max_tokens": LLAMA_RESPONSE_RESERVE,
             "stream": true,
-            "messages": [
-                {"role": "system", "content": req.system},
-                {"role": "user", "content": req.user},
-            ],
+            "messages": messages,
             "chat_template_kwargs": {"enable_thinking": false},
             "response_format": {
                 "type": "json_schema",
