@@ -82,6 +82,11 @@ pub fn naming_error(path: &Path) -> Option<&'static str> {
     if path.starts_with("modules/features/applications/zen/fx-autoconfig") {
         return None;
     }
+    // Vendored snapshot of lennette's packaging/hyprland flake; filenames are
+    // upstream's, kept verbatim so re-vendoring is a plain copy.
+    if path.starts_with("vendor/lennette-private") {
+        return None;
+    }
     if (matches!(
         extension(path),
         "rs" | "nix" | "lua" | "py" | "sh" | "fish" | "js" | "mjs" | "ts" | "cpp" | "hpp"

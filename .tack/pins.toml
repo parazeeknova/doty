@@ -137,7 +137,6 @@ type = "fetch"
 url = "github:omacom/omarchy-hyprland-titlebars"
 type = "fetch"
 
-# Patched compositor (Hyprland 0.57.2 + private_overlay). Local path so the
-# ported patches in the lennette checkout stay the source of truth.
-[inputs.lennette-private]
-url = "path:../Projects/lennette/packaging/hyprland"
+# The lennette private-overlay compositor is vendored in-tree at
+# vendor/lennette-private and wired in flake.nix;
+# lennette itself is a private repo, so it cannot be a remote pin here.

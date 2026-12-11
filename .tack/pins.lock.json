@@ -17,7 +17,6 @@
     "hyprland-scroll-overview": "github:yayuuu/hyprland-scroll-overview",
     "import-tree": "github:vic/import-tree",
     "lennette": "https://releases.itssingularity.com/nix/releases/v0.18.28-build.55.024fcc1/lennette-flake.tar.gz",
-    "lennette-private": "path:../Projects/lennette/packaging/hyprland",
     "nix-cachyos-kernel": "github:xddxdd/nix-cachyos-kernel/master",
     "nixpkgs": "github:nixos/nixpkgs/nixos-unstable",
     "omarchy-hyprland-titlebars": "github:omacom/omarchy-hyprland-titlebars",
@@ -170,14 +169,6 @@
     "type": "tarball",
     "url": "https://releases.itssingularity.com/nix/releases/v0.18.28-build.55.024fcc1/lennette-flake.tar.gz",
     "narHash": "sha256-srwm2PeITRm5TeqrF/b2c0+xMCzc2hbdYxnFnPFuo6Q="
-  },
-  "lennette-private": {
-    "type": "path",
-    "path": "/home/parazeeknova/Projects/lennette/packaging/hyprland",
-    "lastModified": 1796918693,
-    "mtimeNanos": 1796918693208505283,
-    "treeSize": 1562304,
-    "treeEntries": 19
   },
   "nix-cachyos-kernel": {
     "type": "github",
