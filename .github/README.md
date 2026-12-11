@@ -18,6 +18,7 @@
 [![Themes](https://img.shields.io/badge/Themes-D9C76F?style=flat-square)](#themes)
 [![Wallpaper outline](https://img.shields.io/badge/Wallpaper%20outline-D9C76F?style=flat-square)](#wallpaper-outline-transition)
 [![Typing suggestions](https://img.shields.io/badge/Typing%20suggestions-D9C76F?style=flat-square)](#typing-suggestions)
+[![Book tutor](https://img.shields.io/badge/Book%20tutor-D9C76F?style=flat-square)](#book-tutor)
 [![How it works](https://img.shields.io/badge/How%20it%20works-D9C76F?style=flat-square)](#architecture)
 [![Audio](https://img.shields.io/badge/Audio-D9C76F?style=flat-square)](#audio)
 [![Web apps](https://img.shields.io/badge/Web%20apps-D9C76F?style=flat-square)](#web-apps)
@@ -41,6 +42,7 @@
 - `[Browser]` **Custom Zen Browser.** Custom CSS styles the browser chrome and selected sites, while wallpaper-derived Zen Boosts tint other pages. Right-click a web image and choose **Add to Stash** to queue it for local sorting. [Zen customization](../modules/features/applications/zen/README.md) · [Wallpaper Stash](../modules/features/wm/wallpaper-stash/README.md)
 - `[Apps]` **Custom web apps.** Launch ChatGPT, Gemini, WhatsApp, X, and YouTube Music as desktop windows with app icons and readable notification names. Install your own sites with `apos webapp install`. [Web apps](#web-apps)
 - `[Local AI]` **Caret suggestions and image sorting.** Get completions and spelling suggestions while typing, and organize your wallpaper library with local models.
+- `[Local AI]` **Local book tutor.** Ingest a book once and ask questions as you read: answers are scaffolded hints within pages you have already read, every claim cited to a verbatim quote and guard-verified, with BKT mastery memory across chats and books. [Book tutor](../apos/src/book_tutor/README.md)
 - `[Audio]` **PipeWire controls.** Per-app volume, input effects, output profiles, loudness, crossfeed, surround, and AutoEQ, backed by a custom C-Media and Dolby Atmos port for the ASUS FX707ZM. [Audio](#audio)
 - `[Tools]` **Capture and media.** Screenshots, OCR, screen recording, media controls, and a color picker.
 - `[Virtualization]` **Containers and VMs.** Desktop panels for Podman, VMware, and KVM/QEMU, plus Windows VM.
@@ -293,5 +295,37 @@ Apostrophe builds its Hyprland plugins from pinned sources and applies local pat
 - **Omarchy and Omacom** provide inspiration for the desktop and several packaged apps. The boot wordmark adapts letters from Omarchy, and Omacom’s ttfx renders the Beams animation. [Omarchy](https://github.com/omacom/omarchy) · [Omacom](https://github.com/omacom) · [ttfx](https://github.com/omacom/ttfx) · [Boot artwork attribution](../modules/features/wm/theming/plymouth/apostrophe.LICENSE)
 - **ChrisBuilds** created TerminalTextEffects, the original project that ttfx ports to Rust. [TerminalTextEffects](https://github.com/ChrisBuilds/terminaltexteffects)
 - **Hyprland plugin authors** maintain the upstream projects listed in the [plugins section](#plugins).
+
+<br />
+
+<a id="book-tutor"></a>
+
+[![BOOK TUTOR](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=BOOK%20TUTOR)](#book-tutor)
+
+**apos-book** is a local, page-aware Socratic tutor for indexed books. Set the page you are on, then ask: the daemon retrieves only from pages you have already read, teaches in scaffolded hint levels owned by code (never by the model), and verifies every citation — verbatim quote, correct page, guard-model entailment — before an answer reaches you. Full solutions exist only behind an explicit override, and material past your cursor crosses only as chapter signposts, so there are no spoilers and no uncited claims.
+
+1. Books ingest from PDF, EPUB, DjVu, or Markdown into anchored blocks with printed-folio labels, chapter index, and byte offsets. Figure pages render to images and can be transcribed on demand with the vision model; TOC pages become tables instead of polluting the concept graph built from headings, prerequisites, and the book's own reading order.
+2. Retrieval fuses BM25 with int8 vectors, reranks with Ettin-68m, then hard-partitions at your cursor. Generation runs grammar-constrained on the GPU tutor (or embedded mistral.rs) with thinking disabled, inside a deterministic 6,144-token prompt allocator with rolling session summaries. Unverified steps are dropped and logged; weak retrieval abstains to verbatim excerpts.
+3. Memory is event-sourced in SQLite: per-concept Bayesian Knowledge Tracing updated by guard-graded checkpoint answers and a validated 0.8B post-turn classifier, misconception notes, reading pace, cross-book mastery, and a human-readable `MASTER_MEMORY.md` regenerated every turn. Chats support full-text search, edits, pinned citations, and branching. The daemon unloads the GPU tutor back to 0 MB VRAM after idle timeouts and streams progress plus tokens over its Unix socket.
+
+```mermaid
+flowchart LR
+    B["Book (PDF, EPUB, DjVu, Markdown)"] --> X["Extraction and<br/>structure-aware chunking"]
+    X --> I["FTS5 + vector index<br/>+ concept graph"]
+    Q["Question +<br/>reading cursor"] --> R["Hybrid retrieval<br/>+ spoiler partition"]
+    I --> R
+    R --> T["Hint ladder<br/>code-owned depth"]
+    T --> G["Grammar-constrained<br/>generation"]
+    G --> V["Citation + guard<br/>verification"]
+    V -->|Verified steps| A["Cited answer"]
+    V -->|Unverified| E["Book excerpts<br/>(extractive fallback)"]
+    A --> M["BKT mastery, chat ledger,<br/>MASTER_MEMORY.md"]
+    E --> M
+    M --> T
+```
+
+Measured on the development machine: warm search ~1.2s, streaming asks ~9–15s at ~70 tok/s generation, Recall@10 1.00 on chunk-derived queries. Models download on first use into one verified store; everything after that runs locally. [Book tutor backend](../apos/src/book_tutor/README.md) · [Nix module](../modules/features/applications/book-tutor/default.nix)
+
+<br />
 
 Apostrophe is released under the [MIT License](../LICENSE).

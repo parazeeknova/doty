@@ -1,179 +1,85 @@
-# apos-book — local book tutor backend
+<div align="center">
+  <a href="../../../.github/README.md">
+    <img src="../../../.github/assets/banner.gif" alt="Apostrophe wordmark animated with the ttfx Beams boot effect" width="100%">
+  </a>
+</div>
 
-Page-aware Socratic chat over locally indexed books. Everything runs
-on-device: extraction, embeddings, reranking, groundedness checks and
-generation. The daemon (`apos-book serve`, systemd user service) is
-the long-running surface: CPU ONNX sessions and the GPU tutor load
-lazily and unload when idle (VRAM back to 0). The CLI reloads models
-per invocation (~20s cold) — use the daemon for interactive work.
+<br />
 
-## Layout
+<a id="book-tutor"></a>
 
-```
-src/book_tutor/
-  config.rs        XDG paths (models/state/sockets), dual-socket names
-  models/          unified weight store: manifest + verified downloads
-  extract/         PDF (pdfium + lopdf fallback, figure rendering),
-                   EPUB, DjVu text layers, Markdown
-  store/           SQLite: books/anchors/chunks/concepts/sessions/
-                   messages/pins/events/jobs (+ chunks.rs chunking)
-  ml/              ONNX wrappers: embed, rerank, guard (+ ort sessions)
-  retrieve/        hybrid search (FTS5 + vectors, RRF, rerank,
-                   diversification) + spoiler partition
-  tutor/           runtimes (llama-server, mistral.rs, extractive),
-                   prompt/ladder/allocator, verification, router, BKT
-  service/         App: mod.rs (wiring, GPU slot, loaders),
-                   ingest.rs (ingest pipelines, concept extraction),
-                   ask.rs (ask + checkpoint grading + post-turn),
-                   bench.rs (throughput + recall self-benchmark)
-  daemon.rs        tokio Unix-socket JSON-RPC (+alias socket, watchdog)
-  memory.rs        MASTER_MEMORY.md + study-notes rendering
-src/bin/books/main.rs   apos-book CLI
-tests/book_flow.rs      end-to-end tests (synthetic PDF/EPUB/MD/DjVu)
-```
+[![Book Tutor](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=BOOK%20TUTOR)](#book-tutor)
 
-## Pipeline
+**apos-book** is a local, page-aware Socratic tutor for indexed books. Ingest a PDF, EPUB, DjVu or Markdown book once, set the page you are on, and ask questions: answers are scaffolded hints grounded in only the pages you have already read, every claim cited to a verbatim quote, and nothing past your cursor ever reaches the model. Everything runs on-device — extraction, embeddings, reranking, groundedness checks, generation, memory — with the GPU tutor loaded on demand and returned to 0 MB VRAM when idle. The Quickshell frontend talks to the daemon over a Unix socket; the CLI below drives the same library directly.
 
-1. **Ingest** (job-ledgered, BLAKE3-deduped, `--force` reindexes):
-   extract blocks anchored to reading position with printed-folio
-   labels, chapter index and byte offsets; TOC/index pages become
-   tables, never headings; figure pages render to JPEGs under
-   `state/apos-book/pages/` and enter the stream as FigureCaption
-   blocks. Chunk into sections + ≤380-word children embedded in
-   batches with per-batch job checkpoints. Concept graph from the
-   heading tree (reading-order + structure prereqs), folio-vote
-   cursor calibration, domain detection (engineering/literature).
-2. **Retrieve**: BM25 (FTS5) + int8 vector scan (cached dequantized
-   vectors), RRF fusion, BGE rerank of 16 candidates on
-   heading+snippet pairs, parent diversification (≤2/section),
-   then the deterministic spoiler partition at the cursor:
-   beyond-cursor content never loads into the prompt; only later
-   titles/labels cross as signposts. Retrieved children expand to
-   their section parents inside the readable window.
-3. **Teach**: deterministic hint ladder (0 signpost … 5 full answer;
-   5 only via explicit override) owned by code, not the model.
-   Domain policy steers engineering scaffolding vs literature
-   chronology. Deterministic 6,144-token allocator: passages
-   admitted whole in rank order under a 4,000-token budget,
-   rolling session summary + recent turns under 700.
-4. **Verify**: every citation must exist in the readable window,
-   quote verbatim, match its stored label, and pass the
-   groundedness guard. Unverified steps are dropped and logged;
-   if none survive (or retrieval confidence < 0.35, or free VRAM
-   < 1200 MB), the answer degrades to verbatim book excerpts.
-5. **Remember**: post-turn, checkpoint answers are guard-graded
-   against cited chunks into BKT; hint outcomes record
-   hints-needed/last-level/misconceptions. Optionally
-   (`APOS_BOOK_POST_TURN_LLM=1` / Nix `postTurnLlm`) the 0.8B
-   router proposes further transitions over the transcript —
-   scoped to concepts the transcript touches, validated against
-   the registry, deduped per turn, applied asynchronously by the
-   daemon after the answer is sent.
+1. **Ingest** hashes the file with BLAKE3 (duplicates short-circuit; `--force` reindexes), extracts anchored blocks with printed-folio labels, chapter index and byte offsets, and chunks them into section parents plus children of at most 380 words. TOC and index pages become tables, never fake headings. Figure pages are detected from the PDF object census, rendered to JPEGs under `state/apos-book/pages/`, and enter the stream as figure captions; `apos-book transcribe-figure` later transcribes a rendered diagram with the vision model and folds the text back into its chunk. A concept graph is built from the heading tree (reading order plus structure prerequisites), the printed→PDF page offset auto-calibrates by folio vote, and the book's domain (engineering or literature) is detected for tutor policy. [Extraction](extract) · [Chunking](store/chunks.rs) · [Ingest pipeline](service/ingest.rs)
+2. **Retrieve** fuses BM25 (SQLite FTS5) with an int8 vector scan via reciprocal rank fusion, reranks 16 candidates on heading+snippet pairs windowed around the query terms, and diversifies to at most two chunks per section. The **spoiler partition** then splits hits at your cursor deterministically in Rust: readable chunks enter the prompt in full, later material crosses only as chapter/section signposts. Retrieved children expand to their section parents inside the readable window. [Retrieval](retrieve/mod.rs)
+3. **Teach** runs a deterministic hint ladder — signpost, recall question, concept pointer, partial step, worked sub-step, full answer — owned by code, never by the model. Level 5 exists only behind an explicit `--override`. Prompts are assembled under a hard 6,144-token allocator (passages 4,000, rolling session 700, memory slice 250), and generation is grammar-constrained JSON on either the managed `llama-server` subprocess or the embedded mistral.rs runtime, with thinking mode disabled so the answer lands in content. Streaming asks emit phase and token events; tokens are marked unverified until checks pass. [Tutor](tutor) · [Prompt ladder](tutor/prompt.rs)
+4. **Verify** before anything reaches you: every citation must exist in the readable window, quote verbatim, and match its stored page label; each step must then pass the CPU groundedness guard against a quote-windowed source, batched into one ONNX run. Unverified steps are dropped and logged, low-confidence retrieval abstains to verbatim excerpts, and low free VRAM routes to the extractive fallback that quotes the book itself. [Verification](tutor/verify.rs)
+5. **Remember** in an event-sourced SQLite ledger: per-concept Bayesian Knowledge Tracing (init/learn/guess/slip) updated by guard-graded checkpoint answers and, opt-in by default, by the 0.8B post-turn classifier whose proposals are scoped, validated against the concept registry, and capped per turn. Hints-needed counts, last levels, and misconception notes accumulate per concept; reading pace and cross-book mastery render into `MASTER_MEMORY.md` on every turn, with a JSON snapshot over RPC. [Memory](memory.rs) · [Service](service)
 
-## Models (one unified store)
-
-`$XDG_DATA_HOME/apos/book-tutor/models`, downloaded on first use
-with the wallpaper-stash verified-download contract (flock,
-size+SHA-256, resumable curl, atomic rename), pinned by revision
-in `models/mod.rs`:
-
-| stage | model | runs |
-|---|---|---|
-| embed | EmbeddingGemma-300M ONNX int8 (512-dim MRL, ≤448 tok) | CPU |
-| rerank | Ettin-68m ONNX quint8-AVX2 + Rust head (≤224 tok, snippet pairs) | CPU |
-| guard | hallucination-guard-base ONNX quantized | CPU |
-| tutor | Qwen3.5-4B Q4_K_M GGUF | GPU on demand |
-| router | Qwen3.5-0.8B Q4_K_M GGUF | post-turn classifier |
-
-Runtimes (`APOS_BOOK_RUNTIME`): `llama-server` (default; managed
-subprocess, sleep = kill child, dead-child auto-restart),
-`mistralrs` (embedded, feature `book-tutor-mistralrs`, pinned git
-master — crates.io 0.8.1 panics on the Qwen3.5 GGUF arch; calls
-panic-wrapped, paged attention on, unload drops the model),
-`extractive` (verbatim excerpts only, zero downloads).
-
-## Daemon
-
-tokio server on `$XDG_RUNTIME_DIR/apostrophe-tutor.sock` (0600)
-plus legacy alias `apos-book.sock`. Blocking model work runs on
-`spawn_blocking` (panics become error responses). A 10s watchdog
-unloads the GPU tutor at the idle timeout even with no traffic.
-GPU slot lock + Cold/Warming/Active/Ingesting state serialize
-ask generation, warm, and concept extraction; `daemon.status`
-reports state/VRAM/uptime, `daemon.warm` pre-loads on widget
-focus. Long ops (`chat.ask`, `book.ingest`) accept `"stream": true`
-and emit phase progress events before the single verified result.
-
-RPC methods: `ping`, `books.list`, `book.info`, `book.ingest`,
-`book.calibrate`, `cursor.set/get`, `chat.ask`, `search`,
-`chats.search`, `messages.edit/pin/unpin/pins`, `sessions.list/
-new/messages/branch`, `memory.inspect` (markdown + JSON snapshot),
-`notes.export`, `pref.set/list`, `mastery.assess`,
-`concepts.list/extract`, `models.status/download`,
-`gpu.status`, `daemon.status/warm`.
-
-## Commands
-
-```
-apos-book models [status|download <stage|all>]
-apos-book ingest <path> [--title T] [--author A] [--force]
-apos-book books [--json] | book <id>
-apos-book calibrate <id> <printed> <ord>
-apos-book cursor <id> <label|--ord N>
-apos-book search <id> <query…> [--top N] [--json]
-apos-book ask <id> [flags] <question…> [--session N] [--level 0-5]
-              [--override] [--runtime R] [--json]
-apos-book bench <id> [--samples N] [--json]
-apos-book sessions <id> | memory <id> | export-notes <id> [--out F]
-apos-book search-chats <query…> [--book N] [--json]
-apos-book pin <session> <chunk> [--note T] | pins <session> | unpin <id>
-apos-book edit-message <id> <body…> | branch <session> [--upto N]
-apos-book pref list|set <k> <v>
-apos-book assess <concept…> --correct|--wrong [--book N]
-apos-book concepts <id> | extract-concepts <id>
-apos-book gpu | serve | rpc <method> '<json>'
+```mermaid
+flowchart LR
+    B["Book file (PDF, EPUB, DjVu, Markdown)"] --> X["Extraction and<br/>structure-aware chunking"]
+    X --> I["Hybrid index<br/>FTS5 + int8 vectors + concepts"]
+    Q["Question +<br/>reading cursor"] --> R["Hybrid retrieval<br/>RRF + Ettin rerank"]
+    I --> R
+    R --> S["Spoiler partition<br/>readable vs signposts"]
+    S --> L["Hint ladder and<br/>6,144-token prompt"]
+    L --> G["Grammar-constrained<br/>generation"]
+    G --> V["Citation + guard<br/>verification"]
+    V -->|Verified steps| A["Answer with [p. X] citations"]
+    V -->|Unverified| E["Extractive fallback<br/>(the book's own words)"]
+    A --> M["Event ledger, BKT mastery,<br/>MASTER_MEMORY.md"]
+    E --> M
+    M --> L
 ```
 
-Env: `APOS_BOOK_HOME` (test root), `APOS_BOOK_EMBEDDER=hash`,
-`APOS_BOOK_RERANKER=overlap`, `APOS_BOOK_GUARD=off`,
-`APOS_BOOK_RUNTIME`, `APOS_BOOK_POST_TURN_LLM=1`,
-`APOS_BOOK_IDLE_UNLOAD_SECS` (300), `APOS_BOOK_CPU_IDLE_SECS` (600),
-`APOS_BOOK_GUARD_THRESHOLD` (0.55), `APOS_BOOK_CONFIG`,
-`APOS_BOOK_LLAMA_SERVER`, `APOS_BOOK_PDFIUM_LIB`, `APOS_BOOK_ORT`,
-`RUST_LOG` (tracing filter, default info). The
-hash/overlap/extractive combination runs the whole pipeline with
-zero downloads (used by the integration tests).
+<br />
 
-## Storage
+<a id="models"></a>
 
-SQLite (WAL, busy_timeout) at `$XDG_STATE_HOME/apos-book/library.db`:
-books (domain, calibration offset), anchors, chunks (chapter_idx,
-char offsets) + FTS5, concepts/prereqs, sessions/messages (+FTS,
-summary), pins, append-only events, ingest_jobs, BKT (with
-hints_needed/last_level/misconception), preferences (explicit beats
-extracted), hint-ladder state, pending checkpoints.
-`MASTER_MEMORY.md` regenerates on every turn.
+[![Models](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=MODELS)](#models)
 
-## Testing
+Every weight lives in one unified store (`~/.local/share/apos/book-tutor/models`), downloaded on first use with the Wallpaper Stash verified-download contract: flocked install lock, size + SHA-256 manifest, resumable HTTPS-only `curl`, atomic rename. Nothing downloads at build time.
 
+| Stage | Model | Runs | Role |
+| --- | --- | --- | --- |
+| embed | [EmbeddingGemma-300M](https://huggingface.co/onnx-community/embeddinggemma-300m-ONNX) ONNX int8, 512-dim Matryoshka | CPU | chunk and query embeddings |
+| rerank | [Ettin-reranker-68m](https://huggingface.co/cross-encoder/ettin-reranker-68m-v1) ONNX quint8-AVX2 + in-Rust classification head | CPU | top-16 → top-5 rescoring, ~17 pairs/s |
+| guard | [hallucination-guard-base](https://huggingface.co/Horizon-Labs/hallucination-guard-base) ONNX quantized | CPU | per-step entailment against the cited chunk |
+| tutor | [Qwen3.5-4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) Q4_K_M GGUF (+ mmproj for figures) | GPU on demand | grammar-constrained hints, ~70 tok/s on an RTX 3060 |
+| router | [Qwen3.5-0.8B](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF) Q4_K_M GGUF | CPU | post-turn mastery proposals |
+
+Runtimes select with `APOS_BOOK_RUNTIME` (or `apos.bookTutor.runtime` in Nix): `llama-server` (default; managed subprocess, sleep = kill the child, dead children restart), `mistralrs` (embedded in-process, unload drops the model; the Nix CUDA package builds it pinned to git master because crates.io releases panic on the Qwen3.5 GGUF architecture), or `extractive` (verbatim excerpts only, zero downloads). All three share one trait, so generation backends swap without touching the pipeline.
+
+Measured on the development machine (RTX 3060 Laptop, i7-12700H, release build): ingest of a 289-page technical book with real embeddings in ~130s; warm search ~1.2s; streaming ask ~9–15s total dominated by generation length; Recall@10 1.00 on chunk-derived queries via `apos-book bench`. CPU sessions and the GPU tutor unload after idle timeouts (300s default) from a background watchdog, returning VRAM to the OS.
+
+<br />
+
+<a id="chats-and-memory"></a>
+
+[![Chats and memory](https://readme-typing-svg.herokuapp.com?font=Lexend+Giga&size=20&pause=1000&color=d9c76f&width=435&height=30&lines=CHATS%20AND%20MEMORY)](#chats-and-memory)
+
+Chats are per-book sessions with independent hint ladders, pending checkpoints, and rolling summaries. The ledger supports full-text search across all chats, message edits, pinned citations, and session branching (branches carry summary, ladder state, and the pending checkpoint). BKT mastery and preferences are the shared global profile: BKT is deterministic (no LLM judgment in the learner model itself), explicit preferences always outrank extracted ones, and `MASTER_MEMORY.md` is a generated, inspectable view of the event log — never the source of truth, the SQLite database is.
+
+```sh
+apos-book models download all            # optional pre-download (~4.6 GB)
+apos-book ingest ~/Documents/Library/book.pdf
+apos-book cursor 1 102                   # printed page you are on
+apos-book ask 1 "what is a pointer?"     # scaffolded, cited, spoiler-safe
+apos-book ask 1 "show me the code" --override
+apos-book bench 1 --samples 64           # throughput + Recall@k
+apos-book search-chats pointer           # across all sessions
+apos-book export-notes 1 --out notes.md
+apos-book rpc daemon.status '{}'         # or talk to the daemon directly
 ```
-cargo test --features book-tutor                  # unit + integration, no downloads
-APOS_BOOK_TEST_PDF=~/path/to/book.pdf cargo test --features book-tutor -- --ignored real_book
-apos-book bench <id> --samples 64                # throughput + Recall@5/@10
+
+The daemon (`apos-book serve`, a systemd user service) listens on `$XDG_RUNTIME_DIR/apostrophe-tutor.sock` (0600) with the legacy `apos-book.sock` alias, speaks newline-delimited JSON-RPC (`chat.ask` with `"stream": true` emits progress and token events first), and loads models lazily. The CLI reloads CPU sessions per invocation, so interactive use belongs on the daemon.
+
+```sh
+cargo test --features book-tutor
+APOS_BOOK_TEST_PDF=~/book.pdf cargo test --features book-tutor -- --ignored real_book
 ```
 
-Measured on K&R (289 pp, RTX 3060 Laptop, release): ingest with
-real embeddings ~130s; embed 4.1 texts/s; rerank 22 pairs/s raw
-ONNX (Ettin-68m quint8, ~3x BGE-v2-m3 at equal sequence length);
-guard batched+windowed ~2 pairs/s; warm search ~1.1s; live ask
-~10s total (retrieval ~2s, generation ~70 tok/s on GPU,
-verification ~2s); Recall@10 1.00 on chunk-derived queries. Both LLM runtimes live-verified on CPU
-(same code paths on GPU via the CUDA llama-server build).
-Post-turn router live-verified (applied transitions on a real
-transcript); checkpoint grading live-verified.
-
-Known limits: scanned PDFs/DjVu without a text layer are reported,
-not OCR'd; figure pages render as images with captions but are not
-VLM-transcribed (Granite-Docling spike still pending — the
-`extract` trait is the seam); TOC detection is heuristic;
-mistral.rs GPU builds are not yet packaged (`llama-server` CUDA is).
+State lives in `~/.local/state/apos-book/` (`library.db` in WAL mode, `MASTER_MEMORY.md`, rendered figure pages). Nix wiring is in the [book-tutor module](../../../modules/features/applications/book-tutor/default.nix): `apos.bookTutor.enable`, `runtime`, `llamaCuda`, `postTurnLlm`, and `idleUnloadSecs` generate `/etc/apostrophe-tutor.json` plus the user service. Environment overrides include `APOS_BOOK_RUNTIME`, `APOS_BOOK_EMBEDDER=hash`, `APOS_BOOK_RERANKER=overlap`, `APOS_BOOK_GUARD=off` (the no-download test configuration), `APOS_BOOK_IDLE_UNLOAD_SECS`, and `RUST_LOG` for tracing. Known limits: scanned pages without a text layer are reported rather than OCR'd in bulk (single pages can be transcribed with `transcribe-figure`), the mistral.rs CUDA build is parked because its quantizer git-clones CUTLASS at build time (impossible in the offline Nix sandbox — llama-server CUDA is the packaged GPU path), and token counting in the allocator is a deterministic chars/4 estimate.
