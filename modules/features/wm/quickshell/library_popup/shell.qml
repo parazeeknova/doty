@@ -707,9 +707,9 @@ PanelWindow {
 
                         Bookend {
                             visible: !popup.floating && popup.placed.length > 0
-                            x: Look.PAD + Look.PLANK_H + 3
-                            y: (popup.shelfColFills.length ? popup.shelfColFills[0] : 0) + 33
-                            rotation: 180
+                            x: Look.PAD + Look.PLANK_H + 23
+                            y: (popup.shelfColFills.length ? popup.shelfColFills[0] : 0) + 13
+                            rotation: 90
                         }
 
                         Repeater {
