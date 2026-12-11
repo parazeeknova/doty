@@ -129,17 +129,6 @@ Item {
         }
 
         Text {
-            visible: root.look.style === "sans"
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 4
-            text: root.look.glyph || ""
-            color: root.ink
-            opacity: 0.9
-            font.family: "FiraCode Nerd Font"
-            font.pixelSize: root.look.w >= 36 ? 15 : 12
-        }
-
-        Text {
             visible: root.look.style === "foil"
             anchors.horizontalCenter: parent.horizontalCenter
             y: 6
