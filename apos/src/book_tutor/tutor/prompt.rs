@@ -137,7 +137,7 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 /// system policy ~350 (fixed, caller-trusted), master-memory slice
 /// 250, rolling session 700, grounded passages 4,000. Passage chunks
 /// are admitted whole in rank order until the passage budget fills.
-pub const PASSAGE_TOKEN_BUDGET: usize = 4000;
+pub const PASSAGE_TOKEN_BUDGET: usize = 3000;
 pub const SESSION_TOKEN_BUDGET: usize = 700;
 pub const MEMORY_TOKEN_BUDGET: usize = 250;
 
@@ -213,7 +213,7 @@ pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
         ));
     }
     if !ctx.recent_turns.is_empty() {
-        user.push_str("\nRecent conversation:\n");
+        user.push_str("\nRelevant prior explanations (learner context only, never evidence):\n");
         let mut used_tokens = 0usize;
         for (role, body) in ctx.recent_turns.iter().rev() {
             let trimmed: String = body.chars().take(400).collect();
@@ -238,7 +238,10 @@ pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
             chunk.id, chunk.label, chunk.heading_path, chunk.text
         ));
     }
-    user.push_str(&format!("\nQuestion: {}\n", ctx.question));
+    user.push_str(&format!(
+        "\nQuestion: {}\n",
+        truncate_chars(ctx.question, 1600)
+    ));
     (system, user)
 }
 

@@ -287,7 +287,11 @@ fn real_main() -> Result<()> {
             let question = args[1..].join(" ");
             ensure!(!question.trim().is_empty(), "question required");
             let app = open_app()?;
-            let level = if override_ { Some(5) } else { level };
+            let level = if override_ {
+                Some(5)
+            } else {
+                level.map(|v| v.min(4))
+            };
             let result = app.ask(id, session, &question, level, runtime.as_deref())?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&result)?);

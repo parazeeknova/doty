@@ -425,7 +425,14 @@ pub fn dispatch_progress(
                 let book_id = param_i64(params, "book_id")?;
                 let session_id = params.get("session_id").and_then(Value::as_i64);
                 let message = param_str(params, "message")?;
-                let level = params.get("level").and_then(Value::as_u64).map(|v| v as u8);
+                let level = if params.get("override").and_then(Value::as_bool) == Some(true) {
+                    Some(5)
+                } else {
+                    params
+                        .get("level")
+                        .and_then(Value::as_u64)
+                        .map(|v| v.min(4) as u8)
+                };
                 let runtime = opt_str(params, "runtime");
                 let result =
                     app.ask_with_progress(book_id, session_id, message, level, runtime, progress)?;

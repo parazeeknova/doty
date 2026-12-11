@@ -1275,6 +1275,60 @@ impl Store {
         Ok(out)
     }
 
+    pub fn relevant_explanations(
+        &self,
+        book_id: i64,
+        cursor: u64,
+        question: &str,
+    ) -> Result<Vec<(String, String)>> {
+        use crate::book_tutor::tutor::verify::Citation;
+
+        let mut result = Vec::new();
+        for (message_id, _, role, _, body) in self.search_messages(Some(book_id), question, 12)? {
+            if role != "assistant" {
+                continue;
+            }
+            let (raw, level): (String, Option<i64>) = self.conn.query_row(
+                "SELECT citations_json, hint_level FROM messages WHERE id = ?1",
+                [message_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            if level.is_none_or(|level| level > 2) {
+                continue;
+            }
+            let Ok(citations) = serde_json::from_str::<Vec<Citation>>(&raw) else {
+                continue;
+            };
+            if citations.is_empty()
+                || !citations.iter().all(|citation| {
+                    !citation.quote.trim().is_empty()
+                        && self.chunk(citation.chunk_id).is_ok_and(|chunk| {
+                            chunk.book_id == book_id
+                                && chunk.ord_end <= cursor
+                                && chunk.label == citation.label
+                                && chunk.text.contains(&citation.quote)
+                        })
+                })
+            {
+                continue;
+            }
+            // Signposts and the old checkpoint question are not past evidence.
+            let excerpt = body.split("\n\nCheck yourself:").next().unwrap_or_default();
+            let excerpt = if excerpt.starts_with("Signpost:") {
+                excerpt.split_once("\n\n").map_or("", |(_, text)| text)
+            } else {
+                excerpt
+            };
+            if !excerpt.is_empty() {
+                result.push((role, excerpt.to_owned()));
+            }
+            if result.len() == 3 {
+                break;
+            }
+        }
+        Ok(result)
+    }
+
     pub fn pin_citation(
         &self,
         session_id: i64,

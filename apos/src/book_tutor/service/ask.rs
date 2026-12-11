@@ -74,8 +74,6 @@ impl App {
             routing: Routing,
             spoiler: bool,
             prefs: Vec<(String, String)>,
-            recent: Vec<(String, String)>,
-            session_summary: String,
             stored_level: Option<u8>,
             book_title: String,
             domain: String,
@@ -131,8 +129,6 @@ impl App {
                 routing,
                 spoiler,
                 prefs,
-                recent: Vec::new(),
-                session_summary: String::new(),
                 stored_level,
                 book_title: book.title,
                 domain: book.domain,
@@ -155,12 +151,12 @@ impl App {
         let level = level_override
             .unwrap_or_else(|| {
                 stored_level_now.unwrap_or(match phase1.routing.intent {
-                    Intent::ImplementationHint => 2,
+                    Intent::ImplementationHint => 1,
                     Intent::Summary => 2,
                     _ => 1,
                 })
             })
-            .min(5);
+            .min(if level_override == Some(5) { 5 } else { 4 });
 
         emit("retrieving", serde_json::json!({}));
         // Phase 2: retrieval + partition (embedder/reranker/store locks).
@@ -273,6 +269,49 @@ impl App {
             });
         }
 
+        let extractive_requested = runtime_override == Some("extractive")
+            || self.cfg.runtime == super::RuntimeChoice::Extractive;
+        if !extractive_requested && level <= 1 {
+            let evidence = &readable[0];
+            let location = if phase1.is_pdf {
+                format!("p. {}", evidence.label)
+            } else {
+                evidence.label.clone()
+            };
+            let mut hint = prompt::build_extractive_hint(level, &[], signpost, concept_names);
+            hint.checkpoint_question = None;
+            let guidance = if phase1.domain == "literature" {
+                "Reread the passage and identify one detail that supports your interpretation. What does it suggest?"
+            } else {
+                "Reread the passage and identify the rule or constraint that applies. How would you use it in your first step?"
+            };
+            let rendered = format!("{guidance} [{location}]");
+            self.persist_turn(
+                phase1.session_id,
+                book_id,
+                question,
+                &hint,
+                &rendered,
+                level,
+                "guided-recall",
+                &phase1.routing,
+                None,
+                phase1.spoiler,
+            )?;
+            return Ok(AskResult {
+                session_id: phase1.session_id,
+                hint,
+                rendered,
+                level,
+                intent: format!("{:?}", phase1.routing.intent),
+                source: "guided-recall".into(),
+                rejected: None,
+                cursor_label: phase1.cursor_label,
+                confidence,
+                abstained: false,
+            });
+        }
+
         // Phase 3: prompt + generation + verification.
         let concepts_for_prompt = {
             let store = self.store();
@@ -288,6 +327,9 @@ impl App {
             concept_names.clone(),
         );
         let fallback_json = serde_json::to_string(&fallback)?;
+        let prior_explanations =
+            self.store()
+                .relevant_explanations(book_id, phase1.cursor_ord, question)?;
         let (system, user) = prompt::build_prompts(&prompt::PromptContext {
             domain: &phase1.domain,
             book_title: &phase1.book_title,
@@ -298,8 +340,8 @@ impl App {
             signposts: &[],
             concepts: &concepts_for_prompt,
             preferences: &phase1.prefs,
-            recent_turns: &phase1.recent,
-            session_summary: &phase1.session_summary,
+            recent_turns: &prior_explanations,
+            session_summary: "",
         });
 
         emit("generating", serde_json::json!({"level": level}));
@@ -361,6 +403,9 @@ impl App {
                 match crate::book_tutor::tutor::verify::parse_hint(&text) {
                     Ok(mut parsed) => {
                         parsed.level_used = level;
+                        if level < 5 {
+                            parsed.steps.truncate(if level == 2 { 2 } else { 1 });
+                        }
                         parsed.signpost = signpost.clone();
                         parsed.checkpoint_question = fallback.checkpoint_question.clone();
                         parsed.concepts = concept_names.clone();
@@ -536,8 +581,14 @@ impl App {
             Some(level as i64),
         )?;
         let concept_key = routing.concept_ids.first().copied().unwrap_or(0);
-        store.set_hint_level(session_id, concept_key, level)?;
-        for concept_id in &routing.concept_ids {
+        if !hint.steps.is_empty() {
+            store.set_hint_level(session_id, concept_key, level.min(4))?;
+        }
+        for concept_id in routing
+            .concept_ids
+            .iter()
+            .filter(|_| !hint.steps.is_empty())
+        {
             if *concept_id > 0 {
                 let _ = store.record_hint_outcome(*concept_id, level, None);
             }
@@ -619,9 +670,13 @@ impl App {
         }
         let chunks: Vec<ChunkRow> = {
             let store = self.store();
+            let cursor = store.get_book(book_id)?.current_ord;
             let mut found = Vec::new();
             for id in &chunk_ids {
-                if let Ok(chunk) = store.chunk(*id) {
+                if let Ok(chunk) = store.chunk(*id)
+                    && chunk.book_id == book_id
+                    && chunk.ord_end <= cursor
+                {
                     found.push(chunk);
                 }
             }
