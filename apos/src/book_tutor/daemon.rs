@@ -577,6 +577,15 @@ pub fn dispatch_progress(
                 app.download_models(stage)?;
                 Ok(json!({"ok": true, "stage": stage}))
             }
+            "figure.transcribe" => {
+                let book_id = param_i64(params, "book_id")?;
+                let ord = params
+                    .get("ord")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| anyhow!("missing integer param 'ord'"))?;
+                let text = app.transcribe_figure(book_id, ord)?;
+                Ok(json!({"ord": ord, "text": text}))
+            }
             "notes.export" => {
                 let book_id = param_i64(params, "book_id")?;
                 Ok(json!({"markdown": app.export_notes(book_id)?}))

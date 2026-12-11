@@ -215,6 +215,107 @@ impl TutorRuntime for MistralRsRuntime {
     }
 }
 
+/// Multimodal figure transcription via mistral.rs (GGUF + mmproj).
+/// On-demand only: loads the vision tower for one page image.
+#[cfg(not(feature = "book-tutor-mistralrs"))]
+pub struct MistralVisionRuntime {
+    #[allow(dead_code)]
+    models_dir: PathBuf,
+}
+
+#[cfg(not(feature = "book-tutor-mistralrs"))]
+impl MistralVisionRuntime {
+    pub fn new(models_dir: PathBuf) -> Self {
+        Self { models_dir }
+    }
+    pub fn transcribe(&self, _image: &Path, _prompt: &str) -> Result<String> {
+        Err(anyhow!(
+            "vision runtime is not compiled in; rebuild with --features book-tutor-mistralrs"
+        ))
+    }
+    pub fn unload(&self) {}
+}
+
+#[cfg(feature = "book-tutor-mistralrs")]
+pub struct MistralVisionRuntime {
+    models_dir: PathBuf,
+    runtime: tokio::runtime::Runtime,
+    model: Mutex<Option<mistralrs::Model>>,
+}
+
+#[cfg(feature = "book-tutor-mistralrs")]
+impl MistralVisionRuntime {
+    pub fn new(models_dir: PathBuf) -> Self {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime for mistral.rs vision");
+        Self {
+            models_dir,
+            runtime,
+            model: Mutex::new(None),
+        }
+    }
+
+    fn ensure_loaded(&self) -> Result<()> {
+        if self
+            .model
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+        {
+            return Ok(());
+        }
+        crate::book_tutor::models::install(&self.models_dir, "tutor")?;
+        crate::book_tutor::models::install(&self.models_dir, "vision")?;
+        let dir = self.models_dir.to_string_lossy().to_string();
+        let file = crate::book_tutor::models::TUTOR_GGUF.to_string();
+        let mmproj = crate::book_tutor::models::VISION_MMPROJ.to_string();
+        let model = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.runtime.block_on(async {
+                mistralrs::GgufModelBuilder::new(dir, vec![file])
+                    .with_mmproj_files(vec![mmproj])
+                    .build()
+                    .await
+                    .map_err(|e| anyhow!("loading multimodal GGUF: {e}"))
+            })
+        }))
+        .map_err(|_| anyhow!("mistral.rs panicked loading the multimodal GGUF"))??;
+        *self.model.lock().unwrap_or_else(|e| e.into_inner()) = Some(model);
+        Ok(())
+    }
+
+    pub fn transcribe(&self, image_path: &Path, prompt: &str) -> Result<String> {
+        self.ensure_loaded()?;
+        let image = image::open(image_path)
+            .map_err(|e| anyhow!("opening {}: {e}", image_path.display()))?;
+        let guard = self.model.lock().unwrap_or_else(|e| e.into_inner());
+        let model = guard.as_ref().expect("vision model just loaded");
+        let messages = mistralrs::MultimodalMessages::new().add_image_message(
+            mistralrs::TextMessageRole::User,
+            prompt.to_string(),
+            vec![image],
+        );
+        let request = mistralrs::RequestBuilder::from(messages)
+            .enable_thinking(false)
+            .set_sampler_max_len(1500);
+        let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.runtime.block_on(model.send_chat_request(request))
+        }))
+        .map_err(|_| anyhow!("mistral.rs panicked during transcription"))?
+        .map_err(|e| anyhow!("mistral.rs transcribe: {e}"))?;
+        response.choices[0]
+            .message
+            .content
+            .clone()
+            .ok_or_else(|| anyhow!("vision model returned no content"))
+    }
+
+    pub fn unload(&self) {
+        let _ = self.model.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+}
+
 pub struct LlamaServerRuntime {
     models_dir: PathBuf,
     server_bin: PathBuf,

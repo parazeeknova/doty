@@ -159,6 +159,7 @@ pub struct App {
     guard: Mutex<Option<Box<dyn Guard>>>,
     tutor: Mutex<TutorSlot>,
     router_runtime: Mutex<Option<crate::book_tutor::tutor::LlamaServerRuntime>>,
+    vision_runtime: Mutex<Option<crate::book_tutor::tutor::MistralVisionRuntime>>,
     vectors_cache: Mutex<HashMap<i64, Arc<Vec<VectorEntry>>>>,
     gpu_lock: Mutex<()>,
     gpu_state: Mutex<String>,
@@ -225,6 +226,7 @@ impl App {
             gpu_state: Mutex::new("cold".to_string()),
             started_at: Instant::now(),
             router_runtime: Mutex::new(None),
+            vision_runtime: Mutex::new(None),
             cpu_last_used: Mutex::new(Instant::now()),
         })
     }
@@ -789,6 +791,87 @@ impl App {
             runtime.unload();
         }
         applied
+    }
+
+    /// Transcribe a rendered figure page with the vision model and
+    /// fold the transcription into its FigureCaption chunk (text +
+    /// fresh embedding), so later questions can cite diagram content.
+    pub fn transcribe_figure(&self, book_id: i64, ord: u64) -> Result<String> {
+        let pages_dir = self.cfg.paths.state_dir.join("pages");
+        let suffix = format!("-p{ord}.jpg");
+        let image_path = std::fs::read_dir(&pages_dir)
+            .map_err(|e| anyhow!("reading {}: {e}", pages_dir.display()))?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .find(|p| {
+                p.extension().and_then(|x| x.to_str()) == Some("jpg")
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.ends_with(&suffix))
+            })
+            .ok_or_else(|| {
+                anyhow!("no rendered figure page for ord {ord} (ingest with pdfium renders them)")
+            })?;
+        let _gpu = self.lock_gpu();
+        self.set_gpu_state("ingesting");
+        let transcription = {
+            let mut slot = self
+                .vision_runtime
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(crate::book_tutor::tutor::MistralVisionRuntime::new(
+                    self.cfg.paths.models_dir.clone(),
+                ));
+            }
+            let runtime = slot.as_ref().unwrap();
+            let prompt = "Transcribe everything visible in this book page figure or diagram: all labels, annotations, table contents, axes, and the relationships the diagram shows. Use Markdown (tables as pipe tables). Do not invent values that are not visible.";
+            let result = runtime.transcribe(&image_path, prompt);
+            if let Some(runtime) = slot.as_ref() {
+                runtime.unload();
+            }
+            result
+        };
+        self.set_gpu_state("cold");
+        let transcription = transcription?;
+        // fold into the figure chunk (if this book has one for the page)
+        let updated = {
+            let store = self.store();
+            match store.figure_chunk(book_id, ord)? {
+                Some(chunk) => {
+                    let new_text = format!("{}\n\nTranscription:\n{transcription}", chunk.text);
+                    let embed_input = if chunk.heading_path.is_empty() {
+                        new_text.clone()
+                    } else {
+                        format!("{}\n{new_text}", chunk.heading_path)
+                    };
+                    drop(store);
+                    let vector: Option<Vec<f32>> = self
+                        .with_embedder(|embedder| embedder.embed(&[embed_input]))?
+                        .into_iter()
+                        .next();
+                    self.store()
+                        .update_chunk_text(chunk.id, &new_text, vector.as_deref())?;
+                    self.invalidate_vectors(book_id);
+                    true
+                }
+                None => false,
+            }
+        };
+        {
+            let store = self.store();
+            store.record_event(
+                "figure.transcribed",
+                Some(book_id),
+                None,
+                &json!({"ord": ord, "chars": transcription.len(), "chunk_updated": updated})
+                    .to_string(),
+            )?;
+        }
+        if updated {
+            self.refresh_memory(book_id)?;
+        }
+        Ok(transcription)
     }
 
     pub fn export_notes(&self, book_id: i64) -> Result<String> {

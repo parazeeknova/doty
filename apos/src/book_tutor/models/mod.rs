@@ -48,6 +48,7 @@ pub const GUARD_MODEL: &str = "guard.onnx";
 pub const GUARD_TOKENIZER: &str = "guard-tokenizer.json";
 pub const TUTOR_GGUF: &str = "tutor-qwen3.5-4b-q4_k_m.gguf";
 pub const ROUTER_GGUF: &str = "router-qwen3.5-0.8b-q4_k_m.gguf";
+pub const VISION_MMPROJ: &str = "vision-mmproj.gguf";
 
 pub const STAGES: &[ModelStage] = &[
     ModelStage {
@@ -145,6 +146,18 @@ pub const STAGES: &[ModelStage] = &[
                 local: ROUTER_GGUF,
                 size: 532_517_120,
                 sha256: "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+            },
+        )],
+    },
+    ModelStage {
+        name: "vision",
+        remote_base: TUTOR_BASE,
+        files: &[(
+            "mmproj-BF16.gguf",
+            ModelFile {
+                local: VISION_MMPROJ,
+                size: 675_569_344,
+                sha256: "302b92d565080b9cc0281186979ae75a7429ec23d14f6f7607a035539b21f3a6",
             },
         )],
     },
@@ -394,7 +407,10 @@ mod tests {
     #[test]
     fn manifest_stages_are_complete_and_unique() {
         let names: Vec<_> = STAGES.iter().map(|s| s.name).collect();
-        assert_eq!(names, ["embed", "rerank", "guard", "tutor", "router"]);
+        assert_eq!(
+            names,
+            ["embed", "rerank", "guard", "tutor", "router", "vision"]
+        );
         let mut locals = Vec::new();
         for stage in STAGES {
             assert!(!stage.files.is_empty(), "{} has no files", stage.name);

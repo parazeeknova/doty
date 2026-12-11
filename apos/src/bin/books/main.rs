@@ -391,6 +391,20 @@ fn real_main() -> Result<()> {
             println!("branch session {branch_id} (from {session_id})");
             Ok(())
         }
+        "transcribe-figure" => {
+            let id: i64 = args
+                .first()
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("book id required"))?;
+            let ord: u64 = args
+                .get(1)
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("page ord required"))?;
+            let app = open_app()?;
+            let text = app.transcribe_figure(id, ord)?;
+            println!("{text}");
+            Ok(())
+        }
         "export-notes" => {
             let id: i64 = args
                 .first()

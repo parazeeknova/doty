@@ -1302,6 +1302,49 @@ impl Store {
         }
         Ok(out)
     }
+    pub fn figure_chunk(&self, book_id: i64, ord: u64) -> Result<Option<ChunkRow>> {
+        let row = self.conn.query_row(
+            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path, kind, text, embedding, emb_scale, chapter_idx, char_start, char_end, summary
+             FROM chunks WHERE book_id = ?1 AND kind = 'figure' AND ord_start <= ?2 AND ord_end >= ?2 ORDER BY id LIMIT 1",
+            params![book_id, ord as i64],
+            row_to_chunk,
+        );
+        Ok(row.ok())
+    }
+
+    pub fn update_chunk_text(
+        &self,
+        chunk_id: i64,
+        text: &str,
+        embedding: Option<&[f32]>,
+    ) -> Result<()> {
+        let (blob, scale) = match embedding {
+            Some(vector) => {
+                let (bytes, scale) = quantize(vector);
+                (Some(bytes), Some(scale))
+            }
+            None => (None, None),
+        };
+        match embedding {
+            Some(_) => {
+                self.conn.execute(
+                    "UPDATE chunks SET text = ?2, embedding = ?3, emb_scale = ?4 WHERE id = ?1",
+                    params![chunk_id, text, blob, scale],
+                )?;
+            }
+            None => {
+                self.conn.execute(
+                    "UPDATE chunks SET text = ?2 WHERE id = ?1",
+                    params![chunk_id, text],
+                )?;
+            }
+        }
+        let _ = self.conn.execute(
+            "UPDATE chunks_fts SET text = ?2 WHERE rowid = ?1",
+            params![chunk_id, text],
+        );
+        Ok(())
+    }
 }
 
 fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRow> {
