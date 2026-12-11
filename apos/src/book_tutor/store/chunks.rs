@@ -241,7 +241,19 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
             let (kind, text, _, _) = block;
             let block_offset = block_offsets[block_idx];
             let words = word_count(text);
-            let atomic = matches!(kind, BlockKind::Code | BlockKind::Table);
+            if buffer.first().is_some_and(|b| b.2 != block.2) {
+                emit(
+                    &mut drafts,
+                    &mut buffer,
+                    &mut buffer_words,
+                    &heading_path,
+                    parent_index,
+                );
+            }
+            let atomic = matches!(
+                kind,
+                BlockKind::Code | BlockKind::Table | BlockKind::FigureCaption
+            );
             if atomic {
                 if !buffer.is_empty() && buffer_words + words > CHILD_MAX_WORDS {
                     emit(

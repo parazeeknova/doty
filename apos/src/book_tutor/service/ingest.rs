@@ -135,7 +135,39 @@ impl App {
                     .join(digest.to_string()),
             ),
         )?;
-        let extracted = extractor.extract(&path)?;
+        let mut extracted = extractor.extract(&path)?;
+        let text_pages: std::collections::HashSet<_> = extracted
+            .blocks
+            .iter()
+            .filter(|block| {
+                !matches!(
+                    block.kind,
+                    crate::book_tutor::extract::BlockKind::FigureCaption
+                )
+            })
+            .map(|block| block.ord)
+            .collect();
+        let unresolved_figures = extracted
+            .blocks
+            .iter()
+            .filter(|block| {
+                matches!(
+                    block.kind,
+                    crate::book_tutor::extract::BlockKind::FigureCaption
+                )
+            })
+            .count();
+        let missing = extracted
+            .anchors
+            .iter()
+            .filter(|anchor| !text_pages.contains(&anchor.ord))
+            .count();
+        if missing > 0 || unresolved_figures > 0 {
+            extracted.warnings.push(format!(
+                "Partial extraction: {missing} of {} locations have no native text; {unresolved_figures} detected figure pages require review.",
+                extracted.anchors.len(),
+            ));
+        }
         ensure!(
             !extracted.blocks.is_empty(),
             "no text extracted from {} (warnings: {:?})",
@@ -143,27 +175,34 @@ impl App {
             extracted.warnings
         );
 
-        let drafts = chunks::chunk_book(&extracted);
-        ensure!(!drafts.is_empty(), "chunking produced no chunks");
-
-        // embed children only; embedding text carries its heading path
-        let child_positions: Vec<usize> = drafts
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| !d.is_parent)
-            .map(|(i, _)| i)
-            .collect();
-        let child_texts: Vec<String> = child_positions
-            .iter()
-            .map(|&i| {
-                let d = &drafts[i];
-                if d.heading_path.is_empty() {
-                    d.text.clone()
-                } else {
-                    format!("{}\n{}", d.heading_path, d.text)
+        let raw_drafts = chunks::chunk_book(&extracted);
+        let (drafts, child_positions, child_texts) = self.with_embedder(|embedder| {
+            let mut drafts = Vec::new();
+            let mut parent_map = std::collections::HashMap::new();
+            let mut positions = Vec::new();
+            let mut texts = Vec::new();
+            for (index, mut draft) in raw_drafts.into_iter().enumerate() {
+                if draft.is_parent {
+                    parent_map.insert(index, drafts.len());
+                    drafts.push(draft);
+                    continue;
                 }
-            })
-            .collect();
+                draft.parent_index = draft
+                    .parent_index
+                    .and_then(|index| parent_map.get(&index).copied());
+                for range in embedder.document_ranges(&draft.heading_path, &draft.text)? {
+                    let mut piece = draft.clone();
+                    piece.text = draft.text[range.clone()].to_owned();
+                    piece.char_start = draft.char_start + range.start;
+                    piece.char_end = draft.char_start + range.end;
+                    positions.push(drafts.len());
+                    texts.push(embedder.document_input(&piece.heading_path, &piece.text));
+                    drafts.push(piece);
+                }
+            }
+            Ok((drafts, positions, texts))
+        })?;
+        ensure!(!drafts.is_empty(), "chunking produced no chunks");
         let derived_title = title
             .map(str::to_string)
             .or_else(|| extracted.title.clone())

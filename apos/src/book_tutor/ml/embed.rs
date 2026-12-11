@@ -18,6 +18,18 @@ const MAX_TOKENS: usize = 448;
 const BATCH: usize = 32;
 
 pub trait Embedder: Send + Sync {
+    fn embed_query(&mut self, query: &str, _prompted: bool) -> Result<Vec<Vec<f32>>> {
+        self.embed(&[query.to_owned()])
+    }
+
+    fn document_input(&self, heading: &str, text: &str) -> String {
+        format!("{heading}\n{text}")
+    }
+
+    fn document_ranges(&self, _heading: &str, text: &str) -> Result<Vec<std::ops::Range<usize>>> {
+        Ok(std::iter::once(0..text.len()).collect())
+    }
+
     fn embed(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>>;
     fn dim(&self) -> usize {
         EMBED_DIM
@@ -52,6 +64,42 @@ impl OrtEmbedder {
 }
 
 impl Embedder for OrtEmbedder {
+    fn embed_query(&mut self, query: &str, prompted: bool) -> Result<Vec<Vec<f32>>> {
+        if prompted {
+            self.embed(&[format!("task: search result | query: {query}")])
+        } else {
+            self.embed(&[query.to_owned()])
+        }
+    }
+
+    fn document_input(&self, heading: &str, text: &str) -> String {
+        let heading: String = heading.chars().take(80).collect();
+        let title = if heading.is_empty() { "none" } else { &heading };
+        format!("title: {title} | text: {text}")
+    }
+
+    fn document_ranges(&self, heading: &str, text: &str) -> Result<Vec<std::ops::Range<usize>>> {
+        let mut tokenizer = self.tokenizer.clone();
+        tokenizer.with_truncation(None).map_err(|e| anyhow!(e))?;
+        let prefix = tokenizer
+            .encode(self.document_input(heading, ""), true)
+            .map_err(|e| anyhow!(e))?;
+        let body = tokenizer.encode(text, false).map_err(|e| anyhow!(e))?;
+        let budget = MAX_TOKENS.saturating_sub(prefix.len() + 8).max(1);
+        let mut start = 0;
+        let mut ranges = Vec::new();
+        for (offset, _) in body.get_offsets().iter().skip(budget).step_by(budget) {
+            if *offset > start && text.is_char_boundary(*offset) {
+                ranges.push(start..*offset);
+                start = *offset;
+            }
+        }
+        if start < text.len() {
+            ranges.push(start..text.len());
+        }
+        Ok(ranges)
+    }
+
     fn embed(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
         let mut out = Vec::with_capacity(texts.len());
         for group in texts.chunks(BATCH) {

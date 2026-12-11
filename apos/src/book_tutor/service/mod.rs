@@ -495,6 +495,7 @@ impl App {
                     query,
                     top_k,
                     Some(&vectors),
+                    None,
                 )?;
                 Ok(scored.into_iter().map(|(c, _)| c).collect())
             })
@@ -520,6 +521,7 @@ impl App {
                     query,
                     top_k,
                     Some(&vectors),
+                    None,
                 )
             })
         })

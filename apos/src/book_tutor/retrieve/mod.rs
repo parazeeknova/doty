@@ -79,45 +79,34 @@ pub fn hybrid_search_scored(
     query: &str,
     top_k: usize,
     vectors: Option<&[VectorEntry]>,
+    scope: Option<(u64, bool)>,
 ) -> Result<Vec<(ChunkRow, f32)>> {
     let terms = tokenize_query(query);
     let mut fused: HashMap<i64, f64> = HashMap::new();
 
-    let fts_hits = store.fts_search(book_id, &terms, 60)?;
+    let fts_hits = store.fts_search_scoped(book_id, &terms, 60, scope)?;
     for (rank, id) in fts_hits.iter().enumerate() {
         *fused.entry(*id).or_default() += 1.0 / (60.0 + rank as f64 + 1.0);
     }
 
-    let query_vector = embedder.embed(&[query.to_string()])?;
+    let query_vector = embedder.embed_query(query, store.embedding_index_version(book_id)? >= 2)?;
     if let Some(query_vector) = query_vector.first() {
         let owned;
-        let entries: &[VectorEntry] = match vectors {
+        let entries = match vectors {
             Some(v) => v,
             None => {
                 owned = store.child_vectors(book_id)?;
-                // SAFETY of lifetime: owned lives to end of this fn via
-                // the fallback branch below using a leak-free trick:
-                // we instead score inline here when uncached.
-                let mut scored: Vec<(i64, f32)> = owned
-                    .iter()
-                    .map(|e| (e.id, cosine(query_vector, &e.vector)))
-                    .collect();
-                scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-                for (rank, (id, _)) in scored.into_iter().take(60).enumerate() {
-                    *fused.entry(id).or_default() += 1.0 / (60.0 + rank as f64 + 1.0);
-                }
-                &[]
+                &owned
             }
         };
-        if !entries.is_empty() {
-            let mut scored: Vec<(i64, f32)> = entries
-                .iter()
-                .map(|e| (e.id, cosine(query_vector, &e.vector)))
-                .collect();
-            scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-            for (rank, (id, _)) in scored.into_iter().take(60).enumerate() {
-                *fused.entry(id).or_default() += 1.0 / (60.0 + rank as f64 + 1.0);
-            }
+        let mut scored: Vec<_> = entries
+            .iter()
+            .filter(|e| scope.is_none_or(|(ord, before)| (e.ord_end <= ord) == before))
+            .map(|e| (e.id, cosine(query_vector, &e.vector)))
+            .collect();
+        scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        for (rank, (id, _)) in scored.into_iter().take(60).enumerate() {
+            *fused.entry(id).or_default() += 1.0 / (61.0 + rank as f64);
         }
     }
 
@@ -125,7 +114,7 @@ pub fn hybrid_search_scored(
         return Ok(Vec::new());
     }
     let mut ranked: Vec<(i64, f64)> = fused.into_iter().collect();
-    ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     let candidate_ids: Vec<i64> = ranked.into_iter().take(16).map(|(id, _)| id).collect();
 
     let mut candidates = Vec::with_capacity(candidate_ids.len());
@@ -197,7 +186,7 @@ pub fn hybrid_search(
     top_k: usize,
 ) -> Result<Vec<ChunkRow>> {
     Ok(
-        hybrid_search_scored(store, embedder, reranker, book_id, query, top_k, None)?
+        hybrid_search_scored(store, embedder, reranker, book_id, query, top_k, None, None)?
             .into_iter()
             .map(|(chunk, _)| chunk)
             .collect(),

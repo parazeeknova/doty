@@ -171,7 +171,7 @@ impl App {
             let scored = self.with_embedder(|embedder| {
                 self.with_reranker(|reranker| {
                     abstain_threshold = reranker.abstain_below();
-                    retrieve::hybrid_search_scored(
+                    let mut scoped = retrieve::hybrid_search_scored(
                         &store,
                         embedder,
                         reranker,
@@ -179,12 +179,38 @@ impl App {
                         question,
                         5,
                         Some(&vectors),
-                    )
+                        Some((phase1.cursor_ord, true)),
+                    )?;
+                    if phase1.domain != "literature" {
+                        scoped.extend(
+                            retrieve::hybrid_search_scored(
+                                &store,
+                                embedder,
+                                reranker,
+                                book_id,
+                                question,
+                                3,
+                                Some(&vectors),
+                                Some((phase1.cursor_ord, false)),
+                            )?
+                            .into_iter()
+                            .filter(|(_, score)| *score >= abstain_threshold),
+                        );
+                    }
+                    Ok(scoped)
                 })
             })?;
             let score_by_id: HashMap<i64, f32> =
                 scored.iter().map(|(c, score)| (c.id, *score)).collect();
-            let hits: Vec<ChunkRow> = scored.into_iter().map(|(c, _)| c).collect();
+            let hits: Vec<ChunkRow> = scored
+                .into_iter()
+                .map(|(c, _)| c)
+                .filter(|chunk| {
+                    chunk.kind != "figure"
+                        && !chunk.text.contains("[figure/diagram on this page:")
+                        && !chunk.text.contains("\nTranscription:\n")
+                })
+                .collect();
             let partitioned =
                 retrieve::partition(&store, book_id, phase1.cursor_ord, hits, phase1.is_pdf)?;
             let confidence = partitioned

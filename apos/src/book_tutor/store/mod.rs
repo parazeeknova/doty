@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Result, anyhow};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::book_tutor::store::chunks::ChunkDraft;
 
@@ -36,6 +36,7 @@ pub struct BookRow {
 
 #[derive(Debug, Clone)]
 pub struct VectorEntry {
+    pub ord_end: u64,
     pub id: i64,
     pub parent_id: Option<i64>,
     pub vector: Vec<f32>,
@@ -87,6 +88,10 @@ CREATE TABLE IF NOT EXISTS books (
     domain TEXT NOT NULL DEFAULT 'engineering',
     active INTEGER NOT NULL DEFAULT 1,
     imported_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS embedding_indexes (
+    book_id INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS anchors (
     book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
@@ -489,6 +494,18 @@ impl Store {
 
     /// Replace anchors/chunks for a book in one transaction. Embeddings
     /// arrive aligned with `drafts` (None for parents or hash mode off).
+    pub fn embedding_index_version(&self, book_id: i64) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT version FROM embedding_indexes WHERE book_id = ?1",
+                [book_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(1))
+    }
+
     pub fn replace_content(
         &self,
         book_id: i64,
@@ -559,6 +576,11 @@ impl Store {
              SELECT id, text, heading_path, book_id FROM chunks WHERE book_id = ?1",
             params![book_id],
         )?;
+        tx.execute(
+            "INSERT INTO embedding_indexes (book_id, version) VALUES (?1, 2)
+             ON CONFLICT(book_id) DO UPDATE SET version = excluded.version",
+            [book_id],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -576,7 +598,7 @@ impl Store {
     /// the vector-scan path must not drag every chunk's text along.
     pub fn child_vectors(&self, book_id: i64) -> Result<Vec<VectorEntry>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, parent_id, embedding, emb_scale FROM chunks
+            "SELECT id, parent_id, embedding, emb_scale, ord_end FROM chunks
              WHERE book_id = ?1 AND parent_id IS NOT NULL AND embedding IS NOT NULL ORDER BY id",
         )?;
         let rows = stmt.query_map(params![book_id], |row| {
@@ -585,13 +607,15 @@ impl Store {
                 row.get::<_, Option<i64>>(1)?,
                 row.get::<_, Vec<u8>>(2)?,
                 row.get::<_, f32>(3)?,
+                row.get::<_, i64>(4)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (id, parent_id, bytes, scale) = row?;
+            let (id, parent_id, bytes, scale, ord_end) = row?;
             let signed: Vec<i8> = bytes.iter().map(|b| *b as i8).collect();
             out.push(VectorEntry {
+                ord_end: ord_end as u64,
                 id,
                 parent_id,
                 vector: dequantize(&signed, scale),
@@ -674,6 +698,16 @@ impl Store {
 
     /// BM25 over child chunks of one book.
     pub fn fts_search(&self, book_id: i64, terms: &[String], limit: usize) -> Result<Vec<i64>> {
+        self.fts_search_scoped(book_id, terms, limit, None)
+    }
+
+    pub fn fts_search_scoped(
+        &self,
+        book_id: i64,
+        terms: &[String],
+        limit: usize,
+        scope: Option<(u64, bool)>,
+    ) -> Result<Vec<i64>> {
         if terms.is_empty() {
             return Ok(Vec::new());
         }
@@ -685,12 +719,20 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT rowid FROM chunks_fts
              WHERE chunks_fts MATCH ?1 AND book_id = ?2
-               AND rowid IN (SELECT id FROM chunks WHERE parent_id IS NOT NULL)
+               AND rowid IN (SELECT id FROM chunks WHERE book_id = ?2 AND parent_id IS NOT NULL
+                 AND (?4 IS NULL OR ((ord_end <= ?4) = ?5)))
              ORDER BY bm25(chunks_fts) LIMIT ?3",
         )?;
-        let rows = stmt.query_map(params![query, book_id, limit as i64], |row| {
-            row.get::<_, i64>(0)
-        })?;
+        let rows = stmt.query_map(
+            params![
+                query,
+                book_id,
+                limit as i64,
+                scope.map(|(ord, _)| ord as i64),
+                scope.map(|(_, before)| before)
+            ],
+            |row| row.get::<_, i64>(0),
+        )?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row?);
