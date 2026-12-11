@@ -700,15 +700,15 @@ PanelWindow {
                                     visible: popup.floating
                                     anchors.right: parent.right
                                     anchors.rightMargin: 8
-                                    y: Look.PLANK_H - 64
+                                    y: Look.PLANK_H - 76
                                 }
                             }
                         }
 
                         Bookend {
                             visible: !popup.floating && popup.placed.length > 0
-                            x: Look.PAD + Look.PLANK_H + 20
-                            y: (popup.shelfColFills.length ? popup.shelfColFills[0] : 0) + 18
+                            x: Look.PAD + Look.PLANK_H + 23
+                            y: (popup.shelfColFills.length ? popup.shelfColFills[0] : 0) + 13
                             rotation: 90
                         }
 
