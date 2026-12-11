@@ -272,7 +272,7 @@ fn xml_segment<'a>(xml: &'a str, tag: &str) -> &'a str {
     }
 }
 
-fn count_words(html: &str) -> u64 {
+fn strip_tags(html: &str) -> String {
     let mut cleaned = String::with_capacity(html.len());
     let mut in_tag = false;
     for ch in html.chars() {
@@ -286,7 +286,32 @@ fn count_words(html: &str) -> u64 {
             }
         }
     }
-    cleaned.split_whitespace().count() as u64
+    cleaned
+}
+
+fn count_words(html: &str) -> u64 {
+    strip_tags(html).split_whitespace().count() as u64
+}
+
+fn xml_texts(xml: &str, tag: &str) -> Vec<String> {
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find(&open) {
+        let Some(gt) = rest[start..].find('>') else {
+            break;
+        };
+        let text_start = start + gt + 1;
+        let Some(end) = rest[text_start..].find(&close) else {
+            break;
+        };
+        out.push(clean_title(&decode_entities(
+            &rest[text_start..text_start + end],
+        )));
+        rest = &rest[text_start + end + close.len()..];
+    }
+    out
 }
 
 struct ManifestItem {
@@ -304,8 +329,24 @@ fn epub_info(
     path: &Path,
     size_bytes: u64,
     modified: u64,
-) -> (String, String, u32, u32, Option<String>, Option<String>) {
-    let fallback = (String::new(), String::new(), 0u32, 0u32, None, None);
+) -> (
+    String,
+    String,
+    u32,
+    u32,
+    Option<String>,
+    Option<String>,
+    String,
+) {
+    let fallback = (
+        String::new(),
+        String::new(),
+        0u32,
+        0u32,
+        None,
+        None,
+        String::new(),
+    );
     let Ok(file) = fs::File::open(path) else {
         return fallback;
     };
@@ -354,6 +395,14 @@ fn epub_info(
     if author.is_empty() {
         author = xml_text(&opf_xml, "creator");
     }
+    let subject = {
+        let mut parts = xml_texts(&opf_xml, "dc:subject");
+        let description = xml_text(&opf_xml, "dc:description");
+        if !description.is_empty() {
+            parts.push(clean_title(&strip_tags(&description)));
+        }
+        parts.join(" ")
+    };
 
     let opf_dir = match opf_path.rfind('/') {
         Some(pos) => opf_path[..=pos].to_string(),
@@ -451,7 +500,7 @@ fn epub_info(
         }
     }
 
-    (title, author, pages, minutes, cover, cover_color)
+    (title, author, pages, minutes, cover, cover_color, subject)
 }
 
 fn filename_parts(path: &Path) -> (String, String) {
@@ -488,10 +537,12 @@ struct CachedMeta {
     minutes: u32,
     cover: Option<String>,
     cover_color: Option<String>,
+    #[serde(default)]
+    subject: String,
 }
 
 fn meta_cache_path() -> PathBuf {
-    cover_cache_dir().join("meta-cache-v2.json")
+    cover_cache_dir().join("meta-cache-v3.json")
 }
 
 fn decode_entities(text: &str) -> String {
@@ -540,6 +591,409 @@ fn save_meta_cache(cache: &HashMap<String, CachedMeta>) {
     }
 }
 
+// Topic classification for books shelved loose in the library root:
+// keyword scoring over title/author/subject/filename against the gloss
+// topic hints. Books inside a subfolder keep their folder as category.
+const TOPICS: &[(&str, &str, &[&str])] = &[
+    (
+        "ai",
+        "AI",
+        &[
+            "artificial intelligence",
+            "machine learning",
+            "deep learning",
+            "neural network",
+            "language model",
+            "large language model",
+            "transformer",
+            "gpt",
+            "chatgpt",
+            "llm",
+            "artificial",
+            "neural",
+            "agents",
+            "robotics",
+        ],
+    ),
+    (
+        "programming",
+        "Programming",
+        &[
+            "programming",
+            "programmer",
+            "code",
+            "coding",
+            "python",
+            "rust",
+            "javascript",
+            "golang",
+            "software engineering",
+            "open source",
+            "command line",
+            "linux",
+            "algorithm",
+            "algorithms",
+            "computer science",
+        ],
+    ),
+    (
+        "security",
+        "Security",
+        &[
+            "security",
+            "privacy",
+            "cryptography",
+            "encryption",
+            "hacking",
+            "cybersecurity",
+            "passwords",
+        ],
+    ),
+    (
+        "data",
+        "Data",
+        &[
+            "data science",
+            "analytics",
+            "statistics",
+            "statistical",
+            "visualization",
+            "dataset",
+            "data",
+        ],
+    ),
+    (
+        "infra",
+        "Infrastructure",
+        &[
+            "infrastructure",
+            "cloud",
+            "kubernetes",
+            "docker",
+            "devops",
+            "servers",
+            "distributed systems",
+            "databases",
+            "database",
+            "gpu",
+            "inference",
+        ],
+    ),
+    (
+        "startups",
+        "Startups",
+        &[
+            "startup",
+            "startups",
+            "founder",
+            "founders",
+            "fundraising",
+            "venture capital",
+            "entrepreneur",
+        ],
+    ),
+    (
+        "money",
+        "Money",
+        &[
+            "personal finance",
+            "finance",
+            "investing",
+            "investment",
+            "money",
+            "wealth",
+            "stock market",
+            "trading",
+        ],
+    ),
+    (
+        "economics",
+        "Economics",
+        &[
+            "economics",
+            "economic",
+            "trade",
+            "macroeconomics",
+            "markets",
+            "labour",
+            "labor",
+            "inflation",
+            "monetary",
+            "banking",
+        ],
+    ),
+    (
+        "science",
+        "Science",
+        &[
+            "physics",
+            "biology",
+            "chemistry",
+            "mathematics",
+            "maths",
+            "space",
+            "astronomy",
+            "evolution",
+            "universe",
+            "science",
+            "scientific",
+        ],
+    ),
+    (
+        "health",
+        "Health",
+        &[
+            "health",
+            "medicine",
+            "medical",
+            "fitness",
+            "nutrition",
+            "sleep",
+            "diet",
+            "longevity",
+        ],
+    ),
+    (
+        "mind",
+        "Mind",
+        &[
+            "psychology",
+            "psychological",
+            "neuroscience",
+            "behavior",
+            "behaviour",
+            "habits",
+            "decision",
+            "thinking",
+            "consciousness",
+            "mind",
+        ],
+    ),
+    (
+        "design",
+        "Design",
+        &[
+            "design",
+            "typography",
+            "interface",
+            "user experience",
+            "ux",
+            "architecture",
+            "aesthetics",
+        ],
+    ),
+    (
+        "product",
+        "Product",
+        &[
+            "product management",
+            "product",
+            "growth",
+            "user research",
+            "launches",
+        ],
+    ),
+    (
+        "business",
+        "Business",
+        &[
+            "business",
+            "strategy",
+            "management",
+            "companies",
+            "corporate",
+            "marketing",
+            "negotiation",
+            "sales",
+        ],
+    ),
+    (
+        "work",
+        "Work & Careers",
+        &[
+            "careers",
+            "career",
+            "hiring",
+            "leadership",
+            "productivity",
+            "remote work",
+            "work",
+            "jobs",
+            "promotion",
+        ],
+    ),
+    (
+        "politics",
+        "Politics & Society",
+        &[
+            "politics",
+            "political",
+            "government",
+            "law",
+            "society",
+            "democracy",
+            "power",
+        ],
+    ),
+    (
+        "history",
+        "History",
+        &[
+            "history",
+            "historical",
+            "biography",
+            "ancient",
+            "century",
+            "war",
+            "empire",
+            "civilization",
+        ],
+    ),
+    (
+        "philosophy",
+        "Philosophy",
+        &[
+            "philosophy",
+            "philosophical",
+            "ethics",
+            "stoicism",
+            "stoic",
+            "aurelius",
+            "meaning",
+            "religion",
+        ],
+    ),
+    (
+        "climate",
+        "Climate & Energy",
+        &[
+            "climate",
+            "energy",
+            "environment",
+            "environmental",
+            "sustainability",
+            "renewable",
+        ],
+    ),
+    (
+        "culture",
+        "Culture",
+        &[
+            "culture", "art", "film", "music", "movies", "media", "games", "fiction", "novel",
+        ],
+    ),
+    (
+        "writing",
+        "Writing",
+        &[
+            "writing",
+            "writer",
+            "storytelling",
+            "journalism",
+            "rhetoric",
+            "argument",
+            "persuasion",
+            "influence",
+            "language",
+            "words",
+        ],
+    ),
+    (
+        "learning",
+        "Learning",
+        &[
+            "education",
+            "learning",
+            "study",
+            "memory",
+            "teaching",
+            "note-taking",
+            "school",
+        ],
+    ),
+    (
+        "tech",
+        "Tech & Internet",
+        &[
+            "internet",
+            "technology",
+            "tech",
+            "platforms",
+            "gadgets",
+            "social media",
+            "software",
+        ],
+    ),
+    (
+        "living",
+        "Living",
+        &[
+            "living",
+            "life",
+            "happiness",
+            "relationships",
+            "attention",
+            "essays",
+            "travel",
+            "time",
+            "ikigai",
+            "essentialism",
+            "minimalism",
+        ],
+    ),
+    ("unsorted", "Unsorted", &[]),
+];
+
+fn keyword_score(text: &str, keywords: &[&str]) -> u32 {
+    let tokens: Vec<String> = text
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(|t| t.to_string())
+        .collect();
+    let normalized = format!(" {} ", tokens.join(" "));
+    let mut score = 0u32;
+    for keyword in keywords {
+        if keyword.contains(' ') || keyword.contains('-') {
+            if normalized.contains(&format!(" {keyword} ")) {
+                score += 2;
+            }
+        } else if tokens.iter().any(|t| t == keyword) {
+            score += 1;
+        }
+    }
+    score
+}
+
+fn classify_book(title: &str, author: &str, path: &Path, subject: &str) -> String {
+    let file_stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let primary = format!("{title} {author} {file_stem}");
+    let mut best_key = "unsorted";
+    let mut best_score = 0u32;
+    for (key, _display, keywords) in TOPICS {
+        let title_score = keyword_score(&primary, keywords);
+        let subject_score = keyword_score(subject, keywords);
+        // Subject/description text alone needs a stronger signal (2+ hits)
+        // to classify; title/author/filename hits weigh double.
+        if title_score == 0 && subject_score < 2 {
+            continue;
+        }
+        let score = title_score * 2 + subject_score;
+        if score > best_score {
+            best_score = score;
+            best_key = key;
+        }
+    }
+    TOPICS
+        .iter()
+        .find(|(key, _, _)| *key == best_key)
+        .map(|(_, display, _)| display.to_string())
+        .unwrap_or_else(|| "Unsorted".to_string())
+}
+
 fn book_for(
     root: &Path,
     path: &Path,
@@ -551,9 +1005,9 @@ fn book_for(
     let id = relative.to_string_lossy().replace('\\', "/");
 
     let mut components = relative.components();
-    let category = match (components.next(), components.next()) {
-        (Some(first), Some(_)) => first.as_os_str().to_string_lossy().into_owned(),
-        _ => "Unsorted".to_string(),
+    let (folder_category, in_folder) = match (components.next(), components.next()) {
+        (Some(first), Some(_)) => (first.as_os_str().to_string_lossy().into_owned(), true),
+        _ => ("Unsorted".to_string(), false),
     };
 
     let modified = meta
@@ -573,6 +1027,11 @@ fn book_for(
             .map(|c| Path::new(c).exists())
             .unwrap_or(true);
         if cover_ok {
+            let category = if in_folder {
+                folder_category
+            } else {
+                classify_book(&hit.title, &hit.author, path, &hit.subject)
+            };
             return Some((
                 Book {
                     id,
@@ -598,13 +1057,14 @@ fn book_for(
         .map(|e| e.to_string_lossy().eq_ignore_ascii_case("epub"))
         .unwrap_or(false);
 
-    let (mut title, mut author, pages, mut minutes, cover, cover_color) = if is_epub {
-        let (t, a, p, m, c, cc) = epub_info(path, meta.len(), modified);
-        (t, a, p, m, c, cc)
+    let (mut title, mut author, pages, mut minutes, cover, cover_color, subject) = if is_epub {
+        let (t, a, p, m, c, cc, s) = epub_info(path, meta.len(), modified);
+        (t, a, p, m, c, cc, s)
     } else {
         let mut t = String::new();
         let mut a = String::new();
         let mut p = 0u32;
+        let mut s = String::new();
         if let Ok(pdf) = lopdf::Document::load_metadata(path) {
             if let Some(value) = pdf.title {
                 t = clean_title(&value);
@@ -612,6 +1072,14 @@ fn book_for(
             if let Some(value) = pdf.author {
                 a = clean_title(&value);
             }
+            let mut parts = Vec::new();
+            if let Some(value) = pdf.subject {
+                parts.push(clean_title(&value));
+            }
+            if let Some(value) = pdf.keywords {
+                parts.push(clean_title(&value));
+            }
+            s = parts.join(" ");
             p = pdf.page_count;
         }
         let m = if p > 0 {
@@ -620,7 +1088,7 @@ fn book_for(
             (meta.len() / 90_000).clamp(3, 240) as u32
         };
         let (c, cc) = cover_for(path, meta.len(), modified);
-        (t, a, p, m, c, cc)
+        (t, a, p, m, c, cc, s)
     };
     // Filename fallback, with a trailing "(Author)" parenthetical split
     // out: many files carry their only real title/author there (and some
@@ -648,6 +1116,12 @@ fn book_for(
         minutes,
         cover: cover.clone(),
         cover_color: cover_color.clone(),
+        subject: subject.clone(),
+    };
+    let category = if in_folder {
+        folder_category
+    } else {
+        classify_book(&title, &author, path, &subject)
     };
     let book = Book {
         id,
