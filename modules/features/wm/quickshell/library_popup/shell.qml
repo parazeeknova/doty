@@ -22,11 +22,24 @@ PanelWindow {
     readonly property int screenH: screen?.height ?? 800
     readonly property int maxCardW: Math.min(1180, screenW - 48)
     readonly property int maxCardH: screenH - 72
-    // Width follows content (longest run floating, column count tiling),
-    // capped at maxCardW; height follows shelf content, capped at maxCardH.
-    // Wide enough that the opened spread is not squeezed.
-    readonly property int cardWidth: floating ? Math.min(maxCardW, Math.max(760, Look.longestRunWidth(books) + 2 * Look.PAD + 2)) : Math.max(340, Math.min(720, screenW - 48, Math.max(600, shelfContentW)))
+    // Shelf width follows content (longest run floating, column count
+    // tiling), capped at maxCardW; height follows shelf content, capped
+    // at maxCardH. Starts compact: while a book is open the card grows
+    // just enough for the spread, then shrinks back on close.
+    readonly property int shelfCardWidth: floating ? Math.min(maxCardW, Math.max(books.length ? 560 : 420, Look.longestRunWidth(books) + 2 * Look.PAD + 2)) : Math.max(340, Math.min(720, screenW - 48, Math.max(books.length ? 440 : 420, shelfContentW)))
     readonly property int cardHeight: Math.max(300, Math.min(maxCardH, 28 + shelfContentH + 12))
+    readonly property real desiredCoverW: Math.max(210, Math.min(520, cardHeight * 0.86)) / 1.42
+    readonly property int openCardWidth: Math.min(floating ? maxCardW : Math.min(720, screenW - 48), Math.max(shelfCardWidth, Math.round(2 * desiredCoverW) + 64))
+    readonly property int targetCardWidth: bookOpen.isOpen ? openCardWidth : shelfCardWidth
+    property int cardWidth: targetCardWidth
+
+    Behavior on cardWidth {
+        NumberAnimation {
+            duration: 420
+            easing.type: Easing.InOutCubic
+        }
+    }
+
     readonly property int shelfW: cardWidth - 2
     readonly property int maxColH: Math.max(280, screenH - 72 - 28 - 26)
 
