@@ -33,6 +33,19 @@ pub struct GenRequest {
 
 pub trait TutorRuntime: Send + Sync {
     fn generate(&self, req: &GenRequest) -> Result<String>;
+    /// Streaming generation: `on_token` receives deltas as they arrive.
+    /// Default falls back to one-shot generate + a single chunk.
+    /// Callers must treat streamed content as UNVERIFIED until the
+    /// returned full text passes verify_hint.
+    fn generate_streaming(
+        &self,
+        req: &GenRequest,
+        on_token: &(dyn Fn(&str) + Send + Sync),
+    ) -> Result<String> {
+        let text = self.generate(req)?;
+        on_token(&text);
+        Ok(text)
+    }
     fn unload(&self) {}
     /// Pre-load the model without generating (widget focus pre-warm).
     fn warm(&self) -> Result<()> {
@@ -353,6 +366,31 @@ impl TutorRuntime for LlamaServerRuntime {
         Ok(content.to_string())
     }
 
+    fn generate_streaming(
+        &self,
+        req: &GenRequest,
+        on_token: &(dyn Fn(&str) + Send + Sync),
+    ) -> Result<String> {
+        self.ensure_started()?;
+        let body = json!({
+            "model": "apos-book",
+            "temperature": req.temperature,
+            "max_tokens": 2400,
+            "stream": true,
+            "messages": [
+                {"role": "system", "content": req.system},
+                {"role": "user", "content": req.user},
+            ],
+            "chat_template_kwargs": {"enable_thinking": false},
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "hint", "schema": req.json_schema, "strict": true}
+            }
+        })
+        .to_string();
+        http_post_streaming(self.port, "/v1/chat/completions", &body, on_token)
+    }
+
     fn unload(&self) {
         if let Some(mut child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = child.kill();
@@ -428,6 +466,186 @@ pub fn http_request(
     Ok((status, decoded))
 }
 
+/// Incremental HTTP chunked-transfer + SSE parser for token streaming.
+/// Feed arbitrary socket byte chunks; complete `data:` payloads are
+/// handed to `on_delta` as they reassemble.
+pub struct SseChunkParser {
+    state: u8, // 0=size line, 1=data, 2=crlf after data
+    line: Vec<u8>,
+    remaining: usize,
+    chunked: bool,
+    payload: Vec<u8>,
+    crlf_seen: usize,
+}
+
+impl SseChunkParser {
+    pub fn new(chunked: bool) -> Self {
+        Self {
+            state: 0,
+            line: Vec::new(),
+            remaining: 0,
+            chunked,
+            payload: Vec::new(),
+            crlf_seen: 0,
+        }
+    }
+
+    fn drain_lines(&mut self, on_delta: &dyn Fn(&str)) {
+        while let Some(pos) = self.payload.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = self.payload.drain(..=pos).collect();
+            let text = String::from_utf8_lossy(&line);
+            let Some(rest) = text.trim_end_matches(['\r', '\n']).strip_prefix("data:") else {
+                continue;
+            };
+            let rest = rest.trim();
+            if rest == "[DONE]" || rest.is_empty() {
+                continue;
+            }
+            if let Ok(value) = serde_json::from_str::<Value>(rest) {
+                if let Some(delta) = value["choices"][0]["delta"]["content"].as_str() {
+                    if !delta.is_empty() {
+                        on_delta(delta);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn feed(&mut self, bytes: &[u8], on_delta: &dyn Fn(&str)) {
+        if !self.chunked {
+            self.payload.extend_from_slice(bytes);
+            self.drain_lines(on_delta);
+            return;
+        }
+        let mut i = 0usize;
+        while i < bytes.len() {
+            match self.state {
+                0 => {
+                    // size line until \n
+                    while i < bytes.len() {
+                        self.line.push(bytes[i]);
+                        i += 1;
+                        if self.line.last() == Some(&b'\n') {
+                            break;
+                        }
+                    }
+                    if self.line.last() == Some(&b'\n') {
+                        let size_text = String::from_utf8_lossy(&self.line).trim().to_string();
+                        let size_str = size_text.split(';').next().unwrap_or("0");
+                        self.remaining = usize::from_str_radix(size_str.trim(), 16).unwrap_or(0);
+                        self.line.clear();
+                        self.state = if self.remaining == 0 { 3 } else { 1 };
+                        if self.state == 3 {
+                            return; // terminal chunk
+                        }
+                    }
+                }
+                1 => {
+                    let take = self.remaining.min(bytes.len() - i);
+                    self.payload.extend_from_slice(&bytes[i..i + take]);
+                    i += take;
+                    self.remaining -= take;
+                    if self.remaining == 0 {
+                        self.state = 2;
+                    }
+                    self.drain_lines(on_delta);
+                }
+                2 => {
+                    // consume trailing CRLF after chunk data; the count
+                    // persists across feed() calls (byte-at-a-time safe)
+                    while i < bytes.len() && self.crlf_seen < 2 {
+                        if bytes[i] == b'\r' || bytes[i] == b'\n' {
+                            i += 1;
+                            self.crlf_seen += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if self.crlf_seen >= 2 {
+                        self.crlf_seen = 0;
+                        self.state = 0;
+                    } else {
+                        break;
+                    }
+                }
+                _ => return,
+            }
+        }
+        self.drain_lines(on_delta);
+    }
+}
+
+/// POST with SSE token streaming. Returns the accumulated content.
+pub fn http_post_streaming(
+    port: u16,
+    path: &str,
+    body: &str,
+    on_delta: &(dyn Fn(&str) + Send + Sync),
+) -> Result<String> {
+    use std::io::BufRead as _;
+    let addr = ("127.0.0.1", port)
+        .to_socket_addrs()?
+        .next()
+        .ok_or_else(|| anyhow!("cannot resolve 127.0.0.1:{port}"))?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(10))?;
+    stream.set_read_timeout(Some(Duration::from_secs(300)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(30)))?;
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nAccept: text/event-stream\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes())?;
+    let mut reader = std::io::BufReader::new(stream);
+    let mut status_line = String::new();
+    reader.read_line(&mut status_line)?;
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let mut chunked = false;
+    loop {
+        let mut header = String::new();
+        reader.read_line(&mut header)?;
+        if header == "\r\n" || header.is_empty() {
+            break;
+        }
+        if header.to_lowercase().contains("transfer-encoding: chunked") {
+            chunked = true;
+        }
+    }
+    if status != 200 {
+        let mut rest = String::new();
+        let _ = reader.read_to_string(&mut rest);
+        return Err(anyhow!(
+            "llama-server streaming returned HTTP {status}: {:.200}",
+            rest
+        ));
+    }
+    let mut parser = SseChunkParser::new(chunked);
+    let mut full = String::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        let mut collected = String::new();
+        {
+            let collected_ref = std::sync::Mutex::new(&mut collected);
+            parser.feed(&buf[..n], &|delta: &str| {
+                collected_ref
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_str(delta);
+                on_delta(delta);
+            });
+        }
+        full.push_str(&collected);
+    }
+    Ok(full)
+}
+
 fn decode_chunked(body: &str) -> String {
     let mut out = String::new();
     let mut rest = body;
@@ -474,6 +692,26 @@ mod tests {
         server.join().unwrap();
         assert_eq!(status, 200);
         assert_eq!(body, "hello world");
+    }
+
+    #[test]
+    fn sse_parser_reassembles_split_chunks() {
+        // one SSE event split across three HTTP chunks, fed byte-wise
+        let payload =
+            "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\ndata: [DONE]\n\n";
+        let chunk1 = format!("{:x}\r\n{}\r\n", 20, &payload[..20]);
+        let chunk2 = format!("{:x}\r\n{}\r\n", payload.len() - 20, &payload[20..]);
+        let wire = format!("{chunk1}{chunk2}0\r\n\r\n");
+        let mut parser = SseChunkParser::new(true);
+        let got = std::sync::Mutex::new(String::new());
+        for byte in wire.as_bytes() {
+            parser.feed(&[*byte], &|delta| {
+                got.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_str(delta)
+            });
+        }
+        assert_eq!(got.into_inner().unwrap(), "hello");
     }
 
     #[test]

@@ -261,6 +261,18 @@ fn ensure_offset_column(conn: &Connection) -> Result<()> {
     )?;
     ensure_column(
         conn,
+        "chunks",
+        "summary",
+        "summary TEXT NOT NULL DEFAULT ''",
+    )?;
+    ensure_column(
+        conn,
+        "sessions",
+        "summary",
+        "summary TEXT NOT NULL DEFAULT ''",
+    )?;
+    ensure_column(
+        conn,
         "bkt",
         "hints_needed",
         "hints_needed INTEGER NOT NULL DEFAULT 0",

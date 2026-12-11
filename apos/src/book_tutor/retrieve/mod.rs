@@ -101,7 +101,12 @@ pub fn hybrid_search_scored(
 
     let mut candidates = Vec::with_capacity(candidate_ids.len());
     for id in &candidate_ids {
-        candidates.push(store.chunk(*id)?);
+        // A stale index row (torn backup, partial reindex) must never
+        // fail the whole search: skip it and keep ranking the rest.
+        match store.chunk(*id) {
+            Ok(chunk) => candidates.push(chunk),
+            Err(err) => tracing::warn!("skipping missing candidate chunk {id}: {err:#}"),
+        }
     }
     let docs: Vec<String> = candidates
         .iter()

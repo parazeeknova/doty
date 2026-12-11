@@ -302,7 +302,16 @@ impl App {
                     fallback_json: fallback_json.clone(),
                     temperature: 0.2,
                 };
-                let result = slot.runtime.generate(&req);
+                let result = if progress.is_some() {
+                    slot.runtime.generate_streaming(&req, &|delta: &str| {
+                        emit(
+                            "token",
+                            serde_json::json!({"text": delta, "unverified": true}),
+                        );
+                    })
+                } else {
+                    slot.runtime.generate(&req)
+                };
                 slot.last_used = Instant::now();
                 self.set_gpu_state(if result.is_ok() { "active" } else { "cold" });
                 match result {
