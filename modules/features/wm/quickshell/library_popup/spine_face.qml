@@ -108,7 +108,7 @@ Item {
                 x: 4
                 width: root.width - 8
                 height: 1
-                y: index < 2 ? 6 + index * 8 : root.height - 20 + (index - 2) * 8
+                y: index < 2 ? 4 + index * 6 : root.height - 16 + (index - 2) * 6
                 color: root.ink
                 opacity: index % 2 === 0 ? 0.55 : 0.35
             }
@@ -180,7 +180,7 @@ Item {
 
         SpineText {
             visible: root.look.style !== "label"
-            width: root.height - 36
+            width: root.height - 52
             height: root.width
             anchors.centerIn: parent
             rotation: root.flipText ? -90 : 90
