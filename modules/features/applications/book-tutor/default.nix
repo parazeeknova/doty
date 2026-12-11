@@ -35,6 +35,7 @@
           description = "Tutor generation runtime. llama-server manages the Qwen3.5-4B GGUF on the GPU on demand; extractive answers with verbatim book excerpts only.";
         };
         llamaCuda = lib.mkEnableOption "CUDA build of llama-server for the tutor runtime";
+        postTurnLlm = lib.mkEnableOption "post-turn memory classifier (0.8B router model) after each daemon chat turn";
         idleUnloadSecs = lib.mkOption {
           type = lib.types.ints.unsigned;
           default = 300;
@@ -64,7 +65,8 @@
                 "APOS_BOOK_CONFIG=/etc/apostrophe-tutor/config.json"
                 "APOS_BOOK_RUNTIME=${cfg.runtime}"
                 "APOS_BOOK_IDLE_UNLOAD_SECS=${toString cfg.idleUnloadSecs}"
-              ];
+              ]
+              ++ lib.optional cfg.postTurnLlm "APOS_BOOK_POST_TURN_LLM=1";
               Restart = "on-failure";
               RestartSec = 3;
               UMask = "0077";

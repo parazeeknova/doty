@@ -1251,6 +1251,30 @@ impl Store {
         }
         Ok(out)
     }
+    pub fn all_pins_for_book(
+        &self,
+        book_id: i64,
+    ) -> Result<Vec<(i64, i64, String, String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.id, p.session_id, p.label, p.quote, p.note
+             FROM pins p JOIN sessions s ON s.id = p.session_id
+             WHERE s.book_id = ?1 ORDER BY p.id",
+        )?;
+        let rows = stmt.query_map(params![book_id], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
 }
 
 fn row_to_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRow> {

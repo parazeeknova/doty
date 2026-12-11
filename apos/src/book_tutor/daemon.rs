@@ -194,6 +194,7 @@ async fn handle_connection(stream: tokio::net::UnixStream, app: Arc<App>) -> Res
                 Some(Err(message)) => json!({"id": id, "error": {"message": message}}),
                 None => json!({"id": id, "error": {"message": "internal: no result"}}),
             };
+            maybe_spawn_post_turn(&app, &method, &params, &response);
             write_json_line(&mut writer, &response).await?;
         } else {
             let app2 = app.clone();
@@ -210,10 +211,39 @@ async fn handle_connection(stream: tokio::net::UnixStream, app: Arc<App>) -> Res
                     json!({"id": id, "error": {"message": format!("daemon task panicked: {e}")}})
                 }
             };
+            maybe_spawn_post_turn(&app, &method, &params, &response);
             write_json_line(&mut writer, &response).await?;
         }
     }
     Ok(())
+}
+
+/// After a chat.ask completes, fire the optional 0.8B post-turn memory
+/// classifier on a blocking task. Fire-and-forget: failures are logged,
+/// never surfaced to the answered request.
+fn maybe_spawn_post_turn(app: &Arc<App>, method: &str, params: &Value, response: &Value) {
+    if method != "chat.ask" || !app.post_turn_llm_enabled() {
+        return;
+    }
+    let Some(session_id) = response["result"]["session_id"].as_i64() else {
+        return;
+    };
+    let Some(book_id) = params.get("book_id").and_then(Value::as_i64) else {
+        return;
+    };
+    let app = app.clone();
+    tokio::spawn(async move {
+        let joined =
+            tokio::task::spawn_blocking(move || app.post_turn_llm_update(session_id, book_id))
+                .await;
+        match joined {
+            Ok(Ok(applied)) => {
+                tracing::info!("post-turn memory update applied {applied} transitions")
+            }
+            Ok(Err(err)) => tracing::warn!("post-turn memory update failed: {err:#}"),
+            Err(e) => tracing::warn!("post-turn task panicked: {e}"),
+        }
+    });
 }
 
 type WriteHalf = tokio::net::unix::OwnedWriteHalf;
@@ -501,6 +531,10 @@ pub fn dispatch_progress(
                 let stage = opt_str(params, "stage").unwrap_or("all");
                 app.download_models(stage)?;
                 Ok(json!({"ok": true, "stage": stage}))
+            }
+            "notes.export" => {
+                let book_id = param_i64(params, "book_id")?;
+                Ok(json!({"markdown": app.export_notes(book_id)?}))
             }
             "daemon.status" => Ok(app.daemon_status()),
             "daemon.warm" => {

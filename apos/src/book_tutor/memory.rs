@@ -188,3 +188,56 @@ mod tests {
         assert!(rendered.contains("Recent events"));
     }
 }
+
+/// Study sheet export: mastery ledger + pinned citations + events.
+pub fn render_study_notes(store: &Store, book: &BookRow) -> Result<String> {
+    let params = BktParams::default();
+    let concepts = store.book_concepts(book.id)?;
+    let pins = store.all_pins_for_book(book.id)?;
+    let events = store.recent_events(book.id, 40)?;
+    let mut out = String::new();
+    out.push_str(&format!("# Study notes — {}\n\n", book.title));
+    if !book.author.is_empty() {
+        out.push_str(&format!("by {}\n\n", book.author));
+    }
+    out.push_str("## Concept mastery\n\n");
+    if concepts.is_empty() {
+        out.push_str("- (none yet)\n\n");
+    } else {
+        for concept in &concepts {
+            let state = BktState::from_stored(concept.p_known, concept.observations, &params);
+            out.push_str(&format!(
+                "- **{}** (p. {}) — {} ({:.2}), {} hints",
+                concept.name,
+                concept.introduced_label,
+                state.status(),
+                state.p_known,
+                concept.hints_needed
+            ));
+            if let Some(note) = &concept.misconception {
+                out.push_str(&format!("; misconception: {note}"));
+            }
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.push_str("## Pinned citations\n\n");
+    if pins.is_empty() {
+        out.push_str("- (none pinned)\n\n");
+    } else {
+        for (_id, _sid, label, quote, note) in &pins {
+            out.push_str(&format!(
+                "- [p. {label}] \"{}\" {}",
+                quote.chars().take(160).collect::<String>(),
+                note
+            ));
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.push_str("## Recent events\n\n");
+    for (ts, kind, payload) in &events {
+        out.push_str(&format!("- {ts} `{kind}` {payload}\n"));
+    }
+    Ok(out)
+}

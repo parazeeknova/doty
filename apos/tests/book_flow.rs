@@ -10,6 +10,18 @@ use std::sync::Arc;
 use apos::book_tutor::config::BookPaths;
 use apos::book_tutor::daemon;
 use apos::book_tutor::service::{App, AppConfig};
+use apos::book_tutor::tutor::{GenRequest, TutorRuntime};
+
+struct FakePostTurnRuntime;
+
+impl TutorRuntime for FakePostTurnRuntime {
+    fn generate(&self, _req: &GenRequest) -> anyhow::Result<String> {
+        Ok("{\"transitions\":[{\"concept\":\"Chapter 1 Pointers\",\"correct\":true,\"note\":\"\"},{\"concept\":\"Invented Concept XYZ\",\"correct\":true,\"note\":\"\"}]}".to_string())
+    }
+    fn name(&self) -> &str {
+        "fake-post-turn"
+    }
+}
 
 fn test_app(root: &std::path::Path) -> App {
     let paths = BookPaths {
@@ -425,6 +437,44 @@ fn chat_memory_search_pin_branch_edit() {
 
     app.unpin(pin_id).unwrap();
     assert!(app.pins(answer.session_id).unwrap().is_empty());
+}
+
+#[test]
+fn post_turn_proposals_are_validated_and_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path: PathBuf = dir.path().join("fixture.pdf");
+    std::fs::write(&pdf_path, kr_like_pdf()).unwrap();
+    let app = test_app(dir.path());
+    let report = app
+        .ingest(&pdf_path, Some("Fixture C"), Some("Test"))
+        .unwrap();
+    let answer = app
+        .ask(
+            report.book.id,
+            None,
+            "what is a pointer?",
+            None,
+            Some("extractive"),
+        )
+        .unwrap();
+    let pointer_p = |app: &App| {
+        app.concepts(report.book.id)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.name == "Chapter 1 Pointers")
+            .map(|c| c.p_known)
+            .unwrap_or(0.0)
+    };
+    let before = pointer_p(&app);
+    let applied = app
+        .post_turn_update_with(answer.session_id, report.book.id, &FakePostTurnRuntime)
+        .unwrap();
+    // invented concepts are dropped by validation; the real one applies
+    assert_eq!(applied, 1);
+    assert!(pointer_p(&app) > before, "BKT should rise from proposal");
+    let notes = app.export_notes(report.book.id).unwrap();
+    assert!(notes.contains("Study notes"));
+    assert!(notes.contains("Chapter 1 Pointers"));
 }
 
 #[test]

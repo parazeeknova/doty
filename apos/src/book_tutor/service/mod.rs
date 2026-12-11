@@ -66,6 +66,8 @@ pub struct AppConfig {
     pub cpu_idle_secs: u64,
     pub pdfium_lib: Option<PathBuf>,
     pub llama_server_bin: Option<PathBuf>,
+    /// Run the 0.8B post-turn memory classifier after each ask (daemon).
+    pub post_turn_llm: bool,
 }
 
 impl AppConfig {
@@ -119,6 +121,11 @@ impl AppConfig {
             cpu_idle_secs: parse_u64("APOS_BOOK_CPU_IDLE_SECS", 600),
             pdfium_lib: std::env::var_os("APOS_BOOK_PDFIUM_LIB").map(PathBuf::from),
             llama_server_bin: std::env::var_os("APOS_BOOK_LLAMA_SERVER").map(PathBuf::from),
+            post_turn_llm: env("APOS_BOOK_POST_TURN_LLM").is_some_and(|v| v == "1")
+                || file_cfg
+                    .get("postTurnLlm")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false),
         }
     }
 
@@ -134,6 +141,7 @@ impl AppConfig {
             cpu_idle_secs: 0,
             pdfium_lib: None,
             llama_server_bin: None,
+            post_turn_llm: false,
         }
     }
 }
@@ -150,6 +158,7 @@ pub struct App {
     reranker: Mutex<Option<Box<dyn Reranker>>>,
     guard: Mutex<Option<Box<dyn Guard>>>,
     tutor: Mutex<TutorSlot>,
+    router_runtime: Mutex<Option<crate::book_tutor::tutor::LlamaServerRuntime>>,
     vectors_cache: Mutex<HashMap<i64, Arc<Vec<VectorEntry>>>>,
     gpu_lock: Mutex<()>,
     gpu_state: Mutex<String>,
@@ -215,6 +224,7 @@ impl App {
             gpu_lock: Mutex::new(()),
             gpu_state: Mutex::new("cold".to_string()),
             started_at: Instant::now(),
+            router_runtime: Mutex::new(None),
             cpu_last_used: Mutex::new(Instant::now()),
         })
     }
@@ -554,6 +564,237 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    pub fn post_turn_llm_enabled(&self) -> bool {
+        self.cfg.post_turn_llm
+    }
+
+    /// Match a model-proposed concept name to the registry: exact
+    /// (case-insensitive) first, then normalized containment in either
+    /// direction after stripping chapter/section numbering prefixes.
+    pub fn find_concept<'a>(
+        names: &'a [(i64, String)],
+        proposal: &str,
+    ) -> Option<&'a (i64, String)> {
+        let proposal = proposal.trim();
+        if proposal.len() < 4 {
+            return None;
+        }
+        if let Some(hit) = names.iter().find(|(_, n)| n.eq_ignore_ascii_case(proposal)) {
+            return Some(hit);
+        }
+        let normalize = |text: &str| -> String {
+            let lower = text.to_lowercase();
+            let stripped = lower
+                .trim()
+                .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ')
+                .trim_start_matches("chapter")
+                .trim_start_matches(|c: char| {
+                    c.is_ascii_digit() || c == '.' || c == ' ' || c == '-'
+                })
+                .trim()
+                .to_string();
+            stripped
+        };
+        let wanted = normalize(proposal);
+        if wanted.len() < 4 {
+            return None;
+        }
+        names.iter().find(|(_, n)| {
+            let candidate = normalize(n);
+            candidate == wanted || candidate.contains(&wanted) || wanted.contains(&candidate)
+        })
+    }
+
+    /// Validated post-turn memory proposals from any runtime.
+    /// Deterministic validation: concepts must already exist in the
+    /// registry, transitions apply as BKT observations only.
+    pub fn post_turn_update_with(
+        &self,
+        session_id: i64,
+        book_id: i64,
+        runtime: &dyn TutorRuntime,
+    ) -> Result<usize> {
+        let (recent, concept_names) = {
+            let store = self.store();
+            (
+                store.recent_messages(session_id, 4)?,
+                store.all_concept_names()?,
+            )
+        };
+        if recent.is_empty() {
+            return Ok(0);
+        }
+        let transcript: String = recent
+            .iter()
+            .map(|(role, body)| format!("{role}: {}", body.chars().take(300).collect::<String>()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        // Scope candidates to concepts the transcript actually touches
+        // (plus the last hint's concepts): a 0.8B classifier given the
+        // whole registry hallucinates unrelated transitions.
+        let transcript_lower = transcript.to_lowercase();
+        let mut known: Vec<String> = concept_names
+            .iter()
+            .filter(|(_, name)| {
+                name.to_lowercase()
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|t| t.len() >= 5)
+                    .any(|t| transcript_lower.contains(t))
+            })
+            .map(|(_, n)| n.clone())
+            .collect();
+        {
+            let store = self.store();
+            if let Ok(events) = store.recent_events(book_id, 5) {
+                for (_ts, kind, payload) in &events {
+                    if kind == "hint.given" {
+                        if let Ok(value) = serde_json::from_str::<Value>(payload) {
+                            if let Some(concepts) = value["concepts"].as_array() {
+                                for concept in concepts {
+                                    if let Some(name) = concept.as_str() {
+                                        if concept_names
+                                            .iter()
+                                            .any(|(_, n)| n.eq_ignore_ascii_case(name))
+                                            && !known.iter().any(|k| k.eq_ignore_ascii_case(name))
+                                        {
+                                            known.push(name.to_string());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        known.truncate(24);
+        if known.is_empty() {
+            return Ok(0);
+        }
+        let req = crate::book_tutor::tutor::GenRequest {
+            system: "You maintain a learner model. Propose mastery transitions ONLY for concepts the learner addressed in their own words in the transcript. If the learner addressed none, return empty transitions. JSON only. Use concept names EXACTLY as listed.".to_string(),
+            user: format!(
+                "Known concepts:\n{}\n\nTranscript:\n{}\n\nFor each concept the learner addressed, output correct=true/false (null if unclear) and a short misconception note when wrong.",
+                known.join(", "),
+                transcript
+            ),
+            json_schema: json!({
+                "type": "object", "required": ["transitions"], "additionalProperties": false,
+                "properties": {"transitions": {"type": "array", "items": {
+                    "type": "object", "required": ["concept"], "additionalProperties": false,
+                    "properties": {
+                        "concept": {"type": "string"},
+                        "correct": {"type": ["boolean", "null"]},
+                        "note": {"type": "string"}
+                    }
+                }}}
+            }),
+            fallback_json: "{\"transitions\":[]}".to_string(),
+            temperature: 0.1,
+        };
+        let raw = runtime.generate(&req)?;
+        tracing::debug!(
+            raw = %raw.chars().take(600).collect::<String>(),
+            "post-turn router raw output"
+        );
+        let Some(start) = raw.find('{') else {
+            return Ok(0);
+        };
+        let Some(end) = raw.rfind('}') else {
+            return Ok(0);
+        };
+        let Ok(parsed) = serde_json::from_str::<Value>(&raw[start..=end]) else {
+            return Ok(0);
+        };
+        let Some(items) = parsed["transitions"].as_array() else {
+            return Ok(0);
+        };
+        let params = crate::book_tutor::tutor::bkt::BktParams::default();
+        let mut applied = 0usize;
+        let mut seen_concepts: std::collections::HashSet<i64> = std::collections::HashSet::new();
+        {
+            let store = self.store();
+            for item in items {
+                let Some(name) = item["concept"].as_str() else {
+                    continue;
+                };
+                let Some(&(concept_id, _)) = Self::find_concept(&concept_names, name) else {
+                    continue; // validated: unknown concepts never enter the ledger
+                };
+                if !seen_concepts.insert(concept_id) {
+                    continue; // one observation per concept per turn
+                }
+                if let Some(correct) = item["correct"].as_bool() {
+                    let (stored_p, observations) = store.get_bkt(concept_id)?;
+                    let mut state = crate::book_tutor::tutor::bkt::BktState::from_stored(
+                        stored_p,
+                        observations,
+                        &params,
+                    );
+                    state.observe(correct, &params);
+                    store.set_bkt(concept_id, state.p_known, state.observations)?;
+                    let note = item["note"].as_str().unwrap_or("").trim();
+                    let misconception = if !correct && !note.is_empty() {
+                        Some(note.chars().take(200).collect::<String>())
+                    } else {
+                        None
+                    };
+                    let _ = store.record_hint_outcome(
+                        concept_id,
+                        store.get_hint_level(session_id, concept_id)?.unwrap_or(2),
+                        misconception.as_deref(),
+                    );
+                    applied += 1;
+                }
+            }
+            if applied > 0 {
+                store.record_event(
+                    "memory.post_turn",
+                    Some(book_id),
+                    None,
+                    &json!({"applied": applied, "source": runtime.name()}).to_string(),
+                )?;
+            }
+        }
+        if applied > 0 {
+            self.refresh_memory(book_id)?;
+        }
+        Ok(applied)
+    }
+
+    /// Post-turn update via the 0.8B router model (llama-server).
+    /// Serialized with tutor generation through the GPU slot lock.
+    pub fn post_turn_llm_update(&self, session_id: i64, book_id: i64) -> Result<usize> {
+        let _gpu = self.lock_gpu();
+        let mut slot = self
+            .router_runtime
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = Some(crate::book_tutor::tutor::LlamaServerRuntime::new_for_stage(
+                self.cfg.paths.models_dir.clone(),
+                self.cfg
+                    .llama_server_bin
+                    .clone()
+                    .unwrap_or_else(|| std::path::PathBuf::from("llama-server")),
+                "router",
+            ));
+        }
+        let runtime = slot.as_ref().unwrap();
+        let applied = self.post_turn_update_with(session_id, book_id, runtime);
+        if let Some(runtime) = slot.as_ref() {
+            runtime.unload();
+        }
+        applied
+    }
+
+    pub fn export_notes(&self, book_id: i64) -> Result<String> {
+        let store = self.store();
+        let book = store.get_book(book_id)?;
+        crate::book_tutor::memory::render_study_notes(&store, &book)
     }
 
     pub fn prefs(&self) -> Result<HashMap<String, String>> {

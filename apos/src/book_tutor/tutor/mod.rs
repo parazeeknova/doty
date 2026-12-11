@@ -121,7 +121,7 @@ impl MistralRsRuntime {
         {
             return Ok(());
         }
-        crate::book_tutor::models::install(&self.models_dir, "tutor")?;
+        crate::book_tutor::models::install(&self.models_dir, self.stage)?;
         let dir = self.models_dir.to_string_lossy().to_string();
         let file = crate::book_tutor::models::TUTOR_GGUF.to_string();
         // mistral.rs can panic (not error) on unsupported GGUF
@@ -207,6 +207,8 @@ pub struct LlamaServerRuntime {
     server_bin: PathBuf,
     port: u16,
     child: Mutex<Option<Child>>,
+    /// models-store stage to load ("tutor" | "router").
+    stage: &'static str,
 }
 
 impl LlamaServerRuntime {
@@ -221,7 +223,14 @@ impl LlamaServerRuntime {
             server_bin,
             port,
             child: Mutex::new(None),
+            stage: "tutor",
         }
+    }
+
+    pub fn new_for_stage(models_dir: PathBuf, server_bin: PathBuf, stage: &'static str) -> Self {
+        let mut runtime = Self::new(models_dir, server_bin);
+        runtime.stage = stage;
+        runtime
     }
 
     fn binary_exists(&self) -> bool {
@@ -252,7 +261,7 @@ impl LlamaServerRuntime {
             "llama-server binary '{}' not found (install llama-cpp, set APOS_BOOK_LLAMA_SERVER, or use runtime=extractive)",
             self.server_bin.display()
         );
-        let paths = crate::book_tutor::models::install(&self.models_dir, "tutor")?;
+        let paths = crate::book_tutor::models::install(&self.models_dir, self.stage)?;
         let model = paths
             .first()
             .ok_or_else(|| anyhow!("tutor model missing after install"))?
@@ -266,7 +275,7 @@ impl LlamaServerRuntime {
                 "--port",
                 &self.port.to_string(),
                 "-c",
-                "16384",
+                if self.stage == "router" { "8192" } else { "16384" },
                 "--n-gpu-layers",
                 "99",
                 "-np",
