@@ -53,7 +53,7 @@
   "epic-games-launcher": {
     "type": "fixed",
     "url": "https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncher-x86_64.deb",
-    "sha256": "sha256-sHQXtJ7cPuwVszkLtRKgNmcvM07tf007y8+ySUXDXfo=",
+    "sha256": "sha256-oTaojCEUJ6MRlc/lC4F5mL1akZlZrmUPL1WhyI0tqFY=",
     "unpack": "file"
   },
   "flake-parts": {
