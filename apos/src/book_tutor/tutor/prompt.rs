@@ -104,6 +104,7 @@ pub struct PromptContext<'a> {
     pub concepts: &'a [ConceptRow],
     pub preferences: &'a [(String, String)],
     pub recent_turns: &'a [(String, String)],
+    pub session_summary: &'a str,
 }
 
 pub fn domain_policy(domain: &str) -> &'static str {
@@ -115,6 +116,43 @@ pub fn domain_policy(domain: &str) -> &'static str {
             "ENGINEERING mode: scaffold implementation in small verifiable steps; trace missing prerequisites back to already-read material before advancing."
         }
     }
+}
+
+/// Rough token estimate (chars/4). Deterministic and dependency-free;
+/// the allocator only needs consistent budgeting, not exact counts.
+pub fn approx_tokens(text: &str) -> usize {
+    text.chars().count() / 4 + 1
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// Deterministic 6,144-token prompt allocator. Slots (approx tokens):
+/// system policy ~350 (fixed, caller-trusted), master-memory slice
+/// 250, rolling session 700, grounded passages 4,000. Passage chunks
+/// are admitted whole in rank order until the passage budget fills.
+pub const PASSAGE_TOKEN_BUDGET: usize = 4000;
+pub const SESSION_TOKEN_BUDGET: usize = 700;
+pub const MEMORY_TOKEN_BUDGET: usize = 250;
+
+pub fn fit_passages<'a>(chunks: &'a [ChunkRow], budget: usize) -> Vec<&'a ChunkRow> {
+    let mut used = 0usize;
+    let mut out = Vec::new();
+    for chunk in chunks {
+        let cost = approx_tokens(&chunk.text) + approx_tokens(&chunk.heading_path) + 24;
+        if used + cost > budget && !out.is_empty() {
+            continue;
+        }
+        used += cost;
+        out.push(chunk);
+    }
+    out
 }
 
 pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
@@ -159,10 +197,22 @@ pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
             ));
         }
     }
+    if !ctx.session_summary.is_empty() {
+        user.push_str(&format!(
+            "\nRolling session summary: {}\n",
+            truncate_chars(ctx.session_summary, SESSION_TOKEN_BUDGET * 4)
+        ));
+    }
     if !ctx.recent_turns.is_empty() {
         user.push_str("\nRecent conversation:\n");
-        for (role, body) in ctx.recent_turns {
+        let mut used_tokens = 0usize;
+        for (role, body) in ctx.recent_turns.iter().rev() {
             let trimmed: String = body.chars().take(400).collect();
+            let cost = approx_tokens(&trimmed) + 8;
+            if used_tokens + cost > SESSION_TOKEN_BUDGET && used_tokens > 0 {
+                continue;
+            }
+            used_tokens += cost;
             user.push_str(&format!("{role}: {trimmed}\n"));
         }
     }
@@ -173,7 +223,7 @@ pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
         }
     }
     user.push_str("\nReadable chunks (the only citable ground truth):\n");
-    for chunk in ctx.readable {
+    for chunk in fit_passages(ctx.readable, PASSAGE_TOKEN_BUDGET) {
         user.push_str(&format!(
             "\n[chunk {} | p. {} | {}]\n{}\n",
             chunk.id, chunk.label, chunk.heading_path, chunk.text

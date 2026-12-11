@@ -216,6 +216,59 @@ pub fn dispatch(app: &App, method: &str, params: &Value) -> std::result::Result<
                         .collect::<Vec<_>>()
                 ))
             }
+            "chats.search" => {
+                let query = param_str(params, "query")?;
+                let book_id = params.get("book_id").and_then(Value::as_i64);
+                let hits = app.search_messages(book_id, query)?;
+                Ok(json!(
+                    hits.iter()
+                        .map(|(mid, sid, role, snippet, body)| json!({
+                            "message_id": mid, "session_id": sid, "role": role,
+                            "snippet": snippet, "body": body,
+                        }))
+                        .collect::<Vec<_>>()
+                ))
+            }
+            "messages.edit" => {
+                let message_id = param_i64(params, "message_id")?;
+                let body = param_str(params, "body")?;
+                app.edit_message(message_id, body)?;
+                Ok(json!({"ok": true}))
+            }
+            "messages.pin" => {
+                let session_id = param_i64(params, "session_id")?;
+                let chunk_id = param_i64(params, "chunk_id")?;
+                let pin_id = app.pin_citation(
+                    session_id,
+                    chunk_id,
+                    opt_str(params, "quote"),
+                    opt_str(params, "note").unwrap_or(""),
+                )?;
+                Ok(json!({"pin_id": pin_id}))
+            }
+            "messages.unpin" => {
+                let pin_id = param_i64(params, "pin_id")?;
+                app.unpin(pin_id)?;
+                Ok(json!({"ok": true}))
+            }
+            "messages.pins" => {
+                let session_id = param_i64(params, "session_id")?;
+                let pins = app.pins(session_id)?;
+                Ok(json!(
+                    pins.iter()
+                        .map(|(id, chunk_id, label, quote, note)| json!({
+                            "pin_id": id, "chunk_id": chunk_id, "label": label,
+                            "quote": quote, "note": note,
+                        }))
+                        .collect::<Vec<_>>()
+                ))
+            }
+            "sessions.branch" => {
+                let session_id = param_i64(params, "session_id")?;
+                let upto = params.get("upto_message_id").and_then(Value::as_i64);
+                let branch_id = app.branch_session(session_id, upto)?;
+                Ok(json!({"session_id": branch_id}))
+            }
             "sessions.list" => {
                 let book_id = param_i64(params, "book_id")?;
                 let sessions = app.sessions(book_id)?;

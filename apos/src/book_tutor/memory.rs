@@ -90,6 +90,59 @@ pub fn render_master_memory(
         out.push('\n');
     }
 
+    // reading pace from cursor events
+    let cursor_events = store.cursor_events(book.id)?;
+    if cursor_events.len() >= 2 {
+        if let (Some((first_ts, first_ord)), Some((last_ts, last_ord))) =
+            (cursor_events.first(), cursor_events.last())
+        {
+            let parse = |ts: &str| -> Option<i64> {
+                let days_part = ts.get(..10)?;
+                // days since epoch via civil-from-days inverse (Howard Hinnant)
+                let (y, m, d) = (
+                    days_part.get(..4)?.parse::<i64>().ok()?,
+                    days_part.get(5..7)?.parse::<i64>().ok()?,
+                    days_part.get(8..10)?.parse::<i64>().ok()?,
+                );
+                let hh = ts.get(11..13)?.parse::<i64>().ok()?;
+                let mm = ts.get(14..16)?.parse::<i64>().ok()?;
+                let y_adj = if m <= 2 { y - 1 } else { y };
+                let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+                let yoe = y_adj - era * 400;
+                let mp = (m + 9) % 12;
+                let doy = (153 * mp + 2) / 5 + d - 1;
+                let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+                let days = era * 146097 + doe - 719468;
+                Some(days * 86400 + hh * 3600 + mm * 60)
+            };
+            if let (Some(start), Some(end)) = (parse(first_ts), parse(last_ts)) {
+                let span_days = (end - start) as f64 / 86400.0;
+                let moved = last_ord.saturating_sub(*first_ord) as f64;
+                if span_days > 0.01 && moved > 0.0 {
+                    out.push_str(&format!(
+                        "## Reading pace\n\n- {:.1} anchors/day over {} cursor moves (p. {} -> p. {})\n\n",
+                        moved / span_days,
+                        cursor_events.len(),
+                        first_ord,
+                        last_ord
+                    ));
+                }
+            }
+        }
+    }
+
+    // cross-book mastered concepts
+    let elsewhere = store.mastered_elsewhere(book.id)?;
+    if !elsewhere.is_empty() {
+        out.push_str("## Mastered in other books\n\n");
+        for (name, title, p_known) in &elsewhere {
+            out.push_str(&format!(
+                "- {name} (mastered, p={p_known:.2}) — also in {title}\n"
+            ));
+        }
+        out.push('\n');
+    }
+
     out.push_str("## Recent events\n\n");
     if events.is_empty() {
         out.push_str("- (none)\n");

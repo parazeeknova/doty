@@ -366,6 +366,68 @@ fn markdown_ingest_and_dedup() {
 }
 
 #[test]
+fn chat_memory_search_pin_branch_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path: PathBuf = dir.path().join("fixture.pdf");
+    std::fs::write(&pdf_path, kr_like_pdf()).unwrap();
+    let app = test_app(dir.path());
+    let report = app
+        .ingest(&pdf_path, Some("Fixture C"), Some("Test"))
+        .unwrap();
+    let answer = app
+        .ask(
+            report.book.id,
+            None,
+            "what is a pointer?",
+            None,
+            Some("extractive"),
+        )
+        .unwrap();
+
+    // full-text search across chats
+    let hits = app
+        .search_messages(Some(report.book.id), "pointer")
+        .unwrap();
+    assert!(!hits.is_empty(), "chat search should find the pointer talk");
+
+    // pin a citation from search results
+    let chunk = app.search(report.book.id, "pointer address", 1).unwrap()[0].clone();
+    let pin_id = app
+        .pin_citation(answer.session_id, chunk.id, None, "key definition")
+        .unwrap();
+    let pins = app.pins(answer.session_id).unwrap();
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].0, pin_id);
+    assert_eq!(pins[0].2, chunk.label);
+
+    // branch the session
+    let branch_id = app.branch_session(answer.session_id, None).unwrap();
+    assert_ne!(branch_id, answer.session_id);
+    assert_eq!(
+        app.session_messages(branch_id).unwrap().len(),
+        app.session_messages(answer.session_id).unwrap().len()
+    );
+
+    // edit a message and confirm FTS sees the edit
+    let (first_msg_id, _, _) = {
+        let store_hits = app
+            .search_messages(Some(report.book.id), "pointer")
+            .unwrap();
+        (store_hits[0].0, store_hits[0].1, store_hits[0].2.clone())
+    };
+    app.edit_message(first_msg_id, "edited zebraquantum content")
+        .unwrap();
+    let edited = app
+        .search_messages(Some(report.book.id), "zebraquantum")
+        .unwrap();
+    assert_eq!(edited.len(), 1);
+    assert_eq!(edited[0].0, first_msg_id);
+
+    app.unpin(pin_id).unwrap();
+    assert!(app.pins(answer.session_id).unwrap().is_empty());
+}
+
+#[test]
 fn epub_ingest_and_ask() {
     let dir = tempfile::tempdir().unwrap();
     let epub_path = dir.path().join("fixture.epub");

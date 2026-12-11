@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     id INTEGER PRIMARY KEY,
     book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
     title TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -180,6 +181,16 @@ CREATE TABLE IF NOT EXISTS preferences (
     value TEXT NOT NULL,
     source TEXT NOT NULL DEFAULT 'explicit'
 );
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(body, book_id UNINDEXED, session_id UNINDEXED);
+CREATE TABLE IF NOT EXISTS pins (
+    id INTEGER PRIMARY KEY,
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    chunk_id INTEGER NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    quote TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS pending_checkpoints (
     session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     concept_ids_json TEXT NOT NULL,
@@ -194,6 +205,18 @@ CREATE TABLE IF NOT EXISTS hint_state (
     PRIMARY KEY (session_id, concept_id)
 );
 "#;
+
+fn backfill_messages_fts(conn: &Connection) -> Result<()> {
+    let fts_count: i64 = conn.query_row("SELECT COUNT(*) FROM messages_fts", [], |r| r.get(0))?;
+    if fts_count == 0 {
+        conn.execute(
+            "INSERT INTO messages_fts(rowid, body, book_id, session_id)
+             SELECT m.id, m.body, s.book_id, s.id FROM messages m JOIN sessions s ON s.id = m.session_id",
+            [],
+        )?;
+    }
+    Ok(())
+}
 
 fn ensure_column(conn: &Connection, table: &str, column: &str, ddl: &str) -> Result<()> {
     let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
@@ -256,6 +279,7 @@ impl Store {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
         ensure_offset_column(&conn)?;
+        backfill_messages_fts(&conn)?;
         Ok(Self { conn })
     }
 
@@ -735,11 +759,26 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![session_id, role, body, citations_json, hint_level],
         )?;
+        let message_id = self.conn.last_insert_rowid();
         self.conn.execute(
             "UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1",
             params![session_id],
         )?;
-        Ok(self.conn.last_insert_rowid())
+        let book_id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT book_id FROM sessions WHERE id = ?1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(book_id) = book_id {
+            let _ = self.conn.execute(
+                "INSERT INTO messages_fts(rowid, body, book_id, session_id) VALUES (?1, ?2, ?3, ?4)",
+                params![message_id, body, book_id, session_id],
+            );
+        }
+        Ok(message_id)
     }
 
     pub fn session_messages(&self, session_id: i64) -> Result<Vec<(String, String, Option<i64>)>> {
@@ -1004,6 +1043,213 @@ impl Store {
             params![concept_id, level as i64, misconception],
         )?;
         Ok(())
+    }
+    pub fn edit_message(&self, message_id: i64, body: &str) -> Result<()> {
+        let affected = self.conn.execute(
+            "UPDATE messages SET body = ?2 WHERE id = ?1",
+            params![message_id, body],
+        )?;
+        if affected == 0 {
+            return Err(anyhow!("no message {message_id}"));
+        }
+        let _ = self.conn.execute(
+            "UPDATE messages_fts SET body = ?2 WHERE rowid = ?1",
+            params![message_id, body],
+        );
+        Ok(())
+    }
+
+    pub fn search_messages(
+        &self,
+        book_id: Option<i64>,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<(i64, i64, String, String, String)>> {
+        let terms: Vec<String> = query
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() >= 2)
+            .map(|w| format!("\"{}\"", w.replace('"', "")))
+            .collect();
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        let match_expr = terms.join(" OR ");
+        let (sql, args): (&str, Vec<rusqlite::types::Value>) = match book_id {
+            Some(id) => (
+                "SELECT rowid, session_id, snippet(messages_fts, 0, '<', '>', '...', 12), '' , '' FROM messages_fts
+                 WHERE messages_fts MATCH ?1 AND book_id = ?2 ORDER BY rowid DESC LIMIT ?3",
+                vec![
+                    rusqlite::types::Value::Text(match_expr),
+                    rusqlite::types::Value::Integer(id),
+                    rusqlite::types::Value::Integer(limit as i64),
+                ],
+            ),
+            None => (
+                "SELECT rowid, session_id, snippet(messages_fts, 0, '<', '>', '...', 12), '', '' FROM messages_fts
+                 WHERE messages_fts MATCH ?1 ORDER BY rowid DESC LIMIT ?2",
+                vec![
+                    rusqlite::types::Value::Text(match_expr),
+                    rusqlite::types::Value::Integer(limit as i64),
+                ],
+            ),
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args), |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                String::new(),
+                String::new(),
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (mid, sid, snippet, _, _) = row?;
+            let (role, body): (String, String) = self.conn.query_row(
+                "SELECT role, body FROM messages WHERE id = ?1",
+                params![mid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            out.push((mid, sid, role, snippet, body));
+        }
+        Ok(out)
+    }
+
+    pub fn pin_citation(
+        &self,
+        session_id: i64,
+        chunk_id: i64,
+        label: &str,
+        quote: &str,
+        note: &str,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO pins (session_id, chunk_id, label, quote, note) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![session_id, chunk_id, label, quote, note],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn unpin(&self, pin_id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM pins WHERE id = ?1", params![pin_id])?;
+        Ok(())
+    }
+
+    pub fn pins(&self, session_id: i64) -> Result<Vec<(i64, i64, String, String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, chunk_id, label, quote, note FROM pins WHERE session_id = ?1 ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![session_id], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Copy a session up to (and including) a message id into a new
+    /// branched session on the same book.
+    pub fn branch_session(&self, session_id: i64, upto_message_id: Option<i64>) -> Result<i64> {
+        let (book_id, title): (i64, String) = self
+            .conn
+            .query_row(
+                "SELECT book_id, title FROM sessions WHERE id = ?1",
+                params![session_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|_| anyhow!("no session {session_id}"))?;
+        let mut stmt = self.conn.prepare(
+            "SELECT role, body, citations_json, hint_level FROM messages WHERE session_id = ?1 AND (?2 IS NULL OR id <= ?2) ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![session_id, upto_message_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+            ))
+        })?;
+        let mut copied: Vec<(String, String, String, Option<i64>)> = Vec::new();
+        for row in rows {
+            copied.push(row?);
+        }
+        drop(stmt);
+        let branch_id = self.new_session(book_id, &format!("{title} (branch)"))?;
+        for (role, body, citations, level) in &copied {
+            self.add_message(branch_id, role, body, citations, *level)?;
+        }
+        Ok(branch_id)
+    }
+
+    pub fn session_summary(&self, session_id: i64) -> Result<String> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT summary FROM sessions WHERE id = ?1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .unwrap_or_default())
+    }
+
+    pub fn set_session_summary(&self, session_id: i64, summary: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sessions SET summary = ?2 WHERE id = ?1",
+            params![session_id, summary],
+        )?;
+        Ok(())
+    }
+
+    /// (ts, ord) cursor-movement events for pace computation.
+    pub fn cursor_events(&self, book_id: i64) -> Result<Vec<(String, u64)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ts, payload_json FROM events WHERE book_id = ?1 AND kind = 'cursor.moved' ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![book_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (ts, payload) = row?;
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&payload) {
+                if let Some(ord) = value["ord"].as_u64() {
+                    out.push((ts, ord));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Concepts mastered (p >= 0.9) that also appear in other books.
+    pub fn mastered_elsewhere(&self, exclude_book_id: i64) -> Result<Vec<(String, String, f64)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.name, b.title, bk.p_known
+             FROM concepts c
+             JOIN book_concepts bc ON bc.concept_id = c.id
+             JOIN books b ON b.id = bc.book_id
+             JOIN bkt bk ON bk.concept_id = c.id
+             WHERE bc.book_id != ?1 AND bk.p_known >= 0.9
+             ORDER BY bk.p_known DESC LIMIT 10",
+        )?;
+        let rows = stmt.query_map(params![exclude_book_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 }
 

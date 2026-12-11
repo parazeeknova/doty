@@ -465,7 +465,8 @@ impl App {
                 &json!({"key": key, "value": value}).to_string(),
             )?;
         }
-        if let Ok(books) = self.store().list_books() {
+        let books = self.store().list_books();
+        if let Ok(books) = books {
             if let Some(first) = books.first() {
                 self.refresh_memory(first.id)?;
             }
@@ -533,6 +534,49 @@ impl App {
 
     pub fn new_session(&self, book_id: i64, title: &str) -> Result<i64> {
         self.store().new_session(book_id, title)
+    }
+
+    pub fn search_messages(
+        &self,
+        book_id: Option<i64>,
+        query: &str,
+    ) -> Result<Vec<(i64, i64, String, String, String)>> {
+        self.store().search_messages(book_id, query, 25)
+    }
+
+    pub fn edit_message(&self, message_id: i64, body: &str) -> Result<()> {
+        self.store().edit_message(message_id, body)
+    }
+
+    pub fn pin_citation(
+        &self,
+        session_id: i64,
+        chunk_id: i64,
+        quote: Option<&str>,
+        note: &str,
+    ) -> Result<i64> {
+        let (label, resolved_quote) = {
+            let store = self.store();
+            let chunk = store.chunk(chunk_id)?;
+            let quote = quote
+                .map(str::to_string)
+                .unwrap_or_else(|| chunk.text.chars().take(240).collect());
+            (chunk.label.clone(), quote)
+        };
+        self.store()
+            .pin_citation(session_id, chunk_id, &label, &resolved_quote, note)
+    }
+
+    pub fn unpin(&self, pin_id: i64) -> Result<()> {
+        self.store().unpin(pin_id)
+    }
+
+    pub fn pins(&self, session_id: i64) -> Result<Vec<(i64, i64, String, String, String)>> {
+        self.store().pins(session_id)
+    }
+
+    pub fn branch_session(&self, session_id: i64, upto_message_id: Option<i64>) -> Result<i64> {
+        self.store().branch_session(session_id, upto_message_id)
     }
 
     pub fn session_messages(&self, session_id: i64) -> Result<Vec<(String, String, Option<i64>)>> {

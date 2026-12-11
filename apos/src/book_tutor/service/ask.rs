@@ -39,6 +39,7 @@ impl App {
             spoiler: bool,
             prefs: Vec<(String, String)>,
             recent: Vec<(String, String)>,
+            session_summary: String,
             stored_level: Option<u8>,
             book_title: String,
             domain: String,
@@ -93,6 +94,7 @@ impl App {
                 spoiler,
                 prefs,
                 recent: store.recent_messages(session_id, 4)?,
+                session_summary: store.session_summary(session_id)?,
                 stored_level,
                 book_title: book.title,
                 domain: book.domain,
@@ -159,6 +161,28 @@ impl App {
         // Strict abstention: weak retrieval must not reach the LLM.
         let abstained = confidence.map_or(true, |c| c < 0.35) && !readable.is_empty();
 
+        // Parent expansion: a retrieved child's section parent (still
+        // inside the readable window) joins the context so the model
+        // sees section-level coherence, capped at 2 parents.
+        let readable = {
+            let store = self.store();
+            let mut expanded: Vec<ChunkRow> = Vec::new();
+            let mut seen_parents: std::collections::HashSet<i64> = std::collections::HashSet::new();
+            for chunk in &readable {
+                expanded.push(chunk.clone());
+                if let Some(parent_id) = chunk.parent_id {
+                    if seen_parents.len() < 2 && seen_parents.insert(parent_id) {
+                        if let Ok(parent) = store.chunk(parent_id) {
+                            if parent.ord_end <= phase1.cursor_ord {
+                                expanded.push(parent);
+                            }
+                        }
+                    }
+                }
+            }
+            expanded
+        };
+
         let signpost = signposts.first().cloned();
         let concept_names = phase1.routing.concept_names.clone();
 
@@ -221,6 +245,7 @@ impl App {
             concepts: &concepts_for_prompt,
             preferences: &phase1.prefs,
             recent_turns: &phase1.recent,
+            session_summary: &phase1.session_summary,
         });
 
         enum Generated {
@@ -391,6 +416,17 @@ impl App {
     ) -> Result<()> {
         let store = self.store();
         store.add_message(session_id, "user", question, "[]", None)?;
+        {
+            let topics: Vec<String> = store
+                .recent_messages(session_id, 12)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(role, _)| role == "user")
+                .map(|(_, body)| body.chars().take(100).collect::<String>())
+                .collect();
+            let summary = topics.join(" | ");
+            let _ = store.set_session_summary(session_id, &summary);
+        }
         let citations_json = serde_json::to_string(
             &hint
                 .steps

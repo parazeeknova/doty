@@ -141,7 +141,7 @@ pub fn chunk_book(book: &ExtractedBook) -> Vec<ChunkDraft> {
         let block_offsets: Vec<usize> = {
             let mut offsets = Vec::with_capacity(section.blocks.len());
             let mut acc = 0usize;
-            for (block_idx, block) in section.blocks.iter().enumerate() {
+            for block in &section.blocks {
                 offsets.push(acc);
                 acc += block.1.len() + 1;
             }
