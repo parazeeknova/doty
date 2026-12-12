@@ -432,6 +432,7 @@ Scope {
                 property real animSlideX: 0
                 property real animOpacity: 0
                 property bool hasInitialized: false
+                readonly property int carouselWidth: 338
 
                 function closePopup(force = false) {
                     if (isClosing || (root.closingAfterApply && !force))
@@ -499,7 +500,7 @@ Scope {
                 WlrLayershell.namespace: "wallpaper_switcher"
                 WlrLayershell.layer: WlrLayer.Top
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
-                implicitWidth: (root.childTrackVisible || variantArc.visible) ? 535 : ((root.themesVisible || familyArc.visible) ? 395 : 280)
+                implicitWidth: carouselWidth + ((root.childTrackVisible || variantArc.visible) ? 263 : (root.themesVisible || familyArc.visible) ? 123 : 8)
                 implicitHeight: Math.min(870, modelData.height - 24)
                 Component.onCompleted: {
                     if (root.canReveal)
@@ -572,7 +573,7 @@ Scope {
                     NumberAnimation {
                         target: win
                         property: "animSlideX"
-                        from: -280
+                        from: -(win.carouselWidth + 8)
                         to: 0
                         duration: 120
                         easing.type: Easing.OutCubic
@@ -597,7 +598,7 @@ Scope {
                         target: win
                         property: "animSlideX"
                         from: 0
-                        to: -280
+                        to: -(win.carouselWidth + 8)
                         duration: 105
                         easing.type: Easing.InCubic
                     }
@@ -628,7 +629,7 @@ Scope {
                         opacity: win.animOpacity
                         focus: true
 
-                        readonly property real wallpaperCenter: mainLayout.y + listView.y + (listView.currentItem ? listView.currentItem.y - listView.contentY + listView.currentItem.height / 2 : listView.height / 2)
+                        readonly property real wallpaperCenter: mainLayout.y + listView.y + (listView.currentItem ? listView.currentItem.y - listView.contentY + listView.slotHeight / 2 : listView.height / 2)
 
                         ThumbnailPreviews {
                             id: thumbnails
@@ -727,7 +728,7 @@ Scope {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left
                             anchors.margins: 4
-                            width: 272
+                            width: win.carouselWidth
                             height: Math.min(642, parent.height * 0.78)
                             spacing: 0
 
@@ -737,6 +738,10 @@ Scope {
 
                                 property bool isInitialized: false
                                 property bool suppressApply: false
+                                readonly property real cardWidth: Math.max(1, Math.min(width - 54, Math.floor(height * 0.4 * 16 / 9)))
+                                readonly property real cardHeight: Math.round(cardWidth * 9 / 16)
+                                readonly property real slotHeight: Math.max(1, Math.round(cardHeight * 0.8))
+                                readonly property real centerInset: Math.max(0, (height - slotHeight) / 2)
 
                                 width: parent.width
                                 height: parent.height - searchIndicator.height - 4
@@ -745,8 +750,8 @@ Scope {
                                 focus: false
                                 highlight: null
                                 highlightRangeMode: ListView.StrictlyEnforceRange
-                                preferredHighlightBegin: height / 2 - 62
-                                preferredHighlightEnd: height / 2 + 62
+                                preferredHighlightBegin: centerInset
+                                preferredHighlightEnd: centerInset + slotHeight
                                 highlightMoveDuration: 220
                                 highlightMoveVelocity: -1
                                 highlightResizeDuration: 220
@@ -857,12 +862,12 @@ Scope {
 
                                 header: Item {
                                     width: listView.width
-                                    height: Math.max(0, listView.height / 2 - 40)
+                                    height: listView.centerInset
                                 }
 
                                 footer: Item {
                                     width: listView.width
-                                    height: Math.max(0, listView.height / 2 - 40)
+                                    height: listView.centerInset
                                 }
 
                                 delegate: Item {
@@ -870,18 +875,16 @@ Scope {
 
                                     property string wallpaperPath: modelData.path
                                     property string thumbnailPath: modelData.thumb
-                                    property real distance: Math.abs(index - listView.currentIndex)
-                                    property real targetScale: Math.max(0.65, 1 - distance * 0.15)
-                                    property real targetOpacity: Math.max(0.15, 1 - distance * 0.35)
-                                    property real targetXOffset: -(distance * distance * 14)
+                                    // Track the animated scroll position between selections.
+                                    readonly property real offset: (y - listView.contentY - listView.centerInset) / listView.slotHeight
+                                    readonly property real distance: Math.abs(offset)
+                                    readonly property real artworkZoom: Math.max(1.06, 1.20 - distance * 0.07)
                                     property var colorsList: ["#a9b665", "#7daea3", "#d8a657", "#cc241d", "#1d2021", "#ebdbb2"]
                                     readonly property var displayColors: wallpaperPath === root.lastWallpaperPath ? [pickerTheme.accent, pickerTheme.secondary, pickerTheme.tertiary, pickerTheme.error, pickerTheme.bg, pickerTheme.fg] : colorsList
 
                                     width: listView.width
-                                    height: 136
-                                    scale: targetScale
-                                    opacity: targetOpacity
-                                    x: targetXOffset
+                                    height: listView.slotHeight
+                                    z: 2 + 1 / (1 + distance)
 
                                     FileView {
                                         id: colorReader
@@ -902,145 +905,149 @@ Scope {
                                         }
                                     }
 
-                                    Rectangle {
-                                        id: previewRect
+                                    Item {
+                                        id: depthCard
 
-                                        width: 212
-                                        height: 124
-                                        anchors.left: parent.left
-                                        anchors.leftMargin: 12
+                                        width: parent.width
+                                        height: listView.cardHeight
                                         anchors.verticalCenter: parent.verticalCenter
-                                        color: pickerTheme.bg
-                                        clip: true
-
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            color: "transparent"
-                                            border.width: index === listView.currentIndex ? 3 : 0
-                                            border.color: root.activeTrack === 0 ? pickerTheme.accent : Qt.rgba(pickerTheme.accent.r, pickerTheme.accent.g, pickerTheme.accent.b, 0.55)
-                                            z: 2
-                                        }
-
-                                        PreviewImage {
-                                            anchors.fill: parent
-                                            source: "file://" + ((index === listView.currentIndex ? thumbnails.pathFor(styleModel.selection.palette) : "") || thumbnailPath)
+                                        x: -Math.min(50, delegateItem.distance * delegateItem.distance * 14)
+                                        scale: Math.max(0.50, 1 / (1 + delegateItem.distance * 0.32))
+                                        opacity: Math.max(0, 1 - delegateItem.distance * 0.23)
+                                        transform: Rotation {
+                                            origin.x: depthCard.width / 2
+                                            origin.y: depthCard.height / 2
+                                            axis.x: 1
+                                            axis.y: 0
+                                            axis.z: 0
+                                            angle: Math.max(-14, Math.min(14, delegateItem.offset * 7))
                                         }
 
                                         Rectangle {
-                                            id: videoIndicator
+                                            id: previewRect
 
-                                            width: 38
-                                            height: 16
-                                            radius: 4
-                                            color: "#d32f2f"
-                                            opacity: 0.9
-                                            border.width: 1
-                                            border.color: "#30ffffff"
-                                            anchors.right: parent.right
-                                            anchors.top: parent.top
-                                            anchors.margins: 6
-                                            z: 3
-                                            visible: delegateItem.wallpaperPath.endsWith(".mp4") || delegateItem.wallpaperPath.endsWith(".webm")
+                                            width: listView.cardWidth
+                                            height: parent.height
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 12
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            color: pickerTheme.bg
+                                            clip: true
 
-                                            Row {
-                                                anchors.centerIn: parent
-                                                spacing: 3
-                                                Text {
-                                                    text: "●"
-                                                    color: "#ffffff"
-                                                    font.family: "FiraCode Nerd Font"
-                                                    font.pixelSize: 6
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                }
-                                                Text {
-                                                    text: "LIVE"
-                                                    color: "#ffffff"
-                                                    font.family: "FiraCode Nerd Font"
-                                                    font.pixelSize: 7
-                                                    font.bold: true
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                }
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                color: "transparent"
+                                                border.width: index === listView.currentIndex ? 3 : 0
+                                                border.color: root.activeTrack === 0 ? pickerTheme.accent : Qt.rgba(pickerTheme.accent.r, pickerTheme.accent.g, pickerTheme.accent.b, 0.55)
+                                                z: 2
                                             }
-                                        }
 
-                                        Rectangle {
-                                            width: parent.width
-                                            height: 18
-                                            anchors.bottom: parent.bottom
-                                            color: delegateItem.displayColors[4]
-                                            opacity: 0.85
-
-                                            Text {
+                                            PreviewImage {
                                                 anchors.centerIn: parent
-                                                text: {
-                                                    var parts = delegateItem.wallpaperPath.split("/");
-                                                    var filename = parts[parts.length - 1];
-                                                    return filename.replace(/\.[^/.]+$/, "");
-                                                }
-                                                color: delegateItem.displayColors[5]
-                                                font.family: "FiraCode Nerd Font"
-                                                font.pixelSize: 8
-                                                elide: Text.ElideRight
-                                                width: parent.width - 12
-                                                horizontalAlignment: Text.AlignHCenter
-                                                renderType: Text.NativeRendering
+                                                anchors.verticalCenterOffset: -Math.max(-1, Math.min(1, delegateItem.offset)) * (height - parent.height) * 0.38
+                                                width: parent.width * delegateItem.artworkZoom
+                                                height: parent.height * delegateItem.artworkZoom
+                                                source: "file://" + ((index === listView.currentIndex ? thumbnails.pathFor(styleModel.selection.palette) : "") || thumbnailPath)
                                             }
-                                        }
-                                    }
 
-                                    Column {
-                                        id: colorColumn
+                                            Rectangle {
+                                                id: videoIndicator
 
-                                        anchors.left: previewRect.right
-                                        anchors.leftMargin: 8
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 5
-
-                                        Repeater {
-                                            model: delegateItem.displayColors.slice(0, 5)
-
-                                            delegate: Rectangle {
-                                                width: 16
+                                                width: 38
                                                 height: 16
-                                                color: modelData
+                                                radius: 4
+                                                color: "#d32f2f"
+                                                opacity: 0.9
                                                 border.width: 1
                                                 border.color: "#30ffffff"
+                                                anchors.right: parent.right
+                                                anchors.top: parent.top
+                                                anchors.margins: 6
+                                                z: 3
+                                                visible: delegateItem.wallpaperPath.endsWith(".mp4") || delegateItem.wallpaperPath.endsWith(".webm")
+
+                                                Row {
+                                                    anchors.centerIn: parent
+                                                    spacing: 3
+                                                    Text {
+                                                        text: "●"
+                                                        color: "#ffffff"
+                                                        font.family: "FiraCode Nerd Font"
+                                                        font.pixelSize: 6
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                    }
+                                                    Text {
+                                                        text: "LIVE"
+                                                        color: "#ffffff"
+                                                        font.family: "FiraCode Nerd Font"
+                                                        font.pixelSize: 7
+                                                        font.bold: true
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                    }
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                width: parent.width
+                                                height: 18
+                                                anchors.bottom: parent.bottom
+                                                color: delegateItem.displayColors[4]
+                                                opacity: 0.85
+
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: {
+                                                        var parts = delegateItem.wallpaperPath.split("/");
+                                                        var filename = parts[parts.length - 1];
+                                                        return filename.replace(/\.[^/.]+$/, "");
+                                                    }
+                                                    color: delegateItem.displayColors[5]
+                                                    font.family: "FiraCode Nerd Font"
+                                                    font.pixelSize: 8
+                                                    elide: Text.ElideRight
+                                                    width: parent.width - 12
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    renderType: Text.NativeRendering
+                                                }
                                             }
                                         }
-                                    }
 
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        enabled: !root.closingAfterApply
-                                        onClicked: {
-                                            root.activeTrack = 0;
-                                            listView.currentIndex = index;
-                                        }
-                                        onDoubleClicked: {
-                                            listView.currentIndex = index;
-                                            root.confirmWallpaper(root.filteredWallpapers[index].path);
-                                        }
-                                    }
+                                        Column {
+                                            id: colorColumn
 
-                                    Behavior on scale {
-                                        NumberAnimation {
-                                            duration: 150
-                                            easing.type: Easing.OutCubic
-                                        }
-                                    }
+                                            anchors.left: previewRect.right
+                                            anchors.leftMargin: 8
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 5
 
-                                    Behavior on opacity {
-                                        NumberAnimation {
-                                            duration: 150
-                                            easing.type: Easing.OutCubic
-                                        }
-                                    }
+                                            Repeater {
+                                                model: delegateItem.displayColors.slice(0, 5)
 
-                                    Behavior on x {
-                                        NumberAnimation {
-                                            duration: 150
-                                            easing.type: Easing.OutCubic
+                                                delegate: Rectangle {
+                                                    width: 16
+                                                    height: 16
+                                                    color: modelData
+                                                    border.width: 1
+                                                    border.color: "#30ffffff"
+                                                }
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            anchors.left: previewRect.left
+                                            anchors.right: colorColumn.right
+                                            anchors.top: previewRect.top
+                                            anchors.bottom: previewRect.bottom
+                                            cursorShape: Qt.PointingHandCursor
+                                            enabled: !root.closingAfterApply
+                                            onClicked: {
+                                                root.activeTrack = 0;
+                                                listView.currentIndex = index;
+                                            }
+                                            onDoubleClicked: {
+                                                listView.currentIndex = index;
+                                                root.confirmWallpaper(root.filteredWallpapers[index].path);
+                                            }
                                         }
                                     }
                                 }
@@ -1084,7 +1091,7 @@ Scope {
                         ThemeArc {
                             id: familyArc
 
-                            x: 267
+                            x: mainLayout.x + mainLayout.width - 9
                             z: 1
                             width: 112
                             height: parent.height
@@ -1119,7 +1126,7 @@ Scope {
                         ThemeArc {
                             id: variantArc
 
-                            x: 408
+                            x: familyArc.x + 141
                             z: 0
                             width: 118
                             height: parent.height
