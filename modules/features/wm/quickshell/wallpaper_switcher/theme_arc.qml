@@ -27,10 +27,16 @@ Item {
     signal choiceClicked(int index)
     signal stepped(int direction)
 
-    readonly property int visibleCount: Math.min(maxVisible, choices.length, 2 * Math.floor(availableReach / (tileHeight + 6)) + 1)
+    readonly property real selectedScale: 1.20
+    readonly property real regularScale: 0.94
+    readonly property real tileGap: 8
+    readonly property int visibleCount: Math.min(maxVisible, choices.length, 2 * sideSlots + 1)
     readonly property int centerSlot: Math.floor((visibleCount - 1) / 2)
     readonly property real tileHeight: thumbnailSize + 24
-    readonly property real availableReach: Math.max(0, Math.min(reach, centerY - tileHeight / 2 - 18, height - centerY - tileHeight / 2 - 4))
+    readonly property real regularStep: tileHeight * regularScale + tileGap
+    readonly property real selectedStep: tileHeight * (selectedScale + regularScale) / 2 + tileGap
+    readonly property real availableReach: Math.max(0, Math.min(reach, centerY - tileHeight * regularScale / 2 - 18, height - centerY - tileHeight * regularScale / 2 - 4))
+    readonly property int sideSlots: Math.max(0, 1 + Math.floor((availableReach - selectedStep) / regularStep))
     readonly property var visiblePalettes: {
         if (!shown || visibleCount === 0)
             return [];
@@ -58,8 +64,7 @@ Item {
     }
 
     function offsetY(offset) {
-        const slots = offset < 0 ? centerSlot : visibleCount - 1 - centerSlot;
-        return offset * Math.min(tileHeight + 14, availableReach / Math.max(1, slots));
+        return Math.sign(offset) * (selectedStep + (Math.abs(offset) - 1) * regularStep);
     }
 
     onGroupKeyChanged: {
@@ -84,9 +89,10 @@ Item {
 
         Text {
             visible: arc.visibleCount > 0
-            readonly property real firstOffset: arc.offsetY(-Math.min(arc.centerSlot, arc.currentIndex))
+            readonly property int firstSlot: -Math.min(arc.centerSlot, arc.currentIndex)
+            readonly property real firstOffset: arc.offsetY(firstSlot)
             x: arc.curveX(firstOffset)
-            y: arc.centerY + firstOffset - arc.tileHeight / 2 - height - 5
+            y: arc.centerY + firstOffset - arc.tileHeight * (firstSlot === 0 ? arc.selectedScale : arc.regularScale) / 2 - height - 5
             width: arc.width
             text: arc.label
             horizontalAlignment: Text.AlignHCenter
@@ -118,7 +124,8 @@ Item {
                 height: arc.tileHeight
                 visible: onTrack || opacity > 0
                 opacity: !onTrack ? 0 : selected || mouse.containsMouse ? 1 : Math.max(0.6, 0.94 - Math.abs(offset) * 0.075)
-                scale: selected ? 1 : 0.94
+                scale: selected ? arc.selectedScale : arc.regularScale
+                z: selected ? 1 : 0
 
                 Behavior on x {
                     NumberAnimation {

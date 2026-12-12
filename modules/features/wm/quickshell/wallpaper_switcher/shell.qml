@@ -741,9 +741,26 @@ Scope {
                                 readonly property real cardWidth: Math.max(1, Math.min(width - 54, Math.floor(height * 0.4 * 16 / 9)))
                                 readonly property real cardHeight: Math.round(cardWidth * 9 / 16)
                                 readonly property real depthFalloff: 0.40
-                                // Leave a gap between the center card and its closest neighbor.
-                                readonly property int slotHeight: Math.ceil(cardHeight * (1 + 1 / (1 + depthFalloff)) / 2) + 5
+                                readonly property int cardGap: 5
+                                readonly property int slotHeight: Math.ceil(cardStep(0))
                                 readonly property real centerInset: Math.max(0, (height - slotHeight) / 2)
+
+                                function cardScale(distance: real): real {
+                                    return Math.max(0.5, 1 / (1 + distance * depthFalloff));
+                                }
+
+                                function cardStep(distance: real): real {
+                                    return cardGap + cardHeight * (cardScale(distance) + cardScale(distance + 1)) / 2;
+                                }
+
+                                function cardCenter(distance: real): real {
+                                    // Interpolate between packed positions as the list scrolls.
+                                    const whole = Math.floor(distance);
+                                    let center = 0;
+                                    for (let index = 0; index < whole; ++index)
+                                        center += cardStep(index);
+                                    return center + (distance - whole) * cardStep(whole);
+                                }
 
                                 width: parent.width
                                 height: parent.height - searchIndicator.height - 4
@@ -912,9 +929,9 @@ Scope {
 
                                         width: parent.width
                                         height: listView.cardHeight
-                                        anchors.verticalCenter: parent.verticalCenter
+                                        y: (parent.height - height) / 2 + Math.sign(delegateItem.offset) * listView.cardCenter(delegateItem.distance) - delegateItem.offset * listView.slotHeight
                                         x: -Math.min(56, delegateItem.distance * delegateItem.distance * 14)
-                                        scale: Math.max(0.5, 1 / (1 + delegateItem.distance * listView.depthFalloff))
+                                        scale: listView.cardScale(delegateItem.distance)
                                         opacity: Math.max(0.15, 1 - delegateItem.distance * 0.30)
 
                                         Rectangle {
