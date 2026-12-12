@@ -79,6 +79,7 @@ System maintenance:
   apos build               Build the current checkout
   apos boot                Build and stage for the next reboot
   apos switch              Sync helpers, then build and activate the current checkout
+  apos clean               Clear local Rust build caches (also runs on switch and update)
   apos apps                Refresh standalone applications
   apos doctor              Check services and desktop readiness, show last update
   apos status              Show progress or the result of the last update
@@ -120,6 +121,7 @@ enum Action {
     Build,
     Boot,
     Switch,
+    Clean,
     Apps,
     Doctor,
     Status,
@@ -167,6 +169,7 @@ impl Options {
                         "build" => Some(Action::Build),
                         "boot" => Some(Action::Boot),
                         "switch" => Some(Action::Switch),
+                        "clean" => Some(Action::Clean),
                         "apps" => Some(Action::Apps),
                         "doctor" => Some(Action::Doctor),
                         "status" => Some(Action::Status),
@@ -555,6 +558,86 @@ fn lock_checkout(git_dir: &Path) -> Result<File> {
         fs::TryLockError::Error(err) => format!("Could not lock the checkout ({err})"),
     })?;
     Ok(file)
+}
+
+const BUILD_CACHE_LOCKS: &[&str] = &[".cargo-build-lock", ".cargo-lock", ".cargo-artifact-lock"];
+const RELEASE_CACHE_DIRS: &[&str] = &[".fingerprint", "build", "deps", "incremental"];
+
+fn lock_build_cache(profile: &Path) -> io::Result<Option<Vec<File>>> {
+    let mut locks = Vec::new();
+    // Cargo and Forge keep these locks inside each profile directory.
+    for name in BUILD_CACHE_LOCKS {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(profile.join(name))?;
+        match file.try_lock() {
+            Ok(()) => locks.push(file),
+            Err(fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(fs::TryLockError::Error(err)) => return Err(err),
+        }
+    }
+    Ok(Some(locks))
+}
+
+fn clean_build_profile(profile: &Path) -> io::Result<()> {
+    match profile.canonicalize() {
+        Ok(real) if real == profile && profile.is_dir() => {}
+        Ok(_) => return Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    }
+    let Some(_locks) = lock_build_cache(profile)? else {
+        detail(&format!("Skipped active build cache {}", profile.display()));
+        return Ok(());
+    };
+    let debug = profile.ends_with("debug");
+    // Release binaries can be used by run_helper and the desktop.
+    for entry in fs::read_dir(profile)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_str().unwrap_or_default();
+        if BUILD_CACHE_LOCKS.contains(&name) || (!debug && !RELEASE_CACHE_DIRS.contains(&name)) {
+            continue;
+        }
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else if debug && kind.is_file() {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn clean_build_caches(git_dir: &Path) -> Result {
+    let root = env::current_dir().map_err(|err| err.to_string())?;
+    step("Cleaning local Rust build caches");
+    let mut errors = Vec::new();
+    for target in [
+        root.join("apos/target"),
+        root.join("modules/features/wm/caret-suggestions/target"),
+        git_dir.join("apos-hooks-target"),
+        git_dir.join("doty-hooks-target"),
+    ] {
+        // Keep cleanup scoped to directories initialized by Cargo or Forge.
+        if !target.join("CACHEDIR.TAG").is_file() {
+            continue;
+        }
+        for name in ["debug", "release"] {
+            let profile = target.join(name);
+            if let Err(err) = clean_build_profile(&profile) {
+                errors.push(format!("Could not clean {} ({err})", profile.display()));
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
+    }
 }
 
 fn tack(action: &str, pins: &[String], allow_api_fallback: bool) -> Result<bool> {
@@ -1337,6 +1420,9 @@ fn execute(options: Options) -> Result {
 }
 
 fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
+    if options.action == Action::Clean {
+        return clean_build_caches(git_dir);
+    }
     let start = Instant::now();
     let needs_sudo = matches!(
         options.action,
@@ -1348,6 +1434,15 @@ fn execute_in_checkout(options: Options, git_dir: &Path) -> Result {
     let _sudo = needs_sudo
         .then(|| SudoSession::start(options.action))
         .transpose()?;
+    if matches!(
+        options.action,
+        Action::Maintain | Action::Update | Action::Switch
+    ) {
+        progress::phase(7, "Cleaning local Rust build caches");
+        if let Err(err) = clean_build_caches(git_dir) {
+            detail_error(&err);
+        }
+    }
     if progress::active() && options.action != Action::Apps {
         progress::phase(9, "Checking free disk space");
         progress::check_space(needs_sudo)?;
