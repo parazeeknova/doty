@@ -37,7 +37,7 @@ Scope {
     readonly property bool closingAfterApply: (queuedApply?.close ?? false) || (commitProc.running && commitProc.closeAfterApply)
     readonly property int trackCount: styleModel.styled ? 3 : 2
     readonly property int visibleTrackCount: root.themesVisible ? (root.childTrackVisible && styleModel.styled ? 3 : 2) : 1
-    readonly property var selectedWallpaper: root.filteredWallpapers[root.pickerList?.currentIndex ?? -1]
+    readonly property var selectedWallpaper: root.filteredWallpapers[root.pickerList?.wallpaperIndex ?? -1]
 
     signal requestClose(bool force)
 
@@ -156,10 +156,7 @@ Scope {
         }
 
         if (view) {
-            if (view.count > 0) {
-                view.currentIndex = 0;
-                view.positionViewAtBeginning();
-            }
+            view.selectWallpaper(0);
             suppressResetTimer.restart();
         }
     }
@@ -209,10 +206,7 @@ Scope {
         if (root.closingAfterApply)
             return;
         if (track === 0 && root.pickerList) {
-            if (direction < 0)
-                root.pickerList.decrementCurrentIndex();
-            else
-                root.pickerList.incrementCurrentIndex();
+            root.pickerList.stepWallpaper(direction);
         } else if (track === 1) {
             styleModel.stepFamily(direction);
         } else if (track === 2) {
@@ -488,8 +482,7 @@ Scope {
                     }
 
                     listView.suppressApply = true;
-                    listView.currentIndex = restoredIndex;
-                    listView.positionViewAtIndex(restoredIndex, ListView.Center);
+                    listView.selectWallpaper(restoredIndex);
                     listView.suppressApply = false;
                     listView.isInitialized = true;
                 }
@@ -663,8 +656,7 @@ Scope {
                                     } else {
                                         restoreIdx = root.preSearchIndex;
                                     }
-                                    listView.currentIndex = restoreIdx;
-                                    listView.positionViewAtIndex(restoreIdx, ListView.Center);
+                                    listView.selectWallpaper(restoreIdx);
                                     clearResetTimer.restart();
                                     event.accepted = true;
                                 } else {
@@ -698,8 +690,8 @@ Scope {
                                     root.stepTrack(3, event.key === Qt.Key_Minus ? -1 : 1);
                                 event.accepted = true;
                             } else if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
-                                if (listView.currentIndex >= 0 && listView.currentIndex < root.filteredWallpapers.length)
-                                    root.confirmWallpaper(root.filteredWallpapers[listView.currentIndex].path);
+                                if (root.selectedWallpaper)
+                                    root.confirmWallpaper(root.selectedWallpaper.path);
                                 else
                                     win.closePopup();
                                 event.accepted = true;
@@ -712,8 +704,8 @@ Scope {
                             } else if (event.text !== "" && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
                                 root.activeTrack = 0;
                                 if (root.searchQuery === "") {
-                                    root.preSearchIndex = listView.currentIndex;
-                                    root.preSearchPath = root.filteredWallpapers[listView.currentIndex]?.path ?? "";
+                                    root.preSearchIndex = listView.wallpaperIndex;
+                                    root.preSearchPath = root.selectedWallpaper?.path ?? "";
                                 }
                                 root.searchQuery += event.text;
                                 searchDebounce.restart();
@@ -742,6 +734,9 @@ Scope {
                                 readonly property int outerCardDistance: 4
                                 readonly property real depthFalloff: 0.40
                                 readonly property int cardGap: 5
+                                readonly property int wallpaperCount: root.filteredWallpapers.length
+                                readonly property int cycleStart: wallpaperCount > 1 ? Math.ceil((outerCardDistance + 8) / wallpaperCount) * wallpaperCount : 0
+                                readonly property int wallpaperIndex: currentIndex >= 0 && wallpaperCount > 0 ? currentIndex % wallpaperCount : -1
                                 readonly property real outerCardExtent: {
                                     let extent = 0.5;
                                     for (let distance = 1; distance <= outerCardDistance; ++distance)
@@ -772,12 +767,39 @@ Scope {
                                     return center + (distance - whole) * cardStep(whole);
                                 }
 
+                                function selectWallpaper(index: int) {
+                                    if (index < 0 || index >= wallpaperCount)
+                                        return;
+                                    currentIndex = cycleStart + index;
+                                    positionViewAtIndex(currentIndex, ListView.Center);
+                                }
+
+                                function recenterCycle() {
+                                    // Move to the identical row in the middle copy after scrolling settles.
+                                    if (cycleStart > 0 && wallpaperIndex >= 0 && currentIndex !== cycleStart + wallpaperIndex)
+                                        selectWallpaper(wallpaperIndex);
+                                }
+
+                                function stepWallpaper(direction: int) {
+                                    if (wallpaperCount < 2)
+                                        return;
+                                    if (wallpaperIndex < 0) {
+                                        selectWallpaper(direction < 0 ? wallpaperCount - 1 : 0);
+                                        return;
+                                    }
+                                    if (currentIndex + direction < 0 || currentIndex + direction >= count)
+                                        recenterCycle();
+                                    currentIndex += direction;
+                                }
+
                                 width: parent.width
                                 height: parent.height - searchIndicator.height - 4
                                 clip: true
                                 displayMarginBeginning: extraDisplayMargin
                                 displayMarginEnd: extraDisplayMargin
-                                model: root.filteredWallpapers
+                                model: cycleStart === 0 ? root.filteredWallpapers : Array.from({
+                                    length: wallpaperCount + 2 * cycleStart
+                                }, (_, slot) => root.filteredWallpapers[slot % wallpaperCount])
                                 focus: false
                                 highlight: null
                                 highlightRangeMode: ListView.StrictlyEnforceRange
@@ -789,6 +811,14 @@ Scope {
                                 snapMode: ListView.SnapToItem
                                 keyNavigationEnabled: false
                                 interactive: !root.closingAfterApply
+                                onMovementEnded: recenterCycle()
+
+                                Timer {
+                                    id: cycleRecenter
+                                    interval: 250
+                                    onTriggered: if (!listView.moving)
+                                        listView.recenterCycle()
+                                }
 
                                 add: Transition {
                                     ParallelAnimation {
@@ -876,6 +906,11 @@ Scope {
                                 }
 
                                 onCurrentIndexChanged: {
+                                    if (currentIndex >= 0 && currentIndex !== cycleStart + wallpaperIndex)
+                                        cycleRecenter.restart();
+                                }
+
+                                onWallpaperIndexChanged: {
                                     if (!isInitialized)
                                         return;
 
@@ -885,9 +920,9 @@ Scope {
                                     if (root.selectedIndex === -2)
                                         return;
 
-                                    if (currentIndex >= 0 && currentIndex < root.filteredWallpapers.length) {
-                                        root.selectedIndex = currentIndex;
-                                        root.applyWallpaper(root.filteredWallpapers[currentIndex].path);
+                                    if (wallpaperIndex >= 0) {
+                                        root.selectedIndex = wallpaperIndex;
+                                        root.applyWallpaper(root.filteredWallpapers[wallpaperIndex].path);
                                     }
                                 }
 
@@ -1072,7 +1107,7 @@ Scope {
                                             }
                                             onDoubleClicked: {
                                                 listView.currentIndex = index;
-                                                root.confirmWallpaper(root.filteredWallpapers[index].path);
+                                                root.confirmWallpaper(delegateItem.wallpaperPath);
                                             }
                                         }
                                     }
