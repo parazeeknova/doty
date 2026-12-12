@@ -1,8 +1,8 @@
 // Lists the books (PDF and EPUB) under a library root for the Quickshell
 // library popup. One JSON array on stdout: relative id, absolute path,
 // title/author/pages from the PDF Info dictionary (lopdf) or the EPUB
-// OPF metadata, category = the top-level subfolder ("Unsorted" at the
-// root), file size/mtime, reading minutes, plus cover art (first page
+// OPF metadata, category from the top-level folder or a local topic
+// classifier, file size/mtime, reading minutes, plus cover art (first page
 // rendered via pdftoppm, or the EPUB manifest cover, cached under
 // ~/.cache/quickshell/library-covers) and its dominant non-white colour
 // for the spine cloth. Every failure degrades to filename-derived values
@@ -98,6 +98,9 @@ fn move_book(path: &Path, root: &Path, category: &str) {
         || folder.eq_ignore_ascii_case("unsorted")
     {
         folder = String::new();
+    }
+    if folder.eq_ignore_ascii_case(".apos-duplicates") {
+        return;
     }
     let dir = if folder.is_empty() {
         root.to_path_buf()
@@ -955,7 +958,7 @@ fn keyword_score(text: &str, keywords: &[&str]) -> u32 {
     let mut score = 0u32;
     for keyword in keywords {
         if keyword.contains(' ') || keyword.contains('-') {
-            if normalized.contains(&format!(" {keyword} ")) {
+            if normalized.contains(&format!(" {} ", keyword.replace('-', " "))) {
                 score += 2;
             }
         } else if tokens.iter().any(|t| t == keyword) {
@@ -965,33 +968,87 @@ fn keyword_score(text: &str, keywords: &[&str]) -> u32 {
     score
 }
 
-fn classify_book(title: &str, author: &str, path: &Path, subject: &str) -> String {
-    let file_stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let primary = format!("{title} {author} {file_stem}");
-    let mut best_key = "unsorted";
-    let mut best_score = 0u32;
-    for (key, _display, keywords) in TOPICS {
-        let title_score = keyword_score(&primary, keywords);
-        let subject_score = keyword_score(subject, keywords);
-        // Subject/description text alone needs a stronger signal (2+ hits)
-        // to classify; title/author/filename hits weigh double.
-        if title_score == 0 && subject_score < 2 {
-            continue;
-        }
-        let score = title_score * 2 + subject_score;
-        if score > best_score {
-            best_score = score;
-            best_key = key;
+fn best_topic(score: impl Fn(&[&str]) -> u32, minimum: u32, margin: u32) -> Option<String> {
+    let mut best = ("Unsorted", 0);
+    let mut runner_up = 0;
+    for (_, label, keywords) in TOPICS {
+        let current = score(keywords);
+        if current > best.1 {
+            runner_up = best.1;
+            best = (label, current);
+        } else {
+            runner_up = runner_up.max(current);
         }
     }
-    TOPICS
-        .iter()
-        .find(|(key, _, _)| *key == best_key)
-        .map(|(_, display, _)| display.to_string())
-        .unwrap_or_else(|| "Unsorted".to_string())
+    (best.1 >= minimum && best.1.saturating_sub(runner_up) >= margin).then(|| best.0.to_owned())
+}
+
+fn classify_book(title: &str, author: &str, path: &Path, subject: &str, evidence: &str) -> String {
+    let file_stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let primary = format!("{title} {author} {file_stem}");
+    best_topic(
+        |keywords| {
+            let primary_score = keyword_score(&primary, keywords);
+            let subject_score = keyword_score(subject, keywords);
+            if primary_score == 0 && subject_score < 2 {
+                return 0;
+            }
+            primary_score * 2 + subject_score
+        },
+        2,
+        1,
+    )
+    .or_else(|| best_topic(|keywords| keyword_score(evidence, keywords), 5, 2))
+    .unwrap_or_else(|| "Unsorted".into())
+}
+
+fn indexed_topic_evidence(root: &Path) -> rusqlite::Result<HashMap<PathBuf, String>> {
+    let state = env::var_os("APOS_BOOK_HOME")
+        .map(|home| PathBuf::from(home).join("state"))
+        .or_else(|| env::var_os("XDG_STATE_HOME").map(PathBuf::from))
+        .unwrap_or_else(|| apos::home_dir().join(".local/state"));
+    let db = rusqlite::Connection::open_with_flags(
+        state.join("apos-book/library.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let mut books = db.prepare(
+        "SELECT b.id, b.source_path FROM books b JOIN embedding_indexes e ON e.book_id = b.id",
+    )?;
+    let mut passages = db.prepare(
+        "WITH ordered AS (
+             SELECT heading_path, substr(text, 1, 700) AS excerpt,
+                    ntile(12) OVER (ORDER BY ord_start, char_start, id) AS section,
+                    ord_start, char_start, id
+             FROM chunks WHERE book_id = ?1 AND kind = 'paragraph' AND parent_id IS NOT NULL
+         ), sampled AS (
+             SELECT heading_path, excerpt,
+                    row_number() OVER (PARTITION BY section ORDER BY ord_start, char_start, id) AS sample
+             FROM ordered
+         )
+         SELECT heading_path, excerpt FROM sampled WHERE sample <= 3",
+    )?;
+    let mut result = HashMap::new();
+    for row in books.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })? {
+        let (book_id, source) = row?;
+        let path = PathBuf::from(source);
+        if path.parent() != Some(root) {
+            continue;
+        }
+        let mut sample = String::new();
+        for row in passages.query_map([book_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (heading, excerpt) = row?;
+            sample.push_str(&heading);
+            sample.push(' ');
+            sample.push_str(&excerpt);
+            sample.push(' ');
+        }
+        result.insert(path, sample);
+    }
+    Ok(result)
 }
 
 fn book_for(
@@ -999,6 +1056,7 @@ fn book_for(
     path: &Path,
     favorites: &HashSet<String>,
     cache: &HashMap<String, CachedMeta>,
+    evidence: &str,
 ) -> Option<(Book, Option<(String, CachedMeta)>)> {
     let meta = fs::metadata(path).ok()?;
     let relative = path.strip_prefix(root).unwrap_or(path);
@@ -1030,7 +1088,7 @@ fn book_for(
             let category = if in_folder {
                 folder_category
             } else {
-                classify_book(&hit.title, &hit.author, path, &hit.subject)
+                classify_book(&hit.title, &hit.author, path, &hit.subject, evidence)
             };
             return Some((
                 Book {
@@ -1121,7 +1179,7 @@ fn book_for(
     let category = if in_folder {
         folder_category
     } else {
-        classify_book(&title, &author, path, &subject)
+        classify_book(&title, &author, path, &subject, evidence)
     };
     let book = Book {
         id,
@@ -1151,7 +1209,11 @@ fn collect_paths(dir: &Path, out: &mut Vec<PathBuf>) {
             continue;
         };
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase());
-        if file_type.is_dir() {
+        if file_type.is_dir()
+            && path
+                .file_name()
+                .is_some_and(|name| name != ".apos-duplicates")
+        {
             collect_paths(&path, out);
         } else if matches!(ext.as_deref(), Some("pdf") | Some("epub")) {
             out.push(path);
@@ -1177,6 +1239,8 @@ fn main() {
     }
 
     let root = args.first().map(PathBuf::from).unwrap_or_else(default_root);
+    let evidence_root = root.canonicalize().unwrap_or_else(|_| root.clone());
+    let topic_evidence = indexed_topic_evidence(&evidence_root).unwrap_or_default();
     let favorites = load_favorites();
     let cache = load_meta_cache();
 
@@ -1200,11 +1264,19 @@ fn main() {
             let root_ref = &root;
             let favorites_ref = &favorites;
             let cache_ref = &cache;
+            let topic_evidence = &topic_evidence;
+            let evidence_root = &evidence_root;
             handles.push(scope.spawn(move || {
                 let mut local_books: Vec<Book> = Vec::new();
                 let mut local_fresh: HashMap<String, CachedMeta> = HashMap::new();
                 for path in chunk {
-                    if let Some((book, entry)) = book_for(root_ref, path, favorites_ref, cache_ref)
+                    let evidence = path
+                        .strip_prefix(root_ref)
+                        .ok()
+                        .and_then(|relative| topic_evidence.get(&evidence_root.join(relative)))
+                        .map_or("", String::as_str);
+                    if let Some((book, entry)) =
+                        book_for(root_ref, path, favorites_ref, cache_ref, evidence)
                     {
                         if let Some((key, meta)) = entry {
                             local_fresh.insert(key, meta);
@@ -1240,4 +1312,39 @@ fn main() {
         "{}",
         serde_json::to_string(&books).unwrap_or_else(|_| "[]".to_string())
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indexed_passages_categorize_loose_books_with_generic_metadata() {
+        let path = Path::new("Untitled.epub");
+        let passage =
+            "Cryptography, encryption, password security, cybersecurity, privacy and passwords.";
+        assert_eq!(classify_book("Untitled", "", path, "", passage), "Security");
+        assert_eq!(
+            classify_book("Python Programming", "", path, "", passage),
+            "Programming"
+        );
+        assert_eq!(
+            classify_book("Untitled", "", path, "", "One password."),
+            "Unsorted"
+        );
+    }
+
+    #[test]
+    fn recovery_copies_are_excluded_from_the_shelf() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let recovery = root.path().join(".apos-duplicates/copy-example");
+        let book = root.path().join("Book.epub");
+        fs::create_dir_all(&recovery)?;
+        fs::write(recovery.join("Copy.epub"), "")?;
+        fs::write(&book, "")?;
+        let mut paths = Vec::new();
+        collect_paths(root.path(), &mut paths);
+        assert_eq!(paths, vec![book]);
+        Ok(())
+    }
 }

@@ -96,6 +96,10 @@ CREATE TABLE IF NOT EXISTS books (
     active INTEGER NOT NULL DEFAULT 1,
     imported_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS book_id_floor (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    highest_id INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS embedding_indexes (
     book_id INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
     version INTEGER NOT NULL,
@@ -345,8 +349,10 @@ impl Store {
         active: bool,
     ) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO books (title, author, format, source_path, content_hash, active)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO books (id, title, author, format, source_path, content_hash, active)
+             VALUES (MAX(COALESCE((SELECT max(id) FROM books), 0),
+                         COALESCE((SELECT highest_id FROM book_id_floor WHERE singleton = 1), 0)) + 1,
+                     ?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(content_hash) DO UPDATE SET title=excluded.title,
                  author=excluded.author, source_path=excluded.source_path,
                  active=MAX(books.active, excluded.active)",
@@ -361,6 +367,42 @@ impl Store {
             params![hash],
             |row| row.get(0),
         )?)
+    }
+
+    /// Remove the book and its SQLite dependents as a single transaction.
+    /// FTS tables and the event log need explicit cleanup.
+    pub(crate) fn remove_book(&self, book: &BookRow) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let matches = tx
+            .query_row(
+                "SELECT 1 FROM books WHERE id = ?1 AND content_hash = ?2 AND source_path = ?3",
+                params![book.id, book.content_hash, book.source_path],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !matches {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO book_id_floor (singleton, highest_id) VALUES (1, ?1)
+             ON CONFLICT(singleton) DO UPDATE SET highest_id = max(highest_id, excluded.highest_id)",
+            [book.id],
+        )?;
+        tx.execute("DELETE FROM messages_fts WHERE book_id = ?1", [book.id])?;
+        tx.execute("DELETE FROM chunks_fts WHERE book_id = ?1", [book.id])?;
+        tx.execute("DELETE FROM events WHERE book_id = ?1", [book.id])?;
+        // Preserve learner mastery shared with surviving books.
+        tx.execute(
+            "DELETE FROM concepts WHERE id IN (
+                SELECT concept_id FROM book_concepts WHERE book_id = ?1
+                EXCEPT SELECT concept_id FROM book_concepts WHERE book_id <> ?1
+            )",
+            [book.id],
+        )?;
+        tx.execute("DELETE FROM books WHERE id = ?1", [book.id])?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn get_book(&self, id: i64) -> Result<BookRow> {

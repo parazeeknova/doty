@@ -1020,6 +1020,66 @@ impl App {
         self.store().list_books(false)
     }
 
+    pub(crate) fn remove_missing_library_book(&self, book: &BookRow) -> Result<bool> {
+        use std::fs::{self, OpenOptions, TryLockError};
+        let Some(digest) = book
+            .content_hash
+            .strip_prefix("blake3:")
+            .filter(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        else {
+            return Ok(false);
+        };
+        let directory = self.cfg.paths.state_dir.join("ingest-locks");
+        fs::create_dir_all(&directory)?;
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(directory.join(digest))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+        }
+        if !fs::symlink_metadata(&book.source_path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Ok(false);
+        }
+        let removed = self.store().remove_book(book)?;
+        if removed {
+            self.invalidate_vectors(book.id);
+            let pages = self
+                .cfg
+                .paths
+                .state_dir
+                .join("pages")
+                .join("v2")
+                .join(digest);
+            if let Err(error) = fs::remove_dir_all(&pages)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, path = %pages.display(), "could not clear removed book's cached pages");
+            }
+        }
+        Ok(removed)
+    }
+
+    pub(crate) fn refresh_library_memory(&self) -> Result<()> {
+        let store = self.store();
+        let active = store.list_books(true)?;
+        let books = store.list_books(false)?;
+        if let Some(book) = active.first().or_else(|| books.first()) {
+            memory::write_master_memory(&store, book, &self.cfg.paths.master_memory_path())?;
+        } else if let Err(error) = std::fs::remove_file(self.cfg.paths.master_memory_path())
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
     pub fn active_books(&self) -> Result<Vec<BookRow>> {
         self.store().list_books(true)
     }
