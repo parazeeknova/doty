@@ -941,7 +941,9 @@ Scope {
                                         width: parent.width
                                         height: listView.cardHeight
                                         y: (parent.height - height) / 2 + Math.sign(delegateItem.offset) * listView.cardCenter(delegateItem.distance) - delegateItem.offset * listView.slotHeight
-                                        x: -Math.min(56, delegateItem.distance * delegateItem.distance * 14)
+                                        // Anchor the scale at the left edge so the smaller cards keep tucking in.
+                                        transformOrigin: Item.Left
+                                        x: 34 * Math.min(delegateItem.distance, 1) - 11 * Math.max(0, Math.min(delegateItem.distance, listView.outerCardDistance) - 1)
                                         scale: listView.cardScale(delegateItem.distance)
                                         opacity: Math.max(0, Math.min(1 - delegateItem.distance * 0.15, listView.outerCardDistance + 1 - delegateItem.distance))
 
