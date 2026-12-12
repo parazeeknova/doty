@@ -26,6 +26,7 @@
         inputs.sops-nix.nixosModules.sops
         self.nixosModules.apostrophePackages
         self.nixosModules.apostropheFans
+        self.nixosModules.apostropheGpuUnlock
         self.nixosModules.apostropheAudio
       ]
       ++ (builtins.attrValues (
@@ -72,6 +73,13 @@
       # Steam + Epic, with sub-feature defaults on. The GameScope session
       # stays off because greetd autologin is hardwired to Hyprland.
       apos.gaming.enable = true;
+
+      # Full-rate tensor cores on the RTX 3060 Mobile (10de:2520). The module
+      # in hardware/gpu-unlock.nix patches the missing PCI ID into nixpkgs'
+      # gpu-unlock and forces NVreg_DynamicPowerManagement=0x00 so the laptop
+      # dGPU cannot power off and silently drop the unlock. No gaming gain;
+      # this is for local LLM/AI work. Disable by flipping this to false.
+      apos.gpuUnlock.enable = true;
 
       # -- Boot --
       boot.loader.timeout = 0;

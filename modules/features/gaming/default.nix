@@ -41,12 +41,12 @@
         steam = boolOption "Install Steam with programs.steam (also enables 32-bit graphics and Steam hardware udev rules).";
         epicGamesLauncher = boolOption "Install Epic's native Linux launcher (Preview), packaged from the official .deb via the tack pin `epic-games-launcher` (refreshed by `apos update`).";
         protonGe = boolOption "Add GE-Proton to Steam as a declarative compatibility tool (programs.steam.extraCompatPackages). Epic's launcher manages its own Proton runtime and ignores this.";
+        protonPlus = boolOption "Install ProtonPlus to manage additional Proton versions and select them per Steam game.";
         protontricks = boolOption "Install protontricks for Steam so Proton games can run winetricks commands.";
         mangohud = boolOption "Install MangoHud; use it with a Steam launch option like `mangohud %command%`.";
         gamemode = boolOption "Install GameMode; use it with a Steam launch option like `gamemoderun %command%`.";
         wine = boolOption "Install Wine for standalone use outside Steam and Bottles: wineWow64Packages.staging (new WoW64 mode, 32-bit and 64-bit prefixes on x86_64) plus winetricks. Staging carries the experimental patches games usually need; swap to wineWow64Packages.stable in this file for the conservative build.";
         bottles = boolOption "Install Bottles with the NixOS warning popup removed, and with the same Wine and winetricks inside its FHS (extraPkgs) so prefix dependencies and custom runners work without downloading a second Wine.";
-        protonUpQt = boolOption "Install ProtonUp-Qt for manual GE-Proton, Luxtorpeda and Wine-GE versions. Downloads land in ~/.steam and Lutris dirs outside the nix store; declarative proton-ge-bin remains the Steam default.";
         ntsync = boolOption "Load the ntsync kernel module at boot with a uaccess udev rule. Wine 11 and Proton use /dev/ntsync for fast NT synchronization when it is accessible, and fall back to slower server sync without it. Your CachyOS kernel already ships the module.";
         goverlay = boolOption "Install GOverlay (with vkBasalt) to configure MangoHud and vkBasalt per game from a GUI.";
         umuLauncher = boolOption "Install umu-launcher (umu-run) standalone for scripts and hand-managed prefixes. Bottles bundles its own copy internally.";
@@ -116,11 +116,11 @@
         environment.systemPackages =
           lib.optionals cfg.mangohud [ pkgs.mangohud ]
           ++ lib.optionals cfg.epicGamesLauncher [ packages.epic-games-launcher ]
+          ++ lib.optionals cfg.protonPlus [ pkgs.protonplus ]
           ++ lib.optionals cfg.wine [
             pkgs.wineWow64Packages.staging
             pkgs.winetricks
           ]
-          ++ lib.optionals cfg.protonUpQt [ pkgs.protonup-qt ]
           ++ lib.optionals cfg.goverlay [
             pkgs.goverlay
             pkgs.vkbasalt
