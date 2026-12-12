@@ -42,6 +42,13 @@ pub struct VectorEntry {
     pub vector: Vec<f32>,
 }
 
+pub struct PendingCheckpoint {
+    pub concept_ids: Vec<i64>,
+    pub chunk_ids: Vec<i64>,
+    pub question: String,
+    pub expected: String,
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ChunkRow {
     pub id: i64,
@@ -91,7 +98,8 @@ CREATE TABLE IF NOT EXISTS books (
 );
 CREATE TABLE IF NOT EXISTS embedding_indexes (
     book_id INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
-    version INTEGER NOT NULL
+    version INTEGER NOT NULL,
+    generation INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS anchors (
     book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
@@ -205,6 +213,7 @@ CREATE TABLE IF NOT EXISTS pending_checkpoints (
     concept_ids_json TEXT NOT NULL,
     chunk_ids_json TEXT NOT NULL,
     question TEXT NOT NULL DEFAULT '',
+    expected TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS hint_state (
@@ -240,6 +249,18 @@ fn ensure_column(conn: &Connection, table: &str, column: &str, ddl: &str) -> Res
 }
 
 fn ensure_offset_column(conn: &Connection) -> Result<()> {
+    ensure_column(
+        conn,
+        "embedding_indexes",
+        "generation",
+        "generation INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(
+        conn,
+        "pending_checkpoints",
+        "expected",
+        "expected TEXT NOT NULL DEFAULT ''",
+    )?;
     ensure_column(conn, "books", "offset", "offset INTEGER NOT NULL DEFAULT 0")?;
     ensure_column(conn, "books", "active", "active INTEGER NOT NULL DEFAULT 1")?;
     ensure_column(
@@ -506,6 +527,18 @@ impl Store {
             .unwrap_or(1))
     }
 
+    pub fn embedding_generation(&self, book_id: i64) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT generation FROM embedding_indexes WHERE book_id = ?1",
+                [book_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(-1))
+    }
+
     pub fn replace_content(
         &self,
         book_id: i64,
@@ -514,9 +547,15 @@ impl Store {
         embeddings: &[Option<Vec<f32>>],
     ) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
+        self.anchor_legacy_citations(&self.get_book(book_id)?)?;
         tx.execute(
             "DELETE FROM chunks_fts WHERE book_id = ?1",
             params![book_id],
+        )?;
+        tx.execute(
+            "DELETE FROM pending_checkpoints WHERE session_id IN
+             (SELECT id FROM sessions WHERE book_id = ?1)",
+            [book_id],
         )?;
         tx.execute("DELETE FROM chunks WHERE book_id = ?1", params![book_id])?;
         tx.execute("DELETE FROM anchors WHERE book_id = ?1", params![book_id])?;
@@ -578,7 +617,7 @@ impl Store {
         )?;
         tx.execute(
             "INSERT INTO embedding_indexes (book_id, version) VALUES (?1, 2)
-             ON CONFLICT(book_id) DO UPDATE SET version = excluded.version",
+             ON CONFLICT(book_id) DO UPDATE SET version = excluded.version, generation = generation + 1",
             [book_id],
         )?;
         tx.commit()?;
@@ -988,9 +1027,30 @@ impl Store {
         let rows = stmt.query_map(params![session_id], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?;
+        let book_id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT book_id FROM sessions WHERE id = ?1",
+                [session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let book = book_id.map(|id| self.get_book(id)).transpose()?;
         let mut out = Vec::new();
         for row in rows {
-            out.push(row?);
+            let (role, body, raw, level): (String, String, String, Option<i64>) = row?;
+            let mut resolved = Vec::new();
+            if let Some(book) = &book {
+                for citation in
+                    serde_json::from_str::<Vec<crate::book_tutor::tutor::verify::Citation>>(&raw)
+                        .unwrap_or_default()
+                {
+                    if let Some(citation) = self.resolve_citation(book, u64::MAX, &citation)? {
+                        resolved.push(citation);
+                    }
+                }
+            }
+            out.push((role, body, serde_json::to_string(&resolved)?, level));
         }
         Ok(out)
     }
@@ -1093,45 +1153,47 @@ impl Store {
         concept_ids: &[i64],
         chunk_ids: &[i64],
         question: &str,
+        expected: &str,
     ) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO pending_checkpoints (session_id, concept_ids_json, chunk_ids_json, question)
-             VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO pending_checkpoints (session_id, concept_ids_json, chunk_ids_json, question, expected)
+             VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(session_id) DO UPDATE SET concept_ids_json = excluded.concept_ids_json,
                  chunk_ids_json = excluded.chunk_ids_json, question = excluded.question,
+                 expected = excluded.expected,
                  created_at = datetime('now')",
             params![
                 session_id,
                 serde_json::to_string(concept_ids)?,
                 serde_json::to_string(chunk_ids)?,
-                question
+                question,
+                expected
             ],
         )?;
         Ok(())
     }
 
-    pub fn get_pending_checkpoint(
-        &self,
-        session_id: i64,
-    ) -> Result<Option<(Vec<i64>, Vec<i64>, String)>> {
+    pub fn get_pending_checkpoint(&self, session_id: i64) -> Result<Option<PendingCheckpoint>> {
         let row = self.conn.query_row(
-            "SELECT concept_ids_json, chunk_ids_json, question FROM pending_checkpoints WHERE session_id = ?1",
+            "SELECT concept_ids_json, chunk_ids_json, question, expected FROM pending_checkpoints WHERE session_id = ?1",
             params![session_id],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
                 ))
             },
-        );
+        ).optional()?;
         match row {
-            Ok((concepts, chunks, question)) => Ok(Some((
-                serde_json::from_str(&concepts).unwrap_or_default(),
-                serde_json::from_str(&chunks).unwrap_or_default(),
+            Some((concepts, chunks, question, expected)) => Ok(Some(PendingCheckpoint {
+                concept_ids: serde_json::from_str(&concepts)?,
+                chunk_ids: serde_json::from_str(&chunks)?,
                 question,
-            ))),
-            Err(_) => Ok(None),
+                expected,
+            })),
+            None => Ok(None),
         }
     }
 
@@ -1327,14 +1389,169 @@ impl Store {
         Ok(out)
     }
 
+    fn anchor_legacy_citations(&self, book: &BookRow) -> Result<()> {
+        use crate::book_tutor::tutor::verify::Citation;
+
+        let mut stmt = self.conn.prepare(
+            "SELECT m.id, m.citations_json FROM messages m JOIN sessions s ON s.id = m.session_id
+             WHERE s.book_id = ?1 AND m.role = 'assistant' AND m.citations_json <> '[]'",
+        )?;
+        let rows = stmt.query_map([book.id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut updates = Vec::new();
+        for row in rows {
+            let (id, raw) = row?;
+            let Ok(mut citations) = serde_json::from_str::<Vec<Citation>>(&raw) else {
+                continue;
+            };
+            let mut changed = false;
+            for citation in citations
+                .iter_mut()
+                .filter(|citation| citation.anchor.is_none())
+            {
+                if let Some(mut resolved) = self.resolve_citation(book, u64::MAX, citation)? {
+                    let chunk = self.chunk(resolved.chunk_id)?;
+                    resolved.anchor_to(&book.content_hash, &chunk);
+                    *citation = resolved;
+                    changed = true;
+                }
+            }
+            if changed {
+                updates.push((id, serde_json::to_string(&citations)?));
+            }
+        }
+        for (id, citations) in updates {
+            self.conn.execute(
+                "UPDATE messages SET citations_json = ?2 WHERE id = ?1",
+                params![id, citations],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Resolve a persisted citation against the current index. Chunk IDs
+    /// are convenient within an index, but may be recycled on replacement.
+    pub fn resolve_citation(
+        &self,
+        book: &BookRow,
+        cursor: u64,
+        citation: &crate::book_tutor::tutor::verify::Citation,
+    ) -> Result<Option<crate::book_tutor::tutor::verify::Citation>> {
+        use crate::book_tutor::tutor::verify::{Citation, normalize_ws, quote_hash};
+
+        let quote = normalize_ws(&citation.quote);
+        let matches = |chunk: &ChunkRow| {
+            chunk.book_id == book.id
+                && chunk.ord_end <= cursor
+                && chunk.ord_start == chunk.ord_end
+                && (quote.is_empty() || normalize_ws(&chunk.text).contains(&quote))
+        };
+        let Some(anchor) = &citation.anchor else {
+            // Legacy citations can only be recovered when their original
+            // row and quotation still agree.
+            return Ok(self
+                .chunk(citation.chunk_id)
+                .ok()
+                .filter(|chunk| {
+                    !quote.is_empty() && chunk.label == citation.label && matches(chunk)
+                })
+                .map(|_| citation.clone()));
+        };
+        if anchor.book_hash != book.content_hash
+            || anchor.ordinal > cursor
+            || anchor.quote_hash != quote_hash(&citation.quote)
+        {
+            return Ok(None);
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT id, book_id, parent_id, ord_start, ord_end, label, heading_path,
+                    kind, text, embedding, emb_scale, chapter_idx, char_start, char_end, summary
+             FROM chunks WHERE book_id = ?1 AND ord_start = ?2 AND ord_end = ?2
+                 AND kind = ?3 ORDER BY abs(char_start - ?4), id",
+        )?;
+        let rows = stmt.query_map(
+            params![
+                book.id,
+                i64::try_from(anchor.ordinal)?,
+                anchor.kind,
+                anchor.offset
+            ],
+            row_to_chunk,
+        )?;
+        for row in rows {
+            let chunk = row?;
+            if matches(&chunk) {
+                let mut resolved = Citation::new(&chunk, citation.quote.clone());
+                resolved.anchor_to(&book.content_hash, &chunk);
+                return Ok(Some(resolved));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn tutor_context(&self, book: &BookRow, session_id: i64) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT body, citations_json FROM messages
+             WHERE session_id = ?1 AND role = 'assistant' AND hint_level BETWEEN 1 AND 2
+             ORDER BY id DESC LIMIT 3",
+        )?;
+        let rows = stmt.query_map([session_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut turns = Vec::new();
+        for row in rows {
+            let (body, citations) = row?;
+            if let Some(excerpt) =
+                self.valid_explanation(book, book.current_ord, &body, &citations)?
+            {
+                turns.push(("assistant".to_owned(), excerpt));
+            }
+        }
+        turns.reverse();
+        Ok(turns)
+    }
+
+    fn valid_explanation(
+        &self,
+        book: &BookRow,
+        cursor: u64,
+        body: &str,
+        raw_citations: &str,
+    ) -> Result<Option<String>> {
+        use crate::book_tutor::tutor::verify::Citation;
+        let Ok(citations) = serde_json::from_str::<Vec<Citation>>(raw_citations) else {
+            return Ok(None);
+        };
+        if citations.is_empty() {
+            return Ok(None);
+        }
+        for citation in &citations {
+            if self.resolve_citation(book, cursor, citation)?.is_none()
+                || citation
+                    .anchor
+                    .as_ref()
+                    .is_some_and(|anchor| anchor.kind == "figure")
+            {
+                return Ok(None);
+            }
+        }
+        let excerpt = body.split("\n\nCheck yourself:").next().unwrap_or_default();
+        let excerpt = if excerpt.starts_with("Signpost:") {
+            excerpt.split_once("\n\n").map_or("", |(_, text)| text)
+        } else {
+            excerpt
+        };
+        Ok((!excerpt.is_empty()).then(|| excerpt.to_owned()))
+    }
+
     pub fn relevant_explanations(
         &self,
         book_id: i64,
         cursor: u64,
         question: &str,
     ) -> Result<Vec<(String, String)>> {
-        use crate::book_tutor::tutor::verify::Citation;
-
+        let book = self.get_book(book_id)?;
         let mut result = Vec::new();
         let query = crate::book_tutor::retrieve::tokenize_query(question).join(" ");
         for (message_id, _, role, _, body) in self.search_messages(Some(book_id), &query, 16)? {
@@ -1349,31 +1566,8 @@ impl Store {
             if level.is_none_or(|level| level > 2) {
                 continue;
             }
-            let Ok(citations) = serde_json::from_str::<Vec<Citation>>(&raw) else {
-                continue;
-            };
-            if citations.is_empty()
-                || !citations.iter().all(|citation| {
-                    !citation.quote.trim().is_empty()
-                        && self.chunk(citation.chunk_id).is_ok_and(|chunk| {
-                            chunk.book_id == book_id
-                                && chunk.ord_end <= cursor
-                                && chunk.label == citation.label
-                                && chunk.text.contains(&citation.quote)
-                        })
-                })
-            {
-                continue;
-            }
-            // Signposts and the old checkpoint question are not past evidence.
-            let excerpt = body.split("\n\nCheck yourself:").next().unwrap_or_default();
-            let excerpt = if excerpt.starts_with("Signpost:") {
-                excerpt.split_once("\n\n").map_or("", |(_, text)| text)
-            } else {
-                excerpt
-            };
-            if !excerpt.is_empty() {
-                result.push((role, excerpt.to_owned()));
+            if let Some(excerpt) = self.valid_explanation(&book, cursor, &body, &raw)? {
+                result.push((role, excerpt));
             }
             if result.len() == 3 {
                 break;
@@ -1467,8 +1661,8 @@ impl Store {
         )?;
         if upto_message_id.is_none() {
             self.conn.execute(
-                "INSERT INTO pending_checkpoints (session_id, concept_ids_json, chunk_ids_json, question)
-                 SELECT ?1, concept_ids_json, chunk_ids_json, question FROM pending_checkpoints WHERE session_id = ?2",
+                "INSERT INTO pending_checkpoints (session_id, concept_ids_json, chunk_ids_json, question, expected)
+                 SELECT ?1, concept_ids_json, chunk_ids_json, question, expected FROM pending_checkpoints WHERE session_id = ?2",
                 params![branch_id, session_id],
             )?;
         }

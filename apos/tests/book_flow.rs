@@ -289,6 +289,52 @@ fn full_pdf_flow_ingest_search_ask_spoiler_cursor() {
 }
 
 #[test]
+fn guided_followups_keep_the_topic_and_references_survive_reindexing() {
+    use apos::book_tutor::service::RuntimeChoice;
+    use apos::book_tutor::tutor::verify::Citation;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = AppConfig::test_config(BookPaths {
+        models_dir: dir.path().join("models"),
+        state_dir: dir.path().join("state"),
+        runtime_dir: dir.path().join("runtime"),
+    });
+    // Recall uses deterministic guidance with the ordinary generation policy.
+    config.runtime = RuntimeChoice::LlamaServer;
+    let app = App::from_config(config).unwrap();
+    let source = dir.path().join("ledger.md");
+    std::fs::write(&source, "# Replication\n\nThe amber ledger sends each write to followers. A write succeeds after exactly one follower confirms receipt. Only the leader accepts writes.").unwrap();
+    let book = app.ingest(&source, None, None).unwrap().book;
+    let first = app.ask(book.id, None,
+        "How many followers confirm a write in the amber ledger? Give me a hint.",
+        None, None).unwrap();
+    assert_eq!(first.source, "guided-recall");
+    assert!(!first.rendered.contains("exactly one"));
+    let original = &first.hint.steps[0].citations[0];
+    assert!(original.anchor.is_some());
+    let followup = app.ask(book.id, Some(first.session_id), "Why?", None, None).unwrap();
+    assert_eq!(followup.source, "guided-recall");
+    assert_ne!(followup.rendered, first.rendered);
+    let implementation = app.ask(book.id, None,
+        "How do I implement a write function for the amber ledger? Only give me the first hint.",
+        None, None).unwrap();
+    assert_eq!(implementation.source, "guided-recall");
+    let unsupported = app.ask(book.id, None,
+        "What encryption algorithm does the amber ledger require?", None, None).unwrap();
+    assert!(unsupported.abstained && unsupported.hint.steps.is_empty());
+
+    let another = dir.path().join("other.md");
+    std::fs::write(&another, "# Other book\n\nThis is a separate source.").unwrap();
+    app.ingest(&another, None, None).unwrap();
+    app.ingest_with(&source, None, None, true).unwrap();
+    let messages = app.session_messages(first.session_id).unwrap();
+    let restored: Vec<Citation> = serde_json::from_str(&messages[1].2).unwrap();
+    assert_eq!(restored.len(), 1);
+    assert_ne!(restored[0].chunk_id, original.chunk_id);
+    assert_eq!(restored[0].label, original.label);
+}
+
+#[test]
 fn checkpoint_grading_and_calibration() {
     let dir = tempfile::tempdir().unwrap();
     let pdf_path: PathBuf = dir.path().join("fixture.pdf");
@@ -446,7 +492,7 @@ fn chat_memory_search_pin_branch_edit() {
 }
 
 #[test]
-fn post_turn_proposals_are_validated_and_applied() {
+fn post_turn_proposals_are_scoped_without_changing_mastery() {
     let dir = tempfile::tempdir().unwrap();
     let pdf_path: PathBuf = dir.path().join("fixture.pdf");
     std::fs::write(&pdf_path, kr_like_pdf()).unwrap();
@@ -475,9 +521,8 @@ fn post_turn_proposals_are_validated_and_applied() {
     let applied = app
         .post_turn_update_with(answer.session_id, report.book.id, &FakePostTurnRuntime)
         .unwrap();
-    // invented concepts are dropped by validation; the real one applies
-    assert_eq!(applied, 1);
-    assert!(pointer_p(&app) > before, "BKT should rise from proposal");
+    assert_eq!(applied, 1, "only the readable concept is recorded");
+    assert_eq!(pointer_p(&app), before, "model proposals cannot update mastery");
     let notes = app.export_notes(report.book.id).unwrap();
     assert!(notes.contains("Study notes"));
     assert!(notes.contains("Chapter 1 Pointers"));

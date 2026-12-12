@@ -19,6 +19,37 @@ pub struct Citation {
     #[serde(default)]
     pub label: String,
     pub quote: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<EvidenceAnchor>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvidenceAnchor {
+    pub book_hash: String,
+    pub ordinal: u64,
+    pub offset: i64,
+    pub quote_hash: String,
+    pub kind: String,
+}
+
+impl Citation {
+    pub fn new(chunk: &ChunkRow, quote: String) -> Self {
+        Self { chunk_id: chunk.id, label: chunk.label.clone(), quote, anchor: None }
+    }
+
+    pub fn anchor_to(&mut self, book_hash: &str, chunk: &ChunkRow) {
+        self.anchor = Some(EvidenceAnchor {
+            book_hash: book_hash.to_owned(),
+            ordinal: chunk.ord_start,
+            offset: chunk.char_start,
+            quote_hash: quote_hash(&self.quote),
+            kind: chunk.kind.clone(),
+        });
+    }
+}
+
+pub fn quote_hash(quote: &str) -> String {
+    blake3::hash(normalize_ws(quote).as_bytes()).to_hex().to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,7 +87,7 @@ pub fn parse_hint(raw: &str) -> Result<Hint> {
     Ok(hint)
 }
 
-fn normalize_ws(text: &str) -> String {
+pub(crate) fn normalize_ws(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -309,10 +340,14 @@ pub fn render_hint(hint: &Hint, pdf_pages: bool) -> String {
             } else {
                 label
             };
-            out.push_str(&format!(
-                "   [{label} · \"{}\"]\n",
-                truncate_quote(&citation.quote)
-            ));
+            if citation.quote.is_empty() {
+                out.push_str(&format!("   [{label}]\n"));
+            } else {
+                out.push_str(&format!(
+                    "   [{label} · \"{}\"]\n",
+                    truncate_quote(&citation.quote)
+                ));
+            }
         }
     }
     if let Some(question) = &hint.checkpoint_question {
@@ -379,6 +414,7 @@ mod tests {
                     chunk_id: 7,
                     label: "120".to_string(),
                     quote: "this sentence is not in the book".to_string(),
+                    anchor: None,
                 }],
             }],
             ..good.clone()
@@ -396,6 +432,7 @@ mod tests {
                     chunk_id: 999,
                     label: "999".to_string(),
                     quote: "future".to_string(),
+                    anchor: None,
                 }],
             }],
             ..good.clone()

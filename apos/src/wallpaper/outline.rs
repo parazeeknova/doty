@@ -205,19 +205,37 @@ fn infer(rembg: &Path, image: &Path, mask: &Path) -> io::Result<()> {
 }
 
 #[cfg(feature = "wallpaper-outline")]
+static SEGMENTATION_SESSION: std::sync::Mutex<Option<(PathBuf, ort::session::Session)>> =
+    std::sync::Mutex::new(None);
+
+pub fn release_idle_model() {
+    #[cfg(feature = "wallpaper-outline")]
+    if let Ok(mut slot) = SEGMENTATION_SESSION.try_lock() {
+        *slot = None;
+    }
+}
+
+#[cfg(feature = "wallpaper-outline")]
 fn infer_onnx(weights: &Path, input: &Path, output: &Path) -> anyhow::Result<()> {
     use image::imageops::FilterType;
     use ort::{session::Session, value::Tensor};
 
-    let environment = if let Some(path) = std::env::var_os("WALLPAPER_OUTLINE_ORT") {
-        ort::init_from(PathBuf::from(path))?.build()?
-    } else {
-        ort::init().build()?
-    };
-    let mut session = Session::builder(&environment)?
-        .with_intra_threads(2)
-        .map_err(|error| anyhow::anyhow!("{error}"))?
-        .commit_from_file(weights)?;
+    let mut slot = SEGMENTATION_SESSION
+        .lock()
+        .map_err(|_| anyhow::anyhow!("outline model session interrupted"))?;
+    if slot.as_ref().is_none_or(|(path, _)| path != weights) {
+        let environment = if let Some(path) = std::env::var_os("WALLPAPER_OUTLINE_ORT") {
+            ort::init_from(PathBuf::from(path))?.build()?
+        } else {
+            ort::init().build()?
+        };
+        let session = Session::builder(&environment)?
+            .with_intra_threads(2)
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+            .commit_from_file(weights)?;
+        *slot = Some((weights.to_path_buf(), session));
+    }
+    let (_, session) = slot.as_mut().expect("outline session initialized");
     let image = image::open(input)?.into_rgb8();
     let (width, height) = image.dimensions();
     let resized = image::imageops::resize(&image, 1024, 1024, FilterType::Lanczos3);

@@ -1329,7 +1329,9 @@ Scope {
         };
         if (root.sessionId > 0)
             params.session_id = root.sessionId;
-        if (levelOverride !== null && levelOverride !== undefined && levelOverride >= 0)
+        if (levelOverride === 5)
+            params.override = true;
+        else if (levelOverride !== null && levelOverride !== undefined && levelOverride >= 0)
             params.level = levelOverride;
         var sent = root.rpc(sockMain, "chat.ask", params, function (result, err) {
             root.asking = false;
@@ -1371,6 +1373,7 @@ Scope {
                 "level": result.level,
                 "intent": result.intent,
                 "source": result.source,
+                "rendered": result.rendered,
                 "confidence": result.confidence,
                 "abstained": result.abstained,
                 "rejected": result.rejected
@@ -2122,7 +2125,13 @@ Scope {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: root.jumpToLabel(reference.label, reference.quote, reference.citation.chunk_id)
+            onClicked: {
+                var anchor = reference.citation.anchor;
+                if (anchor && !reference.quote)
+                    root.showReference(Number(anchor.ordinal), reference.label, "", reference.citation.chunk_id);
+                else
+                    root.jumpToLabel(reference.label, reference.quote, reference.citation.chunk_id);
+            }
         }
     }
 
@@ -3644,9 +3653,11 @@ Scope {
                                                         }
 
                                                         Text {
-                                                            visible: !liveCol.hint.steps || liveCol.hint.steps.length === 0
+                                                            visible: msgItem.modelData.abstained
+                                                                && !liveCol.hint.signpost
+                                                                && (!liveCol.hint.steps || liveCol.hint.steps.length === 0)
                                                             width: parent.width
-                                                            text: "Nothing readable matches yet. Move the cursor further into the book, or ask about pages you have already read."
+                                                            text: String(msgItem.modelData.rendered || "I couldn’t find enough evidence in the pages you’ve read.")
                                                             color: theme.secondary
                                                             font.family: root.fontName
                                                             font.pixelSize: 11
@@ -4150,7 +4161,7 @@ Scope {
 
     function historyAnswer(body) {
         var lines = String(body || "").split("\n");
-        return root.markdownForDisplay(lines.filter(line => !/^ {3}\[.+?\s·\s".*"\]\s*$/.test(line)).map(line => line.replace(/^Check yourself:/, "**Check yourself**").replace(/^Signpost:/, "**Beyond your page**")).join("\n"));
+        return root.markdownForDisplay(lines.filter(line => !/^ {3}\[.+\]\s*$/.test(line)).map(line => line.replace(/^Check yourself:/, "**Check yourself**").replace(/^Signpost:/, "**Beyond your page**")).join("\n"));
     }
 
     function historyCitations(body, citations) {

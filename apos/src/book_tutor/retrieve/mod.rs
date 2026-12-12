@@ -122,7 +122,10 @@ pub fn hybrid_search_scored(
         // A stale index row (torn backup, partial reindex) must never
         // fail the whole search: skip it and keep ranking the rest.
         match store.chunk(*id) {
-            Ok(chunk) => candidates.push(chunk),
+            Ok(chunk) if chunk.book_id == book_id && scope.is_none_or(|(ord, before)| {
+                (chunk.ord_end <= ord) == before
+            }) => candidates.push(chunk),
+            Ok(_) => continue,
             Err(err) => tracing::warn!("skipping missing candidate chunk {id}: {err:#}"),
         }
     }
@@ -196,8 +199,6 @@ pub fn hybrid_search(
 /// Split results at the cursor and derive horizon signposts from the
 /// section (parent) chunks beyond it: titles + labels only, never text.
 pub fn partition(
-    store: &Store,
-    book_id: i64,
     cursor_ord: u64,
     mut hits: Vec<ChunkRow>,
     pdf_pages: bool,
@@ -207,8 +208,7 @@ pub fn partition(
 
     let mut signposts = Vec::new();
     let mut seen_headings = HashSet::new();
-    // Relevant later sections first (from the ranked beyond-cursor
-    // hits), then merely-next headings as filler.
+    // Cite the locations of relevant later hits.
     let loc = |label: &str| {
         if pdf_pages {
             format!("p. {label}")
@@ -225,16 +225,6 @@ pub fn partition(
             break;
         }
     }
-    for (heading_path, label) in store.section_signposts(book_id, cursor_ord, 64)? {
-        let title = last_heading(&heading_path);
-        if !title.is_empty() && seen_headings.insert(title.clone()) {
-            signposts.push(format!("{} (from {})", title, loc(&label)));
-        }
-        if signposts.len() >= 6 {
-            break;
-        }
-    }
-
     Ok(Partitioned {
         readable,
         horizon_signposts: signposts,
@@ -330,7 +320,7 @@ mod tests {
     fn partition_hides_beyond_cursor_content() {
         let (store, book_id) = fixture();
         let children = store.chunks_of_book(book_id, true).unwrap();
-        let part = partition(&store, book_id, 1, children, true).unwrap();
+        let part = partition(1, children, true).unwrap();
         assert_eq!(part.readable.len(), 1);
         assert!(part.readable[0].text.contains("pointer"));
         assert!(

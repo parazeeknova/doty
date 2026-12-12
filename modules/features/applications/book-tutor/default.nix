@@ -40,7 +40,7 @@
               file = builtins.elemAt entry 1;
               weight = pkgs.fetchurl {
                 url = "${stage.remote_base}/${remote}";
-                sha256 = file.sha256;
+                inherit (file) sha256;
                 name = file.local;
               };
             in
@@ -60,6 +60,17 @@
             }
           ) stage.files
         ) modelManifest
+      );
+
+      tutorConfig = pkgs.writeText "apostrophe-tutor.json" (
+        builtins.toJSON {
+          inherit (cfg)
+            runtime
+            idleUnloadSecs
+            llamaCuda
+            postTurnLlm
+            ;
+        }
       );
 
     in
@@ -84,7 +95,7 @@
         postTurnLlm = lib.mkOption {
           type = lib.types.bool;
           default = true;
-          description = "Post-turn memory classifier (0.8B router model) after each daemon chat turn.";
+          description = "Record post-turn memory suggestions from the 0.8B CPU model for inspection.";
         };
         tutorGguf = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
@@ -106,19 +117,18 @@
       };
 
       config = lib.mkIf cfg.enable {
-        # Declarative daemon config: the service reads this file for
-        # defaults; environment variables still override for ad-hoc runs.
-        environment.etc."apostrophe-tutor.json".text = builtins.toJSON {
-          runtime = cfg.runtime;
-          idleUnloadSecs = cfg.idleUnloadSecs;
-          llamaCuda = cfg.llamaCuda;
-          postTurnLlm = cfg.postTurnLlm;
-        };
+        environment.etc."apostrophe-tutor.json".source = tutorConfig;
 
         home-manager.users.${cfg.user} = {
           home.packages = [ aposBook ];
-          home.sessionVariables = lib.mkIf cfg.provisionModels {
+          home.sessionVariables = {
+            APOS_BOOK_CONFIG = "${tutorConfig}";
+          }
+          // lib.optionalAttrs cfg.provisionModels {
             APOS_BOOK_MODELS_DIR = "${bundledModels}";
+          }
+          // lib.optionalAttrs (cfg.offline || cfg.provisionModels) {
+            APOS_BOOK_OFFLINE = "1";
           };
           systemd.user.services.apos-book = {
             Unit = {
@@ -128,7 +138,7 @@
             Service = {
               ExecStart = "${lib.getExe aposBook} serve";
               Environment = [
-                "APOS_BOOK_CONFIG=/etc/apostrophe-tutor.json"
+                "APOS_BOOK_CONFIG=${tutorConfig}"
                 "APOS_BOOK_RUNTIME=${cfg.runtime}"
                 "APOS_BOOK_MIN_FREE_VRAM_MIB=${toString cfg.minFreeVramMiB}"
                 "APOS_BOOK_IDLE_UNLOAD_SECS=${toString cfg.idleUnloadSecs}"

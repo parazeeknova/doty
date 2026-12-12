@@ -798,7 +798,11 @@ fn main() {
                 worker = Some(thread::spawn(move || {
                     warm_outline(&cache, &wallpaper, &rembg, announce)
                 }));
+            } else if worker.is_none() {
+                outline::release_idle_model();
             }
+        } else {
+            outline::release_idle_model();
         }
         if once {
             for wallpaper in wallpapers.values() {

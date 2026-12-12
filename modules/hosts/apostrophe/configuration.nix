@@ -65,6 +65,8 @@
       apos.bookTutor = {
         enable = true;
         llamaCuda = true;
+        offline = true;
+        provisionModels = true;
       };
 
       # Steam + Epic, with sub-feature defaults on. The GameScope session

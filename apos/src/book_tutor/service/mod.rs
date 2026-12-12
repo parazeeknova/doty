@@ -179,7 +179,7 @@ pub struct App {
     tutor: Mutex<TutorSlot>,
     router_runtime: Mutex<Option<crate::book_tutor::tutor::LlamaServerRuntime>>,
     vision_runtime: Mutex<Option<crate::book_tutor::tutor::MistralVisionRuntime>>,
-    vectors_cache: Mutex<HashMap<i64, Arc<Vec<VectorEntry>>>>,
+    vectors_cache: Mutex<HashMap<i64, (i64, Arc<Vec<VectorEntry>>)>>,
     epub_reader: Mutex<Option<crate::book_tutor::extract::epub::Reader>>,
     gpu_lock: Mutex<Option<crate::gpu::Lease>>,
     gpu: crate::gpu::Coordinator,
@@ -461,20 +461,16 @@ impl App {
     /// Dequantized child vectors for a book, cached across queries and
     /// invalidated on ingest. Falls back to a DB projection query.
     pub fn cached_vectors(&self, book_id: i64) -> Result<Arc<Vec<VectorEntry>>> {
-        if let Some(hit) = self
-            .vectors_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&book_id)
+        let store = self.store();
+        let generation = store.embedding_generation(book_id)?;
+        let mut cache = self.vectors_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_generation, vectors)) = cache.get(&book_id)
+            && *cached_generation == generation
         {
-            return Ok(hit.clone());
+            return Ok(vectors.clone());
         }
-        let loaded = self.store().child_vectors(book_id)?;
-        let arc = Arc::new(loaded);
-        self.vectors_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(book_id, arc.clone());
+        let arc = Arc::new(store.child_vectors(book_id)?);
+        cache.insert(book_id, (generation, arc.clone()));
         Ok(arc)
     }
 
@@ -722,8 +718,8 @@ impl App {
     }
 
     /// Validated post-turn memory proposals from any runtime.
-    /// Deterministic validation: concepts must already exist in the
-    /// registry, transitions apply as BKT observations only.
+    /// Keep scoped suggestions in the event log for inspection.
+    /// Checkpoint grades and explicit assessments own mastery updates.
     pub fn post_turn_update_with(
         &self,
         session_id: i64,
@@ -732,9 +728,15 @@ impl App {
     ) -> Result<usize> {
         let (recent, concept_names) = {
             let store = self.store();
+            let cursor = store.get_book(book_id)?.current_ord;
             (
                 store.recent_messages(session_id, 4)?,
-                store.all_concept_names()?,
+                store
+                    .book_concepts(book_id)?
+                    .into_iter()
+                    .filter(|concept| concept.introduced_ord <= cursor)
+                    .map(|concept| (concept.id, concept.name))
+                    .collect::<Vec<_>>(),
             )
         };
         if recent.is_empty() {
@@ -826,64 +828,45 @@ impl App {
         let Some(items) = parsed["transitions"].as_array() else {
             return Ok(0);
         };
-        let params = crate::book_tutor::tutor::bkt::BktParams::default();
-        let mut applied = 0usize;
-        let mut seen_concepts: std::collections::HashSet<i64> = std::collections::HashSet::new();
-        {
-            let store = self.store();
-            for item in items {
-                if applied >= 3 {
-                    break; // cap: one turn evidences at most a few concepts
-                }
-                let Some(name) = item["concept"].as_str() else {
-                    continue;
-                };
-                let Some(&(concept_id, _)) = Self::find_concept(&concept_names, name) else {
-                    continue; // validated: unknown concepts never enter the ledger
-                };
-                if !seen_concepts.insert(concept_id) {
-                    continue; // one observation per concept per turn
-                }
-                if let Some(correct) = item["correct"].as_bool() {
-                    let (stored_p, observations) = store.get_bkt(concept_id)?;
-                    let mut state = crate::book_tutor::tutor::bkt::BktState::from_stored(
-                        stored_p,
-                        observations,
-                        &params,
-                    );
-                    state.observe(correct, &params);
-                    store.set_bkt(concept_id, state.p_known, state.observations)?;
-                    let note = item["note"].as_str().unwrap_or("").trim();
-                    let misconception = if !correct && !note.is_empty() {
-                        Some(note.chars().take(200).collect::<String>())
-                    } else {
-                        None
-                    };
-                    let _ = store.record_hint_outcome(
-                        concept_id,
-                        store.get_hint_level(session_id, concept_id)?.unwrap_or(2),
-                        misconception.as_deref(),
-                    );
-                    applied += 1;
-                }
+        let mut proposals = Vec::new();
+        let mut seen_concepts = std::collections::HashSet::new();
+        for item in items {
+            if proposals.len() == 3 {
+                break;
             }
-            if applied > 0 {
-                store.record_event(
-                    "memory.post_turn",
-                    Some(book_id),
-                    None,
-                    &json!({"applied": applied, "source": runtime.name()}).to_string(),
-                )?;
+            let (Some(name), Some(correct)) = (item["concept"].as_str(), item["correct"].as_bool())
+            else {
+                continue;
+            };
+            let Some((concept_id, name)) = Self::find_concept(&concept_names, name) else {
+                continue;
+            };
+            if !known.iter().any(|candidate| candidate == name)
+                || !seen_concepts.insert(*concept_id)
+            {
+                continue;
             }
+            proposals.push(json!({
+                "concept_id": concept_id, "concept": name, "proposed_correct": correct,
+                "note": item["note"].as_str().unwrap_or("").trim().chars().take(200).collect::<String>(),
+            }));
         }
-        if applied > 0 {
+        if !proposals.is_empty() {
+            self.store().record_event(
+                "memory.proposed",
+                Some(book_id),
+                None,
+                &json!({
+                    "session_id": session_id, "source": runtime.name(), "proposals": proposals,
+                })
+                .to_string(),
+            )?;
             self.refresh_memory(book_id)?;
         }
-        Ok(applied)
+        Ok(proposals.len())
     }
 
-    /// Post-turn update via the 0.8B router model (llama-server).
-    /// Serialized with tutor generation through the GPU slot lock.
+    /// Record post-turn suggestions via the 0.8B CPU model.
     pub fn post_turn_llm_update(&self, session_id: i64, book_id: i64) -> Result<usize> {
         // NOTE: no GPU slot lock here — the router runs on CPU
         // (stage="router" forces 0 GPU layers) as a background task;
@@ -911,31 +894,30 @@ impl App {
         applied
     }
 
-    /// Transcribe a rendered figure page with the vision model and
-    /// fold the transcription into its FigureCaption chunk (text +
-    /// fresh embedding), so later questions can cite diagram content.
+    fn figure_image_path(&self, book_hash: &str, ord: u64) -> Result<PathBuf> {
+        let digest = book_hash.strip_prefix("blake3:").unwrap_or_default();
+        anyhow::ensure!(
+            digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
+            "invalid book hash"
+        );
+        Ok(self
+            .cfg
+            .paths
+            .state_dir
+            .join("pages")
+            .join("v2")
+            .join(digest)
+            .join(format!("page-{ord}.jpg")))
+    }
+
+    /// Store a vision model's interpretation separately from book quotations.
     pub fn transcribe_figure(&self, book_id: i64, ord: u64) -> Result<String> {
         let book = self.store().get_book(book_id)?;
         anyhow::ensure!(
             self.store().figure_chunk(book_id, ord)?.is_some(),
             "no indexed figure on this page"
         );
-        let digest = book
-            .content_hash
-            .strip_prefix("blake3:")
-            .unwrap_or_default();
-        anyhow::ensure!(
-            digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
-            "invalid book hash"
-        );
-        let pages_dir = self
-            .cfg
-            .paths
-            .state_dir
-            .join("pages")
-            .join("v2")
-            .join(digest);
-        let image_path = pages_dir.join(format!("page-{ord}.jpg"));
+        let image_path = self.figure_image_path(&book.content_hash, ord)?;
         anyhow::ensure!(
             image_path.is_file(),
             "no rendered figure for this book and page; reindex the book with --force"

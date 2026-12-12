@@ -254,8 +254,8 @@ fn maybe_spawn_post_turn(app: &Arc<App>, method: &str, params: &Value, response:
             tokio::task::spawn_blocking(move || app.post_turn_llm_update(session_id, book_id))
                 .await;
         match joined {
-            Ok(Ok(applied)) => {
-                tracing::info!("post-turn memory update applied {applied} transitions")
+            Ok(Ok(proposals)) => {
+                tracing::debug!("post-turn memory recorded {proposals} proposals")
             }
             Ok(Err(err)) => tracing::warn!("post-turn memory update failed: {err:#}"),
             Err(e) => tracing::warn!("post-turn task panicked: {e}"),

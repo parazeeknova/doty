@@ -100,7 +100,7 @@ pub struct PromptContext<'a> {
     pub concepts: &'a [ConceptRow],
     pub preferences: &'a [(String, String)],
     pub recent_turns: &'a [(String, String)],
-    pub session_summary: &'a str,
+    pub prior_explanations: &'a [(String, String)],
 }
 
 pub fn domain_policy(domain: &str) -> &'static str {
@@ -129,10 +129,8 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// Deterministic 6,144-token prompt allocator. Slots (approx tokens):
-/// system policy ~350 (fixed, caller-trusted), master-memory slice
-/// 250, rolling session 700, grounded passages 4,000. Passage chunks
-/// are admitted whole in rank order until the passage budget fills.
+/// Estimated allocation before the runtime checks the formatted prompt
+/// with the model's tokenizer. Prefer whole evidence passages.
 pub const PASSAGE_TOKEN_BUDGET: usize = 3000;
 pub const SESSION_TOKEN_BUDGET: usize = 700;
 pub const MEMORY_TOKEN_BUDGET: usize = 250;
@@ -144,7 +142,7 @@ pub fn fit_passages<'a>(chunks: &'a [ChunkRow], budget: usize) -> Vec<&'a ChunkR
         let cost = approx_tokens(&chunk.text) + approx_tokens(&chunk.heading_path) + 24;
         // A single oversized chunk (e.g. a giant EPUB section parent)
         // is never admitted whole, even first: it would starve the
-        // 16k model context and crowd out every other passage.
+        // model context and crowd out every other passage.
         if used + cost > budget && (!out.is_empty() || cost > budget) {
             continue;
         }
@@ -188,38 +186,36 @@ pub fn build_prompts(ctx: &PromptContext<'_>) -> (String, String) {
         memory.push_str("\nConcept mastery (from the learner model):\n");
         for concept in ctx.concepts {
             memory.push_str(&format!(
-                "- {}: {} (introduced {})\n",
+                "- {}: {} (introduced {}, hints needed {})\n",
                 concept.name,
                 crate::book_tutor::tutor::bkt::BktState {
                     p_known: concept.p_known,
                     observations: concept.observations,
                 }
                 .status(),
-                concept.introduced_label
+                concept.introduced_label,
+                concept.hints_needed
             ));
+            if let Some(note) = &concept.misconception {
+                memory.push_str(&format!("  Previous difficulty: {}\n", truncate_chars(note, 120)));
+            }
         }
     }
     if !memory.is_empty() {
         user.push_str(&truncate_chars(&memory, MEMORY_TOKEN_BUDGET * 4));
     }
-    if !ctx.session_summary.is_empty() {
-        user.push_str(&format!(
-            "\nRolling session summary: {}\n",
-            truncate_chars(ctx.session_summary, SESSION_TOKEN_BUDGET * 4)
-        ));
-    }
-    if !ctx.recent_turns.is_empty() {
-        user.push_str("\nRelevant prior explanations (learner context only, never evidence):\n");
-        let mut used_tokens = 0usize;
-        for (role, body) in ctx.recent_turns.iter().rev() {
-            let trimmed: String = body.chars().take(400).collect();
-            let cost = approx_tokens(&trimmed) + 8;
-            if used_tokens + cost > SESSION_TOKEN_BUDGET && used_tokens > 0 {
-                continue;
-            }
-            used_tokens += cost;
-            user.push_str(&format!("{role}: {trimmed}\n"));
+    for (title, turns, budget) in [
+        ("Current conversation (for intent only)", ctx.recent_turns, SESSION_TOKEN_BUDGET - 200),
+        ("Earlier verified explanations (for teaching style only)", ctx.prior_explanations, 200),
+    ] {
+        if turns.is_empty() {
+            continue;
         }
+        let mut history = String::new();
+        for (role, body) in turns.iter().rev() {
+            history.push_str(&format!("{role}: {}\n", truncate_chars(body, 400)));
+        }
+        user.push_str(&format!("\n{title}:\n{}", truncate_chars(&history, budget * 4)));
     }
     if !ctx.signposts.is_empty() {
         user.push_str("\nLater in the book (signposts only — do not teach this content):\n");
@@ -257,11 +253,7 @@ pub fn build_extractive_hint(
             for sentence in sentences.into_iter().take(2) {
                 steps.push(HintStep {
                     text: sentence.clone(),
-                    citations: vec![Citation {
-                        chunk_id: chunk.id,
-                        label: chunk.label.clone(),
-                        quote: sentence,
-                    }],
+                    citations: vec![Citation::new(chunk, sentence)],
                 });
             }
         }
@@ -272,11 +264,7 @@ pub fn build_extractive_hint(
             .unwrap_or_else(|| chunk.text.clone());
         steps.push(HintStep {
             text: "The book puts it this way — start here:".to_string(),
-            citations: vec![Citation {
-                chunk_id: chunk.id,
-                label: chunk.label.clone(),
-                quote,
-            }],
+            citations: vec![Citation::new(chunk, quote)],
         });
     }
     Hint {
