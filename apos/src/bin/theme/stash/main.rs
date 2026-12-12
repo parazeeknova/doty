@@ -114,6 +114,7 @@ fn usage() {
   cleanup-duplicates [--apply]
                      Preview exact duplicates, or move them to Trash with --apply
   gallery             Browse with separate NSFW and Unrated filters, parallel thumbnails, and live updates in Quickshell
+  gallery copy KEY    Copy a desktop wallpaper to ~/Pictures/Wallpapers
   pick [CATEGORY]     Print an eligible desktop wallpaper path
   rotate [CATEGORY]   Apply an eligible wallpaper through Apostrophe's setter
   copy ID             Copy a safe desktop wallpaper to modules/backgrounds

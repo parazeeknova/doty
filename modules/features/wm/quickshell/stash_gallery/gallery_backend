@@ -6,6 +6,12 @@ installed=$(command -v wallpaper-stash || true)
 fallback=$state_dir/gallery-package/bin/wallpaper-stash
 
 for backend in "$fallback" "$installed"; do
+    if [ -x "$backend" ] && "$backend" --help | grep -q '^  gallery copy '; then
+        exec "$backend" "$@"
+    fi
+done
+
+for backend in "$fallback" "$installed"; do
     if [ -x "$backend" ] && "$backend" --help | grep -q '^  gallery .*parallel thumbnails'; then
         exec "$backend" "$@"
     fi

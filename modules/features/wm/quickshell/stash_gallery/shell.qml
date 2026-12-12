@@ -399,7 +399,7 @@ ShellRoot {
             if (code !== 0) {
                 root.showMessage(actionErr.text.trim() || "Stash action failed", true);
             } else if (root.runningAction === "set" || root.runningAction === "copy") {
-                root.showMessage(root.runningAction === "set" ? "Wallpaper set" : "Copied to Apostrophe", false);
+                root.showMessage(root.runningAction === "set" ? "Wallpaper set" : "Copied to ~/Pictures/Wallpapers", false);
                 root.refreshAssets();
             } else if (root.runningAction === "favorite" && root.board && !root.onlyFavorites) {
                 root.board.setFavorite(root.actionRecord.favorite_key, !root.actionRecord.favorite);
@@ -1443,7 +1443,7 @@ ShellRoot {
             readonly property int actionBtnSize: compactCard ? 18 : 21
             readonly property int actionGap: compactCard ? 1 : 2
             readonly property bool reviewVisible: root.reviewReady && /^\d+$/.test(record.key)
-            readonly property bool copyVisible: !record.in_apos
+            readonly property bool copyVisible: !record.in_personal && (!record.in_apos || record.personal_copyable === true)
             readonly property int actionCount: 3 + (reviewVisible ? 1 : 0) + (copyVisible ? 1 : 0)
             readonly property string resolvedSource: {
                 if (previewHidden)
@@ -1701,10 +1701,10 @@ ShellRoot {
                     IconButton {
                         glyph: "󰆏"
                         visible: tile.copyVisible
-                        hint: tile.record.copyable ? "Copy to Apostrophe" : "Copy requires a safe desktop wallpaper"
+                        hint: tile.record.personal_copyable ? "Copy to Wallpaper Folder" : "Copy requires a desktop wallpaper"
                         onImage: true
                         compact: tile.compactCard
-                        enabled: tile.record.copyable && !actionProcess.running
+                        enabled: tile.record.personal_copyable === true && !actionProcess.running
                         onClicked: root.act("copy", tile.record)
                     }
                     IconButton {

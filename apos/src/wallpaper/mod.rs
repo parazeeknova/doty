@@ -10,6 +10,10 @@ pub mod palette;
 pub mod stash_index;
 pub mod style;
 
+pub fn personal_wallpapers_dir() -> PathBuf {
+    crate::home_dir().join("Pictures/Wallpapers")
+}
+
 pub fn thumbnail_cache() -> PathBuf {
     std::env::var_os("WALLPAPER_THUMB_CACHE")
         .map(PathBuf::from)

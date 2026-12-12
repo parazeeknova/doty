@@ -468,10 +468,40 @@ pub fn copy_to_apos(db: &Connection, id: i64, library: &Path) -> Result<PathBuf>
         item.desktop,
         "only safe desktop wallpapers can be copied to Apostrophe"
     );
+    copy_to_library(db, id, library)
+}
+
+pub const PERSONAL_COPY_ELIGIBLE: &str = "(desktop = 1 OR (
+    rating = 'sensitive'
+    AND format IN ('jpg', 'jpeg', 'png', 'webp')
+    AND json_extract(metadata, '$.route.suitability') = 'desktop'
+    AND json_extract(metadata, '$.route.review_reason') IS NULL
+))";
+
+pub fn copy_to_personal_wallpapers(db: &Connection, id: i64) -> Result<PathBuf> {
+    let eligible: bool = db.query_row(
+        &format!(
+            "SELECT coalesce({PERSONAL_COPY_ELIGIBLE}, 0)
+            FROM images WHERE id = ? AND state = 'ready'"
+        ),
+        [id],
+        |row| row.get(0),
+    )?;
+    ensure!(
+        eligible,
+        "only desktop wallpapers can be copied to the wallpaper folder"
+    );
+    let library = apos::wallpaper::personal_wallpapers_dir();
+    fs::create_dir_all(&library)
+        .with_context(|| format!("Could not create {}", library.display()))?;
+    copy_to_library(db, id, &library)
+}
+
+fn copy_to_library(db: &Connection, id: i64, library: &Path) -> Result<PathBuf> {
     let entry = entry(db, id)?;
     let library = library
         .canonicalize()
-        .context("Apostrophe's modules/backgrounds directory is unavailable")?;
+        .with_context(|| format!("Wallpaper directory {} is unavailable", library.display()))?;
     let stem = entry
         .destination
         .file_stem()

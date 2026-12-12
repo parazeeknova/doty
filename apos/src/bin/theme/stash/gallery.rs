@@ -8,6 +8,7 @@ use std::sync::{Mutex, mpsc};
 use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
+use apos::wallpaper::personal_wallpapers_dir;
 use notify::event::{AccessKind, AccessMode, ModifyKind};
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -59,6 +60,8 @@ struct Card {
     favorite_key: String,
     copyable: bool,
     in_apos: bool,
+    personal_copyable: bool,
+    in_personal: bool,
     thumb: Option<PathBuf>,
 }
 
@@ -117,6 +120,8 @@ impl Image {
                 favorite_key: identity.clone(),
                 copyable: false,
                 in_apos: false,
+                personal_copyable: false,
+                in_personal: false,
                 thumb: None,
             },
             path,
@@ -308,10 +313,10 @@ fn read_dimensions(path: &Path) -> Option<(u32, u32)> {
     }
 }
 
-fn apos_images(db: &Connection) -> (BTreeMap<String, Image>, HashSet<u64>) {
+fn library_images(db: &Connection, directory: &Path) -> (BTreeMap<String, Image>, HashSet<u64>) {
     let mut by_hash = BTreeMap::new();
     let mut sizes = HashSet::new();
-    let Ok(root) = apos_root().canonicalize() else {
+    let Ok(root) = directory.canonicalize() else {
         return (by_hash, sizes);
     };
     let Ok(entries) = fs::read_dir(&root) else {
@@ -531,7 +536,7 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
     let terms: Vec<_> = words(&lower).take(24).collect();
     let mut images = Vec::new();
     let mut indexed = HashSet::new();
-    let mut statement = db.prepare(
+    let mut statement = db.prepare(&format!(
         "SELECT id,destination,sha256,category,rating,width,height,desktop,
          coalesce(json_extract(metadata,'$.description.subject'),''),
          coalesce(json_extract(metadata,'$.description.setting'),''),
@@ -541,9 +546,12 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
          coalesce(json_extract(metadata,'$.identity.franchise'),''),
          coalesce(json_extract(metadata,'$.identity.character'),''),
          coalesce(json_extract(metadata,'$.wallhaven.title'),''),
-         coalesce(json_extract(metadata,'$.wallhaven.tags'),'[]')
+         coalesce(json_extract(metadata,'$.wallhaven.tags'),'[]'),
+         coalesce({}, 0)
          FROM images WHERE state='ready' ORDER BY id DESC",
-    )?;
+        index::PERSONAL_COPY_ELIGIBLE
+    ))?;
+    let (personal, _) = library_images(db, &personal_wallpapers_dir());
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let path = PathBuf::from(row.get::<_, String>(1)?);
@@ -565,6 +573,8 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
         image.card.width = row.get(5)?;
         image.card.height = row.get(6)?;
         image.card.copyable = row.get(7)?;
+        image.card.personal_copyable = row.get(17)?;
+        image.card.in_personal = personal.contains_key(&image.identity);
         if !terms.is_empty() {
             for col in [8, 9, 10, 13, 14, 15] {
                 let term: String = row.get(col)?;
@@ -590,7 +600,7 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
         }
         images.push(image);
     }
-    let (apos_map, apos_sizes) = apos_images(db);
+    let (apos_map, apos_sizes) = library_images(db, &apos_root());
     let mut matched = HashSet::new();
     images.retain_mut(|image| {
         let Some(copy) = apos_map.get(&image.identity) else {
@@ -754,10 +764,11 @@ fn watch_gallery(settings: &Settings, db: &Connection) -> Result<()> {
     let stash = &settings.stash;
     let apos_dir = apos_root();
     let apos_dir = apos_dir.canonicalize().unwrap_or(apos_dir);
+    let personal = personal_wallpapers_dir();
+    let personal = personal.canonicalize().unwrap_or(personal);
     let (sender, receiver) = mpsc::channel();
     let mut watcher = notify::recommended_watcher({
-        let stash = stash.clone();
-        let apos_dir = apos_dir.clone();
+        let roots = [stash.clone(), apos_dir.clone(), personal.clone()];
         move |event: notify::Result<Event>| {
             let changes = match event {
                 Ok(event) if !event.need_rescan() => {
@@ -772,9 +783,10 @@ fn watch_gallery(settings: &Settings, db: &Connection) -> Result<()> {
                         EventKind::Access(AccessKind::Close(AccessMode::Write))
                     );
                     let assets = event.paths.iter().any(|path| {
-                        (path.starts_with(&stash) || path.starts_with(&apos_dir))
-                            && (structure || written && supported(path))
-                            || structure && (stash.starts_with(path) || apos_dir.starts_with(path))
+                        roots.iter().any(|root| {
+                            path.starts_with(root) && (structure || written && supported(path))
+                                || structure && root.starts_with(path)
+                        })
                     });
                     let index = (structure
                         || matches!(event.kind, EventKind::Modify(ModifyKind::Data(_))))
@@ -801,6 +813,7 @@ fn watch_gallery(settings: &Settings, db: &Connection) -> Result<()> {
         let mut desired = BTreeMap::from([(state.clone(), RecursiveMode::NonRecursive)]);
         for (root, mode) in [
             (apos_dir.as_path(), RecursiveMode::NonRecursive),
+            (personal.as_path(), RecursiveMode::NonRecursive),
             (stash.as_path(), RecursiveMode::Recursive),
         ] {
             if let Some(parent) = root.ancestors().skip(1).find(|path| path.is_dir()) {
@@ -1053,8 +1066,12 @@ fn apply_wallpaper(settings: &Settings, db: &Connection, item: &Image) -> Result
             let id = item
                 .id
                 .context("import the image before setting it as wallpaper")?;
-            let (apos_map, _) = apos_images(db);
-            if let Some(copy) = apos_map.get(&item.identity) {
+            let (personal, _) = library_images(db, &personal_wallpapers_dir());
+            let (apos_map, _) = library_images(db, &apos_root());
+            if let Some(copy) = personal
+                .get(&item.identity)
+                .or_else(|| apos_map.get(&item.identity))
+            {
                 ensure!(
                     files::digest(&item.path)? == item.identity,
                     "the saved image has changed"
@@ -1149,12 +1166,8 @@ pub fn run(settings: &mut Settings, args: &[String]) -> Result<()> {
                 "copy" => {
                     let id = item
                         .id
-                        .context("import the image before copying it to Apostrophe")?;
-                    let path = index::copy_to_apos(
-                        &db,
-                        id,
-                        &apos::dotfiles_dir().join("modules/backgrounds"),
-                    )?;
+                        .context("import the image before copying it to the wallpaper folder")?;
+                    let path = index::copy_to_personal_wallpapers(&db, id)?;
                     println!("{}", path.display());
                 }
                 _ => anyhow::bail!("unknown gallery action"),

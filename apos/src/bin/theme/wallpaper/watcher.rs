@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use apos::state_file::atomic_write;
 use apos::wallpaper::{
-    Revision, is_video, outline, palette, style, supports_outline, thumbnail_cache, wallpaper_hash,
+    Revision, is_video, outline, palette, personal_wallpapers_dir, style, supports_outline,
+    thumbnail_cache, wallpaper_hash,
 };
 use serde::{Deserialize, Serialize};
 
@@ -70,16 +71,36 @@ fn fuzzy_score(query: &str, text: &str) -> i64 {
     }
 }
 
-fn watch_dirs() -> Vec<PathBuf> {
+fn watch_dirs() -> (Vec<PathBuf>, Option<PathBuf>) {
     if let Ok(value) = env::var("WALLPAPER_WATCH_DIRS") {
-        return value
+        let dirs = value
             .split(':')
             .filter(|part| !part.trim().is_empty())
             .map(PathBuf::from)
             .collect();
+        return (dirs, None);
     }
 
-    vec![apos::dotfiles_dir().join("modules/backgrounds")]
+    let personal = personal_wallpapers_dir();
+    (
+        vec![
+            apos::dotfiles_dir().join("modules/backgrounds"),
+            personal.clone(),
+        ],
+        Some(personal),
+    )
+}
+
+fn ensure_personal_dir(dir: Option<&Path>) {
+    if let Some(dir) = dir
+        && !dir.is_dir()
+        && let Err(error) = fs::create_dir_all(dir)
+    {
+        eprintln!(
+            "Could not create wallpaper directory {}: {error}",
+            dir.display()
+        );
+    }
 }
 
 fn is_supported_wallpaper(path: &Path) -> bool {
@@ -671,14 +692,16 @@ fn main() {
 
     let once = args.iter().any(|arg| arg == "--once");
     let clean = !args.iter().any(|arg| arg == "--no-clean");
-    let dirs = watch_dirs();
+    let (dirs, personal) = watch_dirs();
     let cache = thumbnail_cache();
 
     if let Some(query) = args.windows(2).find(|w| w[0] == "--search") {
+        ensure_personal_dir(personal.as_deref());
         search_wallpapers(&query[1], &dirs, &cache);
         return;
     }
     if args.iter().any(|arg| arg == "--print") {
+        ensure_personal_dir(personal.as_deref());
         print_wallpapers(&dirs, &cache);
         return;
     }
@@ -749,6 +772,7 @@ fn main() {
             }));
         }
 
+        ensure_personal_dir(personal.as_deref());
         let (mut wallpapers, complete_scan) = scan_wallpapers_with_status(&dirs);
         let retry = Instant::now() >= next_retry;
         if retry || wallpapers != previous {
