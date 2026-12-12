@@ -486,6 +486,94 @@ pub fn cleanup_missing_renders() -> io::Result<()> {
     Ok(())
 }
 
+const LEGACY_RETENTION: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Give previews of live thumbnails an owner, then retire legacy cache
+/// artifacts whose source can't be recovered. Full-size renders used
+/// by the current desktop are protected even in the flat legacy cache.
+pub fn reconcile_switcher_renders<'a>(
+    thumbs: &Path,
+    live_sources: impl Iterator<Item = &'a Path>,
+) -> io::Result<()> {
+    let cache = crate::cache_dir();
+    let previews = cache.join("wallpaper-previews");
+    let grades = cache.join("wallpaper-grades");
+    let active = super::applied_wallpaper_paths();
+    for source in live_sources {
+        let thumbnail =
+            std::path::absolute(thumbs.join(format!("{}.jpg", super::wallpaper_hash(source))))?;
+        let directory = previews.join(super::wallpaper_hash(&thumbnail));
+        if fs::symlink_metadata(&thumbnail).is_ok_and(|metadata| metadata.is_file())
+            && fs::symlink_metadata(&directory).is_ok_and(|metadata| metadata.is_dir())
+            && !directory.join("source").exists()
+        {
+            record_render_owner(&directory, &thumbnail)?;
+        }
+    }
+    prune_render_cache(&previews, &active)?;
+    prune_render_cache(&grades, &active)?;
+    expire_legacy_renders(&previews, &active, true)?;
+    expire_legacy_renders(&grades, &active, false)
+}
+
+fn looks_like_render_key(value: &str) -> bool {
+    value.len() == 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn expire_legacy_renders(cache: &Path, active: &[PathBuf], previews: bool) -> io::Result<()> {
+    let entries = match fs::read_dir(cache) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if active.iter().any(|current| current.starts_with(&path)) {
+            continue;
+        }
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        // Only expire the layouts this renderer created. A preview
+        // directory with an owner is handled by prune_render_cache.
+        let legacy = if previews {
+            metadata.is_dir()
+                && looks_like_render_key(name)
+                && path
+                    .join("source")
+                    .symlink_metadata()
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        } else {
+            metadata.is_file()
+                && name.rsplit_once('.').is_some_and(|(hash, extension)| {
+                    looks_like_render_key(hash) && matches!(extension, "png" | "gif" | "mp4")
+                })
+        };
+        if !legacy
+            || !metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.elapsed().ok())
+                .is_some_and(|age| age >= LEGACY_RETENTION)
+        {
+            continue;
+        }
+        let result = if previews {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        if let Err(error) = result
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
 fn prune_render_cache(cache: &Path, active: &[PathBuf]) -> io::Result<()> {
     use std::os::unix::ffi::OsStringExt;
     let entries = match fs::read_dir(cache) {
@@ -951,6 +1039,42 @@ mod tests {
         prune_render_cache(&cache, &[])?;
         assert!(!active_render.exists());
         assert!(kept_render.exists() && legacy.exists());
+        Ok(())
+    }
+    #[test]
+    fn expires_old_unowned_caches_but_keeps_current_and_unrelated_files() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let set_old = |path: &Path| {
+            fs::File::open(path)?.set_modified(std::time::SystemTime::now() - LEGACY_RETENTION)
+        };
+        let inactive = root.join("0123456789abcdef.png");
+        let active = root.join("1123456789abcdef.png");
+        let recent = root.join("2123456789abcdef.png");
+        let unrelated = root.join("notes.png");
+        for path in [&inactive, &active, &recent, &unrelated] {
+            fs::write(path, b"render")?;
+        }
+        for path in [&inactive, &active, &unrelated] {
+            set_old(path)?;
+        }
+        expire_legacy_renders(root, std::slice::from_ref(&active), false)?;
+        assert!(!inactive.exists());
+        assert!(active.exists() && recent.exists() && unrelated.exists());
+
+        let orphan = root.join("3123456789abcdef");
+        let owned = root.join("4123456789abcdef");
+        for directory in [&orphan, &owned] {
+            fs::create_dir(directory)?;
+            fs::write(directory.join("preview.jpg"), b"render")?;
+        }
+        fs::write(owned.join("source"), b"recorded owner")?;
+        for directory in [&orphan, &owned] {
+            set_old(directory)?;
+        }
+        expire_legacy_renders(root, &[], true)?;
+        assert!(!orphan.exists());
+        assert!(owned.exists());
         Ok(())
     }
 }

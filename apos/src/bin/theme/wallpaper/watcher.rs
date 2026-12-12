@@ -767,7 +767,10 @@ fn main() {
             write_search_index(&wallpapers, &cache);
             if clean && complete_scan {
                 cleanup_stale(&cache, &wallpapers);
-                if let Err(error) = style::cleanup_missing_renders() {
+                if let Err(error) = style::reconcile_switcher_renders(
+                    &cache,
+                    wallpapers.keys().map(PathBuf::as_path),
+                ) {
                     eprintln!("Could not remove stale wallpaper theme renders: {error}");
                 }
             }
