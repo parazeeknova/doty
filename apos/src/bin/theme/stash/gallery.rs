@@ -1141,14 +1141,10 @@ pub fn run(settings: &mut Settings, args: &[String]) -> Result<()> {
                             "the saved image has changed"
                         );
                     }
-                    ensure!(
-                        Command::new("gio")
-                            .args(["trash", "--"])
-                            .arg(&item.path)
-                            .status()?
-                            .success(),
-                        "could not move the image to Trash"
-                    );
+                    index::trash_file(&item.path)?;
+                    if let Some(id) = item.id {
+                        index::mark_trashed(&db, id)?;
+                    }
                 }
                 "copy" => {
                     let id = item

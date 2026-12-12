@@ -1,7 +1,11 @@
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::Path;
-use std::process::{Command, Stdio};
+#[cfg(any(not(test), feature = "wallpaper-stash"))]
+use std::process::Command;
+#[cfg(not(test))]
+use std::process::Stdio;
+use std::time::Duration;
 
 pub fn lock_install(dir: &Path) -> io::Result<File> {
     fs::create_dir_all(dir)?;
@@ -14,17 +18,66 @@ pub fn lock_install(dir: &Path) -> io::Result<File> {
     Ok(lock)
 }
 
-pub fn notify_model(title: &str, body: &str) -> bool {
-    Command::new("notify-send")
-        .args([
-            "--app-name=Apostrophe",
-            "--icon=image-x-generic",
-            title,
-            body,
-        ])
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+const DOWNLOAD_NOTICE_INTERVAL: Duration = Duration::from_secs(300);
+
+pub fn notify_model(icon: &str, title: &str, body: &str) -> bool {
+    #[cfg(test)]
+    {
+        let _ = (icon, title, body);
+        false
+    }
+    #[cfg(not(test))]
+    {
+        use std::os::unix::fs::FileTypeExt;
+
+        let mut command = Command::new("notify-send");
+        if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none_or(|address| address.is_empty()) {
+            let socket = format!("/run/user/{}/bus", unsafe { libc::geteuid() });
+            if fs::metadata(&socket).is_ok_and(|m| m.file_type().is_socket()) {
+                command.env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={socket}"));
+            }
+        }
+        command
+            .args([
+                "--app-name=Apostrophe",
+                "--icon",
+                icon,
+                "--hint=boolean:transient:true",
+                "--expire-time=6000",
+                "--",
+                title,
+                body,
+            ])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+}
+
+/// The caller holds the model store's install lock. One short notice
+/// covers the files in a download batch and its immediate retries.
+pub fn announce_download(dir: &Path, product: &str) {
+    announce_if_due(dir, || {
+        notify_model(
+            "folder-download",
+            &format!("Downloading {product} models"),
+            "Fetching local model files. Apostrophe verifies each download before use.",
+        )
+    });
+}
+
+fn announce_if_due(dir: &Path, send: impl FnOnce() -> bool) {
+    let stamp = dir.join(".last-download-notice");
+    if stamp
+        .metadata()
+        .and_then(|metadata| metadata.modified())
+        .is_ok_and(|time| time.elapsed().unwrap_or_default() < DOWNLOAD_NOTICE_INTERVAL)
+    {
+        return;
+    }
+    if send() {
+        let _ = crate::state_file::atomic_write(&stamp, b"");
+    }
 }
 
 #[cfg(feature = "wallpaper-stash")]
@@ -84,8 +137,6 @@ pub fn download_verified(
         }
     }
 
-    eprintln!("Downloading {name} ({:.0} MB)", size as f64 / 1_000_000.0);
-    notify_model("Downloading wallpaper model", name);
     let partial = dir.join(format!(".{name}.download"));
     if partial
         .symlink_metadata()
@@ -95,6 +146,8 @@ pub fn download_verified(
     }
     let complete = partial.metadata().is_ok_and(|meta| meta.len() == size);
     if !complete {
+        eprintln!("Downloading {name} ({:.0} MB)", size as f64 / 1_000_000.0);
+        announce_download(dir, "Wallpaper Stash");
         let status = Command::new("curl")
             .args([
                 "--disable",
@@ -140,4 +193,41 @@ pub fn download_verified(
     fs::rename(partial, path)?;
     File::open(dir)?.sync_all()?;
     crate::state_file::atomic_write(&verified, hash.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_notice_covers_multiple_files_and_immediate_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        announce_if_due(dir.path(), || false);
+        assert!(!dir.path().join(".last-download-notice").exists());
+        announce_if_due(dir.path(), || true);
+        announce_if_due(dir.path(), || {
+            panic!("sent a second notice inside the cooldown")
+        });
+
+        let stamp = dir.path().join(".last-download-notice");
+        File::open(&stamp)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - DOWNLOAD_NOTICE_INTERVAL)
+            .unwrap();
+        let retried = std::cell::Cell::new(false);
+        announce_if_due(dir.path(), || {
+            retried.set(true);
+            true
+        });
+        assert!(retried.get());
+    }
+
+    #[test]
+    fn tests_never_send_desktop_model_notifications() {
+        assert!(!notify_model(
+            "folder-download",
+            "Test notice",
+            "Test fixture"
+        ));
+    }
 }

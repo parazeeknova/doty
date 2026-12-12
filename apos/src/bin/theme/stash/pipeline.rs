@@ -27,6 +27,7 @@ const PIXAI_CPU_BATCH: usize = 4;
 const SETTLE: Duration = Duration::from_secs(8);
 const BATCH_GRACE: Duration = Duration::from_secs(2);
 const IDLE: Duration = Duration::from_secs(60);
+const DUPLICATE_SWEEP: Duration = Duration::from_secs(300);
 const BACKOFF: Duration = Duration::from_secs(90);
 const BAD_IMAGE_GRACE: Duration = Duration::from_secs(120);
 
@@ -610,6 +611,7 @@ fn process(
     let mut saved_count = 0;
     let mut review_count = 0;
     let mut duplicate_count = 0;
+    let mut trashed_count = 0;
     for mut job in jobs {
         power::require_ac()?;
         if Revision::read(&job.source).ok() != Some(job.revision) {
@@ -651,6 +653,29 @@ fn process(
             matched.as_ref(),
         ) {
             Ok(saved) => {
+                if let Some(matched) = &matched {
+                    match index::trash_imported_exact_copy(
+                        db,
+                        &settings.stash,
+                        &saved,
+                        matched,
+                        &job.info.sha256,
+                    ) {
+                        Ok(true) => {
+                            trashed_count += 1;
+                            if !summarize {
+                                notices::duplicates_trashed(1);
+                            }
+                            continue;
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            // The verified import is already in Review/Duplicates.
+                            // Retry cleanup later without making import depend on Trash.
+                            eprintln!("Exact duplicate kept for review: {error:#}");
+                        }
+                    }
+                }
                 saved_count += 1;
                 review_count += usize::from(saved.review && matched.is_none());
                 duplicate_count += usize::from(matched.is_some());
@@ -666,8 +691,8 @@ fn process(
             }
         }
     }
-    if summarize && saved_count > 0 {
-        notices::batch(saved_count, review_count, duplicate_count);
+    if summarize && saved_count + trashed_count > 0 {
+        notices::batch(saved_count, review_count, duplicate_count, trashed_count);
     }
     if once && stage_failed {
         return Err(ReportedFailure.into());
@@ -726,6 +751,7 @@ pub fn watch(settings: &Settings, once: bool) -> Result<()> {
         }
     }
     let mut recovered = false;
+    let mut next_duplicate_sweep = Instant::now();
     let gpu = apos::gpu::Coordinator::for_current_user();
     let mut version = db.pragma_query_value(None, "data_version", |row| row.get::<_, i64>(0))?;
     loop {
@@ -755,6 +781,24 @@ pub fn watch(settings: &Settings, once: bool) -> Result<()> {
             }
             recover(&db)?;
             recovered = true;
+        }
+        if Instant::now() >= next_duplicate_sweep {
+            let _lock = settings.lock()?;
+            if !power::on_ac() {
+                continue;
+            }
+            match index::auto_cleanup_exact_duplicates(&db, &settings.stash) {
+                Ok(moved) if moved > 0 => {
+                    eprintln!("Moved {moved} exact wallpaper duplicate(s) to Trash.");
+                    notices::duplicates_trashed(moved);
+                }
+                Ok(_) => {}
+                Err(error) if error.is::<power::AcRequired>() => continue,
+                Err(error) => {
+                    eprintln!("Automatic wallpaper duplicate cleanup will retry: {error:#}")
+                }
+            }
+            next_duplicate_sweep = Instant::now() + DUPLICATE_SWEEP;
         }
         // A CLI reclassification can requeue an unchanged, previously undone file.
         let latest = db.pragma_query_value(None, "data_version", |row| row.get::<_, i64>(0))?;
@@ -835,7 +879,8 @@ pub fn watch(settings: &Settings, once: bool) -> Result<()> {
             return Ok(());
         }
         if observed.is_empty() {
-            receiver.recv()?;
+            let _ = receiver
+                .recv_timeout(next_duplicate_sweep.saturating_duration_since(Instant::now()));
             continue;
         }
         let delay = batch_wait

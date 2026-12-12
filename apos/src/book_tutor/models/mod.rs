@@ -13,7 +13,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use anyhow::{Context, Result};
 
@@ -188,19 +188,6 @@ fn lock_install(dir: &Path) -> io::Result<File> {
     Ok(lock)
 }
 
-fn notify_model(title: &str, body: &str) -> bool {
-    Command::new("notify-send")
-        .args([
-            "--app-name=Apostrophe",
-            "--icon=image-x-generic",
-            title,
-            body,
-        ])
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
 fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
     fs::write(&tmp, bytes)?;
@@ -247,8 +234,6 @@ pub fn download_verified(
         )));
     }
 
-    tracing::info!("downloading {name} ({:.0} MB)", size as f64 / 1_000_000.0);
-    notify_model("Downloading book-tutor model", name);
     let partial = dir.join(format!(".{name}.download"));
     if partial
         .symlink_metadata()
@@ -258,6 +243,8 @@ pub fn download_verified(
     }
     let complete = partial.metadata().is_ok_and(|meta| meta.len() == size);
     if !complete {
+        tracing::info!("downloading {name} ({:.0} MB)", size as f64 / 1_000_000.0);
+        crate::wallpaper::models::announce_download(dir, "Book Tutor");
         let status = Command::new("curl")
             .args([
                 "--disable",
@@ -350,21 +337,27 @@ mod tests {
     }
 
     #[test]
-    fn download_verified_rejects_size_mismatch() {
+    fn download_verified_rejects_wrong_checksum_without_downloading() {
         let dir = tempfile::tempdir().unwrap();
         let mut f = File::create(dir.path().join(".m.onnx.download")).unwrap();
         f.write_all(b"short").unwrap();
         drop(f);
-        // Staged partial is the wrong size, curl then fails against the
-        // closed port: either way this must be an error, never a pass.
+        // The staged file has the expected size but contains the wrong bytes.
         let result = download_verified(
             dir.path(),
             "m.onnx",
             "https://127.0.0.1:1/m.onnx",
-            999_999,
+            5,
             &"0".repeat(64),
         );
-        assert!(result.is_err());
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("verification failed")
+        );
+        assert!(!dir.path().join("m.onnx").exists());
+        assert!(!dir.path().join(".last-download-notice").exists());
     }
 }
 

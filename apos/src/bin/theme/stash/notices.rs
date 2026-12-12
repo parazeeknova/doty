@@ -172,13 +172,26 @@ pub fn imported(item: &Published, preview: Option<&Path>) {
     send(&name, &body, preview.as_deref(), &actions, false);
 }
 
-pub fn batch(saved: usize, review: usize, duplicates: usize) {
+pub fn duplicates_trashed(count: usize) {
+    send(
+        "Exact wallpaper duplicates cleared",
+        &format!("{count} exact duplicate(s) moved to desktop Trash."),
+        None,
+        &[("Open Stash", "open-stash", None)],
+        false,
+    );
+}
+
+pub fn batch(saved: usize, review: usize, duplicates: usize, trashed: usize) {
     let mut body = format!("{saved} images saved to the stash.");
     if review > 0 {
         body.push_str(&format!(" {review} need review."));
     }
     if duplicates > 0 {
         body.push_str(&format!(" {duplicates} duplicates kept separately."));
+    }
+    if trashed > 0 {
+        body.push_str(&format!(" {trashed} exact duplicate(s) moved to Trash."));
     }
     send(
         "Wallpaper batch processed",

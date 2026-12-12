@@ -432,12 +432,12 @@ fn lut_path(palette: &str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-fn rendered_path(input: &Path, style: &Style, preview: bool) -> io::Result<PathBuf> {
+fn rendered_path(input: &Path, revision: Revision, style: &Style, preview: bool) -> PathBuf {
     let mut key = DefaultHasher::new();
     (
         "grade-v3",
         input,
-        Revision::read(input)?,
+        revision,
         &style.palette,
         style.strength,
         preview,
@@ -458,9 +458,11 @@ fn rendered_path(input: &Path, style: &Style, preview: bool) -> io::Result<PathB
     let directory = if preview {
         preview_dir(input)
     } else {
-        crate::cache_dir().join("wallpaper-grades")
+        crate::cache_dir()
+            .join("wallpaper-grades")
+            .join(super::wallpaper_hash(input))
     };
-    Ok(directory.join(format!("{:016x}.{ext}", key.finish())))
+    directory.join(format!("{:016x}.{ext}", key.finish()))
 }
 
 fn preview_dir(input: &Path) -> PathBuf {
@@ -471,6 +473,52 @@ fn preview_dir(input: &Path) -> PathBuf {
 
 fn preview_stamp(input: &Path) -> PathBuf {
     preview_dir(input).join("prepared-v3")
+}
+
+/// Remove only caches with a recorded owner that is gone. Legacy
+/// flat grade files carry an opaque hash and have no owner to check.
+pub fn cleanup_missing_renders() -> io::Result<()> {
+    let active = super::applied_wallpaper_paths();
+    let cache = crate::cache_dir();
+    for directory in ["wallpaper-grades", "wallpaper-previews"] {
+        prune_render_cache(&cache.join(directory), &active)?;
+    }
+    Ok(())
+}
+
+fn prune_render_cache(cache: &Path, active: &[PathBuf]) -> io::Result<()> {
+    use std::os::unix::ffi::OsStringExt;
+    let entries = match fs::read_dir(cache) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let dir = entry.path();
+        let Ok(owner) = fs::read(dir.join("source")) else {
+            continue;
+        };
+        let owner = PathBuf::from(std::ffi::OsString::from_vec(owner));
+        if !owner.is_absolute()
+            || entry.file_name() != super::wallpaper_hash(&owner).as_str()
+            || active
+                .iter()
+                .any(|path| path.starts_with(&dir) || path == &owner)
+            || !fs::symlink_metadata(&owner)
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        {
+            continue;
+        }
+        match fs::remove_dir_all(dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 pub fn previews_ready(input: &Path) -> bool {
@@ -516,9 +564,27 @@ fn render_image(
     if !style.active() {
         return Ok(input.into());
     }
-    let output = rendered_path(input, style, preview)?;
+    let absolute_input = std::path::absolute(input)?;
+    let input = absolute_input.as_path();
+    let revision = Revision::read(input)?;
+    let output = rendered_path(input, revision, style, preview);
     if output.is_file() {
         return Ok(output);
+    }
+    // Adopt legacy grades lazily. Preserve their old path in case an
+    // already-running desktop renderer still has it open.
+    if !preview {
+        let legacy = crate::cache_dir()
+            .join("wallpaper-grades")
+            .join(output.file_name().unwrap());
+        if legacy.is_file() {
+            let directory = output.parent().unwrap();
+            record_render_owner(directory, input)?;
+            if !output.is_file() && fs::hard_link(&legacy, &output).is_err() {
+                return Ok(legacy);
+            }
+            return Ok(output);
+        }
     }
     if cache_only {
         return Ok(input.into());
@@ -527,7 +593,7 @@ fn render_image(
     let lut = lut_path(&style.palette)?;
     let ext = output.extension().and_then(|ext| ext.to_str()).unwrap();
     let directory = output.parent().unwrap();
-    fs::create_dir_all(directory)?;
+    record_render_owner(directory, input)?;
     let rendered = tempfile::Builder::new()
         .suffix(&format!(".{ext}"))
         .tempfile_in(directory)?;
@@ -590,8 +656,17 @@ fn render_image(
             String::from_utf8_lossy(&result.stderr).trim()
         )));
     }
+    if Revision::read(input)? != revision {
+        return Err(io::Error::other("wallpaper changed while rendering"));
+    }
     rendered.persist(&output)?;
     Ok(output)
+}
+
+fn record_render_owner(directory: &Path, input: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    fs::create_dir_all(directory)?;
+    crate::state_file::atomic_write(&directory.join("source"), input.as_os_str().as_bytes())
 }
 
 type Rgb = [f64; 3];
@@ -848,5 +923,34 @@ mod tests {
                 .split_whitespace()
                 .all(|hex| hex_to_rgb(hex).is_some())
         }));
+    }
+    #[test]
+    fn deleted_sources_clear_owned_renders_and_preserve_active_or_legacy_files() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let cache = temp.path().join("grades");
+        fs::create_dir(&cache)?;
+        let legacy = cache.join("0123456789abcdef.png");
+        fs::write(&legacy, b"legacy")?;
+        let make = |name: &str| -> io::Result<(PathBuf, PathBuf)> {
+            let source = temp.path().join(name);
+            fs::write(&source, b"wallpaper")?;
+            let dir = cache.join(super::super::wallpaper_hash(&source));
+            record_render_owner(&dir, &source)?;
+            let render = dir.join("grade.png");
+            fs::write(&render, b"grade")?;
+            Ok((source, render))
+        };
+        let (gone, old_render) = make("gone.jpg")?;
+        let (active, active_render) = make("active.jpg")?;
+        let (_, kept_render) = make("keep.jpg")?;
+        fs::remove_file(gone)?;
+        fs::remove_file(active)?;
+        prune_render_cache(&cache, std::slice::from_ref(&active_render))?;
+        assert!(!old_render.exists());
+        assert!(active_render.exists() && kept_render.exists() && legacy.exists());
+        prune_render_cache(&cache, &[])?;
+        assert!(!active_render.exists());
+        assert!(kept_render.exists() && legacy.exists());
+        Ok(())
     }
 }

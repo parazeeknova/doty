@@ -9,7 +9,6 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::thread;
 use std::time::Duration;
 
 const MAP_SIZE: &str = "960x960>";
@@ -98,56 +97,24 @@ pub fn install_model(automatic: bool) -> io::Result<()> {
         return Ok(());
     }
 
+    // The watcher uses Nix-provisioned weights. There is no runtime
+    // download to announce if those weights are missing.
     let failure = dir.join(".last-install-failure");
     if automatic {
-        if failure
+        let recently_reported = failure
             .metadata()
             .and_then(|meta| meta.modified())
-            .is_ok_and(|time| {
-                time.elapsed()
-                    .is_ok_and(|elapsed| elapsed < MODEL_RETRY_DELAY)
-            })
-        {
+            .is_ok_and(|time| time.elapsed().unwrap_or_default() < MODEL_RETRY_DELAY);
+        if recently_reported {
             return Ok(());
         }
-        // The notification daemon can still be starting when Hyprland launches the watcher.
-        for _ in 0..6 {
-            if notify_model(
-                "Downloading wallpaper outline model",
-                "BiRefNet is setting up in the background (about 1 GB on disk). Pixel-colony transitions are available meanwhile.",
-            ) {
-                break;
-            }
-            thread::sleep(Duration::from_millis(500));
-        }
-    }
-
-    // A previous install may have left its marker behind when weights or the
-    // executable were removed. Only publish readiness after inference works.
-    let ready = dir.join("ready");
-    if ready.is_file() {
-        fs::remove_file(ready)?;
-    }
-    let result = download_model(&dir);
-    if result.is_ok() {
-        let _ = fs::remove_file(&failure);
-        if automatic {
-            notify_model(
-                "Wallpaper outline model ready",
-                "Apostrophe is now preparing subject outlines for your wallpaper library.",
-            );
-        }
-    } else if automatic {
         let _ = fs::write(failure, []);
         notify_model(
-            "Wallpaper outline setup will retry",
-            "Apostrophe will retry in about an hour. Pixel-colony transitions are available.",
+            "dialog-warning",
+            "Wallpaper outline model unavailable",
+            "The BiRefNet weights are missing. Pixel-colony transitions are still available.",
         );
     }
-    result
-}
-
-fn download_model(_dir: &Path) -> io::Result<()> {
     Err(io::Error::other(
         "install the Nix-provisioned BiRefNet weights or set WALLPAPER_OUTLINE_WEIGHTS",
     ))

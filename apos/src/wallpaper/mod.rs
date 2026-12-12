@@ -16,6 +16,65 @@ pub fn thumbnail_cache() -> PathBuf {
         .unwrap_or_else(|| crate::home_dir().join(".cache/quickshell/wallpaper_switcher/thumbs"))
 }
 
+pub fn applied_wallpaper_paths() -> Vec<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", unsafe { libc::geteuid() })))
+        .join("apos/wallpaper-applied");
+    let fallback = crate::cache_dir().join("wallpaper-applied");
+    let mut paths = Vec::new();
+    if let Ok(bytes) = fs::read(&runtime).or_else(|_| fs::read(fallback)) {
+        paths.extend(
+            bytes
+                .split(|byte| *byte == 0)
+                .enumerate()
+                .filter(|(i, part)| matches!(*i, 0 | 2) && !part.is_empty())
+                .map(|(_, part)| PathBuf::from(std::ffi::OsString::from_vec(part.to_vec()))),
+        );
+    }
+    paths
+}
+
+pub fn is_wallpaper_artifact(suffix: &str) -> bool {
+    matches!(suffix, "jpg" | "json" | "mp4" | "palette-v2.json")
+        || ["outline-v", "colonies-v"].iter().any(|prefix| {
+            suffix
+                .strip_prefix(prefix)
+                .and_then(|suffix| suffix.strip_suffix(".bmp"))
+                .is_some_and(|version| {
+                    !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit())
+                })
+        })
+}
+
+/// Clear disposable caches for a source just moved to Trash.
+pub fn cleanup_deleted_wallpaper(source: &Path) -> std::io::Result<()> {
+    if !fs::symlink_metadata(source)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(());
+    }
+    let cache = thumbnail_cache();
+    let hash = wallpaper_hash(source);
+    style::discard_previews(&cache.join(format!("{hash}.jpg")));
+    if let Ok(entries) = fs::read_dir(cache) {
+        let prefix = format!("{hash}.");
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_prefix(&prefix))
+                .is_some_and(is_wallpaper_artifact)
+            {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+    style::cleanup_missing_renders()
+}
+
 pub fn wallpaper_hash(path: &Path) -> String {
     let mut hasher = DefaultHasher::new();
     path.to_string_lossy().hash(&mut hasher);

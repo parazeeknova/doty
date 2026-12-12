@@ -42,7 +42,9 @@ Rust builds readable names from character, subject, setting, lighting, and color
 
 For anime, a Wallhaven SFW label, a strong PixAI general rating, and a SigLIP preference for safe can resolve a borderline Marqo score automatically. A high Marqo score, a strong PixAI questionable or explicit rating, or a Wallhaven Sketchy or NSFW label still routes the image to NSFW.
 
-Duplicate detection checks SHA-256 for byte-for-byte copies and uses a perceptual hash, brightness gradients, color layout, and aspect ratio together for likely resized or recompressed copies. New matches go to `Review/Duplicates` and stay out of wallpaper rotation. The index links a match to the existing image. For near matches within the same batch, the larger image is considered first. `duplicates` indexes older imports and reports matches without moving files. `similar` searches by semantic resemblance.
+Duplicate detection checks SHA-256 for byte-for-byte copies and uses a perceptual hash, brightness gradients, color layout, and aspect ratio together for likely resized or recompressed copies. Verified exact copies move to desktop Trash automatically on import and during a sweep when the watcher starts and every five minutes on AC power. If Trash is unavailable, imports stay in `Review/Duplicates` until the watcher can retry. Near matches stay in `Review/Duplicates` and out of wallpaper rotation. The index links a match to the existing image. For near matches within the same batch, the larger image is considered first. `duplicates` indexes older imports and reports matches without moving files. `cleanup-duplicates` previews exact matches eligible for cleanup. Run `cleanup-duplicates --apply` to move the extra copies to desktop Trash. The command verifies both files against their current SHA-256, keeps an active or preferred desktop copy, and leaves near matches for review. `similar` searches by semantic resemblance.
+
+Deleting a wallpaper clears its generated thumbnails, palettes, outline and colony maps, and source-owned theme renders. The current display render is kept until a different wallpaper is applied. Existing flat theme cache files without recorded sources cannot be matched safely.
 
 A desktop candidate needs at least 1280 × 720. Ratios at or above 1.5 qualify by geometry, and ratios from 1.25 to 1.5 also need evidence of a wide composition. A prominent subject can qualify a square or portrait image for Avatars. Sensitive images go under NSFW, with avatars under NSFW/Avatars. Anime with no recognized franchise goes under Original-Characters when the tagger identifies it as original, or Unknown otherwise. A confident category with an uncertain rating gets an Unrated subfolder, and those files stay out of wallpaper rotation. Ambiguous categories and formats whose frames cannot all be assessed go to Review. Stash rotation uses eligible JPEG, PNG, and WebP records from the index. The Quickshell switcher lists files in `modules/backgrounds`, including images published there through **Copy to Apostrophe**.
 
@@ -75,6 +77,8 @@ wallpaper-stash find "hatsune miku" moonlit
 wallpaper-stash search "a foggy forest at dawn"
 wallpaper-stash similar 42
 wallpaper-stash duplicates
+wallpaper-stash cleanup-duplicates
+wallpaper-stash cleanup-duplicates --apply
 wallpaper-stash undo 42
 wallpaper-stash reclassify 42
 wallpaper-stash pick Nature

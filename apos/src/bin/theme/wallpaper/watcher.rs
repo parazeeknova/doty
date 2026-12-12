@@ -127,21 +127,29 @@ fn resolve_image(entry_path: PathBuf) -> Option<Wallpaper> {
 }
 
 fn scan_wallpapers(dirs: &[PathBuf]) -> BTreeMap<PathBuf, Wallpaper> {
-    let mut wallpapers = BTreeMap::new();
+    scan_wallpapers_with_status(dirs).0
+}
 
+fn scan_wallpapers_with_status(dirs: &[PathBuf]) -> (BTreeMap<PathBuf, Wallpaper>, bool) {
+    let mut wallpapers = BTreeMap::new();
+    let mut complete = !dirs.is_empty();
     for dir in dirs {
         let Ok(entries) = fs::read_dir(dir) else {
+            complete = false;
             continue;
         };
-
-        for entry in entries.flatten() {
-            if let Some(wallpaper) = resolve_image(entry.path()) {
-                wallpapers.insert(wallpaper.path.clone(), wallpaper);
+        for entry in entries {
+            match entry {
+                Ok(entry) => {
+                    if let Some(wallpaper) = resolve_image(entry.path()) {
+                        wallpapers.insert(wallpaper.path.clone(), wallpaper);
+                    }
+                }
+                Err(_) => complete = false,
             }
         }
     }
-
-    wallpapers
+    (wallpapers, complete)
 }
 
 fn needs_regen(wallpaper: &Wallpaper, thumb: &Path) -> bool {
@@ -301,13 +309,10 @@ fn cleanup_stale(cache: &Path, wallpapers: &BTreeMap<PathBuf, Wallpaper>) {
         };
         if hash.len() == 16
             && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-            && (matches!(suffix, "jpg" | "json" | "mp4" | "palette-v2.json")
-                || suffix.ends_with(".bmp"))
+            && apos::wallpaper::is_wallpaper_artifact(suffix)
             && !live.contains(hash)
         {
-            if suffix == "jpg" {
-                style::discard_previews(&entry.path());
-            }
+            style::discard_previews(&cache.join(format!("{hash}.jpg")));
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -744,7 +749,7 @@ fn main() {
             }));
         }
 
-        let mut wallpapers = scan_wallpapers(&dirs);
+        let (mut wallpapers, complete_scan) = scan_wallpapers_with_status(&dirs);
         let retry = Instant::now() >= next_retry;
         if retry || wallpapers != previous {
             if let Err(err) = lock.lock() {
@@ -760,8 +765,11 @@ fn main() {
             );
             pending_notices.retain(|path| wallpapers.contains_key(path));
             write_search_index(&wallpapers, &cache);
-            if clean {
+            if clean && complete_scan {
                 cleanup_stale(&cache, &wallpapers);
+                if let Err(error) = style::cleanup_missing_renders() {
+                    eprintln!("Could not remove stale wallpaper theme renders: {error}");
+                }
             }
             if let Err(err) = lock.unlock() {
                 eprintln!("failed to unlock wallpaper cache: {err}");
@@ -830,5 +838,54 @@ fn main() {
         }
         previous = wallpapers;
         thread::sleep(interval);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_wallpapers_lose_outlines_and_palettes_only() -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source_dir = directory.path().join("wallpapers");
+        let cache = directory.path().join("cache");
+        fs::create_dir(&source_dir)?;
+        fs::create_dir(&cache)?;
+        let missing = source_dir.join("removed.jpg");
+        let kept = source_dir.join("kept.jpg");
+        fs::write(&kept, b"wallpaper")?;
+        let removed_hash = wallpaper_hash(&missing);
+        let live_hash = wallpaper_hash(&kept);
+        for hash in [&removed_hash, &live_hash] {
+            for suffix in [
+                "jpg",
+                "json",
+                "mp4",
+                "palette-v2.json",
+                "outline-v3.bmp",
+                "colonies-v2.bmp",
+                "other.bmp",
+            ] {
+                fs::write(cache.join(format!("{hash}.{suffix}")), b"cache")?;
+            }
+        }
+        let (wallpapers, complete) = scan_wallpapers_with_status(&[source_dir]);
+        assert!(complete);
+        cleanup_stale(&cache, &wallpapers);
+        for suffix in [
+            "jpg",
+            "json",
+            "mp4",
+            "palette-v2.json",
+            "outline-v3.bmp",
+            "colonies-v2.bmp",
+        ] {
+            assert!(!cache.join(format!("{removed_hash}.{suffix}")).exists());
+            assert!(cache.join(format!("{live_hash}.{suffix}")).exists());
+        }
+        assert!(cache.join(format!("{removed_hash}.other.bmp")).exists());
+        assert!(kept.exists());
+        Ok(())
     }
 }

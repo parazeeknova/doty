@@ -859,6 +859,222 @@ fn find_duplicate(
     Ok(best)
 }
 
+#[derive(Clone, Debug)]
+struct ExactCopy {
+    id: i64,
+    path: PathBuf,
+    hash: String,
+}
+
+fn verified_copy(copy: &ExactCopy, root: &Path) -> bool {
+    copy.path.starts_with(root)
+        && fs::canonicalize(&copy.path).is_ok_and(|resolved| resolved == copy.path)
+        && digest(&copy.path).is_ok_and(|hash| hash == copy.hash)
+}
+
+fn exact_cleanup_plan(
+    db: &Connection,
+    root: &Path,
+    protected: &[PathBuf],
+) -> Result<Vec<(ExactCopy, ExactCopy)>> {
+    // Prefer keeping the current wallpaper, then desktop images outside
+    // review, then the oldest indexed copy. Verify each file on disk.
+    let mut query = db.prepare(
+        "SELECT id, destination, sha256 FROM images
+         WHERE state = 'ready' AND sha256 IN (
+             SELECT sha256 FROM images WHERE state = 'ready' GROUP BY sha256 HAVING count(*) > 1
+         )
+         ORDER BY sha256, desktop DESC,
+             json_extract(metadata, '$.duplicate.kind') IS NOT NULL, id",
+    )?;
+    let mut groups = std::collections::BTreeMap::<String, Vec<ExactCopy>>::new();
+    for row in query.query_map([], |row| {
+        Ok(ExactCopy {
+            id: row.get(0)?,
+            path: PathBuf::from(row.get::<_, String>(1)?),
+            hash: row.get(2)?,
+        })
+    })? {
+        let copy = row?;
+        if verified_copy(&copy, root) {
+            groups.entry(copy.hash.clone()).or_default().push(copy);
+        }
+    }
+
+    let mut plan = Vec::new();
+    for mut copies in groups.into_values() {
+        if let Some(i) = copies
+            .iter()
+            .position(|copy| protected.contains(&copy.path))
+        {
+            // Keep the existing preference order for the rest of the group.
+            let current = copies.remove(i);
+            copies.insert(0, current);
+        }
+        let mut copies = copies.into_iter();
+        let Some(keeper) = copies.next() else {
+            continue;
+        };
+        for extra in copies.filter(|copy| !protected.contains(&copy.path)) {
+            plan.push((keeper.clone(), extra));
+        }
+    }
+    Ok(plan)
+}
+
+pub fn trash_file(path: &Path) -> Result<()> {
+    ensure!(
+        std::process::Command::new("gio")
+            .args(["trash", "--"])
+            .arg(path)
+            .status()?
+            .success(),
+        "could not move {} to Trash",
+        path.display()
+    );
+    if let Err(error) = apos::wallpaper::cleanup_deleted_wallpaper(path) {
+        eprintln!(
+            "Could not clear generated wallpaper files for {}: {error}",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+pub fn mark_trashed(db: &Connection, id: i64) -> Result<()> {
+    let tx = db.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE images SET state = 'trashed', embedding = NULL, embedding_model = NULL
+         WHERE id = ?1 AND state = 'ready'",
+        [id],
+    )?;
+    tx.execute("DELETE FROM image_fingerprints WHERE image_id = ?1", [id])?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn protected_wallpaper_paths() -> Vec<PathBuf> {
+    let mut protected = apos::wallpaper::applied_wallpaper_paths();
+    if let Ok(path) = fs::read(apos::home_dir().join(".cache/last_wallpaper"))
+        && !path.is_empty()
+    {
+        protected.push(PathBuf::from(OsString::from_vec(path)));
+    }
+    protected
+}
+
+fn trash_verified_copy(
+    db: &Connection,
+    root: &Path,
+    keeper: &ExactCopy,
+    extra: &ExactCopy,
+    trash: &impl Fn(&Path) -> Result<()>,
+) -> Result<bool> {
+    if !verified_copy(keeper, root)
+        || !verified_copy(extra, root)
+        || protected_wallpaper_paths().contains(&extra.path)
+    {
+        eprintln!(
+            "Skipping changed or active duplicate {}",
+            extra.path.display()
+        );
+        return Ok(false);
+    }
+    trash(&extra.path)?;
+    mark_trashed(db, extra.id)?;
+    Ok(true)
+}
+
+fn apply_exact_cleanup(
+    db: &Connection,
+    root: &Path,
+    plan: Vec<(ExactCopy, ExactCopy)>,
+    trash: impl Fn(&Path) -> Result<()>,
+) -> Result<usize> {
+    let mut moved = 0;
+    let mut failed = 0;
+    for (keeper, extra) in plan {
+        match trash_verified_copy(db, root, &keeper, &extra, &trash) {
+            Ok(true) => moved += 1,
+            Ok(false) => {}
+            Err(error) if error.is::<crate::power::AcRequired>() => return Err(error),
+            Err(error) => {
+                failed += 1;
+                eprintln!("Could not clean up {}: {error:#}", extra.path.display());
+            }
+        }
+    }
+    ensure!(
+        failed == 0,
+        "Moved {moved} exact duplicate(s) to Trash, but {failed} could not be cleaned up."
+    );
+    Ok(moved)
+}
+
+fn trash_on_ac(path: &Path) -> Result<()> {
+    crate::power::require_ac()?;
+    trash_file(path)
+}
+
+pub fn auto_cleanup_exact_duplicates(db: &Connection, root: &Path) -> Result<usize> {
+    let plan = exact_cleanup_plan(db, root, &protected_wallpaper_paths())?;
+    apply_exact_cleanup(db, root, plan, trash_on_ac)
+}
+
+pub fn trash_imported_exact_copy(
+    db: &Connection,
+    root: &Path,
+    saved: &Published,
+    matched: &Match,
+    expected_hash: &str,
+) -> Result<bool> {
+    if matched.kind != Kind::Exact {
+        return Ok(false);
+    }
+    let existing = entry(db, matched.existing_id)?;
+    if existing.state != "ready" || existing.sha != expected_hash {
+        return Ok(false);
+    }
+    let keeper = ExactCopy {
+        id: matched.existing_id,
+        path: existing.destination,
+        hash: existing.sha,
+    };
+    let extra = ExactCopy {
+        id: saved.id,
+        path: saved.destination.clone(),
+        hash: expected_hash.into(),
+    };
+    trash_verified_copy(db, root, &keeper, &extra, &trash_on_ac)
+}
+
+pub fn cleanup_exact_duplicates(db: &Connection, root: &Path, apply: bool) -> Result<()> {
+    let root = root.canonicalize().context("opening Wallpaper Stash")?;
+    let protected = protected_wallpaper_paths();
+    let plan = exact_cleanup_plan(db, &root, &protected)?;
+    for (keeper, extra) in &plan {
+        println!(
+            "keep {} ({}), trash {} ({})",
+            keeper.path.display(),
+            keeper.id,
+            extra.path.display(),
+            extra.id
+        );
+    }
+    if apply {
+        println!(
+            "Moved {} exact duplicate(s) to Trash.",
+            apply_exact_cleanup(db, &root, plan, trash_file)?
+        );
+    } else {
+        println!(
+            "{} exact duplicate(s) eligible. Pass --apply to move them to Trash.",
+            plan.len()
+        );
+    }
+    Ok(())
+}
+
 pub fn duplicate_report(db: &Connection) -> Result<()> {
     let mut pending = db.prepare("SELECT id, destination, sha256, metadata FROM images
         LEFT JOIN image_fingerprints ON image_id = id WHERE state = 'ready' AND image_id IS NULL ORDER BY id")?;
@@ -922,6 +1138,70 @@ pub fn duplicate_report(db: &Connection) -> Result<()> {
 mod tests {
     use super::*;
     use crate::policy::{Anime, route};
+
+    #[test]
+    fn manual_exact_cleanup_keeps_live_canonical_copy_and_ignores_changed_files() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?.join("stash");
+        fs::create_dir(&root)?;
+        let db = open(&temp.path().join("index.sqlite3"))?;
+        let insert = |name: &str, contents: &[u8], desktop: bool| -> Result<ExactCopy> {
+            let path = root.join(name);
+            fs::write(&path, contents)?;
+            let hash = digest(&path)?;
+            db.execute(
+                "INSERT INTO images (sha256, original, destination, state, width, height, bytes,
+                 format, category, rating, desktop, metadata, embedding, embedding_model)
+                 VALUES (?1, X'00', ?2, 'ready', 1, 1, ?3, 'png', 'Other', 'safe', ?4, '{}', X'00', 'test')",
+                params![hash, path.to_str(), i64::try_from(contents.len())?, desktop],
+            )?;
+            Ok(ExactCopy {
+                id: db.last_insert_rowid(),
+                path,
+                hash,
+            })
+        };
+        let review = insert("review.png", b"identical bytes", false)?;
+        let canonical = insert("canonical.png", b"identical bytes", true)?;
+        let extra = insert("extra.png", b"identical bytes", false)?;
+        let stale = insert("changed.png", b"identical bytes", false)?;
+        let near = insert("near.png", b"similar pixels", false)?;
+        db.execute(
+            "UPDATE images SET metadata = ?1 WHERE id = ?2",
+            params![json!({"duplicate":{"kind":"near"}}).to_string(), near.id],
+        )?;
+        fs::write(&stale.path, b"changed after import")?;
+
+        let plan = exact_cleanup_plan(&db, &root, std::slice::from_ref(&review.path))?;
+        assert_eq!(plan.len(), 2);
+        assert!(plan.iter().all(|(keep, _)| keep.id == review.id));
+        let plan = exact_cleanup_plan(&db, &root, &[])?;
+        assert_eq!(plan.len(), 2);
+        assert!(plan.iter().all(|(keep, _)| keep.id == canonical.id));
+        assert!(
+            review.path.exists() && extra.path.exists(),
+            "planning must not move anything"
+        );
+
+        // Revalidate after planning to catch a changed file before Trash.
+        fs::write(&extra.path, b"replaced after preview")?;
+        let trashed = temp.path().join("Trash");
+        fs::create_dir(&trashed)?;
+        let moved = apply_exact_cleanup(&db, &root, plan, |path| {
+            fs::rename(path, trashed.join(path.file_name().unwrap()))?;
+            Ok(())
+        })?;
+        assert_eq!(moved, 1);
+        assert!(canonical.path.exists() && near.path.exists() && extra.path.exists());
+        assert!(trashed.join("review.png").exists());
+        let state: (String, bool) = db.query_row(
+            "SELECT state, embedding IS NULL FROM images WHERE id = ?1",
+            [review.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(state, ("trashed".into(), true));
+        Ok(())
+    }
 
     #[test]
     fn name_collisions_use_scene_and_clothing_before_numbered_versions() -> Result<()> {

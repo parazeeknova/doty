@@ -94,7 +94,7 @@ fn path(variable: &str, fallback: PathBuf) -> PathBuf {
 }
 
 fn usage() {
-    println!("wallpaper-stash <watch|once|retry|add-wallhaven|models|list|show|find|search|similar|duplicates|gallery|pick|rotate|copy|open|undo|reclassify|confirm-identity>
+    println!("wallpaper-stash <watch|once|retry|add-wallhaven|models|list|show|find|search|similar|duplicates|cleanup-duplicates|gallery|pick|rotate|copy|open|undo|reclassify|confirm-identity>
   watch               Watch the inbox and process settled downloads
   once                Process settled files and exit
   retry               Retry queued imports and report the result
@@ -111,6 +111,8 @@ fn usage() {
   search TEXT         Search using SigLIP text and image embeddings
   similar ID          Find semantically similar images
   duplicates          Index the library and report exact and near duplicates
+  cleanup-duplicates [--apply]
+                     Preview exact duplicates, or move them to Trash with --apply
   gallery             Browse with separate NSFW and Unrated filters, parallel thumbnails, and live updates in Quickshell
   pick [CATEGORY]     Print an eligible desktop wallpaper path
   rotate [CATEGORY]   Apply an eligible wallpaper through Apostrophe's setter
@@ -234,6 +236,15 @@ fn execute() -> Result<()> {
                 notices::failure(title, &format!("{error:#}"), command, image_id);
             }
             result?;
+        }
+        "cleanup-duplicates" => {
+            ensure!(
+                values.is_empty() || values == ["--apply"],
+                "use cleanup-duplicates [--apply]"
+            );
+            let _lock = settings.lock()?;
+            let db = index::open(&settings.database)?;
+            index::cleanup_exact_duplicates(&db, &settings.stash, !values.is_empty())?;
         }
         "duplicates" => {
             power::watch(None)?;
