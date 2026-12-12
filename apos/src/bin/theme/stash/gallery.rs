@@ -1129,6 +1129,9 @@ pub fn run(settings: &mut Settings, args: &[String]) -> Result<()> {
         }
         [action, key] => {
             let _lock = settings.lock()?;
+            if let Ok(id) = key.parse() {
+                index::recover_rating_move(&db, id)?;
+            }
             let item = resolve(settings, &db, key)?;
             match action.as_str() {
                 "mark-safe" | "mark-nsfw" => {
@@ -1140,7 +1143,7 @@ pub fn run(settings: &mut Settings, args: &[String]) -> Result<()> {
                     } else {
                         "sensitive"
                     };
-                    index::confirm_rating(&db, id, rating)?;
+                    index::confirm_rating(&db, &settings.stash, id, rating)?;
                 }
                 "favorite" => {
                     if db.execute(

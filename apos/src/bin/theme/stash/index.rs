@@ -60,6 +60,12 @@ pub fn open(path: &Path) -> Result<Connection> {
             sha256 TEXT PRIMARY KEY,
             rating TEXT NOT NULL CHECK (rating IN ('safe','sensitive'))
         );
+        CREATE TABLE IF NOT EXISTS rating_moves (
+            image_id INTEGER PRIMARY KEY REFERENCES images(id),
+            destination TEXT NOT NULL UNIQUE,
+            rating TEXT NOT NULL CHECK (rating IN ('safe','sensitive')),
+            directory TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS confirmed_identities (
             sha256 TEXT PRIMARY KEY,
             franchise TEXT NOT NULL,
@@ -203,29 +209,146 @@ pub fn confirmed_rating(db: &Connection, sha: &str) -> Result<Option<crate::poli
         .transpose()
 }
 
-pub fn confirm_rating(db: &Connection, id: i64, rating: &str) -> Result<()> {
+pub fn confirm_rating(db: &Connection, root: &Path, id: i64, rating: &str) -> Result<()> {
     let image = entry(db, id)?;
     ensure!(
         image.state == "ready" && digest(&image.destination)? == image.sha,
         "the saved image changed"
     );
+    let relative = image.destination.strip_prefix(root)?;
+    let mut directory: PathBuf = relative.parent().context("missing image folder")?.into();
+    let suitability = directory
+        .file_name()
+        .filter(|name| {
+            matches!(
+                name.to_str(),
+                Some("Avatars" | "Mobile" | "Portraits" | "Low-Resolution")
+            )
+        })
+        .map(OsStr::to_owned);
+    if suitability.is_some() {
+        directory.pop();
+    }
+    if directory.ends_with("Unrated") || directory.ends_with("NSFW") {
+        directory.pop();
+    }
+    if rating == "sensitive" {
+        directory.push("NSFW");
+    }
+    if let Some(suitability) = suitability {
+        directory.push(suitability);
+    }
+
+    let target = root.join(&directory);
+    fs::create_dir_all(&target)?;
+    ensure!(
+        target.canonicalize()? == target,
+        "stash directory contains a symlink"
+    );
+    let stem = relative
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .context("missing image name")?;
+    let extension = relative
+        .extension()
+        .and_then(OsStr::to_str)
+        .context("missing image extension")?;
+    let mut destination = image.destination.clone();
+    if image.destination.parent() != Some(&target) {
+        for number in 0.. {
+            let candidate = target.join(format!("{stem}{}.{extension}", collision_suffix(number)));
+            let reserved: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM images WHERE destination = ?1
+                    AND state IN ('ready','moving','undoing','requeueing')
+                    UNION ALL SELECT 1 FROM rating_moves WHERE destination = ?1)",
+                [candidate.to_str()],
+                |row| row.get(0),
+            )?;
+            if !reserved {
+                match candidate.symlink_metadata() {
+                    Ok(_) => (),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        destination = candidate;
+                        break;
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+    }
+    db.execute(
+        "INSERT INTO rating_moves VALUES (?, ?, ?, ?)",
+        params![id, destination.to_str(), rating, directory.to_str()],
+    )?;
+    finish_rating_move(db, id, &image, &destination, rating, &directory)
+}
+
+fn finish_rating_move(
+    db: &Connection,
+    id: i64,
+    image: &Entry,
+    destination: &Path,
+    rating: &str,
+    directory: &Path,
+) -> Result<()> {
+    if image.destination != destination
+        && let Err(error) = move_verified(&image.destination, destination, &image.sha)
+    {
+        if digest(&image.destination).is_ok_and(|hash| hash == image.sha)
+            && !digest(destination).is_ok_and(|hash| hash == image.sha)
+        {
+            db.execute("DELETE FROM rating_moves WHERE image_id = ?", [id])?;
+        }
+        return Err(error);
+    }
     let transaction = db.unchecked_transaction()?;
     transaction.execute(
         "INSERT INTO confirmed_ratings VALUES (?, ?) ON CONFLICT(sha256) DO UPDATE SET rating=excluded.rating",
         params![image.sha, rating],
     )?;
     transaction.execute(
-        "UPDATE images SET rating = ?1,
+        "UPDATE images SET rating = ?1, destination = ?2,
          desktop = CASE WHEN ?1 = 'safe'
            AND json_extract(metadata,'$.route.suitability') = 'desktop'
            AND (json_extract(metadata,'$.route.review_reason') IS NULL
                 OR json_extract(metadata,'$.route.review_reason') = 'uncertain content rating')
            AND format IN ('jpg','jpeg','png','webp') THEN 1 ELSE 0 END,
-         metadata = json_set(metadata, '$.confirmed_rating', ?1)
-         WHERE sha256 = ?2 AND state = 'ready'",
-        params![rating, image.sha],
+         metadata = json_set(metadata, '$.confirmed_rating', ?1, '$.route.rating', ?1,
+           '$.route.directory', ?3, '$.route.review_reason',
+           CASE WHEN json_extract(metadata,'$.route.review_reason') = 'uncertain content rating'
+                THEN NULL ELSE json_extract(metadata,'$.route.review_reason') END)
+         WHERE id = ?4 AND state = 'ready'",
+        params![rating, destination.to_str(), directory.to_str(), id],
     )?;
+    transaction.execute("DELETE FROM rating_moves WHERE image_id = ?", [id])?;
     transaction.commit()?;
+    Ok(())
+}
+
+pub fn recover_rating_move(db: &Connection, id: i64) -> Result<()> {
+    let pending = db
+        .query_row(
+            "SELECT destination, rating, directory FROM rating_moves WHERE image_id = ?",
+            [id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    if let Some((destination, rating, directory)) = pending {
+        finish_rating_move(
+            db,
+            id,
+            &entry(db, id)?,
+            Path::new(&destination),
+            &rating,
+            Path::new(&directory),
+        )?;
+    }
     Ok(())
 }
 
@@ -349,7 +472,8 @@ fn destination(
     for name in candidates {
         let path = directory.join(format!("{name}.{}", info.extension));
         let occupied: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM images WHERE destination GLOB ? AND state IN ('ready','moving','undoing','requeueing'))",
+            "SELECT EXISTS(SELECT 1 FROM images WHERE destination GLOB ?1 AND state IN ('ready','moving','undoing','requeueing')
+                UNION ALL SELECT 1 FROM rating_moves WHERE destination GLOB ?1)",
             [format!("*/{name}.*")], |row| row.get(0))?;
         if !occupied && path.symlink_metadata().is_err() {
             return Ok(path);
@@ -599,6 +723,15 @@ fn finish(db: &Connection, id: i64) -> Result<()> {
 }
 
 pub fn recover(db: &Connection) -> Result<Vec<Published>> {
+    let pending = db
+        .prepare("SELECT image_id FROM rating_moves")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    for id in pending {
+        if let Err(error) = recover_rating_move(db, id) {
+            eprintln!("Rating move {id} is pending: {error:#}");
+        }
+    }
     let mut query = db.prepare(
         "SELECT id, state = 'moving' FROM images WHERE state IN ('moving','undoing','requeueing')",
     )?;

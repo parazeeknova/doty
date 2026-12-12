@@ -6,6 +6,19 @@ installed=$(command -v wallpaper-stash || true)
 fallback=$state_dir/gallery-package/bin/wallpaper-stash
 
 for backend in "$fallback" "$installed"; do
+    if [ -x "$backend" ] && "$backend" --help | grep -q '^  gallery mark-nsfw '; then
+        exec "$backend" "$@"
+    fi
+done
+
+case "${2:-}" in
+mark-safe | mark-nsfw)
+    printf '%s\n' 'The installed Wallpaper Stash package needs the folder-move update.' >&2
+    exit 1
+    ;;
+esac
+
+for backend in "$fallback" "$installed"; do
     if [ -x "$backend" ] && "$backend" --help | grep -q '^  gallery copy '; then
         exec "$backend" "$@"
     fi

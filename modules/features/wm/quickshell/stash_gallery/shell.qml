@@ -49,6 +49,8 @@ ShellRoot {
     signal tipsCleared
     property string runningAction: ""
     property var actionRecord: null
+    property bool quitAfterEdit: false
+    readonly property bool editingAssets: runningAction === "trash" || runningAction === "mark-nsfw" || runningAction === "mark-safe"
 
     Theme {
         id: theme
@@ -181,7 +183,7 @@ ShellRoot {
     }
 
     function loadMore() {
-        if (more && !listProcess.running && !pending && !refreshPending && loaded > 0) {
+        if (more && !editingAssets && !listProcess.running && !pending && !refreshPending && loaded > 0) {
             pending = {
                 offset: loaded,
                 remember: false,
@@ -192,7 +194,7 @@ ShellRoot {
     }
 
     function startList() {
-        if (!preferencesReady || listProcess.running || searchDelay.running)
+        if (!preferencesReady || listProcess.running || searchDelay.running || editingAssets)
             return;
         if (pending) {
             request = pending;
@@ -239,7 +241,7 @@ ShellRoot {
                 reviewReady = page.review === true;
                 albums = page.albums;
                 history = page.history;
-                if (page.status || messageError)
+                if (!request.refresh && (page.status || messageError))
                     showMessage(page.status || "", false);
                 if (board)
                     board.replace(page.items, request.refresh === true);
@@ -298,6 +300,18 @@ ShellRoot {
             return;
         runningAction = action;
         actionRecord = record;
+        if (editingAssets) {
+            revision++;
+            if (pending)
+                pending = pending.offset === 0 ? Object.assign({}, pending, {
+                    revision: revision
+                }) : null;
+            tipsCleared();
+            if (action === "trash")
+                showMessage("Moving to Trash…", false);
+            if (action === "trash" || (action === "mark-nsfw" && !showNsfw))
+                board?.removeCard(record.key);
+        }
         actionProcess.command = [executable, "gallery", action, record.key];
         actionProcess.running = true;
     }
@@ -396,23 +410,29 @@ ShellRoot {
             id: actionErr
         }
         onExited: (code, status) => {
+            const action = root.runningAction;
+            const changedAssets = root.editingAssets;
+            root.runningAction = "";
+            if (root.quitAfterEdit) {
+                Qt.quit();
+                return;
+            }
             if (code !== 0) {
                 root.showMessage(actionErr.text.trim() || "Stash action failed", true);
-            } else if (root.runningAction === "set" || root.runningAction === "copy") {
-                root.showMessage(root.runningAction === "set" ? "Wallpaper set" : "Copied to ~/Pictures/Wallpapers", false);
-                root.refreshAssets();
-            } else if (root.runningAction === "favorite" && root.board && !root.onlyFavorites) {
+                if (changedAssets)
+                    root.refreshAssets();
+            } else if (action === "set" || action === "copy") {
+                root.showMessage(action === "set" ? "Wallpaper set" : "Copied to ~/Pictures/Wallpapers", false);
+            } else if (action === "favorite" && root.board && !root.onlyFavorites) {
                 root.board.setFavorite(root.actionRecord.favorite_key, !root.actionRecord.favorite);
-                root.refreshAssets();
-            } else if (root.runningAction === "trash") {
+            } else if (action === "trash") {
                 root.showMessage("Moved to Trash", false);
-                root.refreshAssets();
-            } else if (root.runningAction === "mark-safe" || root.runningAction === "mark-nsfw") {
-                root.showMessage(root.runningAction === "mark-safe" ? "Marked safe" : "Marked NSFW", false);
-                root.reload(false);
-            } else {
-                root.refreshAssets();
+            } else if (changedAssets) {
+                root.board?.active[root.actionRecord.key]?.animateRating();
+                root.showMessage(action === "mark-safe" ? "Moved to the safe folder" : "Moved to the NSFW folder", false);
             }
+            if (code === 0)
+                root.refreshAssets();
         }
     }
 
@@ -502,7 +522,10 @@ ShellRoot {
                 onFinished: {
                     panel.notifyBar("stashClose");
                     panel.attachedScreen = "";
-                    Qt.quit();
+                    if (root.editingAssets)
+                        root.quitAfterEdit = true;
+                    else
+                        Qt.quit();
                 }
             }
 
@@ -1463,6 +1486,35 @@ ShellRoot {
             Keys.onReturnPressed: activate()
             Keys.onEnterPressed: activate()
 
+            function animateRemoval() {
+                tile.enabled = false;
+                tile.z = 1;
+                removal.start();
+            }
+
+            function animateRating() {
+                ratingPulse.restart();
+            }
+
+            ParallelAnimation {
+                id: removal
+                NumberAnimation {
+                    target: tile
+                    property: "opacity"
+                    to: 0
+                    duration: 160
+                    easing.type: Easing.OutCubic
+                }
+                NumberAnimation {
+                    target: tile
+                    property: "scale"
+                    to: 0.88
+                    duration: 160
+                    easing.type: Easing.OutCubic
+                }
+                onFinished: tile.destroy()
+            }
+
             function activate() {
                 root.tipsCleared();
                 if (previewHidden)
@@ -1474,6 +1526,21 @@ ShellRoot {
             Behavior on reveal {
                 NumberAnimation {
                     duration: 145
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                color: theme.accent
+                opacity: 0
+                z: 20
+                NumberAnimation on opacity {
+                    id: ratingPulse
+                    running: false
+                    from: 0.26
+                    to: 0
+                    duration: 320
                     easing.type: Easing.OutCubic
                 }
             }

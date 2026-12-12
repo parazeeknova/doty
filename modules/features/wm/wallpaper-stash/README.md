@@ -62,6 +62,8 @@ Typing matches names, folders, and tags with typo tolerance. Press **Enter** to 
 
 Click a card to open the original in imv, sized to the current monitor. Hover a card for on-image actions to bookmark it, copy an eligible wallpaper, set it as the wallpaper, or move it to the desktop Trash. **Copy to Wallpaper Folder** copies safe or sensitive desktop wallpapers to `~/Pictures/Wallpapers`. Use **Show NSFW** to see sensitive images in the gallery. **Set as wallpaper** applies a safe image, reusing a wallpaper copy if available, and refreshes the watcher in the background. Bookmarks and recent searches stay in the local Stash index.
 
+**Mark NSFW** moves an imported image into its album's `NSFW` folder. **Mark Safe** moves it back into the normal album folder. Any avatar, portrait, or other suitability subfolder is preserved. **Move to Trash** acts on the file shown on the card.
+
 <br />
 
 <a id="commands"></a>

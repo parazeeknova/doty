@@ -133,6 +133,17 @@ Flickable {
         }
     }
 
+    function removeCard(key) {
+        if (!byKey[key])
+            return;
+        const exiting = active[key];
+        if (exiting) {
+            delete active[key];
+            exiting.animateRemoval();
+        }
+        replace(records.filter(record => record.key !== key), true);
+    }
+
     function append(items) {
         const fresh = items.filter(record => !byKey[record.key]);
         records = records.concat(fresh);

@@ -614,6 +614,7 @@ fn process(
     let mut trashed_count = 0;
     for mut job in jobs {
         power::require_ac()?;
+        let _lock = settings.lock()?;
         if Revision::read(&job.source).ok() != Some(job.revision) {
             continue;
         }
@@ -840,11 +841,14 @@ pub fn watch(settings: &Settings, once: bool) -> Result<()> {
                 }
                 continue;
             }
-            let _lock = settings.lock()?;
+            let _import = settings.lock_import()?;
             if !power::on_ac() {
                 continue;
             }
-            recover(&db)?;
+            {
+                let _lock = settings.lock()?;
+                recover(&db)?;
+            }
             if let Err(error) = process(settings, &db, &candidates, &mut observed, once) {
                 if error.is::<power::AcRequired>() {
                     if once {

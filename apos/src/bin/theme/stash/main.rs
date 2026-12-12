@@ -49,13 +49,21 @@ impl Settings {
     }
 
     fn lock(&self) -> Result<File> {
+        self.lock_file("pipeline.lock")
+    }
+
+    fn lock_import(&self) -> Result<File> {
+        self.lock_file("import.lock")
+    }
+
+    fn lock_file(&self, name: &str) -> Result<File> {
         let directory = self.database.parent().context("missing state directory")?;
         fs::create_dir_all(directory)?;
         let file = OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(false)
-            .open(directory.join("pipeline.lock"))?;
+            .open(directory.join(name))?;
         file.lock()?;
         Ok(file)
     }
@@ -115,6 +123,8 @@ fn usage() {
                      Preview exact duplicates, or move them to Trash with --apply
   gallery             Browse with separate NSFW and Unrated filters, parallel thumbnails, and live updates in Quickshell
   gallery copy KEY    Copy a desktop wallpaper to ~/Pictures/Wallpapers
+  gallery mark-nsfw KEY
+                     Mark a Stash image NSFW and move it to its NSFW folder
   pick [CATEGORY]     Print an eligible desktop wallpaper path
   rotate [CATEGORY]   Apply an eligible wallpaper through Apostrophe's setter
   copy ID             Copy a safe desktop wallpaper to modules/backgrounds
