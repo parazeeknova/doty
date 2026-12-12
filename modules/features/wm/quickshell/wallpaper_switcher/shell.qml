@@ -878,7 +878,8 @@ Scope {
                                     // Track the animated scroll position between selections.
                                     readonly property real offset: (y - listView.contentY - listView.centerInset) / listView.slotHeight
                                     readonly property real distance: Math.abs(offset)
-                                    readonly property real artworkZoom: Math.max(1.06, 1.20 - distance * 0.07)
+                                    readonly property real artworkZoom: Math.max(1.14, 1.30 - distance * 0.14)
+                                    readonly property real artworkPan: Math.max(-1, Math.min(1, offset))
                                     property var colorsList: ["#a9b665", "#7daea3", "#d8a657", "#cc241d", "#1d2021", "#ebdbb2"]
                                     readonly property var displayColors: wallpaperPath === root.lastWallpaperPath ? [pickerTheme.accent, pickerTheme.secondary, pickerTheme.tertiary, pickerTheme.error, pickerTheme.bg, pickerTheme.fg] : colorsList
 
@@ -910,17 +911,23 @@ Scope {
 
                                         width: parent.width
                                         height: listView.cardHeight
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        x: -Math.min(50, delegateItem.distance * delegateItem.distance * 14)
-                                        scale: Math.max(0.50, 1 / (1 + delegateItem.distance * 0.32))
-                                        opacity: Math.max(0, 1 - delegateItem.distance * 0.23)
-                                        transform: Rotation {
-                                            origin.x: depthCard.width / 2
-                                            origin.y: depthCard.height / 2
-                                            axis.x: 1
-                                            axis.y: 0
-                                            axis.z: 0
-                                            angle: Math.max(-14, Math.min(14, delegateItem.offset * 7))
+                                        readonly property real recession: 1 / (1 + delegateItem.distance * 0.46)
+                                        readonly property real pitch: delegateItem.artworkPan * Math.PI / 4
+                                        // Compress the vertical spacing as cards recede from center.
+                                        readonly property real depthOffset: Math.sign(delegateItem.offset) * Math.log1p(delegateItem.distance * 0.44) / 0.44
+                                        y: (parent.height - height) / 2 + (depthOffset - delegateItem.offset) * listView.slotHeight
+                                        x: -Math.min(55, delegateItem.distance * delegateItem.distance * 18)
+                                        opacity: Math.max(0, Math.min(1, 1.15 - delegateItem.distance * 0.22))
+                                        transform: Matrix4x4 {
+                                            matrix: {
+                                                // Project the tilted plane around the card's center.
+                                                const centerX = depthCard.width / 2;
+                                                const centerY = depthCard.height / 2;
+                                                const widthScale = depthCard.recession;
+                                                const heightScale = widthScale * Math.cos(depthCard.pitch);
+                                                const perspective = Math.sin(depthCard.pitch) / 245;
+                                                return Qt.matrix4x4(widthScale, centerX * perspective, 0, centerX * (1 - widthScale - perspective * centerY), 0, heightScale + centerY * perspective, 0, centerY * (1 - heightScale - perspective * centerY), 0, 0, 1, 0, 0, perspective, 0, 1 - perspective * centerY);
+                                            }
                                         }
 
                                         Rectangle {
@@ -937,14 +944,15 @@ Scope {
                                             Rectangle {
                                                 anchors.fill: parent
                                                 color: "transparent"
-                                                border.width: index === listView.currentIndex ? 3 : 0
-                                                border.color: root.activeTrack === 0 ? pickerTheme.accent : Qt.rgba(pickerTheme.accent.r, pickerTheme.accent.g, pickerTheme.accent.b, 0.55)
+                                                border.width: index === listView.currentIndex ? 3 : 1
+                                                border.color: index !== listView.currentIndex ? Qt.alpha(pickerTheme.fg, 0.35) : root.activeTrack === 0 ? pickerTheme.accent : Qt.alpha(pickerTheme.accent, 0.55)
                                                 z: 2
                                             }
 
                                             PreviewImage {
                                                 anchors.centerIn: parent
-                                                anchors.verticalCenterOffset: -Math.max(-1, Math.min(1, delegateItem.offset)) * (height - parent.height) * 0.38
+                                                anchors.horizontalCenterOffset: delegateItem.artworkPan * (width - parent.width) * 0.45
+                                                anchors.verticalCenterOffset: -delegateItem.artworkPan * (height - parent.height) * 0.45
                                                 width: parent.width * delegateItem.artworkZoom
                                                 height: parent.height * delegateItem.artworkZoom
                                                 source: "file://" + ((index === listView.currentIndex ? thumbnails.pathFor(styleModel.selection.palette) : "") || thumbnailPath)
