@@ -126,6 +126,7 @@ fn usage() {
   gallery mark-nsfw KEY
                      Mark a Stash image NSFW and move it to its NSFW folder
   gallery trash KEY   Move a gallery file to Trash
+  gallery watch       Refresh when gallery sources change or the watcher reconnects
   pick [CATEGORY]     Print an eligible desktop wallpaper path
   rotate [CATEGORY]   Apply an eligible wallpaper through Apostrophe's setter
   copy ID             Copy a safe desktop wallpaper to modules/backgrounds

@@ -334,6 +334,13 @@ ShellRoot {
         onTriggered: watchProcess.running = true
     }
 
+    Timer {
+        interval: 3000
+        repeat: true
+        running: root.preferencesReady && !watchProcess.running
+        onTriggered: root.refreshAssets()
+    }
+
     Process {
         id: watchProcess
         command: [root.executable, "gallery", "watch"]
@@ -345,6 +352,7 @@ ShellRoot {
             }
         }
         onExited: (code, status) => {
+            root.refreshAssets();
             if (code !== 2)
                 watchRetry.restart();
         }
@@ -375,9 +383,16 @@ ShellRoot {
                     return;
                 try {
                     const thumb = JSON.parse(line);
+                    if (!root.thumbBatchKeys.includes(thumb.key))
+                        return;
                     delete root.missing[thumb.key];
                     root.thumbBatchKeys = root.thumbBatchKeys.filter(k => k !== thumb.key);
-                    root.board.acceptThumb(thumb.key, thumb.path);
+                    if (thumb.missing) {
+                        root.board.removeCard(thumb.key, false);
+                        root.refreshAssets();
+                    } else {
+                        root.board.acceptThumb(thumb.key, thumb.path);
+                    }
                 } catch (error) {}
             }
         }

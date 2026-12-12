@@ -133,13 +133,16 @@ Flickable {
         }
     }
 
-    function removeCard(key) {
+    function removeCard(key, animate = true) {
         if (!byKey[key])
             return;
         const exiting = active[key];
         if (exiting) {
             delete active[key];
-            exiting.animateRemoval();
+            if (animate)
+                exiting.animateRemoval();
+            else
+                exiting.destroy();
         }
         replace(records.filter(record => record.key !== key), true);
     }
@@ -220,8 +223,7 @@ Flickable {
                         existing.width = horizontal ? entry.size : tile;
                         existing.height = horizontal ? tile : entry.size;
                         existing.record = record;
-                        if (record.thumb || existing.thumb == null)
-                            existing.thumb = record.thumb;
+                        existing.thumb = record.thumb;
                         if (existing.thumb == null)
                             thumbnailRequested(record.key);
                     }

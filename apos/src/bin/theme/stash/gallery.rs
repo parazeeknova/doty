@@ -555,7 +555,7 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let path = PathBuf::from(row.get::<_, String>(1)?);
-        let Ok(metadata) = fs::metadata(&path) else {
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
             continue;
         };
         if !metadata.is_file() {
@@ -687,6 +687,8 @@ fn list(settings: &Settings, db: &Connection, request: Request) -> Result<()> {
             results.push((text + visual, image));
         }
     }
+    // A search can spend time reading metadata after the initial directory scan.
+    results.retain(|(_, image)| source_exists(&image.path));
     results.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.added.cmp(&a.1.added)));
     let count = results.len();
     let mut albums: Vec<_> = albums.into_iter().collect();
@@ -844,6 +846,9 @@ fn watch_gallery(settings: &Settings, db: &Connection) -> Result<()> {
     refresh_watches(&mut watcher, &mut watched)?;
     let mut indexed = indexed_assets(db)?;
     let mut output = io::stdout().lock();
+    // Reconcile the list after the watches are installed, including on restart.
+    writeln!(output, "changed")?;
+    output.flush()?;
     loop {
         let (mut assets, mut index) = receiver.recv()?;
         std::thread::sleep(Duration::from_millis(80));
@@ -913,6 +918,20 @@ fn resolve(settings: &Settings, db: &Connection, key: &str) -> Result<Image> {
         "image is outside the Stash or no longer available"
     );
     Image::new(&settings.stash, path, id, sha.as_deref()).context("invalid image")
+}
+
+fn source_exists(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+}
+
+fn source_missing(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<io::Error>()
+        .is_some_and(|error| error.kind() == io::ErrorKind::NotFound)
+        || matches!(
+            error.downcast_ref::<rusqlite::Error>(),
+            Some(rusqlite::Error::QueryReturnedNoRows)
+        )
 }
 
 fn generate_thumbnail(
@@ -998,25 +1017,32 @@ fn thumbnails(settings: &Settings, db: &Connection, keys: &[String]) -> Result<(
     let cache = thumb_cache();
     fs::create_dir_all(&cache)?;
     let stdout = Mutex::new(io::stdout());
-    let emit = |key: &str, path: Option<&Path>| {
+    let emit = |key: &str, path: Option<&Path>, missing: bool| {
         if let Ok(mut out) = stdout.lock() {
-            let _ = writeln!(out, "{}", serde_json::json!({ "key": key, "path": path }));
+            let _ = writeln!(
+                out,
+                "{}",
+                serde_json::json!({ "key": key, "path": path, "missing": missing })
+            );
             let _ = out.flush();
         }
     };
 
     let mut pending = Vec::new();
     for key in keys.iter().take(16) {
-        let Ok(item) = resolve(settings, db, key) else {
-            emit(key, None);
-            continue;
+        let item = match resolve(settings, db, key) {
+            Ok(item) => item,
+            Err(error) => {
+                emit(key, None, source_missing(&error));
+                continue;
+            }
         };
         let Some(thumb) = item.thumb_path(&cache) else {
-            emit(key, None);
+            emit(key, None, !source_exists(&item.path));
             continue;
         };
         if thumb.is_file() {
-            emit(key, Some(&thumb));
+            emit(key, Some(&thumb), false);
             continue;
         }
         let verify_sha = if item.id.is_some() {
@@ -1049,7 +1075,8 @@ fn thumbnails(settings: &Settings, db: &Connection, keys: &[String]) -> Result<(
                     };
                     let outcome =
                         generate_thumbnail(path, thumb, &cache, verify_sha.as_deref()).ok();
-                    emit(key, outcome.as_deref());
+                    let missing = !source_exists(path);
+                    emit(key, outcome.as_deref().filter(|_| !missing), missing);
                 }
             });
         }
@@ -1112,28 +1139,15 @@ fn apply_wallpaper(settings: &Settings, db: &Connection, item: &Image) -> Result
 }
 
 fn trash_item(settings: &Settings, db: &Connection, key: &str) -> Result<bool> {
-    let missing = |error: &anyhow::Error| {
-        error
-            .downcast_ref::<io::Error>()
-            .is_some_and(|error| error.kind() == io::ErrorKind::NotFound)
-    };
     let item = match resolve(settings, db, key) {
         Ok(item) => item,
-        Err(error)
-            if missing(&error)
-                || matches!(
-                    error.downcast_ref::<rusqlite::Error>(),
-                    Some(rusqlite::Error::QueryReturnedNoRows)
-                ) =>
-        {
-            return Ok(false);
-        }
+        Err(error) if source_missing(&error) => return Ok(false),
         Err(error) => return Err(error),
     };
     if item.id.is_some() {
         let hash = match files::digest(&item.path) {
             Ok(hash) => hash,
-            Err(error) if missing(&error) => return Ok(false),
+            Err(error) if source_missing(&error) => return Ok(false),
             Err(error) => return Err(error),
         };
         ensure!(hash == item.identity, "the saved image has changed");

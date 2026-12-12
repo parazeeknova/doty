@@ -5,10 +5,12 @@ state_dir=${WALLPAPER_STASH_STATE:-${XDG_STATE_HOME:-"$HOME/.local/state"}/apos/
 installed=$(command -v wallpaper-stash || true)
 fallback=$state_dir/gallery-package/bin/wallpaper-stash
 
-for backend in "$installed" "$fallback"; do
-    if [ -x "$backend" ] && "$backend" --help | grep -q '^  gallery trash '; then
-        exec "$backend" "$@"
-    fi
+for capability in '^  gallery watch ' '^  gallery trash '; do
+    for backend in "$installed" "$fallback"; do
+        if [ -x "$backend" ] && "$backend" --help | grep -q "$capability"; then
+            exec "$backend" "$@"
+        fi
+    done
 done
 
 for backend in "$fallback" "$installed"; do
