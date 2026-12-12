@@ -28,15 +28,21 @@ Item {
     signal stepped(int direction)
 
     readonly property real selectedScale: 1.20
-    readonly property real regularScale: 0.94
-    readonly property real tileGap: 8
+    readonly property real tileGap: 4
     readonly property int visibleCount: Math.min(maxVisible, choices.length, 2 * sideSlots + 1)
     readonly property int centerSlot: Math.floor((visibleCount - 1) / 2)
     readonly property real tileHeight: thumbnailSize + 24
-    readonly property real regularStep: tileHeight * regularScale + tileGap
-    readonly property real selectedStep: tileHeight * (selectedScale + regularScale) / 2 + tileGap
-    readonly property real availableReach: Math.max(0, Math.min(reach, centerY - tileHeight * regularScale / 2 - 18, height - centerY - tileHeight * regularScale / 2 - 4))
-    readonly property int sideSlots: Math.max(0, 1 + Math.floor((availableReach - selectedStep) / regularStep))
+    readonly property int sideSlots: {
+        const available = Math.min(centerY - 18, height - centerY - 4);
+        let count = 0;
+        for (let distance = 1; distance <= Math.floor(maxVisible / 2); ++distance) {
+            const center = offsetY(distance);
+            if (center > reach || center + tileHeight * tileScale(distance) / 2 > available)
+                break;
+            count++;
+        }
+        return count;
+    }
     readonly property var visiblePalettes: {
         if (!shown || visibleCount === 0)
             return [];
@@ -59,12 +65,20 @@ Item {
         }
     }
 
-    function curveX(dy) {
-        return Math.sqrt(radius * radius - dy * dy) - radius;
+    function curveX(dy: real): real {
+        const depth = Math.min(Math.abs(dy), reach, radius * 0.85);
+        return Math.sqrt(radius * radius - depth * depth) - radius;
     }
 
-    function offsetY(offset) {
-        return Math.sign(offset) * (selectedStep + (Math.abs(offset) - 1) * regularStep);
+    function tileScale(distance: int): real {
+        return distance === 0 ? selectedScale : Math.max(0.76, 0.98 - distance * 0.07);
+    }
+
+    function offsetY(offset: int): real {
+        let center = 0;
+        for (let distance = 0; distance < Math.abs(offset); ++distance)
+            center += tileGap + tileHeight * (tileScale(distance) + tileScale(distance + 1)) / 2;
+        return Math.sign(offset) * center;
     }
 
     onGroupKeyChanged: {
@@ -92,7 +106,7 @@ Item {
             readonly property int firstSlot: -Math.min(arc.centerSlot, arc.currentIndex)
             readonly property real firstOffset: arc.offsetY(firstSlot)
             x: arc.curveX(firstOffset)
-            y: arc.centerY + firstOffset - arc.tileHeight * (firstSlot === 0 ? arc.selectedScale : arc.regularScale) / 2 - height - 5
+            y: arc.centerY + firstOffset - arc.tileHeight * arc.tileScale(Math.abs(firstSlot)) / 2 - height - 5
             width: arc.width
             text: arc.label
             horizontalAlignment: Text.AlignHCenter
@@ -118,13 +132,13 @@ Item {
                 readonly property real dy: arc.offsetY(Math.max(-arc.centerSlot - 1, Math.min(offset, lastSlot + 1)))
                 readonly property string preview: onTrack && choice ? arc.previews.pathFor(choice.palette) : ""
 
-                x: arc.curveX(Math.max(-arc.radius, Math.min(arc.radius, dy)))
+                x: arc.curveX(dy)
                 y: arc.centerY + dy - height / 2
                 width: arc.width
                 height: arc.tileHeight
                 visible: onTrack || opacity > 0
                 opacity: !onTrack ? 0 : selected || mouse.containsMouse ? 1 : Math.max(0.6, 0.94 - Math.abs(offset) * 0.075)
-                scale: selected ? arc.selectedScale : arc.regularScale
+                scale: arc.tileScale(Math.abs(offset))
                 z: selected ? 1 : 0
 
                 Behavior on x {

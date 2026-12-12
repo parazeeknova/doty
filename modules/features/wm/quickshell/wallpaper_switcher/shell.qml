@@ -1122,7 +1122,7 @@ Scope {
                             width: 112
                             height: parent.height
                             centerY: slideContent.wallpaperCenter
-                            radius: 720
+                            radius: 450
                             shown: root.themesVisible && !!root.selectedWallpaper
                             revealDuration: 130
                             closeDuration: 95
@@ -1157,7 +1157,7 @@ Scope {
                             width: 118
                             height: parent.height
                             centerY: slideContent.wallpaperCenter
-                            radius: 940
+                            radius: 535
                             reach: height * 0.47
                             maxVisible: 9
                             thumbnailSize: 90
