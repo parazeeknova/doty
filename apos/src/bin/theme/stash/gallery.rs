@@ -1111,6 +1111,40 @@ fn apply_wallpaper(settings: &Settings, db: &Connection, item: &Image) -> Result
     Ok(path)
 }
 
+fn trash_item(settings: &Settings, db: &Connection, key: &str) -> Result<bool> {
+    let missing = |error: &anyhow::Error| {
+        error
+            .downcast_ref::<io::Error>()
+            .is_some_and(|error| error.kind() == io::ErrorKind::NotFound)
+    };
+    let item = match resolve(settings, db, key) {
+        Ok(item) => item,
+        Err(error)
+            if missing(&error)
+                || matches!(
+                    error.downcast_ref::<rusqlite::Error>(),
+                    Some(rusqlite::Error::QueryReturnedNoRows)
+                ) =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
+    if item.id.is_some() {
+        let hash = match files::digest(&item.path) {
+            Ok(hash) => hash,
+            Err(error) if missing(&error) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        ensure!(hash == item.identity, "the saved image has changed");
+    }
+    index::trash_file(&item.path)?;
+    if let Some(id) = item.id {
+        index::mark_trashed(db, id)?;
+    }
+    Ok(true)
+}
+
 pub fn run(settings: &mut Settings, args: &[String]) -> Result<()> {
     if settings.stash.exists() {
         settings.stash = settings.stash.canonicalize()?;
@@ -1132,6 +1166,12 @@ pub fn run(settings: &mut Settings, args: &[String]) -> Result<()> {
             if let Ok(id) = key.parse() {
                 index::recover_rating_move(&db, id)?;
             }
+            if action == "trash" {
+                if !trash_item(settings, &db, key)? {
+                    println!("already-missing");
+                }
+                return Ok(());
+            }
             let item = resolve(settings, &db, key)?;
             match action.as_str() {
                 "mark-safe" | "mark-nsfw" => {
@@ -1152,18 +1192,6 @@ pub fn run(settings: &mut Settings, args: &[String]) -> Result<()> {
                     )? == 0
                     {
                         db.execute("INSERT INTO gallery_favorites VALUES (?)", [&item.identity])?;
-                    }
-                }
-                "trash" => {
-                    if item.id.is_some() {
-                        ensure!(
-                            files::digest(&item.path)? == item.identity,
-                            "the saved image has changed"
-                        );
-                    }
-                    index::trash_file(&item.path)?;
-                    if let Some(id) = item.id {
-                        index::mark_trashed(&db, id)?;
                     }
                 }
                 "copy" => {

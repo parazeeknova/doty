@@ -1086,14 +1086,16 @@ fn exact_cleanup_plan(
 }
 
 pub fn trash_file(path: &Path) -> Result<()> {
+    let result = std::process::Command::new("gio")
+        .args(["trash", "--force", "--"])
+        .arg(path)
+        .output()
+        .context("Could not start GIO to move the file to Trash")?;
     ensure!(
-        std::process::Command::new("gio")
-            .args(["trash", "--"])
-            .arg(path)
-            .status()?
-            .success(),
-        "could not move {} to Trash",
-        path.display()
+        result.status.success(),
+        "could not move {} to Trash: {}",
+        path.display(),
+        String::from_utf8_lossy(&result.stderr).trim()
     );
     if let Err(error) = apos::wallpaper::cleanup_deleted_wallpaper(path) {
         eprintln!(

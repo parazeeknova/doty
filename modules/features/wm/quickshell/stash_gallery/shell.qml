@@ -405,7 +405,9 @@ ShellRoot {
 
     Process {
         id: actionProcess
-        stdout: StdioCollector {}
+        stdout: StdioCollector {
+            id: actionOut
+        }
         stderr: StdioCollector {
             id: actionErr
         }
@@ -426,7 +428,7 @@ ShellRoot {
             } else if (action === "favorite" && root.board && !root.onlyFavorites) {
                 root.board.setFavorite(root.actionRecord.favorite_key, !root.actionRecord.favorite);
             } else if (action === "trash") {
-                root.showMessage("Moved to Trash", false);
+                root.showMessage(actionOut.text.trim() === "already-missing" ? "File is already gone" : "Moved to Trash", false);
             } else if (changedAssets) {
                 root.board?.active[root.actionRecord.key]?.animateRating();
                 root.showMessage(action === "mark-safe" ? "Moved to the safe folder" : "Moved to the NSFW folder", false);

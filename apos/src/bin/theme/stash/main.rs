@@ -125,6 +125,7 @@ fn usage() {
   gallery copy KEY    Copy a desktop wallpaper to ~/Pictures/Wallpapers
   gallery mark-nsfw KEY
                      Mark a Stash image NSFW and move it to its NSFW folder
+  gallery trash KEY   Move a gallery file to Trash
   pick [CATEGORY]     Print an eligible desktop wallpaper path
   rotate [CATEGORY]   Apply an eligible wallpaper through Apostrophe's setter
   copy ID             Copy a safe desktop wallpaper to modules/backgrounds
