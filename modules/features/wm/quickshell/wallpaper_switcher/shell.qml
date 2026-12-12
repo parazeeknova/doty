@@ -729,7 +729,7 @@ Scope {
                             anchors.left: parent.left
                             anchors.margins: 4
                             width: win.carouselWidth
-                            height: Math.min(642, parent.height * 0.78)
+                            height: Math.max(0, parent.height - 8)
                             spacing: 0
 
                             // Vertical curved coverflow stack
@@ -738,15 +738,24 @@ Scope {
 
                                 property bool isInitialized: false
                                 property bool suppressApply: false
-                                readonly property real cardWidth: Math.max(1, Math.min(width - 54, Math.floor(height * 0.4 * 16 / 9)))
-                                readonly property real cardHeight: Math.round(cardWidth * 9 / 16)
+                                readonly property int outerCardDistance: 4
                                 readonly property real depthFalloff: 0.40
                                 readonly property int cardGap: 5
+                                readonly property real outerCardExtent: {
+                                    let extent = 0.5;
+                                    for (let distance = 1; distance <= outerCardDistance; ++distance)
+                                        extent += cardScale(distance);
+                                    return extent;
+                                }
+                                readonly property real cardWidth: Math.max(1, Math.min(width - 54, Math.floor((height / 2 - outerCardDistance * cardGap - 2) * 16 / (9 * outerCardExtent))))
+                                readonly property real cardHeight: Math.round(cardWidth * 9 / 16)
                                 readonly property int slotHeight: Math.ceil(cardStep(0))
                                 readonly property real centerInset: Math.max(0, (height - slotHeight) / 2)
+                                // Cards toward the ends are drawn closer to center than their ListView slots.
+                                readonly property int extraDisplayMargin: Math.max(0, Math.ceil((outerCardDistance + 0.5) * slotHeight - height / 2))
 
                                 function cardScale(distance: real): real {
-                                    return Math.max(0.5, 1 / (1 + distance * depthFalloff));
+                                    return Math.max(0.3, 1 / (1 + distance * depthFalloff + Math.max(0, distance - 2) * 0.34));
                                 }
 
                                 function cardStep(distance: real): real {
@@ -765,6 +774,8 @@ Scope {
                                 width: parent.width
                                 height: parent.height - searchIndicator.height - 4
                                 clip: true
+                                displayMarginBeginning: extraDisplayMargin
+                                displayMarginEnd: extraDisplayMargin
                                 model: root.filteredWallpapers
                                 focus: false
                                 highlight: null
@@ -932,7 +943,7 @@ Scope {
                                         y: (parent.height - height) / 2 + Math.sign(delegateItem.offset) * listView.cardCenter(delegateItem.distance) - delegateItem.offset * listView.slotHeight
                                         x: -Math.min(56, delegateItem.distance * delegateItem.distance * 14)
                                         scale: listView.cardScale(delegateItem.distance)
-                                        opacity: Math.max(0.15, 1 - delegateItem.distance * 0.30)
+                                        opacity: Math.max(0, Math.min(1 - delegateItem.distance * 0.15, listView.outerCardDistance + 1 - delegateItem.distance))
 
                                         Rectangle {
                                             id: previewRect
