@@ -432,7 +432,8 @@ Scope {
                 property real animSlideX: 0
                 property real animOpacity: 0
                 property bool hasInitialized: false
-                readonly property int carouselWidth: 338
+                readonly property int centerCardShift: 38
+                readonly property int carouselWidth: 338 + centerCardShift
 
                 function closePopup(force = false) {
                     if (isClosing || (root.closingAfterApply && !force))
@@ -747,7 +748,7 @@ Scope {
                                         extent += cardScale(distance);
                                     return extent;
                                 }
-                                readonly property real cardWidth: Math.max(1, Math.min(width - 54, Math.floor((height / 2 - outerCardDistance * cardGap - 2) * 16 / (9 * outerCardExtent))))
+                                readonly property real cardWidth: Math.max(1, Math.min(width - 54 - win.centerCardShift, Math.floor((height / 2 - outerCardDistance * cardGap - 2) * 16 / (9 * outerCardExtent))))
                                 readonly property real cardHeight: Math.round(cardWidth * 9 / 16)
                                 readonly property int slotHeight: Math.ceil(cardStep(0))
                                 readonly property real centerInset: Math.max(0, (height - slotHeight) / 2)
@@ -943,7 +944,7 @@ Scope {
                                         y: (parent.height - height) / 2 + Math.sign(delegateItem.offset) * listView.cardCenter(delegateItem.distance) - delegateItem.offset * listView.slotHeight
                                         // Anchor the scale at the left edge so the smaller cards keep tucking in.
                                         transformOrigin: Item.Left
-                                        x: 34 * Math.min(delegateItem.distance, 1) - 11 * Math.max(0, Math.min(delegateItem.distance, listView.outerCardDistance) - 1)
+                                        x: win.centerCardShift * Math.max(0, 1 - delegateItem.distance) + 34 * Math.min(delegateItem.distance, 1) - 11 * Math.max(0, Math.min(delegateItem.distance, listView.outerCardDistance) - 1)
                                         scale: listView.cardScale(delegateItem.distance)
                                         opacity: Math.max(0, Math.min(1 - delegateItem.distance * 0.15, listView.outerCardDistance + 1 - delegateItem.distance))
 
